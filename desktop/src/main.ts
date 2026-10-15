@@ -11,8 +11,8 @@ import { join } from "node:path";
 import { isPage, PAGE_ORIGIN, pageUrl, resolvePage } from "./pages.ts";
 import { badgeText, freshItems, parseDay, type Inbox } from "./inbox.ts";
 import { navigationAllowed, permissionAllowed, windowOpenDecision } from "./policy.ts";
-import { QUICK_ENTRY_SHORTCUT, quickEntryBounds, quickEntryText, registerQuickEntry } from "./quick-entry.ts";
-import { ensureLocalServer, logFile, ownsServer, stopLocalServer } from "./server-host.ts";
+import { acceleratorFromKey, parseSettings, QUICK_ENTRY_SHORTCUT, quickEntryBounds, quickEntryText, registerQuickEntry, shortcutLabel, type AppSettings } from "./quick-entry.ts";
+import { ensureLocalServer, installLocalCageTool, localCageState, logFile, ownsServer, prepareLocalCage, stopLocalServer } from "./server-host.ts";
 import { parseTargetConfig, serializeTargetConfig, TARGETS, type Target } from "./target.ts";
 import { MIN_HEIGHT, MIN_WIDTH, sanitizeWindowState, windowOptions } from "./window-state.ts";
 
@@ -26,11 +26,13 @@ const POLL_MS = 30_000;
 let target: Target | null = null;
 let mainWindow: BrowserWindow | null = null;
 let chooserWindow: BrowserWindow | null = null;
+let settingsWindow: BrowserWindow | null = null;
 let quickWindow: BrowserWindow | null = null;
 let tray: Tray | null = null;
 let inbox: Inbox | null = null;
 let seen: Set<string> | null = null;
 let shortcutOk = false;
+let settings: AppSettings = parseSettings(null);
 
 protocol.registerSchemesAsPrivileged([{ scheme: "boby", privileges: { standard: true, secure: true } }]);
 
@@ -133,7 +135,7 @@ function createMainWindow(): BrowserWindow {
     const action = url.slice(`${PAGE_ORIGIN}/do/`.length);
     if (action === "retry") openTarget();
     else if (action === "log") shell.showItemInFolder(logFile());
-    else if (action === "choose") showChooser();
+    else if (action === "choose") showSettings();
   });
   win.on("focus", () => void refreshInbox());
   const save = (): void => {
@@ -151,6 +153,11 @@ function showStatus(win: BrowserWindow, etat: "demarrage" | "injoignable"): void
   if (target) void win.loadURL(pageUrl("offline.html", { etat, cible: target.id }));
 }
 
+/** Abandon du serveur local : prévenir la fenêtre principale du moment (elle a pu être fermée puis rouverte). */
+function serverGaveUp(): void {
+  if (mainWindow && !mainWindow.isDestroyed() && target?.id === "local") showStatus(mainWindow, "injoignable");
+}
+
 function openTarget(): void {
   if (!target) return showChooser();
   if (!mainWindow || mainWindow.isDestroyed()) mainWindow = createMainWindow();
@@ -158,11 +165,7 @@ function openTarget(): void {
   if (target.id !== "local") return void win.loadURL(`${target.origin}/`);
   // boby sur ce Mac : démarré par l'app s'il ne répond pas déjà.
   showStatus(win, "demarrage");
-  // Abandon du serveur : prévenir la fenêtre principale du moment (elle a pu être fermée puis rouverte).
-  const gaveUp = (): void => {
-    if (mainWindow && !mainWindow.isDestroyed() && target?.id === "local") showStatus(mainWindow, "injoignable");
-  };
-  void ensureLocalServer(gaveUp).then((ok) => {
+  void ensureLocalServer(serverGaveUp).then((ok) => {
     if (win.isDestroyed() || target?.id !== "local") return;
     if (ok) void win.loadURL(`${target.origin}/`);
     else showStatus(win, "injoignable");
@@ -292,24 +295,130 @@ function fromLocalPage(event: Electron.IpcMainEvent | Electron.IpcMainInvokeEven
   return isPage(event.senderFrame?.url ?? "", page);
 }
 
+// Une seule installation ou préparation à la fois : un second clic (Réglages rouverts) attend la
+// première. Quitter l'app l'interrompt (sous-processus tués) et attend sa fin.
+let cageWork: Promise<boolean> | null = null;
+let cageAbort: AbortController | null = null;
+function once(work: (signal: AbortSignal) => Promise<boolean>): Promise<boolean> {
+  if (!cageWork) {
+    const abort = new AbortController();
+    cageAbort = abort;
+    cageWork = work(abort.signal).finally(() => {
+      cageWork = null;
+      cageAbort = null;
+    });
+  }
+  return cageWork;
+}
+
+/** Change de boby (choix au premier lancement ou Réglages) ; faux si l'identifiant est inconnu. */
+function applyTarget(id: unknown): boolean {
+  const next = parseTargetConfig({ target: id });
+  if (!next) return false;
+  const changed = next.id !== target?.id;
+  target = next;
+  writeUserFile("target.json", serializeTargetConfig(next));
+  if (changed) {
+    inbox = null;
+    seen = null;
+    updateCounters();
+  }
+  if (changed && next.id !== "local") void stopLocalServer();
+  if (changed || !mainWindow) openTarget();
+  return true;
+}
+
+async function settingsPayload(): Promise<Record<string, unknown>> {
+  return {
+    target: target?.id ?? null,
+    shortcut: settings.shortcut,
+    shortcutLabel: shortcutLabel(settings.shortcut),
+    shortcutIsDefault: settings.shortcut === QUICK_ENTRY_SHORTCUT,
+    shortcutError: shortcutOk ? null : takenMessage(settings.shortcut),
+    notifications: settings.notifications,
+    openAtLogin: app.isPackaged && app.getLoginItemSettings().openAtLogin,
+    cage: target?.id === "local" ? await localCageState() : null,
+  };
+}
+
+const saveSettings = (): void => writeUserFile("settings.json", `${JSON.stringify(settings)}\n`);
+const takenMessage = (acc: string): string => `${shortcutLabel(acc)} est déjà pris par une autre app ou par macOS. Choisissez un autre raccourci.`;
+
+/** Nouveau raccourci (touches tapées, ou `null` pour le défaut) ; message d'erreur, ou `null` s'il est actif. */
+function changeShortcut(keys: unknown): string | null {
+  const k = keys as Parameters<typeof acceleratorFromKey>[0] | null;
+  const acc = keys === null ? QUICK_ENTRY_SHORTCUT
+    : k && typeof k === "object" && typeof k.code === "string" ? acceleratorFromKey({ code: k.code, layoutKey: typeof k.layoutKey === "string" ? k.layoutKey : undefined, ctrlKey: k.ctrlKey === true, altKey: k.altKey === true, shiftKey: k.shiftKey === true, metaKey: k.metaKey === true })
+    : null;
+  if (!acc) return "Ce raccourci n'est pas utilisable : ⌃, ⌥ ou ⌘, avec une lettre, un chiffre, une touche F ou Espace.";
+  if (acc === settings.shortcut && shortcutOk) return null;
+  if (shortcutOk) globalShortcut.unregister(settings.shortcut);
+  if (!registerQuickEntry(globalShortcut, acc, toggleQuickEntry)) {
+    shortcutOk = registerQuickEntry(globalShortcut, settings.shortcut, toggleQuickEntry);
+    return takenMessage(acc);
+  }
+  settings = { ...settings, shortcut: acc };
+  shortcutOk = true;
+  saveSettings();
+  refreshMenus();
+  return null;
+}
+
+function showSettings(): void {
+  if (settingsWindow && !settingsWindow.isDestroyed()) return settingsWindow.focus();
+  settingsWindow = localWindow("settings.html", {
+    width: 600, height: 580, resizable: false, minimizable: false, fullscreenable: false,
+    titleBarStyle: "hiddenInset", trafficLightPosition: { x: 16, y: 18 }, title: "Réglages",
+  });
+  settingsWindow.on("closed", () => (settingsWindow = null));
+}
+
 function wireIpc(): void {
   ipcMain.handle("boby:targets", (e) => (fromLocalPage(e, "choose.html") ? { current: target?.id ?? null, targets: Object.values(TARGETS) } : null));
   ipcMain.on("boby:choose", (e, id: unknown) => {
     if (!fromLocalPage(e, "choose.html")) return;
-    const next = parseTargetConfig({ target: id });
-    if (!next) return;
-    const changed = next.id !== target?.id;
-    target = next;
-    writeUserFile("target.json", serializeTargetConfig(next));
+    if (!applyTarget(id)) return;
     chooserWindow?.close();
-    if (changed) {
-      inbox = null;
-      seen = null;
-      updateCounters();
-    }
-    if (changed && next.id !== "local") void stopLocalServer();
-    if (changed || !mainWindow) openTarget();
     showMain();
+  });
+  ipcMain.handle("boby:settings", (e) => (fromLocalPage(e, "settings.html") ? settingsPayload() : null));
+  ipcMain.handle("boby:set-target", (e, id: unknown) => {
+    if (!fromLocalPage(e, "settings.html")) return null;
+    applyTarget(id);
+    return settingsPayload();
+  });
+  ipcMain.handle("boby:set-shortcut", async (e, keys: unknown) => {
+    if (!fromLocalPage(e, "settings.html")) return null;
+    const error = changeShortcut(keys);
+    return { settings: await settingsPayload(), error };
+  });
+  ipcMain.handle("boby:set-notifications", (e, on: unknown) => {
+    if (!fromLocalPage(e, "settings.html")) return null;
+    settings = { ...settings, notifications: on === true };
+    saveSettings();
+    updateCounters();
+    return settingsPayload();
+  });
+  ipcMain.handle("boby:set-open-at-login", (e, on: unknown) => {
+    if (!fromLocalPage(e, "settings.html")) return null;
+    // En développement, l'app serait l'exécutable Electron nu : jamais inscrit à l'ouverture de session.
+    if (app.isPackaged) app.setLoginItemSettings({ openAtLogin: on === true });
+    return settingsPayload();
+  });
+  ipcMain.handle("boby:install-tools", async (e) => {
+    if (!fromLocalPage(e, "settings.html")) return null;
+    const ok = await once(installLocalCageTool);
+    return { ...(await settingsPayload()), ...(ok ? {} : { cage: "echec-installation" }) };
+  });
+  ipcMain.handle("boby:prepare-cage", async (e) => {
+    if (!fromLocalPage(e, "settings.html")) return null;
+    const ok = await once(prepareLocalCage);
+    // Le serveur prend la cage à son démarrage : on le relance s'il tourne déjà.
+    if (ok && target?.id === "local") {
+      await stopLocalServer();
+      openTarget();
+    }
+    return { ...(await settingsPayload()), ...(ok ? {} : { cage: "echec" }) };
   });
   ipcMain.handle("boby:quick-submit", async (e, raw: unknown) => {
     if (!fromLocalPage(e, "quick.html")) return false;
@@ -348,7 +457,7 @@ async function refreshInbox(): Promise<void> {
 }
 
 function notify(title: string): void {
-  if (!Notification.isSupported()) return;
+  if (!settings.notifications || !Notification.isSupported()) return;
   const n = new Notification({ title: "Une IA demande votre accord", body: title, silent: false });
   n.on("click", () => void openInbox());
   n.show();
@@ -356,7 +465,7 @@ function notify(title: string): void {
 
 function updateCounters(): void {
   const total = inbox?.total ?? 0;
-  app.dock?.setBadge(badgeText(total));
+  app.dock?.setBadge(settings.notifications ? badgeText(total) : "");
   if (tray) {
     tray.setTitle(total > 0 ? ` ${badgeText(total)}` : "");
     tray.setToolTip(total > 0 ? `boby : ${total} à valider` : "boby");
@@ -367,16 +476,21 @@ function updateCounters(): void {
 function trayMenu(total: number): Menu {
   return Menu.buildFromTemplate([
     { label: total > 0 ? `À valider (${total})` : "À valider", click: () => void openInbox() },
-    { label: "Nouvelle demande…", accelerator: shortcutOk ? QUICK_ENTRY_SHORTCUT : undefined, click: toggleQuickEntry },
+    { label: "Nouvelle demande…", accelerator: shortcutOk ? settings.shortcut : undefined, click: toggleQuickEntry },
     { type: "separator" },
     { label: "Ouvrir boby", click: () => showMain() },
-    { label: "Changer de boby…", click: showChooser },
+    { label: "Réglages…", click: showSettings },
     { type: "separator" },
     { label: "Quitter boby", role: "quit" },
   ]);
 }
 
 // --- Menus ----------------------------------------------------------------
+
+function refreshMenus(): void {
+  Menu.setApplicationMenu(appMenu());
+  updateCounters();
+}
 
 function appMenu(): Menu {
   const dev = !app.isPackaged;
@@ -386,9 +500,9 @@ function appMenu(): Menu {
       submenu: [
         { label: "À propos de boby", role: "about" },
         { type: "separator" },
-        { label: "Nouvelle demande…", accelerator: shortcutOk ? QUICK_ENTRY_SHORTCUT : undefined, click: toggleQuickEntry },
+        { label: "Nouvelle demande…", accelerator: shortcutOk ? settings.shortcut : undefined, click: toggleQuickEntry },
         { label: "À valider", click: () => void openInbox() },
-        { label: "Changer de boby…", click: showChooser },
+        { label: "Réglages…", accelerator: "Command+,", click: showSettings },
         { type: "separator" },
         { label: "Services", role: "services" },
         { type: "separator" },
@@ -464,12 +578,13 @@ if (!app.requestSingleInstanceLock()) {
   // Le serveur démarré par l'app s'arrête proprement avec elle (jamais un serveur lancé à la main).
   let quit: "non" | "arret" | "fait" = "non";
   app.on("before-quit", (e) => {
-    if (quit === "fait" || (quit === "non" && !ownsServer())) return;
+    if (quit === "fait" || (quit === "non" && !ownsServer() && !cageWork)) return;
     // Toute demande de fermeture attend la fin de l'arrêt, sinon le SIGKILL de secours partirait avec l'app.
     e.preventDefault();
     if (quit === "arret") return;
     quit = "arret";
-    void stopLocalServer().finally(() => {
+    cageAbort?.abort();
+    void Promise.allSettled([cageWork, stopLocalServer()]).finally(() => {
       quit = "fait";
       app.quit();
     });
@@ -479,14 +594,23 @@ if (!app.requestSingleInstanceLock()) {
     servePages();
     hardenSession();
     wireIpc();
-    shortcutOk = registerQuickEntry(globalShortcut, QUICK_ENTRY_SHORTCUT, toggleQuickEntry);
+    settings = parseSettings(readJson("settings.json"));
+    shortcutOk = registerQuickEntry(globalShortcut, settings.shortcut, toggleQuickEntry);
+    if (!shortcutOk && Notification.isSupported()) {
+      const n = new Notification({ title: "Raccourci indisponible", body: takenMessage(settings.shortcut) });
+      n.on("click", showSettings);
+      n.show();
+    }
     Menu.setApplicationMenu(appMenu());
     const icon = nativeImage.createFromPath(join(ROOT, "assets", "trayTemplate.png"));
     icon.setTemplateImage(true);
     tray = new Tray(icon);
     updateCounters();
-    if (target) openTarget();
-    else showChooser();
+    // Lancé à l'ouverture de session : boby attend dans la barre des menus, sans fenêtre.
+    const atLogin = app.isPackaged && app.getLoginItemSettings().wasOpenedAtLogin === true;
+    if (!target) showChooser();
+    else if (!atLogin) openTarget();
+    else if (target.id === "local") void ensureLocalServer(serverGaveUp);
     void refreshInbox();
     setInterval(() => void refreshInbox(), POLL_MS);
   });

@@ -13,6 +13,7 @@ export type CageState =
   | "a-preparer" // VM absente
   | "autre-dossier" // VM préparée pour d'autres dossiers
   | "arretee"
+  | "a-terminer" // VM démarrée sans l'image de travail (préparation interrompue)
   | "demarree";
 
 export interface CagePaths {
@@ -48,13 +49,15 @@ export async function cageState(p: CagePaths): Promise<CageState> {
   const { vm, mounts } = parseCageVm(r.ok ? r.stdout.split("\n")[0] : "");
   if (vm === "absente") return "a-preparer";
   if (!mountsMatch(mounts, p.dataRoot, p.projectsRoot)) return "autre-dossier";
-  return vm === "demarree" ? "demarree" : "arretee";
+  if (vm !== "demarree") return "arretee";
+  const image = await run(docker, ["image", "inspect", "--format", "{{.Id}}", WORKSPACE_IMAGE], p, 15_000, { DOCKER_HOST: `unix://${cageSocket(p.home)}` });
+  return image.ok ? "demarree" : "a-terminer";
 }
 
 /** Démarre la VM si besoin et attend son daemon ; `ready: false` (motif journalisé) sinon. */
 export async function ensureCage(p: CagePaths, log: (line: string) => void): Promise<CageReady> {
   const state = await cageState(p);
-  if (state !== "arretee" && state !== "demarree") {
+  if (state !== "arretee" && state !== "demarree" && state !== "a-terminer") {
     log(`[boby] espace isolé indisponible (${state}) : actions confinées refusées`);
     return { ready: false };
   }
@@ -78,15 +81,37 @@ export async function ensureCage(p: CagePaths, log: (line: string) => void): Pro
   return { ready: false };
 }
 
+/** Installe par Homebrew l'outil qui manque (Lima ou le client docker) ; faux si Homebrew manque aussi. */
+export async function installCageTool(p: CagePaths, log: (line: string) => void): Promise<boolean> {
+  const brew = findOnPath("brew", p.path, existsSync);
+  const state = await cageState(p);
+  const tool = state === "sans-lima" ? "lima" : state === "sans-docker" ? "docker" : null;
+  if (!tool) return true;
+  if (!brew) {
+    log(`[boby] ${tool} manque et Homebrew aussi : installation impossible depuis l'app`);
+    return false;
+  }
+  log(`[boby] installation de ${tool} par Homebrew`);
+  const r = await run(brew, ["install", tool], p, 900_000);
+  if (!r.ok) log(`[boby] ${tool} non installé : ${r.stderr.trim().split("\n").pop() ?? ""}`);
+  return r.ok;
+}
+
 /** Crée la VM pour les dossiers de cette app, la démarre et construit l'image de travail (plusieurs minutes). */
 export async function prepareCage(p: CagePaths, log: (line: string) => void): Promise<boolean> {
-  const state = await cageState(p);
-  if (state === "sans-lima" || state === "sans-docker" || state === "autre-dossier") {
+  let state = await cageState(p);
+  if (state === "sans-lima" || state === "sans-docker") {
     log(`[boby] préparation impossible (${state})`);
     return false;
   }
   for (const dir of cageDirs(p.dataRoot, p.projectsRoot)) mkdirSync(dir, { recursive: true, mode: 0o700 });
   const { lima, docker } = tools(p);
+  // Préparée pour d'autres dossiers (« Refaire », demandé dans Réglages) : la VM de boby est recréée.
+  if (state === "autre-dossier") {
+    log("[boby] espace isolé recréé pour les dossiers de cette app");
+    if (!(await run(lima!, ["delete", "--force", CAGE_NAME], p, 120_000)).ok) return false;
+    state = "a-preparer";
+  }
   if (state === "a-preparer") {
     log("[boby] création de l'espace isolé (téléchargement d'Ubuntu et de Docker)");
     const r = await run(lima!, ["create", "--name", CAGE_NAME, "--tty=false", "--set", cageCreateSet(p.home, p.dataRoot, p.projectsRoot), p.template], p, 900_000);

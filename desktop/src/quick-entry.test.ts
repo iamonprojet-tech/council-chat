@@ -1,6 +1,6 @@
 import { strict as assert } from "node:assert";
 import { test } from "node:test";
-import { QUICK_ENTRY_HEIGHT, QUICK_ENTRY_WIDTH, quickEntryBounds, quickEntryText, registerQuickEntry } from "./quick-entry.ts";
+import { acceleratorFromKey, isAccelerator, parseSettings, QUICK_ENTRY_HEIGHT, QUICK_ENTRY_SHORTCUT, QUICK_ENTRY_WIDTH, quickEntryBounds, quickEntryText, registerQuickEntry, shortcutLabel } from "./quick-entry.ts";
 
 test("raccourci déjà pris : signalé, jamais réenregistré", () => {
   const calls: string[] = [];
@@ -13,7 +13,7 @@ test("raccourci déjà pris : signalé, jamais réenregistré", () => {
 });
 
 test("fenêtre centrée, dans l'écran", () => {
-  assert.deepEqual(quickEntryBounds({ x: 0, y: 0, width: 1440, height: 900 }), { x: 400, y: 198, width: QUICK_ENTRY_WIDTH, height: QUICK_ENTRY_HEIGHT });
+  assert.deepEqual(quickEntryBounds({ x: 0, y: 0, width: 1440, height: 900 }), { x: 380, y: 198, width: QUICK_ENTRY_WIDTH, height: QUICK_ENTRY_HEIGHT });
   const small = quickEntryBounds({ x: 100, y: 0, width: 500, height: 60 });
   assert.deepEqual(small, { x: 100, y: 0, width: 500, height: 60 });
 });
@@ -21,4 +21,35 @@ test("fenêtre centrée, dans l'écran", () => {
 test("texte envoyé : nettoyé, vide ou démesuré refusé", () => {
   assert.equal(quickEntryText("  Bonjour  "), "Bonjour");
   for (const raw of ["   ", 42, null, "x".repeat(20_001)]) assert.equal(quickEntryText(raw), null);
+});
+
+test("défaut ⌃⌥Espace (⌥Espace est l'espace insécable des claviers français)", () => {
+  assert.equal(QUICK_ENTRY_SHORTCUT, "Control+Alt+Space");
+  assert.equal(shortcutLabel(QUICK_ENTRY_SHORTCUT), "⌃⌥Espace");
+  assert.equal(shortcutLabel("Shift+Command+K"), "⇧⌘K");
+});
+
+test("raccourci tapé : touche physique, modificateur obligatoire, ordre du Mac", () => {
+  const k = (code: string, m: Partial<{ ctrlKey: boolean; altKey: boolean; shiftKey: boolean; metaKey: boolean }>) =>
+    acceleratorFromKey({ code, ctrlKey: false, altKey: false, shiftKey: false, metaKey: false, ...m });
+  assert.equal(k("Space", { ctrlKey: true, altKey: true }), "Control+Alt+Space");
+  assert.equal(k("KeyB", { metaKey: true, shiftKey: true }), "Shift+Command+B");
+  assert.equal(k("Digit1", { altKey: true }), "Alt+1");
+  assert.equal(k("ArrowUp", { ctrlKey: true }), "Control+Up");
+  assert.equal(k("KeyB", { shiftKey: true }), null, "Maj seule taperait une majuscule");
+  assert.equal(k("KeyB", {}), null);
+  assert.equal(k("Escape", { metaKey: true }), null);
+  assert.equal(k("ControlLeft", { ctrlKey: true }), null, "un modificateur seul n'est pas un raccourci");
+  // AZERTY : la touche physique Q porte A ; la rangée des chiffres donne « & », on garde le chiffre.
+  assert.equal(acceleratorFromKey({ code: "KeyQ", layoutKey: "a", ctrlKey: true, altKey: false, shiftKey: false, metaKey: false }), "Control+A");
+  assert.equal(acceleratorFromKey({ code: "Digit1", layoutKey: "&", ctrlKey: false, altKey: true, shiftKey: false, metaKey: false }), "Alt+1");
+  assert.equal(acceleratorFromKey({ code: "Space", layoutKey: " ", ctrlKey: true, altKey: true, shiftKey: false, metaKey: false }), "Control+Alt+Space");
+});
+
+test("accélérateur contrôlé à la frontière IPC, réglages relus avec défauts", () => {
+  for (const ok of ["Control+Alt+Space", "Command+B", "Alt+Shift+F12"]) assert.equal(isAccelerator(ok), true, ok);
+  for (const bad of ["Space", "Shift+B", "Alt+Control+Space", "Control+Alt+Space+X", "Control+Esc", 42, "CommandOrControl+Q"]) assert.equal(isAccelerator(bad), false, String(bad));
+  assert.deepEqual(parseSettings(null), { shortcut: "Control+Alt+Space", notifications: true });
+  assert.deepEqual(parseSettings({ shortcut: "Command+B", notifications: false }), { shortcut: "Command+B", notifications: false });
+  assert.deepEqual(parseSettings({ shortcut: "--inspect", notifications: "non" }), { shortcut: "Control+Alt+Space", notifications: true });
 });
