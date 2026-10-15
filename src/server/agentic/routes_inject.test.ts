@@ -319,6 +319,9 @@ describe("accord lié à l'action vue (POST /api/agentic/runs/:id/approve)", () 
     await expire(confirmation.id);
     const row = db.prepare("SELECT args_json FROM tools_pending_confirm WHERE id=?").get(confirmation.id) as { args_json: string };
     db.prepare("UPDATE tools_pending_confirm SET args_json=? WHERE id=?").run(row.args_json.replace("a.txt", "b.txt"), confirmation.id);
+    // Vouée à l'échec : pas annoncée à renouveler.
+    const shownAltered = (await app.inject({ method: "GET", url: `/api/agentic/runs/${run.id}`, headers: { cookie } })).json().run;
+    assert.equal(shownAltered.confirm_reissue_available, false);
     const res = await reissue(run.id, { confirm_id: confirmation.id });
     assert.equal(res.statusCode, 409, res.body);
     assert.equal(res.json().code, "CONFIRM_INVALID");

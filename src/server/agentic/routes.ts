@@ -42,7 +42,7 @@ import {
 } from "./store.ts";
 import { dbRecorder } from "./run_recorder.ts";
 import { getGuardSettings } from "../guard/config.ts";
-import { confirmActionSha256, decideConfirm, getPendingConfirm, reissueExpiredConfirm, revokeConfirm } from "../mcp/gateway/human_confirm.ts";
+import { confirmActionSha256, decideConfirm, getPendingConfirm, isConfirmReissuable, reissueExpiredConfirm, revokeConfirm } from "../mcp/gateway/human_confirm.ts";
 import { normalizeApprovalDecision } from "../approval_decision.ts";
 import { bindRunToolResults } from "./tool_result_store.ts";
 import { abortActiveRun, isRunActive } from "./active_runs.ts";
@@ -79,8 +79,8 @@ function pendingAction(confirm_id: string | null): Record<string, unknown> {
   const c = confirm_id ? getPendingConfirm(confirm_id) : null;
   // S.1 : expirée = à renouveler (POST …/reissue-confirm), plus décidable telle quelle.
   if (!c || c.status !== "pending") {
-    // Sans signature outil comprise (confirmation antérieure), la réémission est refusée : pas annoncée.
-    return { action_sha256: null, pending_action: null, confirm_reissue_available: c?.status === "expired" && !!c.tool_signature };
+    // Réémission vouée à l'échec (confirmation antérieure ou altérée) : pas annoncée.
+    return { action_sha256: null, pending_action: null, confirm_reissue_available: isConfirmReissuable(c) };
   }
   return {
     action_sha256: confirmActionSha256(c),
