@@ -5,6 +5,8 @@
 // déduit d'un nom d'outil, seulement des capacités déclarées au registre et
 // des arguments signés lus selon un schéma connu.
 
+import { hasOutboundChannel } from "../workflows/outbound.ts";
+
 export interface Champ {
   valeur: string | null;
 }
@@ -31,8 +33,8 @@ export function reversibleFromCapabilities(capabilities: readonly string[] | nul
   if (!capabilities) return null;
   if (capabilities.includes("irreversible")) return "Non ; outil déclaré irréversible";
   if (capabilities.includes("monetary")) return "Non ; outil déclaré avec dépense d’argent";
-  // Lecture seule déclarée : la seule capacité est la lecture.
-  if (capabilities.length > 0 && capabilities.every((c) => c === "external_read")) return "Oui ; outil déclaré en lecture seule";
+  // Même une lecture : ses arguments partent à l'extérieur (règle de `workflows/auto_approve.ts`).
+  if (hasOutboundChannel(capabilities)) return "Non ; l’outil appelle un service extérieur, ce qui lui est envoyé ne se reprend pas";
   return null;
 }
 

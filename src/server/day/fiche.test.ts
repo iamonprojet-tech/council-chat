@@ -10,18 +10,22 @@ const pending = (tool_id: string, args: unknown, estimated_cost: string | null =
   tool_id, args_json: JSON.stringify(args), estimated_cost,
 });
 
+const OUTBOUND = "Non ; l’outil appelle un service extérieur, ce qui lui est envoyé ne se reprend pas";
+
 describe("reversibleFromCapabilities", () => {
   it("non seulement sur capacité irréversible ou monétaire déclarée", () => {
     assert.equal(reversibleFromCapabilities(["external_write", "irreversible"]), "Non ; outil déclaré irréversible");
     assert.equal(reversibleFromCapabilities(["monetary"]), "Non ; outil déclaré avec dépense d’argent");
   });
-  it("oui seulement pour un outil déclaré en lecture seule", () => {
-    assert.equal(reversibleFromCapabilities(["external_read"]), "Oui ; outil déclaré en lecture seule");
+  it("non pour un appel à un service extérieur, lecture comprise : ce qui part ne se reprend pas", () => {
+    for (const caps of [["external_read"], ["credential_required"], ["external_read", "credential_required"], ["external_write", "external_read"]]) {
+      assert.equal(reversibleFromCapabilities(caps), OUTBOUND, caps.join(","));
+    }
   });
   it("inconnu sinon : outil sans capacités, écriture sans plus, outil hors registre", () => {
     assert.equal(reversibleFromCapabilities([]), null);
     assert.equal(reversibleFromCapabilities(["external_write"]), null);
-    assert.equal(reversibleFromCapabilities(["external_read", "credential_required"]), null);
+    assert.equal(reversibleFromCapabilities(["rate_limited"]), null);
     assert.equal(reversibleFromCapabilities(null), null);
   });
 });

@@ -82,6 +82,10 @@ Budget : eval cost-stop $10, Spheron $0.88/h, H24 ≥60M tokens/mois 30j.
 
 ## 7. JOURNAL
 
+### 2026-10-15 — Fiche d'une demande : une lecture externe n'est plus « réversible » (annexe v3, question 2)
+Quoi : `reversibleFromCapabilities` (`src/server/day/fiche.ts`) ne répond plus « Oui » pour un outil dont la seule capacité est `external_read` : tout outil au canal sortant (`external_read` ou `credential_required`) vaut « Non ; l’outil appelle un service extérieur, ce qui lui est envoyé ne se reprend pas ». La règle est partagée avec l'auto-approbation via `src/server/workflows/outbound.ts` (`hasOutboundChannel`), utilisé par `auto_approve.ts` et par la fiche ; test de cohérence fiche ↔ `canAutoApprove`. Plus aucune fiche serveur ne dit « Oui » : la carte de décision v3 n'affichera « Annuler » pour aucun outil agentique.
+Pourquoi : constat Codex repris au plan v3 : une lecture peut transmettre des informations à l'extérieur, ce qui ne se reprend pas. Branche `fix/v3-reversibilite-20261015`.
+
 ### 2026-10-15 — Fiche serveur obligatoire avant d'approuver dans l'écran À valider v2 (runs agentiques, plans de mission)
 Quoi : `GET /api/day/fiche/:key` (clés de `/api/day`) renvoie une fiche établie côté serveur (`src/server/day/fiche.ts`, module pur) : ce qui va se passer, cible, coût, réversible, préparé par, aperçu ; `null` = « inconnu », rien n'est déduit d'un nom d'outil (réversible « non » seulement sur capacité `irreversible`/`monetary` déclarée, « oui » seulement pour un outil déclaré en lecture seule ; cible seulement pour un schéma d'arguments connu). L'écran À valider (v2) affiche ces six lignes pour ces deux types et n'approuve pas sans la fiche de la confirmation affichée. Autres types : 422 « fiche non disponible pour ce type », affichage inchangé.
 Pourquoi : exigence de Bibi, les faits étaient fabriqués côté client. PR #254 (`feat/fiche-demande-20261015`). Hors périmètre, à trancher : workflows (PR suivante) ; les panneaux historiques « Runs agentiques » et « Missions » approuvent encore sans fiche.
