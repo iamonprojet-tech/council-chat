@@ -538,7 +538,8 @@ describe("interface v2, À valider", () => {
     // panne : une erreur de lecture, pas une confirmation « expirée ».
     const partial = await harness.newPage({ beforeGoto: async (p) => {
       await p.route(/\/api\/broker\/effects$/, (route) => json(route, { ok: false, error: "boom" }, 500));
-      await p.route(/\/api\/questions\?/, (route) => json(route, { ok: false, error: "boom" }, 500));
+      // Réponse JSON valide mais informe (`null`) : seule la source des questions manque.
+      await p.route(/\/api\/questions\?/, (route) => route.fulfill({ status: 200, contentType: "application/json", body: "null" }));
       await p.route(/\/api\/tools\/pending$/, (route) => json(route, { ok: false, error: "boom" }, 500));
     } });
     try {

@@ -414,7 +414,7 @@ export function AValiderV2({ onOpen }: AValiderV2Props): React.ReactElement {
     try {
       // Courtier : gate éteinte, la route répond 404 et rien n'en est affiché.
       const [day, qs, broker, workflows, pending] = await Promise.all([
-        api.day(), api.questions.list({ status: "pending" }), getJson("/api/broker/effects").catch(() => null),
+        api.day(), api.questions.list({ status: "pending" }).catch(() => null), getJson("/api/broker/effects").catch(() => null),
         getJson("/api/workflows?limit=500").catch(() => null), getJson("/api/tools/pending").catch(() => null),
       ]);
       if (mine !== generation.current) return;
@@ -430,7 +430,9 @@ export function AValiderV2({ onOpen }: AValiderV2Props): React.ReactElement {
       const down: string[] = [];
       if (!broker || (broker.status !== 200 && broker.status !== 404)) down.push("les actions externes du courtier");
       if (!workflows || workflows.status !== 200 || !pending || pending.status !== 200) down.push("les workflows en pause");
-      if (!qs.ok) down.push("le détail des questions");
+      // Réponse externe : sa forme est vérifiée avant de lire `ok` (null ou texte ne cassent rien).
+      const qsOk = qs !== null && typeof qs === "object" && (qs as { ok?: unknown }).ok === true;
+      if (!qsOk) down.push("le détail des questions");
       setMissing(down);
       const fromDay = itemsFromDay(tv.items, qList);
       // Étape en pause listée seulement si le serveur dit sa confirmation encore en attente.
