@@ -146,10 +146,21 @@ export interface WorkflowStep {
   description: string | null;
 }
 
+/** Étape en attente d'accord d'un workflow en pause (point de contrôle). */
+export interface WorkflowCheckpoint {
+  confirm_id: string;
+  index: number;
+  tool_id: string;
+  description: string | null;
+  args: string;
+}
+
 export interface Workflow {
   id: string;
   title: string;
   goal: string;
+  status: string;
+  checkpoint: WorkflowCheckpoint | null;
   cost_usd: number;
   created_at: string;
   expires_at: string | null;
@@ -192,11 +203,21 @@ export function parseWorkflow(j: unknown): Workflow | null {
   const w = isObj(j) && j.ok === true ? j.workflow : null;
   if (!isObj(w) || !str(w.id) || typeof w.title !== "string" || !str(w.created_at)) return null;
   const dag = Array.isArray(w.dag) ? w.dag : [];
+  const steps = (dag.filter(isObj)).map((s) => ({ tool_id: str(s.tool_id) ?? "", description: str(s.description) || null }));
+  // En pause sur un point de contrôle : l'étape courante, lue dans les étapes exécutées ; sans elle, rien à montrer donc rien à approuver.
+  let checkpoint: WorkflowCheckpoint | null = null;
+  const rows = isObj(j) && Array.isArray(j.steps) ? j.steps.filter(isObj) : [];
+  const row = rows.find((r) => r.step_index === w.current_step);
+  if (w.status === "paused" && str(w.confirm_id) && row && str(row.tool_id)) {
+    const i = w.current_step as number;
+    checkpoint = { confirm_id: w.confirm_id as string, index: i, tool_id: row.tool_id as string,
+      description: i < steps.length ? steps[i].description : null, args: JSON.stringify(row.args ?? {}) };
+  }
   return {
-    id: w.id as string, title: w.title, goal: str(w.goal) ?? "", created_at: w.created_at as string,
+    id: w.id as string, title: w.title, goal: str(w.goal) ?? "", status: str(w.status) ?? "", checkpoint, created_at: w.created_at as string,
     cost_usd: typeof w.cost_usd === "number" && Number.isFinite(w.cost_usd) ? w.cost_usd : 0,
     expires_at: str(w.expires_at), payload_sha256: str(w.payload_sha256),
-    steps: dag.filter(isObj).map((s) => ({ tool_id: str(s.tool_id) ?? "", description: str(s.description) || null })),
+    steps,
   };
 }
 
@@ -225,9 +246,16 @@ export function engineFacts(run: EngineRun): Fact[] {
 export function workflowFacts(wf: Workflow): Fact[] {
   const n = wf.steps.length;
   const facts: Fact[] = [];
-  if (wf.goal) facts.push({ label: "Ce qui va se passer", value: wf.goal, detail: `${n} étape${n > 1 ? "s" : ""}` });
+  const c = wf.checkpoint;
+  if (c) facts.push({ label: "Ce qui va se passer", value: `Exécuter l’étape ${c.index + 1} : ${c.description ?? c.tool_id}`, detail: "Puis le workflow reprend" });
+  else if (wf.goal) facts.push({ label: "Ce qui va se passer", value: wf.goal, detail: `${n} étape${n > 1 ? "s" : ""}` });
   facts.push({ label: "Coût", value: `${usd(wf.cost_usd)} dépensés jusqu’ici`, detail: "Aucune estimation de la suite n’est fournie" });
   return facts;
+}
+
+/** Décision d'un workflow : la proposition par son empreinte, un point de contrôle par sa confirmation affichée. */
+export function workflowDecisionBody(wf: Workflow, decision: "approved" | "denied"): Record<string, unknown> {
+  return wf.checkpoint ? { decision, confirm_id: wf.checkpoint.confirm_id } : { decision, payload_sha256: wf.payload_sha256 };
 }
 
 /** Corps de la décision d'un plan : la confirmation affichée, jamais une autre. */

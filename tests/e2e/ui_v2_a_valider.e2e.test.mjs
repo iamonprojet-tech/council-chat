@@ -72,7 +72,8 @@ function seed() {
 }
 
 function json(route, body, status = 200) {
-  return route.fulfill({ status, contentType: "application/json", body: JSON.stringify(body) });
+  // Une page déjà fermée ne reçoit plus de réponse : pas de rejet orphelin.
+  return route.fulfill({ status, contentType: "application/json", body: JSON.stringify(body) }).catch(() => undefined);
 }
 
 const PLAN = "1. Lire package.json et le journal des versions\n2. Monter les 7 dépendances mineures, une par commit\n3. Lancer la suite de tests";
@@ -103,22 +104,31 @@ async function mockSources(page, sent, opts = {}) {
   await page.route(/\/api\/(day$|workflows\/va-wf-pause|engine\/runs\/va-mission|agentic\/runs\/va-run|tools\/pending|broker\/effects)/, async (route) => {
     const req = route.request();
     const path = new URL(req.url()).pathname;
+    const body = req.method() === "POST" ? req.postDataJSON() : null;
     if (path === "/api/day") {
       // Décisions simulées : la demande quitte aussi la journée, comme sur le vrai serveur.
-      const day = await (await route.fetch()).json();
+      // Page fermée pendant la relecture (rafraîchissement périodique) : rien à répondre.
+      const day = await route.fetch().then((r) => r.json()).catch(() => null);
+      if (!day) return undefined;
       const items = [...(opts.extraDay ?? []), ...day.to_validate.items].filter((i) => !sent.gone.includes(i.id));
       return json(route, { ...day, to_validate: { items, total: day.to_validate.total + items.length - day.to_validate.items.length } });
     }
     // Workflow dont l'accord s'arrête aussitôt sur une étape à confirmer (202 needs_human).
     if (path === "/api/workflows/va-wf-pause") {
-      return json(route, { ok: true, steps: [], workflow: { id: "va-wf-pause", title: "Classer les factures d’octobre", goal: "Ranger 9 factures",
-        status: "pending_approval", cost_usd: 0, created_at: ago(20 * MIN), expires_at: null, payload_sha256: "h", dag: [{ tool_id: "fs.write", description: "Écrire le classement" }] } });
+      const paused = sent.workflow.length > 0;
+      return json(route, { ok: true,
+        steps: paused ? [{ step_index: 0, tool_id: "fs.write", args: { path: "factures/octobre.csv" }, status: "pending" }] : [],
+        workflow: { id: "va-wf-pause", title: "Classer les factures d’octobre", goal: "Ranger 9 factures", status: paused ? "paused" : "pending_approval",
+          confirm_id: paused ? "wf-cf" : null, current_step: 0, cost_usd: 0, created_at: ago(20 * MIN), expires_at: null, payload_sha256: "h",
+          dag: [{ tool_id: "fs.write", description: "Écrire le classement" }] } });
     }
     if (path === "/api/workflows/va-wf-pause/approve") {
       sent.workflow.push(body);
+      if (sent.workflow.length > 1) return json(route, { ok: true, workflow: { id: "va-wf-pause", status: "done" } });
+      // Le vrai /api/day ne liste pas un workflow en pause.
+      sent.gone.push("workflow:va-wf-pause");
       return json(route, { ok: false, needs_human: true, workflow: { id: "va-wf-pause", status: "paused" } }, 202);
     }
-    const body = req.method() === "POST" ? req.postDataJSON() : null;
     if (path === "/api/engine/runs/va-mission") return json(route, { ok: true, run: missionRun(missionConfirm) });
     if (path === "/api/engine/runs/va-mission/approve-plan") {
       sent.plan.push(body);
@@ -364,16 +374,21 @@ describe("interface v2, À valider", () => {
       await row(page, "factures d’octobre").click();
       await page.locator(".v2av-steps").waitFor();
       await primary(page).click();
-      await page.locator(".v2av-decide__note", { hasText: "une étape attend votre accord dans Propositions" }).waitFor();
-      assert.equal(await page.locator(".v2av-go, .v2av-deny").count(), 0, "plus aucun bouton de décision sur l'ancien détail");
-      assert.equal(await row(page, "factures d’octobre").count(), 1);
-      assert.deepEqual(sent.workflow, [{ decision: "approved", payload_sha256: "h" }]);
+      // Accord pris, arrêt sur une étape : elle s'affiche ici, exacte, et le workflow reste listé.
+      await page.locator(".v2av-sec h3", { hasText: "L’étape à confirmer" }).waitFor();
+      assert.match(await page.locator(".v2av-code").textContent(), /"path": "factures\/octobre\.csv"/);
+      assert.equal(await primary(page).textContent(), "Approuver cette étape");
+      await page.evaluate(() => window.dispatchEvent(new Event("focus")));
+      await page.locator(".v2av-row", { hasText: "Workflow, étape à confirmer" }).waitFor();
+      await primary(page).click();
+      await row(page, "factures d’octobre").waitFor({ state: "detached" });
+      assert.deepEqual(sent.workflow, [{ decision: "approved", payload_sha256: "h" }, { decision: "approved", confirm_id: "wf-cf" }]);
       sent.workflow.length = 0;
       await row(page, "Quel jour").click();
       await page.locator(".v2av-self").click();
       await page.locator(".bclaude__conv--active", { hasText: "Avis Google de septembre" }).waitFor();
       assert.equal((await api(page, "GET", "/api/questions?status=pending")).questions.some((q) => q.id === "va-q-libre"), true);
-      assert.deepEqual(sent, newSent());
+      assert.deepEqual(sent, { ...newSent(), gone: ["workflow:va-wf-pause"] });
     } finally {
       await ctx.close();
     }
@@ -409,8 +424,8 @@ describe("interface v2, À valider", () => {
   it("état vide : rien à valider, sans onglets fantômes ni détail", async () => {
     const { ctx, page } = await harness.newPage({
       beforeGoto: (p) => p.route(/\/api\/day$/, async (route) => {
-        const r = await route.fetch();
-        const day = await r.json();
+        const day = await route.fetch().then((r) => r.json()).catch(() => null);
+        if (!day) return undefined;
         return json(route, { ...day, to_validate: { items: [], total: 0 } });
       }),
     });

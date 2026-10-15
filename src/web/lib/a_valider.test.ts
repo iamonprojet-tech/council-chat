@@ -3,7 +3,7 @@ import { describe, it } from "node:test";
 import {
   agenticFacts, engineFacts, findPendingTool, inTab, itemsFromDay, mergeItems, nextKey, parseAgenticRun, parseEngineRun,
   parseQuestions, parseToValidate, parseWorkflow, planApprovable, planDecisionBody, prettyArgs, reversibleFact, riskLabel, shortAge, tabCounts, validUntil,
-  workflowFacts, type EngineRun, type InboxItem,
+  workflowDecisionBody, workflowFacts, type EngineRun, type InboxItem,
 } from "./a_valider.ts";
 import type { DayItem } from "./my_day.ts";
 import type { HumanQuestion } from "./ask_human.ts";
@@ -125,7 +125,8 @@ describe("a_valider", () => {
       { label: "Coût", value: "0,00 $ dépensés jusqu’ici", detail: "Aucune estimation de la suite n’est fournie" },
     ]);
     const bare = parseWorkflow({ ok: true, workflow: { id: "w", title: "T", created_at: "x", cost_usd: "NaN", dag: [{}] } });
-    assert.deepEqual(bare, { id: "w", title: "T", goal: "", created_at: "x", cost_usd: 0, expires_at: null, payload_sha256: null, steps: [{ tool_id: "", description: null }] });
+    assert.deepEqual(bare, { id: "w", title: "T", goal: "", status: "", checkpoint: null, created_at: "x", cost_usd: 0, expires_at: null, payload_sha256: null, steps: [{ tool_id: "", description: null }] });
+    assert.deepEqual(workflowDecisionBody(wf!, "denied"), { decision: "denied", payload_sha256: "h" });
     assert.deepEqual(workflowFacts({ ...bare!, cost_usd: 1.5 }), [{ label: "Coût", value: "1,50 $ dépensés jusqu’ici", detail: "Aucune estimation de la suite n’est fournie" }]);
     assert.equal(workflowFacts({ ...wf!, steps: [wf!.steps[0]] })[0].detail, "1 étape");
   });
@@ -146,5 +147,21 @@ describe("a_valider", () => {
     assert.deepEqual(qs.map((q) => [q.id, q.conversation_id, q.options, q.created_at]), [["q", "c", ["a"], "t"], ["q3", "", [], ""]]);
     assert.deepEqual(parseQuestions({ ok: false, error: "e" }), []);
     assert.deepEqual(parseQuestions({ ok: true, questions: "x" }), []);
+  });
+
+  it("workflow en pause : l'étape courante et sa confirmation, sinon rien à approuver", () => {
+    const base = { id: "w", title: "T", goal: "G", status: "paused", confirm_id: "cf", current_step: 1, created_at: "x",
+      dag: [{ tool_id: "a", description: "Lire" }, { tool_id: "fs.write", description: "Écrire le classement" }] };
+    const steps = [{ step_index: 0, tool_id: "a", args: {} }, { step_index: 1, tool_id: "fs.write", args: { path: "o.csv" } }];
+    const wf = parseWorkflow({ ok: true, workflow: base, steps })!;
+    assert.deepEqual(wf.checkpoint, { confirm_id: "cf", index: 1, tool_id: "fs.write", description: "Écrire le classement", args: '{"path":"o.csv"}' });
+    assert.deepEqual(workflowFacts(wf)[0], { label: "Ce qui va se passer", value: "Exécuter l’étape 2 : Écrire le classement", detail: "Puis le workflow reprend" });
+    assert.deepEqual(workflowDecisionBody(wf, "approved"), { decision: "approved", confirm_id: "cf" });
+    const later = parseWorkflow({ ok: true, workflow: { ...base, current_step: 2, dag: [] }, steps: [...steps, { step_index: 2, tool_id: "x" }] })!;
+    assert.deepEqual(later.checkpoint, { confirm_id: "cf", index: 2, tool_id: "x", description: null, args: "{}" });
+    assert.equal(workflowFacts(later)[0].value, "Exécuter l’étape 3 : x");
+    assert.equal(parseWorkflow({ ok: true, workflow: base, steps: [] })!.checkpoint, null, "étape introuvable : rien à montrer");
+    assert.equal(parseWorkflow({ ok: true, workflow: { ...base, confirm_id: null }, steps })!.checkpoint, null);
+    assert.equal(parseWorkflow({ ok: true, workflow: { ...base, status: "running" }, steps })!.checkpoint, null);
   });
 });

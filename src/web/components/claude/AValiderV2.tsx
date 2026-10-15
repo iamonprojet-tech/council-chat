@@ -10,7 +10,8 @@ import { ANSWER_MAX_CHARS, answerDraftError, type HumanQuestion } from "../../li
 import { emptyMessage, formatAge, type DayTarget } from "../../lib/my_day.ts";
 import {
   agenticFacts, engineFacts, findPendingTool, inTab, itemsFromDay, mergeItems, nextKey, parseAgenticRun, parseEngineRun,
-  parseQuestions, parseToValidate, parseWorkflow, planApprovable, planDecisionBody, prettyArgs, riskLabel, shortAge, tabCounts, validUntil, workflowFacts,
+  parseQuestions, parseToValidate, parseWorkflow, planApprovable, planDecisionBody, prettyArgs, riskLabel, shortAge, tabCounts, validUntil,
+  workflowDecisionBody, workflowFacts,
   type AgenticRun, type EngineRun, type Fact, type InboxItem, type InboxTab, type PendingTool, type Workflow,
 } from "../../lib/a_valider.ts";
 import {
@@ -25,8 +26,7 @@ type Detail =
   | { kind: "question"; q: HumanQuestion | null }
   | { kind: "agentic_run"; run: AgenticRun; pending: PendingTool | null }
   | { kind: "engine_plan"; run: EngineRun }
-  // `paused` : accord donné, le workflow attend une étape humaine traitée dans Propositions.
-  | { kind: "workflow"; wf: Workflow; paused: boolean }
+  | { kind: "workflow"; wf: Workflow }
   | { kind: "approval" }
   | { kind: "broker"; effect: BrokerEffect };
 
@@ -72,7 +72,7 @@ async function loadDetail(item: InboxItem, questions: HumanQuestion[]): Promise<
   if (item.kind === "workflow") {
     const wf = parseWorkflow((await getJson(`/api/workflows/${id}`)).body);
     if (!wf) throw unreadable("Proposition");
-    return { kind: "workflow", wf, paused: false };
+    return { kind: "workflow", wf };
   }
   const effect = parseBrokerEffect((await getJson(`/api/broker/effects/${id}`)).body);
   if (!effect) throw unreadable("Proposition du courtier");
@@ -84,6 +84,8 @@ interface Outcome {
   done: boolean;
   error: string | null;
   detail: Detail | null;
+  /** Garder l'élément même si /api/day ne le liste plus (workflow en pause). */
+  hold?: boolean;
 }
 
 async function sendDecision(item: InboxItem, d: Detail, decision: "approved" | "denied", answer: string): Promise<Outcome> {
@@ -119,11 +121,11 @@ async function sendDecision(item: InboxItem, d: Detail, decision: "approved" | "
     }
   }
   if (d.kind === "workflow") {
-    const r = await postJson(`/api/workflows/${id}/approve`, { decision, payload_sha256: d.wf.payload_sha256 });
+    const r = await postJson(`/api/workflows/${id}/approve`, workflowDecisionBody(d.wf, decision));
     const b = r.body as { needs_human?: unknown } | null;
-    // 202 : approuvé, puis arrêt sur une étape à confirmer. /api/day ne liste pas un workflow
-    // en pause : il reste ici, sans bouton, avec le chemin vers son écran.
-    if (r.status === 202 || (b && b.needs_human)) return { done: false, error: null, detail: { ...d, paused: true } };
+    // 202 : accord pris, puis arrêt sur une étape à confirmer. /api/day ne liste pas un
+    // workflow en pause : il reste ici, relu, avec l'étape exacte à confirmer.
+    if (r.status === 202 || (b && b.needs_human)) return { done: false, error: null, detail: await loadDetail(item, []), hold: true };
     return r.status < 300 ? ok : { done: false, error: errorOf(r), detail: null };
   }
   const r = await postJson(`/api/agentic/runs/${id}/approve`, { decision });
@@ -225,7 +227,7 @@ function factsOf(d: Detail): Fact[] {
 /** Refuser : la route de décision du type, sauf question (aucune route) et Telegram. */
 function deniable(d: Detail): boolean {
   if (d.kind === "question" || d.kind === "approval") return false;
-  if (d.kind === "workflow") return !d.paused;
+  if (d.kind === "workflow") return d.wf.checkpoint !== null || d.wf.status === "pending_approval";
   return d.kind !== "broker" || brokerDecidable(d.effect);
 }
 
@@ -235,7 +237,7 @@ function primaryOf(d: Detail): string | null {
   // Sans l'appel exact (outil, arguments, risque) affiché, pas d'approbation.
   if (d.kind === "agentic_run") return d.pending ? "Approuver et reprendre" : null;
   if (d.kind === "engine_plan") return d.run.legacy_plan_upgrade_available ? "Sécuriser ce plan historique" : "Approuver le plan";
-  if (d.kind === "workflow") return d.paused ? null : "Approuver";
+  if (d.kind === "workflow") return d.wf.checkpoint ? "Approuver cette étape" : d.wf.status === "pending_approval" ? "Approuver" : null;
   if (d.kind === "broker" && brokerApprovable(d.effect)) return "Approuver";
   if (d.kind === "broker" && brokerRetryable(d.effect)) return "Refaire";
   return null;
@@ -244,7 +246,10 @@ function primaryOf(d: Detail): string | null {
 function noteOf(d: Detail): string {
   if (d.kind === "approval") return "Se décide sur Telegram";
   if (d.kind === "agentic_run") return d.pending ? validUntil(d.pending.expires_at) : "";
-  if (d.kind === "workflow") return d.paused ? "Accord enregistré : une étape attend votre accord dans Propositions" : validUntil(d.wf.expires_at);
+  if (d.kind === "workflow") {
+    if (d.wf.checkpoint) return "Le workflow est en pause sur cette étape";
+    return d.wf.status === "pending_approval" ? validUntil(d.wf.expires_at) : "Ce workflow ne se décide plus ici";
+  }
   if (d.kind === "broker") {
     if (brokerRetryable(d.effect)) return "Envoi précédent incertain : refaire peut créer un doublon";
     if (d.effect.simulation && brokerDecidable(d.effect)) return "Simulation : rien ne partira";
@@ -307,6 +312,17 @@ function Preview({ d, draft, editing, onDraft, onEdit }: PreviewProps): React.Re
         ) : (
           <p className="v2av-alert" role="alert">Plan illisible : approbation bloquée. Refusez ou ouvrez la mission.</p>
         )}
+      </div>
+    );
+  }
+  if (d.kind === "workflow" && d.wf.checkpoint) {
+    return (
+      <div className="v2av-preview">
+        <div className="v2av-sec"><h3>L’étape à confirmer</h3></div>
+        <div className="v2av-box">
+          <div className="v2av-box__head"><span>Outil</span><span className="v2av-mono">{d.wf.checkpoint.tool_id}</span></div>
+          <pre className="v2av-code">{prettyArgs(d.wf.checkpoint.args)}</pre>
+        </div>
       </div>
     );
   }
@@ -381,6 +397,8 @@ export function AValiderV2({ onOpen }: AValiderV2Props): React.ReactElement {
 
   // Seule la dernière relecture lancée écrit la liste : une plus ancienne, arrivée après, ressusciterait une demande tranchée.
   const generation = useRef(0);
+  // Workflows en pause sur une étape : /api/day ne les liste plus, l'écran les garde jusqu'à la décision.
+  const held = useRef<InboxItem[]>([]);
   const load = useCallback(async () => {
     const mine = ++generation.current;
     try {
@@ -398,7 +416,9 @@ export function AValiderV2({ onOpen }: AValiderV2Props): React.ReactElement {
       }
       const qList = parseQuestions(qs);
       setQuestions(qList);
-      setItems(mergeItems(itemsFromDay(tv.items, qList), broker && broker.status === 200 ? brokerItems(broker.body) : []));
+      const fromDay = itemsFromDay(tv.items, qList);
+      const kept = held.current.filter((h) => !fromDay.some((i) => i.key === h.key));
+      setItems(mergeItems([...fromDay, ...kept], broker && broker.status === 200 ? brokerItems(broker.body) : []));
       setMore(Math.max(0, tv.total - tv.items.length));
       setErr(null);
     } catch {
@@ -443,6 +463,7 @@ export function AValiderV2({ onOpen }: AValiderV2Props): React.ReactElement {
   }, [currentKey, reread]);
 
   const done = (key: string): void => {
+    held.current = held.current.filter((h) => h.key !== key);
     setSelected(nextKey(visible, key));
     setItems((list) => (list ?? []).filter((i) => i.key !== key));
     window.dispatchEvent(new Event(DAY_CHANGED));
@@ -457,7 +478,12 @@ export function AValiderV2({ onOpen }: AValiderV2Props): React.ReactElement {
     try {
       const out = await sendDecision(current, detail, decision, draft);
       if (out.done) done(current.key);
-      else if (shown.current === current.key) {
+      else if (out.hold) {
+        const kept: InboxItem = { ...current, summary: "Workflow, étape à confirmer" };
+        held.current = [...held.current.filter((h) => h.key !== kept.key), kept];
+        setItems((list) => (list ?? []).map((i) => (i.key === kept.key ? kept : i)));
+        if (shown.current === current.key && out.detail) setDetail(out.detail);
+      } else if (shown.current === current.key) {
         setActionErr(out.error);
         if (out.detail) setDetail(out.detail);
       }
