@@ -10,7 +10,7 @@ import { ANSWER_MAX_CHARS, answerDraftError, type HumanQuestion } from "../../li
 import { emptyMessage, formatAge, type DayTarget } from "../../lib/my_day.ts";
 import {
   agenticFacts, engineFacts, findPendingTool, inTab, itemsFromDay, mergeItems, nextKey, parseAgenticRun, parseEngineRun,
-  parseQuestions, parseToValidate, parseWorkflow, planApprovable, planDecisionBody, prettyArgs, riskLabel, shortAge, tabCounts, validUntil,
+  parseQuestions, parseToValidate, parseWorkflow, pausedWorkflowItems, planApprovable, planDecisionBody, prettyArgs, riskLabel, shortAge, tabCounts, validUntil,
   workflowDecisionBody, workflowFacts,
   type AgenticRun, type EngineRun, type Fact, type InboxItem, type InboxTab, type PendingTool, type Workflow,
 } from "../../lib/a_valider.ts";
@@ -84,8 +84,6 @@ interface Outcome {
   done: boolean;
   error: string | null;
   detail: Detail | null;
-  /** Garder l'élément même si /api/day ne le liste plus (workflow en pause). */
-  hold?: boolean;
 }
 
 const RETRY_NOT_YET = "Pas encore possible : l’envoi précédent peut encore partir. Réessayez dans quelques minutes.";
@@ -128,9 +126,9 @@ async function sendDecision(item: InboxItem, d: Detail, decision: "approved" | "
   if (d.kind === "workflow") {
     const r = await postJson(`/api/workflows/${id}/approve`, workflowDecisionBody(d.wf, decision));
     const b = r.body as { needs_human?: unknown } | null;
-    // 202 : accord pris, puis arrêt sur une étape à confirmer. /api/day ne liste pas un
-    // workflow en pause : il reste ici, relu, avec l'étape exacte à confirmer.
-    if (r.status === 202 || (b && b.needs_human)) return { done: false, error: null, detail: await loadDetail(item, []), hold: true };
+    // 202 : accord pris, puis arrêt sur une étape à confirmer. Le workflow reste listé (source
+    // GET /api/workflows), relu avec l'étape exacte à confirmer.
+    if (r.status === 202 || (b && b.needs_human)) return { done: false, error: null, detail: await loadDetail(item, []) };
     return r.status < 300 ? ok : { done: false, error: errorOf(r), detail: null };
   }
   const r = await postJson(`/api/agentic/runs/${id}/approve`, { decision });
@@ -402,14 +400,13 @@ export function AValiderV2({ onOpen }: AValiderV2Props): React.ReactElement {
 
   // Seule la dernière relecture lancée écrit la liste : une plus ancienne, arrivée après, ressusciterait une demande tranchée.
   const generation = useRef(0);
-  // Workflows en pause sur une étape : /api/day ne les liste plus, l'écran les garde jusqu'à la décision.
-  const held = useRef<InboxItem[]>([]);
   const load = useCallback(async () => {
     const mine = ++generation.current;
     try {
       // Courtier : gate éteinte, la route répond 404 et rien n'en est affiché.
-      const [day, qs, broker] = await Promise.all([
+      const [day, qs, broker, workflows] = await Promise.all([
         api.day(), api.questions.list({ status: "pending" }), getJson("/api/broker/effects").catch(() => null),
+        getJson("/api/workflows?limit=500").catch(() => null),
       ]);
       if (mine !== generation.current) return;
       // Réponses externes validées avant usage : un élément mal formé est écarté, pas fatal.
@@ -422,8 +419,8 @@ export function AValiderV2({ onOpen }: AValiderV2Props): React.ReactElement {
       const qList = parseQuestions(qs);
       setQuestions(qList);
       const fromDay = itemsFromDay(tv.items, qList);
-      const kept = held.current.filter((h) => !fromDay.some((i) => i.key === h.key));
-      setItems(mergeItems([...fromDay, ...kept], broker && broker.status === 200 ? brokerItems(broker.body) : []));
+      const paused = pausedWorkflowItems(workflows ? workflows.body : null).filter((p) => !fromDay.some((i) => i.key === p.key));
+      setItems(mergeItems([...fromDay, ...paused], broker && broker.status === 200 ? brokerItems(broker.body) : []));
       setMore(Math.max(0, tv.total - tv.items.length));
       setErr(null);
     } catch {
@@ -468,7 +465,6 @@ export function AValiderV2({ onOpen }: AValiderV2Props): React.ReactElement {
   }, [currentKey, reread]);
 
   const done = (key: string): void => {
-    held.current = held.current.filter((h) => h.key !== key);
     setSelected(nextKey(visible, key));
     setItems((list) => (list ?? []).filter((i) => i.key !== key));
     window.dispatchEvent(new Event(DAY_CHANGED));
@@ -483,12 +479,9 @@ export function AValiderV2({ onOpen }: AValiderV2Props): React.ReactElement {
     try {
       const out = await sendDecision(current, detail, decision, draft);
       if (out.done) done(current.key);
-      else if (out.hold) {
-        const kept: InboxItem = { ...current, summary: "Workflow, étape à confirmer" };
-        held.current = [...held.current.filter((h) => h.key !== kept.key), kept];
-        setItems((list) => (list ?? []).map((i) => (i.key === kept.key ? kept : i)));
-        if (shown.current === current.key && out.detail) setDetail(out.detail);
-      } else if (shown.current === current.key) {
+      // Workflow arrêté sur une étape : la liste relue le présente comme tel (source durable).
+      else if (out.detail && out.detail.kind === "workflow") void load();
+      if (!out.done && shown.current === current.key) {
         setActionErr(out.error);
         if (out.detail) setDetail(out.detail);
       }

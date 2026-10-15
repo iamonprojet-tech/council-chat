@@ -315,3 +315,18 @@ export function parseQuestions(j: unknown): HumanQuestion[] {
     answer: null, answered_by: null, created_at: str(q.created_at) ?? "", answered_at: null,
   }));
 }
+
+/**
+ * Workflows en pause sur une étape à confirmer (`GET /api/workflows`) : /api/day ne les
+ * liste pas, cette source durable les garde visibles jusqu'à la décision. Aucun écran
+ * du cockpit ne les traite ailleurs : pas de cible.
+ */
+export function pausedWorkflowItems(j: unknown): InboxItem[] {
+  const list = isObj(j) && j.ok === true && Array.isArray(j.workflows) ? j.workflows : [];
+  return list.filter(isObj)
+    .filter((w) => str(w.id) && w.status === "paused" && str(w.confirm_id) && typeof w.title === "string" && str(w.created_at))
+    .map((w) => ({
+      key: `workflow:${w.id as string}`, kind: "workflow" as const, ref: w.id as string, title: (w.title as string) || "Workflow",
+      summary: "Workflow, étape à confirmer", at: w.created_at as string, target: null,
+    }));
+}

@@ -2,7 +2,7 @@ import { strict as assert } from "node:assert";
 import { describe, it } from "node:test";
 import {
   agenticFacts, engineFacts, findPendingTool, inTab, itemsFromDay, mergeItems, nextKey, parseAgenticRun, parseEngineRun,
-  parseQuestions, parseToValidate, parseWorkflow, planApprovable, planDecisionBody, prettyArgs, reversibleFact, riskLabel, shortAge, tabCounts, validUntil,
+  parseQuestions, parseToValidate, parseWorkflow, pausedWorkflowItems, planApprovable, planDecisionBody, prettyArgs, reversibleFact, riskLabel, shortAge, tabCounts, validUntil,
   workflowDecisionBody, workflowFacts, type EngineRun, type InboxItem,
 } from "./a_valider.ts";
 import type { DayItem } from "./my_day.ts";
@@ -163,5 +163,19 @@ describe("a_valider", () => {
     assert.equal(parseWorkflow({ ok: true, workflow: base, steps: [] })!.checkpoint, null, "étape introuvable : rien à montrer");
     assert.equal(parseWorkflow({ ok: true, workflow: { ...base, confirm_id: null }, steps })!.checkpoint, null);
     assert.equal(parseWorkflow({ ok: true, workflow: { ...base, status: "running" }, steps })!.checkpoint, null);
+  });
+
+  it("workflows en pause sur une étape : source durable, sans cible", () => {
+    const items = pausedWorkflowItems({ ok: true, workflows: [
+      { id: "w1", status: "paused", confirm_id: "cf", title: "Classer", created_at: "2026-10-14T08:00:00Z" },
+      { id: "w2", status: "paused", confirm_id: null, title: "Sans étape", created_at: "x" },
+      { id: "w3", status: "pending_approval", confirm_id: "cf", title: "Proposition", created_at: "x" },
+      { id: "w4", status: "paused", confirm_id: "cf", title: "", created_at: "x" }, null,
+    ] });
+    assert.deepEqual(items, [
+      { key: "workflow:w1", kind: "workflow", ref: "w1", title: "Classer", summary: "Workflow, étape à confirmer", at: "2026-10-14T08:00:00Z", target: null },
+      { key: "workflow:w4", kind: "workflow", ref: "w4", title: "Workflow", summary: "Workflow, étape à confirmer", at: "x", target: null },
+    ]);
+    assert.deepEqual(pausedWorkflowItems({ ok: false }), []);
   });
 });

@@ -101,7 +101,7 @@ const brokerEffect = (version = 3) => ({
  */
 async function mockSources(page, sent, opts = {}) {
   let missionConfirm = "k1";
-  await page.route(/\/api\/(day$|workflows\/va-wf-pause|engine\/runs\/va-mission|agentic\/runs\/va-run|tools\/pending|broker\/effects)/, async (route) => {
+  await page.route(/\/api\/(day$|workflows\?|workflows\/va-wf-pause|engine\/runs\/va-mission|agentic\/runs\/va-run|tools\/pending|broker\/effects)/, async (route) => {
     const req = route.request();
     const path = new URL(req.url()).pathname;
     const body = req.method() === "POST" ? req.postDataJSON() : null;
@@ -112,6 +112,14 @@ async function mockSources(page, sent, opts = {}) {
       if (!day) return undefined;
       const items = [...(opts.extraDay ?? []), ...day.to_validate.items].filter((i) => !sent.gone.includes(i.id));
       return json(route, { ...day, to_validate: { items, total: day.to_validate.total + items.length - day.to_validate.items.length } });
+    }
+    // Le workflow en pause apparaît dans GET /api/workflows, comme sur le vrai serveur.
+    if (path === "/api/workflows") {
+      const list = await route.fetch().then((r) => r.json()).catch(() => null);
+      if (!list) return undefined;
+      const paused = sent.workflow.length === 1
+        ? [{ id: "va-wf-pause", status: "paused", confirm_id: "wf-cf", title: "Classer les factures d’octobre", created_at: ago(20 * MIN) }] : [];
+      return json(route, { ...list, workflows: [...paused, ...list.workflows] });
     }
     // Workflow dont l'accord s'arrête aussitôt sur une étape à confirmer (202 needs_human).
     if (path === "/api/workflows/va-wf-pause") {
@@ -378,8 +386,13 @@ describe("interface v2, À valider", () => {
       await page.locator(".v2av-sec h3", { hasText: "L’étape à confirmer" }).waitFor();
       assert.match(await page.locator(".v2av-code").textContent(), /"path": "factures\/octobre\.csv"/);
       assert.equal(await primary(page).textContent(), "Approuver cette étape");
-      await page.evaluate(() => window.dispatchEvent(new Event("focus")));
       await page.locator(".v2av-row", { hasText: "Workflow, étape à confirmer" }).waitFor();
+      // Durable : après rechargement, l'étape est toujours là.
+      await page.reload({ waitUntil: "networkidle" });
+      await page.locator(".v2-side").getByRole("button", { name: /^À valider/ }).click();
+      await page.locator(".v2av-row", { hasText: "Workflow, étape à confirmer" }).click();
+      await page.locator(".v2av-sec h3", { hasText: "L’étape à confirmer" }).waitFor();
+      assert.equal(await page.locator(".v2av-self").count(), 0, "aucun autre écran ne traite cette étape");
       await primary(page).click();
       await row(page, "factures d’octobre").waitFor({ state: "detached" });
       assert.deepEqual(sent.workflow, [{ decision: "approved", payload_sha256: "h" }, { decision: "approved", confirm_id: "wf-cf" }]);
