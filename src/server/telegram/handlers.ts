@@ -745,7 +745,7 @@ async function isCallbackFromOriginMessage(
   insertAuditEvent("telegram.unauthorized", "system", {
     chat_id: cb.message?.chat.id ?? null,
     user_id: cb.from.id,
-    context: "callback_chat_mismatch",
+    context: "callback_origin_mismatch",
   });
   await client.answerCallbackQuery({ callback_query_id: cb.id, text: "Non autorisé", show_alert: true });
   return false;
