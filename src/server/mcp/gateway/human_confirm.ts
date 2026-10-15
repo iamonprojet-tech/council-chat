@@ -5,7 +5,13 @@
 // empêcher tampering entre demande et confirmation. TTL 15min.
 
 import { createHmac, randomUUID, timingSafeEqual } from "node:crypto";
-import { db, insertAuditEvent } from "../../db.ts";
+import {
+  beginAuditJsonlBuffering,
+  db,
+  discardAuditJsonlBuffer,
+  flushAuditJsonlBuffer,
+  insertAuditEvent,
+} from "../../db.ts";
 import { getGatewayMasterKey } from "./credentials.ts";
 import { reasonFingerprint } from "../../audit_goal.ts";
 import { pushTrigger } from "../../push/triggers.ts";
@@ -355,6 +361,69 @@ export function revokeConfirm(id: string, user_id: string): boolean {
     revoked_from: current?.status ?? null,
   });
   return true;
+}
+
+export type ReissueResult =
+  | { ok: true; confirm: PendingConfirm }
+  | { ok: false; code: "CONFIRM_NOT_EXPIRED" | "CONFIRM_CLOSED" | "CONFIRM_INVALID" | "CONFIRM_STALE"; error: string };
+
+/**
+ * S.1 — réémet à l'identique (outil, arguments signés, serveur, conversation)
+ * une confirmation EXPIRÉE, sous un nouvel identifiant, comme
+ * `reissueExpiredPlanConfirm` pour les plans. N'approuve rien : la nouvelle est
+ * `pending` et l'ancienne reste expirée. `bind` rattache la nouvelle à sa tâche
+ * dans la même transaction ; `false` (la tâche n'attend plus l'ancienne) annule tout.
+ */
+export function reissueExpiredConfirm(
+  id: string,
+  user_id: string,
+  tool_id: string | null,
+  bind: (fresh: PendingConfirm) => boolean,
+): ReissueResult {
+  beginAuditJsonlBuffering();
+  let committed = false;
+  try {
+    db.exec("BEGIN IMMEDIATE");
+    const fail = (code: Extract<ReissueResult, { ok: false }>["code"], error: string): ReissueResult => {
+      db.exec("ROLLBACK");
+      return { ok: false, code, error };
+    };
+    const previous = getPendingConfirm(id);
+    if (!previous || previous.user_id !== user_id || previous.tool_id !== tool_id) {
+      return fail("CONFIRM_INVALID", "Confirmation introuvable ou sans rapport avec cette tâche.");
+    }
+    if (previous.status === "pending") {
+      return fail("CONFIRM_NOT_EXPIRED", "Cette confirmation est encore valable : décidez-la directement.");
+    }
+    // Seule l'expiration se rattrape : une décision humaine (approved/denied/used) ne s'efface pas.
+    if (previous.status !== "expired") {
+      return fail("CONFIRM_CLOSED", `Cette action a déjà été traitée (${previous.status}).`);
+    }
+    const args = JSON.parse(previous.args_json) as Record<string, unknown>;
+    // Une ligne réécrite en base ne doit pas devenir approuvable par la réémission.
+    const context = { args, server: previous.server, conversationId: previous.conversationId };
+    if (!verifyConfirmContext(context, previous.args_signature)) {
+      return fail("CONFIRM_INVALID", "Signature invalide sur l'action : réémission refusée.");
+    }
+    const fresh = createPendingConfirm({
+      user_id, tool_id: previous.tool_id, ...context, risk_level: previous.risk_level,
+      reason: previous.reason, estimated_cost: previous.estimated_cost ?? undefined,
+    });
+    if (!bind(fresh)) return fail("CONFIRM_STALE", "La tâche n'attend plus cette confirmation : relisez-la.");
+    insertAuditEvent("mcp.tool.confirm.reissue", "mcp.gateway", {
+      previous_confirm_id: id, confirm_id: fresh.id, user_id, tool_id: fresh.tool_id,
+      action_sha256: confirmActionSha256(fresh),
+    });
+    db.exec("COMMIT");
+    committed = true;
+    flushAuditJsonlBuffer();
+    return { ok: true, confirm: fresh };
+  } catch (error) {
+    try { db.exec("ROLLBACK"); } catch { /* transaction déjà fermée */ }
+    throw error;
+  } finally {
+    if (!committed) discardAuditJsonlBuffer();
+  }
 }
 
 /**

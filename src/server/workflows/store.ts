@@ -245,6 +245,12 @@ const ALLOWED_STEP_FIELDS: ReadonlySet<string> = new Set([
   "status", "result", "error", "started_at", "finished_at",
 ]);
 
+/** S.1 — rattache une confirmation réémise, seulement si le workflow attend encore l'ancienne. */
+export function rebindPausedWorkflowConfirm(id: string, from: string, to: string): boolean {
+  return db.prepare("UPDATE workflows SET confirm_id=? WHERE id=? AND status='paused' AND confirm_id=?")
+    .run(to, id, from).changes === 1;
+}
+
 export function updateWorkflow(
   id: string,
   patch: Partial<{
