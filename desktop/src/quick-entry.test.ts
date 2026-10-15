@@ -57,9 +57,8 @@ test("accélérateur contrôlé à la frontière IPC, réglages relus avec défa
 });
 
 test("réponse de la page boby : conversation et demande partie ou gardée, rien d'autre", () => {
-  assert.deepEqual(askReply({ conversationId: "c1", sent: true }), { conversationId: "c1", sent: true, rejected: false });
-  assert.deepEqual(askReply({ conversationId: "c1", sent: false, x: 1 }), { conversationId: "c1", sent: false, rejected: false });
-  assert.deepEqual(askReply({ conversationId: "c1", sent: false, rejected: true }), { conversationId: "c1", sent: false, rejected: true });
+  assert.deepEqual(askReply({ conversationId: "c1", sent: true }), { conversationId: "c1", sent: true });
+  assert.deepEqual(askReply({ conversationId: "c1", sent: false, x: 1 }), { conversationId: "c1", sent: false });
   for (const raw of [null, "sans-reponse", { conversationId: "", sent: true }, { conversationId: "c1" }, { conversationId: 1, sent: true }]) assert.equal(askReply(raw), null, JSON.stringify(raw));
 });
 

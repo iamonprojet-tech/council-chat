@@ -71,6 +71,28 @@ async function slowHealth(ms) {
   }, ms);
 }
 
+async function reloadMain() {
+  const main = await mainPage();
+  await main.reload();
+  await main.locator(".bclaude__top").waitFor({ timeout: 30_000 });
+}
+
+/** WebSocket de la page boby coupée et sans reconnexion possible (le reste du réseau passe). */
+async function cutWs() {
+  await app.evaluate(({ session }) => {
+    session.defaultSession.webRequest.onBeforeRequest({ urls: ["ws://127.0.0.1:8787/*"] }, (_d, cb) => cb({ cancel: true }));
+  });
+  await reloadMain(); // la socket ouverte ne tombe qu'avec la page
+}
+
+/** Coupe ou rétablit l'IA simulée du labo (le serveur refuse alors tout tour). */
+async function kill(killed) {
+  const r = await fetch(`${ORIGIN}/api/connectors/claude/killswitch`, {
+    method: "POST", headers: { cookie: sessionCookie, origin: ORIGIN, "content-type": "application/json" }, body: JSON.stringify({ killed }),
+  });
+  assert.equal(r.status, 200);
+}
+
 /** Saisie dans Nouvelle demande puis Entrée ; état affiché une fois l'envoi fini. */
 async function submit(text) {
   const q = await quickPage();
@@ -83,7 +105,9 @@ async function submit(text) {
   }));
 }
 
-before(async () => {
+// Une session de labo par groupe : boby limite chaque session à 240 requêtes par minute, et
+// chaque rechargement de la page en consomme beaucoup.
+async function start() {
   harness = await startHarness({ port: 8787, fixtureConnector: true });
   const { ctx, page } = await harness.newPage();
   const cookies = await ctx.cookies();
@@ -119,15 +143,19 @@ before(async () => {
   const main = await mainPage();
   await main.reload();
   await main.locator(".bclaude__top").waitFor({ timeout: 30_000 });
-}, { timeout: 180_000 });
+}
 
-after(async () => {
+async function stop() {
   await app?.close().catch(() => {});
   await harness?.close();
   if (scratch) rmSync(scratch, { recursive: true, force: true });
-});
+  app = harness = scratch = undefined;
+}
 
 describe("app Mac : Nouvelle demande et À valider", { concurrency: 1 }, () => {
+  before(start, { timeout: 180_000 });
+  after(stop);
+
   it("une demande ordinaire part et le serveur l'a reçue (saisie non simulée)", async () => {
     const text = "Demande e2e 1 : résume la semaine";
     const r = await submit(text);
@@ -154,12 +182,7 @@ describe("app Mac : Nouvelle demande et À valider", { concurrency: 1 }, () => {
   });
 
   it("WebSocket coupée : jamais « Envoyée » sans le serveur, texte gardé, puis reprise", async () => {
-    await app.evaluate(({ session }) => {
-      session.defaultSession.webRequest.onBeforeRequest({ urls: ["ws://127.0.0.1:8787/*"] }, (_d, cb) => cb({ cancel: true }));
-    });
-    const main = await mainPage();
-    await main.reload();
-    await main.locator(".bclaude__top").waitFor({ timeout: 30_000 });
+    await cutWs();
     const text = "Demande e2e 3 : socket coupée";
     const r = await submit(text);
     assert.notEqual(r.state, "ok", "« Envoyée » alors que le serveur n'a rien reçu");
@@ -176,40 +199,7 @@ describe("app Mac : Nouvelle demande et À valider", { concurrency: 1 }, () => {
     assert.equal(await q.locator("#q").inputValue(), "");
   });
 
-  it("page boby rechargée avant de recevoir la demande : dite perdue, puis renvoyée une seule fois", async () => {
-    const block = () => app.evaluate(({ session }) => {
-      session.defaultSession.webRequest.onBeforeRequest({ urls: ["ws://127.0.0.1:8787/*"] }, (_d, cb) => cb({ cancel: true }));
-    });
-    const reloadMain = async () => {
-      const main = await mainPage();
-      await main.reload();
-      await main.locator(".bclaude__top").waitFor({ timeout: 30_000 });
-    };
-    await block();
-    await reloadMain();
-    const text = "Demande e2e 5 : file perdue au rechargement";
-    assert.equal((await submit(text)).state, "pending");
-    await reloadMain(); // la file en mémoire de la page disparaît avec elle
-    const q = await quickPage();
-    await q.locator("#pending button[type=submit]").click();
-    await q.waitForFunction(() => document.getElementById("sending").hidden, null, { timeout: 15_000 });
-    assert.equal(await q.locator("#err-text").textContent(), "Non envoyée : boby a été rechargé avant de la recevoir.");
-    assert.equal(await q.locator("#q").inputValue(), text, "texte gardé");
-
-    // Socket rétablie sans recharger (le labo limite les requêtes) : Réessayer renvoie le texte.
-    await app.evaluate(({ session }) => session.defaultSession.webRequest.onBeforeRequest(null));
-    await q.locator("#err button[type=submit]").click();
-    await q.locator("#ok").waitFor({ state: "visible", timeout: 15_000 });
-    assert.equal(userMessages().filter((m) => m === text).length, 1);
-  });
-
   it("refus du serveur après l'envoi (aucune IA disponible) : « Non envoyée », pas d'attente sans fin", async () => {
-    const kill = async (killed) => {
-      const r = await fetch(`${ORIGIN}/api/connectors/claude/killswitch`, {
-        method: "POST", headers: { cookie: sessionCookie, origin: ORIGIN, "content-type": "application/json" }, body: JSON.stringify({ killed }),
-      });
-      assert.equal(r.status, 200);
-    };
     await kill(true);
     try {
       const text = "Demande e2e 6 : aucune IA disponible";
@@ -232,5 +222,47 @@ describe("app Mac : Nouvelle demande et À valider", { concurrency: 1 }, () => {
     assert.deepEqual(r, { state: "idle", value: "" });
     await until(async () => (await main.locator("textarea").first().inputValue()) === text, "demande posée dans le composer");
     assert.ok(!userMessages().includes(text));
+  });
+});
+
+describe("app Mac : reprises après une coupure", { concurrency: 1 }, () => {
+  before(start, { timeout: 180_000 });
+  after(stop);
+
+  it("page boby rechargée avant de recevoir la demande : dite perdue, puis renvoyée une seule fois", async () => {
+    await cutWs();
+    const text = "Demande e2e 5 : file perdue au rechargement";
+    assert.equal((await submit(text)).state, "pending");
+    await reloadMain(); // la file en mémoire de la page disparaît avec elle
+    const q = await quickPage();
+    await q.locator("#pending button[type=submit]").click();
+    await q.waitForFunction(() => document.getElementById("sending").hidden, null, { timeout: 15_000 });
+    assert.equal(await q.locator("#err-text").textContent(), "Non envoyée : boby a été rechargé avant de la recevoir.");
+    assert.equal(await q.locator("#q").inputValue(), text, "texte gardé");
+
+    // Socket rétablie sans recharger (le labo limite les requêtes) : Réessayer renvoie le texte.
+    await app.evaluate(({ session }) => session.defaultSession.webRequest.onBeforeRequest(null));
+    await q.locator("#err button[type=submit]").click();
+    await q.locator("#ok").waitFor({ state: "visible", timeout: 15_000 });
+    assert.equal(userMessages().filter((m) => m === text).length, 1);
+  });
+
+  it("refus du serveur à la reconnexion, longtemps après l'envoi : Vérifier le dit", async () => {
+    await cutWs();
+    const text = "Demande e2e 7 : refus tardif";
+    assert.equal((await submit(text)).state, "pending");
+    await kill(true);
+    try {
+      await app.evaluate(({ session }) => session.defaultSession.webRequest.onBeforeRequest(null));
+      const q = await quickPage();
+      await q.waitForTimeout(3000); // reconnexion (1,5 s) puis refus du serveur
+      await q.locator("#pending button[type=submit]").click();
+      await q.waitForFunction(() => document.getElementById("sending").hidden, null, { timeout: 15_000 });
+      assert.equal(await q.locator("#err-text").textContent(), "Non envoyée : boby ne l'a pas prise. Raison dans sa fenêtre.");
+      assert.equal(await q.locator("#q").inputValue(), text);
+      assert.ok(!userMessages().includes(text));
+    } finally {
+      await kill(false);
+    }
   });
 });

@@ -96,11 +96,11 @@ export function parseSettings(raw: unknown): AppSettings {
   };
 }
 
-/** Réponse de la page boby à `boby:demande` : conversation créée, demande partie, gardée ou refusée par le serveur ; `null` sinon. */
-export function askReply(raw: unknown): { conversationId: string; sent: boolean; rejected: boolean } | null {
+/** Réponse de la page boby à `boby:demande` : conversation créée, demande partie ou gardée ; `null` sinon. */
+export function askReply(raw: unknown): { conversationId: string; sent: boolean } | null {
   const r = raw && typeof raw === "object" ? (raw as Record<string, unknown>) : null;
   return r && typeof r.conversationId === "string" && r.conversationId && typeof r.sent === "boolean"
-    ? { conversationId: r.conversationId, sent: r.sent, rejected: r.rejected === true }
+    ? { conversationId: r.conversationId, sent: r.sent }
     : null;
 }
 

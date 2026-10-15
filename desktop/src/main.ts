@@ -244,11 +244,23 @@ type SendResult = "envoyee" | "a-confirmer" | "en-attente" | "perdue" | "refusee
 /** Demande partie mais pas encore vue par boby : « Vérifier » la recherche dans cette conversation. */
 let pendingRequest: { origin: string; conversationId: string; text: string; loads: number } | null = null;
 
+/** La page boby qui a pris la demande dit que le serveur l'a refusée (tour clos sans elle). */
+async function refusedByPage(p: NonNullable<typeof pendingRequest>): Promise<boolean> {
+  const wc = mainWindow?.webContents;
+  if (!wc || wc.isDestroyed() || bobyLoads !== p.loads) return false;
+  const raw: unknown = await wc.executeJavaScript(`new Promise((resolve) => {
+    const ev = new CustomEvent("boby:demande-suivi", { cancelable: true, detail: { conversationId: ${JSON.stringify(p.conversationId)}, reply: resolve } });
+    if (dispatchEvent(ev)) resolve(false);
+  })`).catch(() => false);
+  return raw === true;
+}
+
 /**
  * La demande est-elle enregistrée par boby (GET /api/conversations/:id), relu jusqu'à `ms` :
- * « oui », « non » (constaté dans la dernière réponse) ou « inconnu » (boby n'a pas répondu).
+ * « oui », « refusee » (la page a vu le serveur clore le tour sans elle), « non » (constaté
+ * dans la dernière réponse) ou « inconnu » (boby n'a pas répondu).
  */
-async function received(p: NonNullable<typeof pendingRequest>, ms: number): Promise<"oui" | "non" | "inconnu"> {
+async function received(p: NonNullable<typeof pendingRequest>, ms: number): Promise<"oui" | "refusee" | "non" | "inconnu"> {
   const end = Date.now() + ms;
   let last: "non" | "inconnu" = "inconnu";
   do {
@@ -262,6 +274,7 @@ async function received(p: NonNullable<typeof pendingRequest>, ms: number): Prom
     } catch {
       last = "inconnu"; // boby injoignable un instant : on relit
     }
+    if (await refusedByPage(p)) return "refusee";
     // Une relecture par seconde : boby limite chaque session à 240 requêtes par minute.
     await new Promise((r) => setTimeout(r, 1000));
   } while (Date.now() < end);
@@ -272,8 +285,9 @@ async function received(p: NonNullable<typeof pendingRequest>, ms: number): Prom
  * Envoie la demande par le point d'entrée de la page boby (événement `boby:demande`), fenêtre
  * laissée derrière. « envoyee » seulement quand boby a enregistré le message ; « en-attente »
  * s'il ne l'a pas encore (WebSocket coupée…) ; « a-confirmer » s'il la garde dans le composer
- * (coût à confirmer, aucune IA…) ; « refusee » si rien n'a été créé ; les deux font passer la
- * fenêtre boby devant. « echec » : rien n'est parti. Le texte n'est perdu dans aucun cas.
+ * (coût à confirmer, aucune IA…) ; « refusee » si rien n'a été créé ou si le serveur a refusé
+ * l'envoi ; ces cas font passer la fenêtre boby devant. « echec » : rien n'est parti. Le texte
+ * n'est perdu dans aucun cas.
  */
 async function sendRequest(text: string): Promise<SendResult> {
   pendingRequest = null;
@@ -299,17 +313,12 @@ async function sendRequest(text: string): Promise<SendResult> {
   })`).catch(() => "pas-pris");
   if (raw === "pas-pris") return "echec";
   const reply = askReply(raw);
-  if (reply && (reply.sent || reply.rejected)) {
-    pendingRequest = { origin: target.origin, conversationId: reply.conversationId, text, loads: bobyLoads };
-    if (reply.sent) return checkRequest(text, 8000);
-    // Refus annoncé par boby : jamais enregistrée ; un « refus » qui ne la concernait pas se voit ici.
-    const r = await received(pendingRequest, 3000);
-    if (r === "oui") return (pendingRequest = null), "envoyee";
-    if (r === "inconnu") return "en-attente";
-    pendingRequest = null;
+  if (!reply?.sent) {
+    showMain();
+    return reply ? "a-confirmer" : "refusee";
   }
-  showMain();
-  return reply && !reply.rejected ? "a-confirmer" : "refusee";
+  pendingRequest = { origin: target.origin, conversationId: reply.conversationId, text, loads: bobyLoads };
+  return checkRequest(text, 8000);
 }
 
 /**
@@ -324,11 +333,10 @@ async function checkRequest(text: string, ms: number): Promise<SendResult> {
   // shortcut: 5 s laissés au serveur pour enregistrer une commande reçue juste avant la perte (il
   // résout les participants avant d'écrire) ; au-delà, un doublon reste possible.
   const r = await received(p, lost ? 5000 : ms);
-  if (r === "oui" || (lost && r === "non")) {
-    if (pendingRequest === p) pendingRequest = null;
-    return r === "oui" ? "envoyee" : "perdue";
-  }
-  return "en-attente";
+  if (r === "inconnu" || (r === "non" && !lost)) return "en-attente";
+  if (pendingRequest === p) pendingRequest = null;
+  if (r === "refusee") showMain();
+  return r === "oui" ? "envoyee" : r === "refusee" ? "refusee" : "perdue";
 }
 
 // --- Pages locales (choix de la cible, saisie rapide) ---------------------
