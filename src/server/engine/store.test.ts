@@ -66,13 +66,13 @@ test("countActiveForConversation : protège aussi les runs sans projet", () => {
   assert.equal(store.countActiveForConversation("autre"), 0);
 });
 
-test("reconcileEngineRunsAtBoot : marque les runs actifs orphelins interrupted", () => {
+test("reconcileEngineRunsAtBoot : marque les runs actifs orphelins aborted", () => {
   const r1 = store.createEngineRun({ conversation_id: "c", goal: "g1" });
   store.updateEngineRun(r1.id, { status: "executing" });
   const r2 = store.createEngineRun({ conversation_id: "c", goal: "g2" });
   store.updateEngineRun(r2.id, { status: "done" });
   const n = store.reconcileEngineRunsAtBoot();
   assert.equal(n, 1);
-  assert.equal(store.getEngineRun(r1.id)!.status, "interrupted");
+  assert.equal(store.getEngineRun(r1.id)!.status, "aborted");
   assert.equal(store.getEngineRun(r2.id)!.status, "done"); // inchangé
 });

@@ -98,7 +98,7 @@ import {
 } from "../continuity/dispatch-guard.ts";
 import { assertRecordedComprehensionGate } from "../continuity/gate.ts";
 import { goalFingerprint } from "../audit_goal.ts";
-import { assertEngineAdmissionsOpen, beginEngineExecution } from "./runtime.ts";
+import { assertEngineAdmissionsOpen, beginEngineExecution, isEngineShuttingDown } from "./runtime.ts";
 import { missionCostLevel, runCostLedger, type GuardLevel } from "../guard/run_guard.ts";
 import { getGuardSettings } from "../guard/config.ts";
 
@@ -1398,7 +1398,9 @@ async function runEngineInternal(
     const completed = execOk && deliveryError === null;
     const finalStatus: "done" | "error" = completed ? "done" : "error";
     // Un arrêt demandé (signal) reste `aborted` : ne pas l'écraser en done/error.
-    const finalDbStatus: EngineRunStatus = opts.signal?.aborted ? "aborted" : finalStatus;
+    // Un échec pendant l'extinction aussi : la mission a été coupée (plan v3, question 15).
+    const finalDbStatus: EngineRunStatus = opts.signal?.aborted || (finalStatus === "error" && isEngineShuttingDown())
+      ? "aborted" : finalStatus;
     const finalPhase: EnginePhase = completed && patchId ? (stopped() ? "review" : "deliver") : "execute";
     let finalError: string | null = null;
     if (deliveryError !== null) finalError = deliveryError.slice(0, 500);
@@ -1416,7 +1418,7 @@ async function runEngineInternal(
     const m = err instanceof Error ? err.message : String(err);
     try { insertAuditEvent("engine.error", "engine", { run_id: run.id, error: m.slice(0, 300) }); } catch { /* best-effort */ }
     push(`\n\n⚠️ Erreur moteur : ${m}`);
-    safeUpdate({ status: opts.signal?.aborted ? "aborted" : "error", error: m.slice(0, 500), finished_at: new Date().toISOString() });
+    safeUpdate({ status: opts.signal?.aborted || isEngineShuttingDown() ? "aborted" : "error", error: m.slice(0, 500), finished_at: new Date().toISOString() });
     return finish("error");
   } finally {
     // Spec 007 — la mission n'est plus active : son cumul sort du registre.

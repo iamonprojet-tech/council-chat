@@ -53,6 +53,7 @@ import { allowExternalMcpDispatch, isExternalMcpCallable } from "../external/cal
 import { listMcpExternalServers, listReadyMcpExternalServerIds, toMcpExternalServerId } from "../external/registry_table.ts";
 import { getEntry, listAll, setInstallStatus } from "./tools_registry.ts";
 import { rawToolNameFromRegistryId } from "../external/discovery.ts";
+import { trackEffect } from "../../effect_log.ts";
 import type {
   McpServerId,
   ServerStatus,
@@ -345,7 +346,9 @@ export async function callTool(req: ToolCallRequest): Promise<CallToolDecision> 
     mission_id: req.mission_id,
   });
   let effectStarted = false;
+  const effect = trackEffect({ conversation_id: req.conversationId, run_id: req.origin?.run_id, tool: req.tool });
   const finish = (outcome: CallToolDecision): CallToolDecision => {
+    effect.end(outcome.body.ok);
     auditShadowGatewayComparison(continuityCheck.shadow, {
       effect_started: effectStarted,
       actual_ok: outcome.body.ok,
@@ -371,6 +374,7 @@ export async function callTool(req: ToolCallRequest): Promise<CallToolDecision> 
 
   if (serverName.startsWith("mcp:")) {
     const outcome = await callExternalMcpTool(req, t0, serverName, () => {
+      effect.start();
       effectStarted = true;
     });
     return finish(outcome);
@@ -459,8 +463,9 @@ export async function callTool(req: ToolCallRequest): Promise<CallToolDecision> 
   const lastPoint = lastPointDenied(req, serverName, "gateway.adapter", t0);
   if (lastPoint) return finish(lastPoint);
   let result: ToolCallResult;
-  effectStarted = true;
   try {
+    effect.start(); // sans trace, pas d'appel
+    effectStarted = true;
     // Spec 009 — le contexte d'appel (conversation) est exposé aux adapters via un
     // AsyncLocalStorage, sans changer le contrat ToolAdapter.
     result = await runInGatewayCallContext(

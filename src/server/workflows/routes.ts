@@ -21,6 +21,7 @@ import { normalizeApprovalDecision } from "../approval_decision.ts";
 import { syncLinkedProjectsForWorkflow } from "../projects/lifecycle.ts";
 import { waitAtMost, type DoneAction, type StopReport } from "../stop_report.ts";
 import type { WorkflowRow } from "./types.ts";
+import { decisionEffectState } from "../effect_log.ts";
 
 const TERMINAL_WORKFLOW_STATUSES: ReadonlySet<string> = new Set(["done", "failed", "cancelled", "expired"]);
 
@@ -33,6 +34,12 @@ function doneActions(wf: WorkflowRow): DoneAction[] {
       at: s.finished_at,
       ok: s.status === "done",
     }));
+}
+
+/** Plan v3 : « Annuler » tant que le workflow est ouvert et qu'aucun de ses effets n'est parti depuis l'accord. */
+function workflowDecisionState(id: string, decidedAt: string, wf: WorkflowRow) {
+  const open = wf.status === "planned" || wf.status === "running" || wf.status === "paused";
+  return decisionEffectState({ conversation_id: `workflow:${id}` }, decidedAt, open);
 }
 
 function userIdFromReq(req: FastifyRequest): string {
@@ -203,11 +210,13 @@ export function registerWorkflowsRoutes(app: FastifyInstance): void {
           kind: "workflow.approved",
           payload: { user_id, hash: currentHash.slice(0, 8) },
         });
+        const decidedAt = new Date().toISOString();
         const exec = await execute(id);
         if (exec.workflow) syncLinkedProjectsForWorkflow(exec.workflow);
         return reply
           .code(exec.ok ? 200 : exec.needs_human ? 202 : 400)
-          .send({ ok: exec.ok, workflow: exec.workflow, needs_human: exec.needs_human, error: exec.error });
+          .send({ ok: exec.ok, workflow: exec.workflow, needs_human: exec.needs_human, error: exec.error,
+            ...workflowDecisionState(id, decidedAt, exec.workflow) });
       }
 
       // -- Chemin v0.91.0 : workflow paused sur un step requires_confirm --
@@ -241,11 +250,13 @@ export function registerWorkflowsRoutes(app: FastifyInstance): void {
           workflow: deniedExec.workflow,
         });
       }
+      const decidedAt = new Date().toISOString();
       const exec = await execute(id);
       if (exec.workflow) syncLinkedProjectsForWorkflow(exec.workflow);
       return reply
         .code(exec.ok ? 200 : exec.needs_human ? 202 : 400)
-        .send({ ok: exec.ok, workflow: exec.workflow, needs_human: exec.needs_human, error: exec.error });
+        .send({ ok: exec.ok, workflow: exec.workflow, needs_human: exec.needs_human, error: exec.error,
+          ...workflowDecisionState(id, decidedAt, exec.workflow) });
     },
   );
 

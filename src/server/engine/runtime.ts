@@ -41,6 +41,11 @@ export function closeEngineAdmissions(): void {
   admissionsOpen = false;
 }
 
+/** Extinction en cours : une mission qui finit en échec maintenant a été coupée (`aborted`). */
+export function isEngineShuttingDown(): boolean {
+  return !admissionsOpen;
+}
+
 export function cancelAllEngineExecutions(): void {
   for (const execution of active) execution.controller.abort();
 }
