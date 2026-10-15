@@ -117,6 +117,9 @@ export function App(): React.ReactElement {
   const [conversationId, setConversationId] = useState<string | null>(null);
   const [messages, setMessages] = useState<Message[]>([]);
   const [busy, setBusy] = useState(false);
+  // `busy` couvre aussi les chargements ; ceci ne dit que « un tour tourne »
+  // (ligne d'avancement du fil, « boby répond… » de la barre d'état).
+  const [turnRunning, setTurnRunning] = useState(false);
   const [maxRounds, setMaxRounds] = useState(2);
   const drawer = useUIStore((s) => s.drawer);
   const setDrawer = useUIStore((s) => s.setDrawer);
@@ -571,6 +574,7 @@ export function App(): React.ReactElement {
         // Un tour a pu se terminer pendant la coupure : sans ça l'UI reste
         // bloquée en « occupé » et le composer refuse toute saisie.
         setBusy(msgs.some((m) => m.status === "streaming"));
+        setTurnRunning(msgs.some((m) => m.status === "streaming"));
       } catch {
         /* la prochaine reconnexion réessaiera */
       }
@@ -720,6 +724,7 @@ export function App(): React.ReactElement {
       pushActivity({ kind: "turn", text: e.label });
     } else if (e.type === "turn.complete") {
       setBusy(false);
+      setTurnRunning(false);
       setRoundProgress(null);
       pushActivity({ kind: "turn", text: "tour terminé" });
       void reloadUsage();
@@ -729,6 +734,7 @@ export function App(): React.ReactElement {
       }
     } else if (e.type === "discussion.stopped") {
       setBusy(false);
+      setTurnRunning(false);
       setRoundProgress(null);
       pushActivity({ kind: "system", text: "discussion stoppée" });
       void reloadUsage();
@@ -841,6 +847,7 @@ export function App(): React.ReactElement {
     }
     wsRef.current.send(payload);
     setBusy(true);
+    setTurnRunning(true);
   };
 
   const stopDiscussion = (): void => {
@@ -1571,12 +1578,15 @@ export function App(): React.ReactElement {
               onToggleSettings={() => setActiveNav("settings")}
             />
           }
+          roundProgress={roundProgress}
+          generating={busy && turnRunning}
           alertsSlot={
             // Les toasts (erreurs, cooldowns, refus de commande) apparaissaient
             // et disparaissaient sans qu'un lecteur d'écran en dise un mot
             // (audit ticket unique 2026-08-10, P2 #28).
             <div className="alerts" role="status" aria-live="polite">
-              {roundProgress && (
+              {/* v2 : l'avancement est une ligne du fil, le toast recouvrait Arrêter. */}
+              {roundProgress && !uiV2 && (
                 <div className="alert alert--progress" role="status" aria-live="polite">
                   <span className="spinner-mini" /> {roundProgress.label} ({roundProgress.round}/3){roundProgress.total > 0 ? ` — agent ${Math.min(roundProgress.done + 1, roundProgress.total)}/${roundProgress.total}` : ""}
                 </div>

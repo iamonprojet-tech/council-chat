@@ -132,3 +132,42 @@ export function routeCost(input: TurnEstimateInput): string | null {
   if (usd < 0.01) return "moins de 0,01 $";
   return `environ ${usd.toLocaleString("fr-FR", { minimumFractionDigits: 2, maximumFractionDigits: 2 })} $`;
 }
+
+/** Avancement d'un débat, lu dans `round.start` ; `total` vaut 0 hors débat. */
+export interface RoundProgress {
+  round: number;
+  total: number;
+}
+
+/**
+ * Ligne d'avancement sous la réponse en cours : « 1er tour · Claude répond ».
+ * Le tour n'est dit que lorsqu'il compte des IA (débat) ; la discussion
+ * ouverte n'a qu'un « tour » qui n'apprend rien.
+ */
+export function progressText(progress: RoundProgress | null, replies: Message[]): string {
+  const live = replies.filter((m) => m.status === "streaming" || m.status === "pending");
+  const who = live.length === 0
+    ? "boby prépare la réponse"
+    : live.length === 1 ? `${live[0].author_name} répond` : `${live.length} IA répondent`;
+  if (!progress || progress.total === 0) return who;
+  return `${progress.round === 1 ? "1er" : `${progress.round}e`} tour · ${who}`;
+}
+
+/** Temps écoulé, compact : « 12 s », « 1 min 05 », « 1 h 02 ». */
+export function formatElapsed(seconds: number): string {
+  if (seconds < 60) return `${seconds} s`;
+  if (seconds < 3600) return `${Math.floor(seconds / 60)} min ${String(seconds % 60).padStart(2, "0")}`;
+  return `${Math.floor(seconds / 3600)} h ${String(Math.floor(seconds / 60) % 60).padStart(2, "0")}`;
+}
+
+/** La même durée en toutes lettres, pour les lecteurs d'écran : « 1 minute 5 secondes ». */
+export function spokenElapsed(seconds: number): string {
+  const unit = (n: number, word: string): string => `${n} ${word}${n > 1 ? "s" : ""}`;
+  if (seconds < 60) return unit(seconds, "seconde");
+  if (seconds < 3600) {
+    const s = seconds % 60;
+    return `${unit(Math.floor(seconds / 60), "minute")}${s ? ` ${unit(s, "seconde")}` : ""}`;
+  }
+  const m = Math.floor(seconds / 60) % 60;
+  return `${unit(Math.floor(seconds / 3600), "heure")}${m ? ` ${unit(m, "minute")}` : ""}`;
+}

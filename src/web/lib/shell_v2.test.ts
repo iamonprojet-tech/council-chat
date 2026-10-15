@@ -103,6 +103,11 @@ test("barre d'état : l'état réel avant « prêt »", () => {
   assert.equal(statusLine({ wsConnected: false, halted: true, degraded: true }).text, "Connexion au serveur perdue, reconnexion…");
   assert.deepEqual(statusLine({ wsConnected: true, halted: true, degraded: true }), { ok: false, text: "Autonomie à l’arrêt" });
   assert.deepEqual(statusLine({ wsConnected: true, halted: false, degraded: true }), { ok: false, text: "Une mission est gelée" });
+  // Pendant une réponse, jamais « prêt » ; une panne reste prioritaire.
+  assert.deepEqual(statusLine({ wsConnected: true, halted: false, degraded: false }, true), { ok: true, live: true, text: "boby répond…" });
+  assert.deepEqual(statusLine({ wsConnected: true, halted: null, degraded: null }, true), { ok: true, live: true, text: "boby répond…" });
+  assert.equal(statusLine({ wsConnected: false, halted: false, degraded: false }, true).text, "Connexion au serveur perdue, reconnexion…");
+  assert.equal(statusLine({ wsConnected: true, halted: true, degraded: false }, true).text, "Autonomie à l’arrêt");
 });
 
 test("IA disponibles et dépense, à la française", () => {

@@ -569,7 +569,9 @@ export function Composer(props: Props): React.ReactElement {
         input={input}
         feedback={feedback}
         dialogs={costDialog}
-        stopButton={stopButton}
+        busy={busy}
+        stopping={stopping}
+        onStop={() => { setStopping(true); props.onStop(); }}
         sendDisabled={sendDisabled}
         onSend={send}
         dictation={dictationSupported ? { listening, onToggle: toggleDictation } : null}

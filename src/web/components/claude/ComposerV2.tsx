@@ -5,7 +5,7 @@
 // page et le panneau des réglages qu'affichaient les cartes et les pastilles.
 
 import { useEffect, useId, useLayoutEffect, useRef, useState, type DragEvent, type ReactNode } from "react";
-import { ArrowUp, Check, ChevronDown, Mic, MicOff, Paperclip, Users, X } from "lucide-react";
+import { ArrowUp, Check, ChevronDown, Mic, MicOff, Paperclip, Square, Users, X } from "lucide-react";
 import type { ConnectorInfo, Mode } from "../../lib/types.ts";
 import { MODES, MODE_INFO } from "../../lib/modes.ts";
 import { isConnectorSelectable, selectableConnectorIds } from "../../lib/connector_selection.ts";
@@ -26,7 +26,11 @@ export interface ComposerV2Props {
   input: ReactNode;
   feedback: ReactNode;
   dialogs: ReactNode;
-  stopButton: ReactNode;
+  /** Un tour tourne : Arrêter prend la place d'Envoyer. */
+  busy: boolean;
+  /** Arrêt demandé, pas encore confirmé par le serveur. */
+  stopping: boolean;
+  onStop: () => void;
   sendDisabled: boolean;
   onSend: () => void;
   /** `null` : navigateur sans dictée, le bouton n'existe pas. */
@@ -44,6 +48,9 @@ export interface ComposerV2Props {
   onSelectAll: () => void;
   onSelectCoreCouncil: () => void;
 }
+
+/** Surcouches qui se ferment sur Échap : il les ferme avant d'arrêter quoi que ce soit. */
+const OVERLAYS = '[role="dialog"], [role="menu"], .composer__suggestions, .v2-adv';
 
 export function ComposerV2(p: ComposerV2Props): React.ReactElement {
   const [open, setOpen] = useState(false);
@@ -86,6 +93,31 @@ export function ComposerV2(p: ComposerV2Props): React.ReactElement {
       document.removeEventListener("keydown", onKey);
     };
   }, [open]);
+
+  // Échap arrête la réponse, mais seulement quand aucune surcouche n'est
+  // ouverte : sinon il la ferme d'abord. Écouté en capture, avant que la
+  // surcouche ne se retire sur le même appui ; une saisie annulée (renommer)
+  // ne coupe rien.
+  const stopRef = useRef(p.onStop);
+  stopRef.current = p.onStop;
+  useEffect(() => {
+    if (!p.busy || p.stopping) return;
+    const onKey = (e: KeyboardEvent): void => {
+      if (e.key !== "Escape") return;
+      if (document.querySelector(OVERLAYS)) return;
+      if ((e.target as Element).closest("input, select, [contenteditable]")) return;
+      stopRef.current();
+    };
+    window.addEventListener("keydown", onKey, true);
+    return () => window.removeEventListener("keydown", onKey, true);
+  }, [p.busy, p.stopping]);
+  // Arrêter disparaît à la fin du tour : s'il avait le focus, il revient à la zone de saisie.
+  const stopFocused = useRef(false);
+  useEffect(() => {
+    if (p.busy || !stopFocused.current) return;
+    stopFocused.current = false;
+    root.current!.querySelector("textarea")!.focus();
+  }, [p.busy]);
 
   const cost = routeCost(p.estimate);
   const selectable = selectableConnectorIds(p.connectors);
@@ -138,10 +170,24 @@ export function ComposerV2(p: ComposerV2Props): React.ReactElement {
               <ChevronDown aria-hidden="true" />
             </button>
           )}
-          {p.stopButton}
-          <button type="button" className="v2-send" aria-label="Envoyer" disabled={p.sendDisabled} onClick={p.onSend}>
-            <ArrowUp aria-hidden="true" />
-          </button>
+          {p.busy ? (
+            <button
+              type="button"
+              className="v2-send v2-send--stop"
+              aria-label={p.stopping ? "Arrêt en cours…" : "Arrêter"}
+              disabled={p.stopping}
+              onClick={p.onStop}
+              onFocus={() => { stopFocused.current = true; }}
+              // Désactivé pendant l'arrêt, il peut perdre le focus : on s'en souvient quand même.
+              onBlur={(e) => { if (!e.currentTarget.disabled) stopFocused.current = false; }}
+            >
+              {p.stopping ? <span className="v2-live v2-live--on-accent" aria-hidden="true" /> : <Square aria-hidden="true" />}
+            </button>
+          ) : (
+            <button type="button" className="v2-send" aria-label="Envoyer" disabled={p.sendDisabled} onClick={p.onSend}>
+              <ArrowUp aria-hidden="true" />
+            </button>
+          )}
         </div>
         {open && (
           <section id={panelId} className={`v2-adv ${place.up ? "v2-adv--up" : "v2-adv--down"}`} aria-label="Réglages avancés" style={{ maxHeight: place.room }}>
