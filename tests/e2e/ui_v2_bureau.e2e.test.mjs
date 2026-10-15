@@ -62,7 +62,7 @@ describe("interface v2 — Le bureau", () => {
       await page.waitForTimeout(700);
       assert.notEqual(await canvasShot(page), a);
       const bubble = () => tag(page, "codex").evaluate((el) => el.parentElement.previousElementSibling.textContent);
-      // Le débat commence : l'état est affiché tout de suite (bulle, liste), la marche vers la salle de réunion est brève.
+      // Le débat commence : l'état est affiché tout de suite (bulle, liste) ; la marche à 48 px/s dure au plus 6 s.
       startDebate(box);
       await tag(page, "codex").and(page.locator("[data-status='meeting']")).waitFor();
       assert.equal(await bubble(), "tour 2");
@@ -70,7 +70,7 @@ describe("interface v2 — Le bureau", () => {
       await page.waitForFunction(() => {
         const el = document.querySelector('.v2-otag[data-agent="codex"]');
         return el !== null && parseFloat(el.parentElement.style.top) < 30;
-      }, null, { timeout: 2_000 });
+      }, null, { timeout: 8_000 });
       // Fin du tour : retour au poste.
       box.socket.send(JSON.stringify({ type: "message.done", messageId: "m-codex", status: "done" }));
       box.socket.send(JSON.stringify({ type: "turn.complete", conversationId: "conv-debat" }));
@@ -81,7 +81,7 @@ describe("interface v2 — Le bureau", () => {
       await page.waitForFunction((pos) => {
         const el = document.querySelector('.v2-otag[data-agent="codex"]');
         return el !== null && `${el.parentElement.style.left} ${el.parentElement.style.top}` === pos;
-      }, atDesk, { timeout: 2_000 });
+      }, atDesk, { timeout: 8_000 });
       // Limite atteinte en direct : Claude part à la cuisine.
       box.socket.send(JSON.stringify({ type: "cooldown", connectorId: "claude", connectorName: "Claude", reason: "quota", until: Date.now() + 600_000 }));
       await tag(page, "claude").and(page.locator("[data-status='cooldown']")).waitFor();

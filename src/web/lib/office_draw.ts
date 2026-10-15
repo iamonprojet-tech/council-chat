@@ -170,7 +170,7 @@ function drawStatic(ctx: Ctx, cfg: SceneConfig): void {
   R(6, 4, 516, 28, C.wallFace); R(6, 28, 516, 4, C.base); R(6, 4, 516, 2, C.wallFaceS);
   const vwall = (x: number, y0: number, y1: number): void => { R(x, y0, 8, y1 - y0, C.wallTop); R(x, y0, 1, y1 - y0, C.wallFaceS); R(x + 7, y0, 1, y1 - y0, C.wallFaceS); };
   vwall(144, 4, 172); vwall(352, 4, 172);
-  const doors: Array<[number, number]> = [[96, 128], [232, 272], [400, 432]];
+  const doors: Array<[number, number]> = [[96, 128], [232, 272], [384, 400]];
   let wx = 6;
   for (const [a, b] of [...doors, [W - 6, W - 6]]) {
     if (a > wx) { R(wx, 160, a - wx, 6, C.wallTop); R(wx, 166, a - wx, 14, C.wallFace); R(wx, 178, a - wx, 6, C.base); R(wx, 166, a - wx, 1, C.wallFaceS); }
@@ -257,7 +257,7 @@ function drawStatic(ctx: Ctx, cfg: SceneConfig): void {
       while (bx < sx + 46) { const bw = 3 + ((bx * 7 + r * 5) % 3); const bh = 8 - ((bx + r) % 3); R(bx, 177 + r * 12 - bh, bw, bh, C.book[(bx + r * 3) % 8]); bx += bw + 1; }
     }
   };
-  shelf(394); shelf(454);
+  shelf(400); shelf(454);
   R(486, 296, 24, 24, "#7a3c24"); R(488, 300, 20, 18, "#b5512f"); R(488, 296, 20, 5, "#9f4528");
   R(470, 278, 2, 30, "#5d4a3e"); R(464, 272, 14, 8, "#e6c07a");
   R(420, 300, 18, 12, C.deskO); R(421, 301, 16, 9, C.desk); R(424, 302, 6, 4, "#fbf7ef");

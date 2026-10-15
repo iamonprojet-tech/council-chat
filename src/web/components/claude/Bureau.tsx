@@ -13,7 +13,8 @@ import { coalesce, liveTopic } from "../../lib/live_refresh.ts";
 import { AIAvatar } from "../PixelAvatar.tsx";
 import { LOOKS, person, portrait, runs, type Grid, type LookKey } from "../../lib/pixel_avatars.ts";
 import { avatarFigure, avatarPortrait, loadAvatar, randomAvatar, saveAvatar, HAIRS, SKINS, STYLES, TOPS, YOU_COLOR, type UserAvatar } from "../../lib/user_avatar.ts";
-import { CHEF_SPOT, SEASON_LABEL, assignSpots, isWalking, moveTo, pct, poseAt, seasonOf, spriteBox, SCENE_H, SCENE_W, type Motion, type Place, type Spot } from "../../lib/office_scene.ts";
+import { CHEF_SPOT, SEASON_LABEL, assignSpots, pct, seasonOf, spriteBox, SCENE_H, SCENE_W, type Place, type Spot } from "../../lib/office_scene.ts";
+import { isWalking, moveTo, poseAt, type Motion } from "../../lib/bureau_actor.ts";
 import { drawScene, pixelScale, sceneCache, sceneFps, type DrawAgent, type MakeLayer, type SceneCache, type SceneConfig } from "../../lib/office_draw.ts";
 import {
   EMPTY_LIVE, deriveBureau, liveMessages, missingRuns, parseAgentic, parseAgenticOne, parseConnectors, parseDay, parseEngine, parseQuotas, parseWorkflows, recentConversations, reduceLive,
@@ -73,7 +74,8 @@ function useDarkShell(ref: React.RefObject<HTMLElement | null>): boolean {
 const settle = <T,>(p: Promise<unknown>, parse: (r: unknown) => T | null): Promise<T | null> => p.then(parse, () => null);
 
 /** Vraies données : relues à chaque événement qui les touche, en filet toutes les 30 s (quotas : 60 s). */
-function useBureauData(connectorList: ConnectorInfo[]): { view: BureauView; reload: () => void; actions: Map<string, LiveAction>; doingNow: Map<string, LiveAction>; spent: Map<string, number> | null } {
+/** Vraies données ; `settled` : première lecture faite et aucune relecture des discussions en cours (aucune marche avant). */
+function useBureauData(connectorList: ConnectorInfo[]): { view: BureauView; reload: () => void; actions: Map<string, LiveAction>; doingNow: Map<string, LiveAction>; spent: Map<string, number> | null; settled: boolean } {
   const [live, dispatch] = useReducer((s: typeof EMPTY_LIVE, e: Parameters<typeof reduceLive>[1]) => reduceLive(s, e, Date.now()), EMPTY_LIVE);
   // Action en cours de chaque IA : appliquée dès l'événement, sans attendre la scène.
   const [acts, dispatchAct] = useReducer((s: BureauLive, e: Parameters<typeof reduceBureauLive>[1]) => reduceBureauLive(s, e, Date.now()), EMPTY_BUREAU_LIVE);
@@ -87,6 +89,8 @@ function useBureauData(connectorList: ConnectorInfo[]): { view: BureauView; relo
   const connectors = useMemo(() => parseConnectors({ connectors: connectorList }), [connectorList]);
   const [now, setNow] = useState(() => Date.now());
   const [tick, setTick] = useState(0);
+  const [loaded, setLoaded] = useState(false);
+  const [hydrating, setHydrating] = useState(true);
   useEffect(() => {
     // Une réponse commencée avant l'ouverture, ou pendant une coupure, n'a laissé aucun événement :
     // on oublie les discussions suivies et on relit les conversations récentes.
@@ -95,6 +99,7 @@ function useBureauData(connectorList: ConnectorInfo[]): { view: BureauView; relo
     const hydrate = async (): Promise<void> => {
       const seen = new Set<string>();
       ended = seen;
+      setHydrating(true);
       dispatch({ type: "bureau.reset" });
       dispatchAct({ type: "bureau.reset" });
       const ids = recentConversations(await api.listConversations("active").catch(() => null), Date.now());
@@ -104,7 +109,7 @@ function useBureauData(connectorList: ConnectorInfo[]): { view: BureauView; relo
           if (!seen.has(m.id) && !seen.has(m.conversation_id)) { dispatch(e); dispatchAct(e); }
         }
       }
-      if (ended === seen) ended = null;
+      if (ended === seen) { ended = null; setHydrating(false); }
       setNow(Date.now());
     };
     void hydrate();
@@ -144,6 +149,7 @@ function useBureauData(connectorList: ConnectorInfo[]): { view: BureauView; relo
         workflows: workflows ?? s.workflows, day: day ?? s.day,
       }));
       if (runs && engine && workflows && day) setPolledAt(asked);
+      setLoaded(true);
       setNow(Date.now());
     };
     const loadQuotas = async (): Promise<void> => {
@@ -190,7 +196,7 @@ function useBureauData(connectorList: ConnectorInfo[]): { view: BureauView; relo
   }));
   const actions = useMemo(() => shown(currentAction), [view, acts, now, polledAt, snap.engine]);
   const doingNow = useMemo(() => shown(latestAction), [view, acts, now, polledAt, snap.engine]);
-  return { view, reload: () => setTick((n) => n + 1), actions, doingNow, spent };
+  return { view, reload: () => setTick((n) => n + 1), actions, doingNow, spent, settled: loaded && !hydrating };
 }
 
 function PixelSvg({ grid, w, h }: { grid: Grid; w: number; h: number }): React.ReactElement {
@@ -224,6 +230,8 @@ interface SceneProps {
   night: boolean;
   season: SceneConfig["season"];
   frozen: boolean;
+  /** Données à jour : avant (ouverture, relecture après coupure), chacun est posé à sa place sans marcher. */
+  settled: boolean;
   selected: string | null;
   onSelect: (key: string) => void;
   onChef: () => void;
@@ -308,8 +316,12 @@ function OfficeScene(props: SceneProps): React.ReactElement {
     setFocused((f) => (f && keys.includes(f) ? f : null));
   }, [present]);
 
-  // Places : recalculées à chaque nouvel état ; un changement de place lance la marche.
+  // Places : recalculées à chaque nouvel état ; un changement de place lance la marche, sauf pendant
+  // le chargement (rendu précédent compris : la première lecture n'est pas un changement d'état).
+  const wasSettled = useRef(false);
   useEffect(() => {
+    const animate = !latest.current.frozen && latest.current.settled && wasSettled.current;
+    wasSettled.current = latest.current.settled;
     const list = onScene.map((a) => ({ key: a.look as LookKey, place: a.place }));
     const spots = assignSpots(list, prevPlaces.current);
     const t = performance.now();
@@ -317,7 +329,7 @@ function OfficeScene(props: SceneProps): React.ReactElement {
     const places = new Map<LookKey, { place: Place; spot: Spot }>();
     for (const { key, place } of list) {
       const spot = spots.get(key) as Spot;
-      next.set(key, moveTo(motions.current.get(key), spot, t, !latest.current.frozen));
+      next.set(key, moveTo(motions.current.get(key), spot, t, animate));
       places.set(key, { place, spot });
     }
     motions.current = next;
@@ -416,7 +428,7 @@ function OfficeScene(props: SceneProps): React.ReactElement {
       });
       place(a.key, pose.x, pose.y, box.below, bubbleFloor(s, pose));
     }
-    const chef = poseAt({ spot: CHEF_SPOT, path: null, start: 0 }, false, null);
+    const chef = poseAt({ spot: CHEF_SPOT, path: null, start: 0, ms: 0 }, false, null);
     agents.push({
       id: `vous:${JSON.stringify(p.avatar)}`, color: YOU_COLOR, sprite: (po, fr) => avatarFigure(p.avatar, po, fr), x: chef.x, y: chef.y, pose: chef.pose, frame: chef.frame,
       h: spriteBox(CHEF_SPOT, chef).h, chairBack: false, mug: false, hourglass: false, selected: false, dim: false,
@@ -753,7 +765,7 @@ export interface BureauProps {
 
 export default function Bureau({ connectors, onOpen, onInbox }: BureauProps): React.ReactElement {
   const root = useRef<HTMLDivElement>(null);
-  const { view, reload, actions: doing, doingNow, spent } = useBureauData(connectors);
+  const { view, reload, actions: doing, doingNow, spent, settled } = useBureauData(connectors);
   const tips = new Map(view.agents.map((a) => [a.key, tipRows({ ...a, place: PLACE_LABEL[a.place] }, doingNow.get(a.key) ?? null, spent?.get(a.connectorId))]));
   const narrow = useMedia("(max-width: 900px)");
   const reduced = useMedia("(prefers-reduced-motion: reduce)");
@@ -813,6 +825,7 @@ export default function Bureau({ connectors, onOpen, onInbox }: BureauProps): Re
               night={night}
               season={eventsOn ? season : null}
               frozen={frozen}
+              settled={settled}
               selected={selected}
               onSelect={pick}
               onChef={() => setEditing(true)}
