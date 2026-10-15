@@ -1161,11 +1161,15 @@ export function App(): React.ReactElement {
   const relaunchFrom = async (userMessageId: string, text: string, edit: boolean, over?: { mode: Mode; participantIds: string[] }): Promise<void> => {
     if (!conversationId || relaunching.current) return;
     // Même pour corriger : ouvrir la variante pendant un tour mêlerait ses événements à la variante.
-    if (busy) {
+    // `busy` retombe en ouvrant une autre discussion alors qu'un tour continue ailleurs.
+    if (busy || turnRunning) {
       pushAlert("Un tour est en cours : attendez sa fin ou arrêtez-le.");
       return;
     }
-    const turn = over ?? { mode, participantIds: selected };
+    // Relancer reprend l'équipe enregistrée sur la demande ; « Relancer avec… » la remplace.
+    const recorded = messages.find((m) => m.id === userMessageId)?.meta?.participant_ids;
+    const team = Array.isArray(recorded) && recorded.length > 0 && recorded.every((id) => typeof id === "string") ? recorded as string[] : selected;
+    const turn = over ?? { mode, participantIds: team };
     if (!edit && turn.participantIds.length === 0) {
       pushAlert("Choisissez au moins une IA avant de relancer.");
       return;
@@ -1185,7 +1189,7 @@ export function App(): React.ReactElement {
       setActiveNav("chats");
       // L'ouverture reprend le mode enregistré de la variante : on rétablit celui de la relance.
       setMode(turn.mode);
-      if (over) setSelected(over.participantIds);
+      setSelected(turn.participantIds);
       const confirm = turn.mode === "projet" || needsCostConfirmation(estimateTurnCost({
         mode: turn.mode, participantIds: turn.participantIds, maxRounds, promptChars: text.length, historyChars,
       }));
