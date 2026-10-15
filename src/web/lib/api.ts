@@ -257,11 +257,11 @@ export const api = {
       `/api/conversations/${id}/summarize-restart`,
       {},
     ),
-  /** Spec 005 — « Repartir d'ici » : copie le fil jusqu'au message inclus dans une conversation neuve. */
-  forkConversation: (id: string, messageId: string) =>
+  /** Spec 005 — « Repartir d'ici » : copie le fil jusqu'au message inclus (ou exclu, `before`) dans une conversation neuve. */
+  forkConversation: (id: string, messageId: string, before = false) =>
     jpost<{ ok: boolean; error?: string; conversation?: Conversation; copied?: number }>(
       `/api/conversations/${id}/fork`,
-      { messageId },
+      before ? { messageId, before } : { messageId },
     ),
 
   listProjects: (scope?: "active" | "archived" | "all") =>

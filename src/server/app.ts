@@ -2290,19 +2290,25 @@ export async function buildApp(opts: BuildAppOptions = {}): Promise<BuiltApp> {
 
   // Spec 005 — « Repartir d'ici » : nouvelle conversation qui reprend le fil
   // jusqu'au message visé (inclus). Copie, pas d'arbre : l'origine reste intacte.
+  // `before: true` coupe avant lui : « Relancer » et « Corriger la demande »
+  // renvoient ensuite cette demande, ou sa version corrigée.
   app.post("/api/conversations/:id/fork", async (req, reply) => {
     const { id } = req.params as { id: string };
     const conv = getConversation(id);
     if (!conv) return reply.code(404).send({ ok: false, error: "Conversation introuvable" });
-    const { messageId } = (req.body ?? {}) as { messageId?: unknown };
+    const { messageId, before } = (req.body ?? {}) as { messageId?: unknown; before?: unknown };
     if (typeof messageId !== "string" || messageId.length === 0) {
       return reply.code(400).send({ ok: false, error: "messageId requis" });
     }
+    if (before !== undefined && typeof before !== "boolean") {
+      return reply.code(400).send({ ok: false, error: "before doit être un booléen" });
+    }
     const source = listMessages(id);
-    const cut = source.findIndex((m) => m.id === messageId);
-    if (cut < 0) {
+    const at = source.findIndex((m) => m.id === messageId);
+    if (at < 0) {
       return reply.code(400).send({ ok: false, error: "Ce message n'appartient pas à la conversation" });
     }
+    const copied = before === true ? at : at + 1;
 
     const variante = createConversation(
       `${conv.title} — variante`,
@@ -2312,7 +2318,7 @@ export async function buildApp(opts: BuildAppOptions = {}): Promise<BuiltApp> {
     if (conv.context_path) {
       updateConversation(variante.id, { contextPath: conv.context_path });
     }
-    for (const m of source.slice(0, cut + 1)) {
+    for (const m of source.slice(0, copied)) {
       // Findings Codex : (1) `meta.workflow_id` garderait des boutons actifs sur le
       // workflow de la conversation source → retiré de la copie ; (2) seuls les
       // statuts transitoires deviennent `done`, un message `error` reste `error`
@@ -2336,13 +2342,14 @@ export async function buildApp(opts: BuildAppOptions = {}): Promise<BuiltApp> {
       from: id,
       to: variante.id,
       message_id: messageId,
-      copied: cut + 1,
+      before: before === true,
+      copied,
     });
     return reply.send({
       ok: true,
       // Relue après la pose du contexte : l'objet de createConversation ne le porte pas.
       conversation: getConversation(variante.id) ?? variante,
-      copied: cut + 1,
+      copied,
       from: { conversationId: id, messageId },
     });
   });

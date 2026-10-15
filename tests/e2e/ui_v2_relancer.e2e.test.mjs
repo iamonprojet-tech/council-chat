@@ -1,0 +1,116 @@
+// Interface v2, Relancer et Corriger la demande, contre le vrai serveur de labo
+// (fournisseur simulé, aucune clé) : la variante est coupée AVANT la demande
+// (option serveur `before`), Relancer renvoie la même demande, Corriger la pose
+// dans la zone sans rien envoyer, « Relancer avec… » choisit une autre IA.
+
+import { strict as assert } from "node:assert";
+import { DatabaseSync } from "node:sqlite";
+import { after, before, describe, it } from "node:test";
+
+import { startHarness } from "./harness.mjs";
+
+let harness;
+
+before(async () => {
+  harness = await startHarness({ port: 8963, fixtureConnector: true });
+}, { timeout: 120_000 });
+
+after(async () => {
+  if (harness) await harness.close();
+});
+
+/** Discussion neuve : une demande et la réponse de Claude, la plus récente de la liste. */
+function seed(id) {
+  const db = new DatabaseSync(harness.dbPath, { timeout: 5_000 });
+  try {
+    const now = Date.now();
+    db.prepare("INSERT INTO conversations(id,title,mode,created_at,updated_at) VALUES(?,?,?,?,?)")
+      .run(id, `Délai de pose ${id}`, "direct", new Date(now - 60_000).toISOString(), new Date(now).toISOString());
+    const msg = db.prepare(`INSERT INTO messages
+      (id,conversation_id,role,author_id,author_name,tier,round,content,status,meta,created_at,thinking)
+      VALUES(?,?,?,?,?,?,?,?,?,?,?,?)`);
+    msg.run(`${id}-u`, id, "user", "user", "Vous", 1, 0, "Quel délai pour la pose ?", "done", "{}", new Date(now - 50_000).toISOString(), null);
+    msg.run(`${id}-a`, id, "assistant", "claude", "Claude", 1, 1, "Ancienne réponse : trois semaines.", "done", "{}", new Date(now - 40_000).toISOString(), null);
+  } finally {
+    db.close();
+  }
+}
+
+let v2On = false;
+async function open(id, commands) {
+  seed(id);
+  const opened = await harness.newPage({
+    beforeGoto: (p) => p.on("websocket", (socket) => socket.on("framesent", (frame) => commands.push(JSON.parse(String(frame.payload))))),
+  });
+  const { page } = opened;
+  if (!v2On) {
+    const r = await page.evaluate(async () => (await fetch("/api/settings/features", {
+      method: "POST", credentials: "same-origin", headers: { "content-type": "application/json" },
+      body: JSON.stringify({ key: "ui.v2.enabled", value: true }),
+    })).json());
+    assert.equal(r.ok, true, JSON.stringify(r));
+    v2On = true;
+    await page.reload({ waitUntil: "networkidle" });
+  }
+  await page.waitForSelector(".bclaude.bclaude--v2 .bclaude__top");
+  await page.locator(".v2-side").getByRole("button", { name: "Discuter", exact: true }).click();
+  await page.getByText("Ancienne réponse : trois semaines.").waitFor();
+  return opened;
+}
+
+const sends = (commands) => commands.filter((c) => c.type === "send");
+const bar = (page) => page.getByRole("group", { name: "Actions sur la réponse de Claude" });
+const messagesOf = (page, id) => page.evaluate(async (c) => (await (await fetch(`/api/conversations/${c}`, { credentials: "same-origin" })).json()).messages, id);
+
+describe("interface v2 : relancer et corriger la demande", () => {
+  it("Relancer : variante coupée avant la demande, même demande renvoyée, nouvelle réponse", async () => {
+    const commands = [];
+    const { ctx, page } = await open("rl-1", commands);
+    try {
+      await bar(page).getByRole("button", { name: "Relancer", exact: true }).click();
+      await page.getByText("Réponse locale du fournisseur simulé.").waitFor();
+      assert.equal(sends(commands).length, 1);
+      const sent = sends(commands)[0];
+      assert.equal(sent.text, "Quel délai pour la pose ?");
+      assert.notEqual(sent.conversationId, "rl-1", "dans la variante, pas dans l'original");
+      const variant = await messagesOf(page, sent.conversationId);
+      assert.deepEqual(variant.map((m) => m.content), ["Quel délai pour la pose ?", "Réponse locale du fournisseur simulé."]);
+      assert.equal(await page.getByText("Ancienne réponse : trois semaines.").count(), 0);
+      assert.equal((await messagesOf(page, "rl-1")).length, 2, "l'original est intact");
+    } finally {
+      await ctx.close();
+    }
+  });
+
+  it("Corriger la demande : texte pré-rempli, rien d'envoyé ; Relancer avec… une autre IA", async () => {
+    const commands = [];
+    const { ctx, page } = await open("rl-2", commands);
+    try {
+      await bar(page).getByRole("button", { name: "Corriger la demande" }).click();
+      await page.getByRole("heading", { name: "Que voulez-vous faire ?", level: 1 }).waitFor();
+      const box = page.getByRole("textbox", { name: "Message au conseil" });
+      await page.waitForFunction(() => document.querySelector("textarea.composer__input")?.value === "Quel délai pour la pose ?");
+      assert.equal(await box.evaluate((el) => el === document.activeElement), true, "le curseur est dans la zone");
+      assert.equal(sends(commands).length, 0);
+
+      // Retour à l'original, « Relancer avec… » : menu au clavier, Échap rend le focus.
+      await page.locator(".bclaude__conv", { hasText: "Délai de pose rl-2" }).filter({ hasNotText: "variante" }).first().click();
+      await page.getByText("Ancienne réponse : trois semaines.").waitFor();
+      const more = bar(page).getByRole("button", { name: "Relancer avec…" });
+      await more.click();
+      const menu = page.getByRole("menu", { name: "Relancer avec" });
+      await menu.waitFor();
+      assert.equal(await menu.getByRole("menuitem").first().evaluate((el) => el === document.activeElement), true);
+      await page.keyboard.press("Escape");
+      await menu.waitFor({ state: "detached" });
+      assert.equal(await more.evaluate((el) => el === document.activeElement), true);
+      await more.click();
+      await menu.getByRole("menuitem", { name: "Claude" }).click();
+      await page.getByText("Réponse locale du fournisseur simulé.").waitFor();
+      const sent = sends(commands)[0];
+      assert.deepEqual([sent.mode, sent.participantIds, sent.text], ["direct", ["claude"], "Quel délai pour la pose ?"]);
+    } finally {
+      await ctx.close();
+    }
+  });
+});

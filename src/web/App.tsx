@@ -9,6 +9,7 @@ import {
 import type { ConnectorInfo, Conversation, Message, Mode, Project, ServerEvent } from "./lib/types.ts";
 import { MODE_LABEL, MODES } from "./lib/modes.ts";
 import { resolveCoreCouncilIds } from "./lib/council_preset.ts";
+import { estimateTurnCost, needsCostConfirmation } from "./lib/turn_estimate.ts";
 import {
   costsByAuthor,
   formatEstimatedUsd,
@@ -899,9 +900,12 @@ export function App(): React.ReactElement {
     if (conversationId) sendTo(conversationId, text, binding);
   };
   // La conversation est passée explicitement : l'Accueil envoie dans celle qu'il vient de créer.
-  const sendTo = (target: string, text: string, binding?: ComposerSendBinding): void => {
+  // `over` : « Relancer avec… » une autre IA ou le débat, sans attendre que l'état suive.
+  const sendTo = (target: string, text: string, binding?: ComposerSendBinding, over?: { mode: Mode; participantIds: string[] }): void => {
     if (!wsRef.current) return;
-    if (mode === "projet") {
+    const turnMode = over?.mode ?? mode;
+    const ids = over?.participantIds ?? selected;
+    if (turnMode === "projet") {
       const currentProjectId = currentProject?.id ?? null;
       if (!matchesConfirmedProjectBinding(binding, target, currentProjectId)) {
         pushAlert("La conversation ou la cible Projet a changé. Aucun appel IA lancé ; confirme de nouveau.");
@@ -914,20 +918,20 @@ export function App(): React.ReactElement {
     const payload: Record<string, unknown> = {
       type: "send",
       conversationId: target,
-      mode,
+      mode: turnMode,
       text,
-      participantIds: selected,
-      judgeId: judgeId || selected[0],
+      participantIds: ids,
+      judgeId: (!over || ids.includes(judgeId) ? judgeId : "") || ids[0],
     };
-    if (mode === "discussion") {
+    if (turnMode === "discussion") {
       payload.maxRounds = maxRounds;
     }
-    if (mode === "projet") {
+    if (turnMode === "projet") {
       payload.expectedProjectId = binding!.expectedProjectId;
     }
     // PR-UX-V2 — shareThinking n'a d'effet que pour debate/discussion côté
     // backend. On envoie quand même la pref pour rester explicite.
-    if (mode === "debate" || mode === "discussion") {
+    if (turnMode === "debate" || turnMode === "discussion") {
       payload.shareThinking = useUIStore.getState().shareThinking;
     }
     wsRef.current.send(payload);
@@ -1142,6 +1146,44 @@ export function App(): React.ReactElement {
     setActiveNav("chats");
     setComposerFocusSignal((n) => n + 1);
     pushAlert(`Variante ouverte : ${r.copied ?? 0} message(s) repris, l'original est intact.`);
+  };
+
+  // Relancer / Corriger la demande : variante coupée AVANT la demande, puis la
+  // même demande renvoyée (Relancer, éventuellement avec d'autres IA) ou posée
+  // dans la zone pour être corrigée. Une relance qui demanderait une
+  // confirmation de coût attend elle aussi dans la zone : Envoyer la passe par
+  // la confirmation habituelle.
+  const relaunchFrom = async (userMessageId: string, text: string, edit: boolean, over?: { mode: Mode; participantIds: string[] }): Promise<void> => {
+    if (!conversationId) return;
+    if (!edit && busy) {
+      pushAlert("Un tour est en cours : attendez sa fin ou arrêtez-le.");
+      return;
+    }
+    const at = messages.findIndex((m) => m.id === userMessageId);
+    const historyChars = messages.slice(0, Math.max(0, at)).reduce((n, m) => n + m.content.length, 0);
+    const r = await api.forkConversation(conversationId, userMessageId, true);
+    if (!r.ok || !r.conversation) {
+      pushAlert(r.error ?? (edit ? "Impossible de corriger la demande." : "Impossible de relancer."));
+      return;
+    }
+    await reloadConversations();
+    await handleSelectConversation(r.conversation.id);
+    setActiveNav("chats");
+    const turn = over ?? { mode, participantIds: selected };
+    if (over) {
+      setMode(over.mode);
+      setSelected(over.participantIds);
+    }
+    const confirm = turn.mode === "projet" || needsCostConfirmation(estimateTurnCost({
+      mode: turn.mode, participantIds: turn.participantIds, maxRounds, promptChars: text.length, historyChars,
+    }));
+    if (edit || confirm) {
+      setComposerDraft(text);
+      setComposerFocusSignal((n) => n + 1);
+      if (!edit) pushAlert("Relance prête dans la zone de saisie : vérifiez le coût, puis envoyez.");
+      return;
+    }
+    sendTo(r.conversation.id, text, undefined, turn);
   };
 
   // P0 #10a — persiste le brouillon d'ordre de travail côté serveur.
@@ -1639,6 +1681,7 @@ export function App(): React.ReactElement {
           contextBudgetChars={settings?.contextBudget?.[mode]}
           onSummarizeRestart={() => void summarizeAndRestart()}
           onForkMessage={(id) => void forkFromMessage(id)}
+          onRelaunch={(id, text, edit, over) => void relaunchFrom(id, text, edit, over)}
           sessionCost={sessionCost}
           wsConnected={connected}
           activityEvents={activityEvents}

@@ -6,10 +6,10 @@
 // Repartir d'ici) sont dans une barre sous chaque réponse, une seule par
 // réponse du conseil.
 
-import { Fragment, memo, useCallback, useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent } from "react";
+import { Fragment, memo, useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent } from "react";
 import { useVirtualizer } from "@tanstack/react-virtual";
-import { Check, CheckCheck, Copy, GitBranch, Split, CircleHelp } from "lucide-react";
-import type { Message } from "../../lib/types.ts";
+import { Check, CheckCheck, ChevronDown, Copy, GitBranch, Pencil, RotateCcw, Split, CircleHelp } from "lucide-react";
+import type { Message, Mode } from "../../lib/types.ts";
 import { consensusCardFromMessage, type ConsensusCard } from "../../lib/consensus_card.ts";
 import { councilView, consensusView, groupTurns, judgeName, messageTime, progressText, roundBreak, type CouncilView, type RoundProgress, type Turn } from "../../lib/discuter_v2.ts";
 import { useUIStore } from "../../store/uiStore.ts";
@@ -19,7 +19,18 @@ import { ROUND_LABELS, SafeMessageBubble } from "../ChatThread.tsx";
 import { Elapsed } from "./Elapsed.tsx";
 import { ScrollToEnd } from "./ScrollToEnd.tsx";
 
-type Fork = ((messageId: string) => void) | undefined;
+/** Choix de « Relancer avec… » : une autre IA, ou le débat de l'équipe. */
+export interface RelaunchChoice {
+  label: string;
+  over: { mode: Mode; participantIds: string[] };
+}
+
+/** Actions des barres, stables d'un rendu à l'autre (les tours sont mémoïsés). */
+interface Acts {
+  fork?: (messageId: string) => void;
+  relaunch?: (ask: Message, edit: boolean, over?: RelaunchChoice["over"]) => void;
+  choices: () => RelaunchChoice[];
+}
 
 const roundLabel = (round: number): string => ROUND_LABELS[round] ?? `Round ${round}`;
 
@@ -31,22 +42,30 @@ export interface ThreadV2Props {
   /** Jamais vide : l'état vide a son propre écran. */
   messages: Message[];
   onFork?: (messageId: string) => void;
+  /** Relancer (`edit` faux) ou corriger (`edit` vrai) la demande d'un tour. */
+  onRelaunch?: (userMessageId: string, text: string, edit: boolean, over?: RelaunchChoice["over"]) => void;
+  relaunchWith?: RelaunchChoice[];
   /** Un tour tourne : ligne d'avancement sous la réponse en cours. */
   busy?: boolean;
   /** Dernier `round.start` du débat en cours, `null` hors débat. */
   progress?: RoundProgress | null;
 }
 
-export function ThreadV2({ messages, onFork, busy, progress }: ThreadV2Props): React.ReactElement {
+export function ThreadV2({ messages, onFork, onRelaunch, relaunchWith, busy, progress }: ThreadV2Props): React.ReactElement {
   const showThinking = useUIStore((s) => s.showThinking);
   const ref = useRef<HTMLDivElement>(null);
   const end = useRef<HTMLDivElement>(null);
-  // Référence stable, comme dans ChatThread : le parent recrée `onFork` à
+  // Références stables, comme dans ChatThread : le parent recrée ses rappels à
   // chaque chunk, ce qui cassait la mémoïsation de toutes les bulles.
-  const forkRef = useRef(onFork);
-  forkRef.current = onFork;
-  const stableFork = useCallback((id: string) => (forkRef.current as (messageId: string) => void)(id), []);
-  const fork = onFork ? stableFork : undefined;
+  const latest = useRef({ onFork, onRelaunch, relaunchWith });
+  latest.current = { onFork, onRelaunch, relaunchWith };
+  const canFork = onFork !== undefined;
+  const canRelaunch = onRelaunch !== undefined;
+  const acts = useMemo<Acts>(() => ({
+    fork: canFork ? (id) => latest.current.onFork!(id) : undefined,
+    relaunch: canRelaunch ? (ask, edit, over) => latest.current.onRelaunch!(ask.id, ask.content, edit, over) : undefined,
+    choices: () => latest.current.relaunchWith ?? [],
+  }), [canFork, canRelaunch]);
   const last = messages[messages.length - 1];
   const turns = groupTurns(messages);
   const lastTurn = turns[turns.length - 1].key;
@@ -110,12 +129,12 @@ export function ThreadV2({ messages, onFork, busy, progress }: ThreadV2Props): R
               className="v2-thread__item"
               style={{ transform: `translateY(${v.start - margin}px)`, paddingTop: v.index > 0 ? TURN_GAP : 0 }}
             >
-              <MemoTurn turn={turns[v.index]} last={v.index === turns.length - 1} showThinking={showThinking} onFork={fork} />
+              <MemoTurn turn={turns[v.index]} last={v.index === turns.length - 1} showThinking={showThinking} acts={acts} />
             </div>
           ))}
         </div>
       ) : (
-        turns.map((turn, i) => <MemoTurn key={turn.key} turn={turn} last={i === turns.length - 1} showThinking={showThinking} onFork={fork} />)
+        turns.map((turn, i) => <MemoTurn key={turn.key} turn={turn} last={i === turns.length - 1} showThinking={showThinking} acts={acts} />)
       )}
       {busy && (
         // Seul le texte s'annonce ; le décompte, chaque seconde, se tait.
@@ -136,10 +155,10 @@ interface TurnProps {
   /** Dernier tour : ses actions restent visibles sans survol. */
   last: boolean;
   showThinking: boolean;
-  onFork: Fork;
+  acts: Acts;
 }
 
-function TurnV2({ turn, last, showThinking, onFork }: TurnProps): React.ReactElement {
+function TurnV2({ turn, last, showThinking, acts }: TurnProps): React.ReactElement {
   const council = councilView(turn.replies);
   return (
     <div className="v2-turn" data-last={last || undefined}>
@@ -150,13 +169,13 @@ function TurnV2({ turn, last, showThinking, onFork }: TurnProps): React.ReactEle
         </div>
       )}
       {council ? (
-        <CouncilAnswer view={council} showThinking={showThinking} onFork={onFork} />
+        <CouncilAnswer view={council} ask={turn.user} showThinking={showThinking} acts={acts} />
       ) : (
         turn.replies.map((m, i) => (
           <Fragment key={m.id}>
             {roundBreak(turn.replies, i) && <div className="round-sep">{roundLabel(m.round)}</div>}
             <Reply m={m} showThinking={showThinking} />
-            {m.role !== "system" && <MessageActions m={m} onFork={onFork} />}
+            {m.role !== "system" && <MessageActions m={m} ask={turn.user} acts={acts} />}
           </Fragment>
         ))
       )}
@@ -167,13 +186,15 @@ function TurnV2({ turn, last, showThinking, onFork }: TurnProps): React.ReactEle
 /** Un tour ne se redessine que si l'un de ses messages a changé (le streaming
  * ne touche que le dernier). */
 const MemoTurn = memo(TurnV2, (a, b) =>
-  a.last === b.last && a.showThinking === b.showThinking && a.onFork === b.onFork && a.turn.user === b.turn.user &&
+  a.last === b.last && a.showThinking === b.showThinking && a.acts === b.acts && a.turn.user === b.turn.user &&
   a.turn.replies.length === b.turn.replies.length && a.turn.replies.every((m, i) => m === b.turn.replies[i]));
 
 interface MessageActionsProps {
   /** Le message copié, et le point de départ de « Repartir d'ici ». */
   m: Message;
-  onFork: Fork;
+  /** La demande du tour : ce que Relancer renvoie et Corriger pré-remplit. */
+  ask: Message | null;
+  acts: Acts;
 }
 
 /**
@@ -182,9 +203,10 @@ interface MessageActionsProps {
  * sa hauteur est déjà réservée : le fil ne saute pas quand elle apparaît.
  * Idée reprise de LibreChat (client/src/components/Chat/Messages/styles.ts).
  */
-function MessageActions({ m, onFork }: MessageActionsProps): React.ReactElement {
+function MessageActions({ m, ask, acts }: MessageActionsProps): React.ReactElement {
   // Retour de la copie, affiché deux secondes : réussie, ou refusée par le navigateur.
   const [copied, setCopied] = useState<"Copié" | "Copie impossible" | null>(null);
+  const [menu, setMenu] = useState(false);
   useEffect(() => {
     if (!copied) return;
     const t = setTimeout(() => setCopied(null), 2000);
@@ -205,12 +227,69 @@ function MessageActions({ m, onFork }: MessageActionsProps): React.ReactElement 
           <span>{copied ?? "Copier"}</span>
         </button>
       )}
-      {/* Une sortie locale (/search) n'est pas en base : on ne peut pas en repartir. */}
-      {onFork && !m.meta?.local && (
-        <button type="button" className="v2-quiet v2-quiet--sm" onClick={() => onFork(m.id)}>
+      {/* Une sortie locale (/search) n'est pas en base : ni relance ni reprise. */}
+      {acts.relaunch && ask && !m.meta?.local && (
+        <>
+          <button type="button" className="v2-quiet v2-quiet--sm" onClick={() => acts.relaunch!(ask, false)}>
+            <RotateCcw aria-hidden="true" /><span>Relancer</span>
+          </button>
+          <span className="v2-actions__more">
+            <button type="button" className="v2-quiet v2-quiet--sm" aria-haspopup="menu" aria-expanded={menu} aria-label="Relancer avec…" onClick={() => setMenu((v) => !v)}>
+              <ChevronDown aria-hidden="true" />
+            </button>
+            {menu && <RelaunchMenu choices={acts.choices()} onPick={(over) => { setMenu(false); acts.relaunch!(ask, false, over); }} onClose={() => setMenu(false)} />}
+          </span>
+          <button type="button" className="v2-quiet v2-quiet--sm" onClick={() => acts.relaunch!(ask, true)}>
+            <Pencil aria-hidden="true" /><span>Corriger la demande</span>
+          </button>
+        </>
+      )}
+      {acts.fork && !m.meta?.local && (
+        <button type="button" className="v2-quiet v2-quiet--sm" onClick={() => acts.fork!(m.id)}>
           <GitBranch aria-hidden="true" /><span>Repartir d’ici</span>
         </button>
       )}
+    </div>
+  );
+}
+
+interface RelaunchMenuProps {
+  choices: RelaunchChoice[];
+  onPick: (over: RelaunchChoice["over"]) => void;
+  onClose: () => void;
+}
+
+/** Menu « Relancer avec… » : flèches pour se déplacer, Échap ou un clic dehors le ferme. */
+function RelaunchMenu({ choices, onPick, onClose }: RelaunchMenuProps): React.ReactElement {
+  const box = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    const items = (): HTMLElement[] => [...box.current!.querySelectorAll<HTMLElement>("[role=menuitem]")];
+    items()[0]?.focus();
+    const onDown = (e: MouseEvent): void => {
+      if (!box.current!.parentElement!.contains(e.target as Node)) onClose();
+    };
+    document.addEventListener("mousedown", onDown);
+    return () => document.removeEventListener("mousedown", onDown);
+  }, []);
+  const onKey = (e: KeyboardEvent<HTMLDivElement>): void => {
+    const items = [...box.current!.querySelectorAll<HTMLElement>("[role=menuitem]")];
+    const at = items.indexOf(document.activeElement as HTMLElement);
+    if (e.key === "Escape") {
+      onClose();
+      (box.current!.previousElementSibling as HTMLElement).focus();
+    } else if (e.key === "ArrowDown" || e.key === "ArrowUp") {
+      e.preventDefault();
+      items[(at + (e.key === "ArrowDown" ? 1 : items.length - 1)) % items.length].focus();
+    }
+  };
+  return (
+    <div ref={box} className="v2-menu" role="menu" aria-label="Relancer avec" onKeyDown={onKey}>
+      {choices.length === 0 && <p className="v2-menu__empty">Aucune autre IA disponible.</p>}
+      {choices.map((c) => (
+        <button key={c.label} type="button" role="menuitem" className="v2-menu__item" tabIndex={-1} onClick={() => onPick(c.over)}>
+          {c.label}
+        </button>
+      ))}
     </div>
   );
 }
@@ -249,11 +328,12 @@ function ConsensusV2({ card }: ConsensusV2Props): React.ReactElement {
 
 interface CouncilProps {
   view: CouncilView;
+  ask: Message | null;
   showThinking: boolean;
-  onFork: Fork;
+  acts: Acts;
 }
 
-function CouncilAnswer({ view, showThinking, onFork }: CouncilProps): React.ReactElement {
+function CouncilAnswer({ view, ask, showThinking, acts }: CouncilProps): React.ReactElement {
   const [picked, setPicked] = useState<string | null>(null);
   const tabs = useRef<Array<HTMLButtonElement | null>>([]);
   const { synthesis, note, opinions } = view;
@@ -283,7 +363,7 @@ function CouncilAnswer({ view, showThinking, onFork }: CouncilProps): React.Reac
       )}
       {note && <p className="v2-consensus__note">{note.content}</p>}
       {/* La barre ferme la synthèse, après sa ligne de verdict. */}
-      {synthesis && <MessageActions m={synthesis} onFork={onFork} />}
+      {synthesis && <MessageActions m={synthesis} ask={ask} acts={acts} />}
       {current && (
         <div className="v2-opinions">
           <h3 className="v2-h2">L’avis de chaque IA</h3>
@@ -315,14 +395,15 @@ function CouncilAnswer({ view, showThinking, onFork }: CouncilProps): React.Reac
               </Fragment>
             ))}
             {/* Sans synthèse (débat arrêté avant le juge), la barre suit l'avis affiché. */}
-            {!synthesis && <MessageActions key={current.messages[current.messages.length - 1].id} m={current.messages[current.messages.length - 1]} onFork={onFork} />}
+            {!synthesis && <MessageActions key={current.messages[current.messages.length - 1].id} m={current.messages[current.messages.length - 1]} ask={ask} acts={acts} />}
           </div>
         </div>
       )}
       {view.rest.map((m) => (
         <Fragment key={m.id}>
           <Reply m={m} showThinking={showThinking} />
-          {m.role !== "system" && <MessageActions m={m} onFork={onFork} />}
+          {/* Hors tour : rien à relancer, la demande du tour est celle du conseil. */}
+          {m.role !== "system" && <MessageActions m={m} ask={null} acts={acts} />}
         </Fragment>
       ))}
     </article>

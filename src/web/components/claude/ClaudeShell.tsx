@@ -17,7 +17,7 @@ import type { ActivityEvent } from "../ActivityFeed.tsx";
 import { AutonomyHaltButton } from "../AutonomyHaltButton.tsx";
 import { ChatThread } from "../ChatThread.tsx";
 import { PixelAvatarsContext } from "../PixelAvatar.tsx";
-import { ThreadV2 } from "./ThreadV2.tsx";
+import { ThreadV2, type RelaunchChoice } from "./ThreadV2.tsx";
 import { V2Me, V2SettingsButton, V2SideNav, V2StatusBar, V2Toolbar, useNewRequestShortcut, useShellStatus } from "./ShellV2.tsx";
 import { chatMeta, conversationTitle, groupRecents, projectLine } from "../../lib/shell_v2.ts";
 import type { RoundProgress } from "../../lib/discuter_v2.ts";
@@ -123,6 +123,8 @@ export interface ClaudeShellProps {
   roundProgress?: RoundProgress | null;
   /** Un tour tourne (contrairement à `busy`, vrai aussi pendant un chargement). */
   generating?: boolean;
+  /** v2 : Relancer ou Corriger la demande d'un tour (barre d'actions). */
+  onRelaunch?: (userMessageId: string, text: string, edit: boolean, over?: RelaunchChoice["over"]) => void;
   /** Plafond de contexte du mode courant, en caractères (#48). */
   contextBudgetChars?: number;
   /** Repart d'une conversation neuve amorcée par un résumé (#48 / #49). */
@@ -240,6 +242,10 @@ export function ClaudeShell(props: ClaudeShellProps): React.ReactElement {
   const contexteTendu = remplissage >= 0.7;
 
   const { ready: okCount, total, ratio: health } = systemHealth(props.connectors);
+  // « Relancer avec… » : chaque IA disponible seule, puis le débat de l'équipe choisie.
+  const relaunchWith: RelaunchChoice[] = props.connectors.filter(isConnectorSelectable)
+    .map((c): RelaunchChoice => ({ label: c.displayName, over: { mode: "direct", participantIds: [c.id] } }))
+    .concat(props.selected.length > 1 ? [{ label: `Le débat (${props.selected.length} IA)`, over: { mode: "debate", participantIds: props.selected } }] : []);
   const recent = props.activityEvents.slice(-6).reverse();
   const usageCosts = props.historicalCosts ?? [];
   const maxCost = Math.max(0.01, ...usageCosts);
@@ -529,7 +535,7 @@ export function ClaudeShell(props: ClaudeShellProps): React.ReactElement {
                         fil d'Ariane, d'où le rendu hors écran. */}
                     <h1 className="sr-only">{currentConvTitle}</h1>
                     {v2
-                      ? <ThreadV2 messages={props.messages} onFork={props.onForkMessage} busy={props.generating} progress={props.roundProgress} />
+                      ? <ThreadV2 messages={props.messages} onFork={props.onForkMessage} onRelaunch={props.onRelaunch} relaunchWith={relaunchWith} busy={props.generating} progress={props.roundProgress} />
                       : <ChatThread messages={props.messages} onFork={props.onForkMessage} />}
                   </>
                 )}

@@ -82,6 +82,10 @@ Budget : eval cost-stop $10, Spheron $0.88/h, H24 ≥60M tokens/mois 30j.
 
 ## 7. JOURNAL
 
+### 2026-10-15 soir — Discuter v2 : Relancer et Corriger la demande (vague 0.3 du plan v3)
+Quoi : `POST /api/conversations/:id/fork` accepte `before: true` (copie jusqu'au message exclu ; booléen exigé). Barre d'actions : « Relancer » (variante coupée avant la demande, même demande renvoyée), « Relancer avec… » (une autre IA seule, ou le débat de l'équipe choisie), « Corriger la demande » (variante + texte pré-rempli, rien d'envoyé). Une relance qui demanderait une confirmation de coût attend dans la zone de saisie.
+Pourquoi : impossible auparavant (la bifurcation copiait le message visé inclus). Empilée sur 0.2.
+
 ### 2026-10-15 soir — Discuter v2 : barre d'actions des messages (vague 0.2 du plan v3)
 Quoi : sous chaque réponse, une barre « Copier » (le Markdown de la réponse) et « Repartir d'ici » ; une seule barre sous la synthèse du conseil (« Repartir d'ici » y apparaissait six fois, sous la demande, la note et chaque avis) ; révélée au survol et au focus, toujours visible sur le dernier tour et au tactile (44 px) ; hauteur réservée pendant l'écriture.
 Pourquoi : aucune action sur une réponse (P0 de l'étude LibreChat). Empilée sur la PR 0.1.
