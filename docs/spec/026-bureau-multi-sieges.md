@@ -337,7 +337,16 @@ Vérifié sur `origin/main` au commit `7a66b42` :
   (`src/server/projects/routes.ts:47-50`) ; `GET /api/engine/runs/:id` renvoie n'importe quel run
   (`src/server/engine/routes.ts:507-511`) et la table `engine_runs` n'a pas de colonne `user_id`
   (`db.ts:769`). En multi-sièges, connaître un identifiant suffirait à lire le travail d'un autre
-  (R8). **Acceptable en mono-utilisateur, inacceptable en multi-sièges** : un
+  (R8).
+- **Routes réservées au propriétaire de l'instance**, ouvertes aujourd'hui à toute session : le
+  terminal de l'hôte (`/api/terminal/*`, protégé par la seule session, `src/server/routes/terminal.ts:12-13`),
+  la rotation du secret maître et la gestion de toutes les sessions (`POST /api/auth/rotate`,
+  `GET /api/auth/sessions`, `POST /api/auth/sessions/revoke`, `src/server/app.ts:1069`, `1087`,
+  `1108`). En multi-sièges, un salarié connecté y aurait accès (R9).
+- **Clés et adaptateurs globaux** : les adaptateurs MCP sont un registre unique pour l'instance
+  (`src/server/mcp/gateway/gateway.ts:65`) et l'installation d'un connecteur écrit la clé dans
+  `process.env` (`src/server/connectors_marketplace/routes.ts:38`). Deux sièges partageraient la
+  même clé, contraire au « coffre séparé par siège » de 023 B.7 (R10). **Acceptable en mono-utilisateur, inacceptable en multi-sièges** : un
   salarié pourrait se faire passer pour un autre en changeant l'en-tête (risque R1).
 - **Projets sans propriétaire ni membres** : table `projects` (`db.ts:214-223`).
 - **Diffusion à tous** : `broadcast` écrit sur toutes les sockets (`app.ts:833-842`) ;
@@ -359,14 +368,16 @@ Les PR B0 à B6 de la 023 restent valables ; les lignes « S » sont ajoutées p
 | S1 | comptes nominatifs : table des sièges, connexion par personne, session → siège | S0 |
 | S2 | identité **centralisée** : plus aucune identité codée en dur (les 21 fichiers de la section 8 : moteur, politique MCP, démon d'autonomie, OAuth…), le siège de la session est propagé jusqu'aux runs et aux outils ; test de bout en bout depuis un second siège (une mission lancée par lui s'exécute avec son identité et ses droits, jamais ceux d'un autre) ; et : un seul point dérive `user_id` de la session pour toutes les routes (les 12 fichiers de la section 8 et toute route future) ; en-tête `x-boby-user` ignoré en mode Équipe ; test d'en-tête forgé sur chacune de ces routes (runs, approbations, projets, workflows…) et test qui échoue si un nouveau fichier lit cet en-tête | S1 |
 | S2b | **autorisation par objet** sur chaque liste, lecture et mutation (projets, runs agentiques et moteur, workflows, conversations, validations, fichiers…) : propriétaire, membre autorisé ou refus ; colonne propriétaire ajoutée où elle manque (`engine_runs`) ; tests croisés entre deux sièges qui connaissent l'identifiant de l'autre | S2 |
+| S2c | **routes privilégiées fermées** : matrice exhaustive des routes réservées au propriétaire de la plateforme (terminal, secret maître, sessions, réglages globaux…), refus par défaut pour tout siège d'entreprise, rôle « propriétaire de la plateforme » distinct des rôles de la section 3.2 ; tests par siège | S1 |
+| S2d | **clés par siège** : chaque appel d'outil ou de connecteur résout les clés du siège authentifié, sans état secret global (`process.env`, adaptateur partagé) ; test concurrent avec deux sièges et deux clés témoins | S2 |
 | B1 (023) | routage WebSocket par destinataire (`sendTo`, abonnement vérifié) | S1 |
-| S3 | projets : propriétaire, projets partagés, membres, sélecteur « visible par … » ; livré gate OFF ; le partage ne s'active qu'après B5 (attestations, délai de la section 5) | S2b, B0 |
+| S3 | projets : propriétaire, projets partagés, membres, sélecteur « visible par … » ; livré gate OFF ; le partage ne s'active qu'après B5 et S5 (attestations, délai, mentions) | S2b, B0 |
 | B2 (023) | projection d'équipe minimisée selon la matrice 3.3, schéma strict, liste noire de champs | B1, S3 |
 | S4 | scène par projet partagé (IA et humains du projet) | B2 |
 | B3, B4 (023) | vue d'équipe et journal des consultations ; miroir, « Qui a consulté mon poste », partages | B2 |
-| B5 (023) | réglages, attestations, délai (section 5), plage horaire | B2, B0 |
+| B5 (023) | réglages, attestations, délai (section 5), plage horaire ; gate serveur fermé jusqu'à S5 | B2, B0 |
 | B6 (023) | validations du responsable, budgets et quotas par personne | B3, specs 011 et 017 (023, Ordre de livraison) |
-| S5 | textes de la section 7.1 dans l'écran, notice de l'entreprise consultable | B5 |
+| S5 | textes de la section 7.1 dans l'écran, notice de l'entreprise consultable ; **prérequis de toute activation** (vue d'équipe, projets partagés) | B5 |
 
 ## 10. Risques
 
@@ -384,6 +395,9 @@ Les PR B0 à B6 de la 023 restent valables ; les lignes « S » sont ajoutées p
   attestations horodatées, visibles des salariés, responsabilité contractuelle du client.
 - **R8, lecture du travail d'un autre par son identifiant** (aucune autorisation par objet
   aujourd'hui, section 8). *Parade* : S2b avant tout multi-sièges.
+- **R9, prise de contrôle de l'instance** par un salarié via le terminal ou la gestion des
+  sessions (section 8). *Parade* : S2c avant tout multi-sièges.
+- **R10, clés mélangées entre sièges** (section 8). *Parade* : S2d.
 - **R7, salariés hors de France** : règles d'information et de consultation différentes. *Parade* :
   offre Équipe vendue en France d'abord ; question au juriste.
 
