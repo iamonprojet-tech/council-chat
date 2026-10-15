@@ -256,6 +256,21 @@ test("approbation du plan → 202, run relancé et instantané présenté", asyn
   // Le run n'est plus en attente : l'approbation a été consommée.
   assert.notEqual(body.run.status, "awaiting_plan_approval");
   assert.equal(getPendingConfirm(confirmId)!.status, "approved");
+  // Plan v3 : aucun effet parti à la réponse → « Annuler » (arrêter la mission) encore possible.
+  assert.equal(body.cancellable, !["done", "aborted", "error"].includes(body.run.status));
+  assert.equal(body.effect_started_at, null);
+  assert.equal(body.run.effect_started_at, null);
+  assert.equal(body.run.result_to_verify, false);
+});
+
+test("après le départ d'un effet de la mission, la fiche le montre (plus d'« Annuler »)", async () => {
+  setSetting("engine.enabled", "true");
+  const { trackEffect } = await import("../effect_log.ts");
+  const { id } = seedAwaitingRun();
+  assert.equal((await post(id, "approved")).json().effect_started_at, null);
+  trackEffect({ conversation_id: `engine:${id}`, tool: "github.create_pr" }).start();
+  const shown = (await app.inject({ method: "GET", url: `/api/engine/runs/${id}`, headers: { "x-boby-user": "bibi" } })).json().run;
+  assert.ok(shown.effect_started_at);
 });
 
 test("double approbation concurrente → un seul resume et aucun écrasement par le second POST", async () => {
@@ -1030,4 +1045,18 @@ test("la reprise après approbation transmet participants à runEngine", async (
   // Et l'omission, quand elle a lieu pour de bon, doit laisser une trace.
   const moteur = readFileSync(new URL("./run_engine.ts", import.meta.url), "utf8");
   assert.match(moteur, /engine\.review_skipped/);
+});
+
+// DOIT rester le dernier test du fichier : la fermeture des admissions est définitive pour le processus.
+test("extinction pendant l'approbation : la mission reprise est aborted, pas en échec", async () => {
+  setSetting("engine.enabled", "true");
+  const { closeEngineAdmissions } = await import("./runtime.ts");
+  const { id } = seedAwaitingRun();
+  closeEngineAdmissions();
+  const res = await post(id, "approved");
+  assert.equal(res.statusCode, 202);
+  assert.equal(res.json().cancellable, false, "rien ne démarrera : pas d'« Annuler »");
+  for (let i = 0; i < 50 && getEngineRun(id)!.status !== "aborted"; i++) await new Promise((r) => setTimeout(r, 20));
+  assert.equal(getEngineRun(id)!.status, "aborted");
+  assert.match(getEngineRun(id)!.error ?? "", /admissions fermées/);
 });

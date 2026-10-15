@@ -87,7 +87,7 @@ test("un run réellement orphelin est interrompu ET journalisé explicitement", 
   store.reconcileEngineRunsAtBootDetailed();
 
   const apres = store.getEngineRun(run.id)!;
-  assert.equal(apres.status, "interrupted");
+  assert.equal(apres.status, "aborted");
   const kinds = auditKinds(run.id);
   assert.ok(
     kinds.includes("engine.interrupted_at_boot"),
@@ -103,8 +103,8 @@ test("un run réellement orphelin est interrompu ET journalisé explicitement", 
   assert.equal(payload.phase, "execute");
   assert.equal(
     payload.effect_outcome,
-    "unknown",
-    "l'issue incertaine doit être déclarée, pas supposée",
+    "none_traced_in_flight",
+    "aucun effet tracé en cours : rien à vérifier (cas « effet parti » : effect_log.test.ts)",
   );
 });
 

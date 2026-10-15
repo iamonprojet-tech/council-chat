@@ -139,6 +139,9 @@ describe("POST /api/workflows/:id/approve", () => {
       assert.equal(getWorkflow("wf-approve-routes")?.status, "done");
       // Le checkpoint a été consommé : il n'est plus rejouable.
       assert.notEqual(getPendingConfirm(pending.id)?.status, "pending");
+      // Plan v3 : simulation (aucun effet parti), workflow fini → plus d'« Annuler ».
+      assert.equal(res.json().effect_started_at, null);
+      assert.equal(res.json().cancellable, false);
     });
   });
 });

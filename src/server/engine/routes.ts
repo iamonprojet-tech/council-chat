@@ -22,6 +22,7 @@ import { runEngine } from "./run_engine.ts";
 import { withMissionIdentityBadge } from "../continuity/policy.ts";
 import { isEngineEnabled, selfAuditGovernanceError } from "./config.ts";
 import { stopEngineRun } from "./stop.ts";
+import { isEngineShuttingDown } from "./runtime.ts";
 import { getEngineRun, listActiveEngineRuns, listEngineRuns, updateEngineRun, countActiveForProject } from "./store.ts";
 import {
   decidePlan,
@@ -51,6 +52,7 @@ import { extractEnginePlanPreview } from "./plan_preview.ts";
 import { listMessages } from "../db.ts";
 import { goalFingerprint } from "../audit_goal.ts";
 import { missionCost } from "../billing/task_cost.ts";
+import { decisionEffectState } from "../effect_log.ts";
 
 // Emit no-op pour POST /api/engine/run (déclencheur dry-run/test, non-streamé).
 // approve-plan, lui, streame l'exécution post-approbation via `broadcast` (la WS).
@@ -108,6 +110,8 @@ function presentEngineRun(
     project_name: project?.name ?? null,
     project_slug: project?.slug ?? null,
     ...missionCost(run.id),
+    // Plan v3 : premier effet parti de la mission (null : aucun) ; result_to_verify vient du run.
+    effect_started_at: decisionEffectState({ conversation_id: `engine:${run.id}` }, "", false).effect_started_at,
   };
 }
 
@@ -651,6 +655,7 @@ export function registerEngineRoutes(app: FastifyInstance, broadcast: Emit): voi
       // fantôme. NB : un crash process pendant l'exécution est rattrapé par
       // reconcileEngineRunsAtBoot() au redémarrage (run → 'interrupted') — même fenêtre que
       // la version awaited précédente, pas une régression.
+      const decidedAt = new Date().toISOString();
       void runEngine({
         goal: run.goal,
         conversationId: run.conversation_id,
@@ -674,7 +679,8 @@ export function registerEngineRoutes(app: FastifyInstance, broadcast: Emit): voi
         const msg = (e instanceof Error ? e.message : String(e)).slice(0, 500);
         try {
           updateEngineRun(run.id, {
-            status: "error",
+            // Admissions fermées par l'extinction : la mission est coupée, pas en échec (plan v3, question 15).
+            status: isEngineShuttingDown() ? "aborted" : "error",
             error: `resume impossible: ${msg}`,
             finished_at: new Date().toISOString(),
           });
@@ -691,11 +697,15 @@ export function registerEngineRoutes(app: FastifyInstance, broadcast: Emit): voi
       // instantané (peut être transitoire) ; le live arrive par la WS, l'état final par
       // le polling du panneau. `resumed:true` distingue ce cas du `denied` synchrone.
       const resumed = getEngineRun(id);
+      const open = resumed !== null && !isEngineShuttingDown()
+        && !["done", "aborted", "error", "interrupted"].includes(resumed.status);
       return reply.code(202).send({
         ok: true,
         decision,
         run: resumed ? presentEngineRun(resumed, user_id) : resumed,
         resumed: true,
+        // Plan v3 : « Annuler » (= arrêter la mission) tant qu'aucun effet n'est parti depuis l'accord.
+        ...decisionEffectState({ conversation_id: `engine:${id}` }, decidedAt, open),
       });
     },
   );

@@ -48,6 +48,7 @@ import { bindRunToolResults } from "./tool_result_store.ts";
 import { abortActiveRun, isRunActive } from "./active_runs.ts";
 import { insertAuditEvent } from "../db.ts";
 import { waitAtMost, type StopReport } from "../stop_report.ts";
+import { decisionEffectState } from "../effect_log.ts";
 
 const TERMINAL_RUN_STATUSES: ReadonlySet<string> = new Set([
   "done", "max_iterations", "aborted", "error", "cost_exceeded", "guard_stopped",
@@ -378,6 +379,7 @@ export function registerAgenticRoutes(app: FastifyInstance): void {
     });
 
     // Reprend la boucle depuis l'état persisté.
+    const decidedAt = new Date().toISOString();
     const result = await resumeAgenticLoop({
       user_id,
       conversation_id: run.conversation_id,
@@ -405,6 +407,8 @@ export function registerAgenticRoutes(app: FastifyInstance): void {
         decision,
         status: result.status,
       },
+      // Plan v3 : « Annuler » tant qu'aucun effet de ce run n'est parti depuis la décision.
+      ...decisionEffectState({ run_id: run.id }, decidedAt, result.status === "needs_confirm"),
     });
   });
 }

@@ -47,7 +47,7 @@ test("la clôture pendant VERIFY termine le moteur sans collecte ni proposition"
       },
     });
     assert.equal(collected, false, "aucune collecte après clôture des admissions");
-    assert.equal(run.status, "error");
+    assert.equal(run.status, "aborted", "coupée par l'extinction, pas en échec");
     assert.equal(run.patch_proposal_id, null);
     assert.ok(run.finished_at);
     await awaitEngineExecutionDrain();
