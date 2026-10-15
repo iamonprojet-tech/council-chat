@@ -100,7 +100,7 @@ test("route GET /api/fx/rates : 401 sans session, taux sinon, sans cache HTTP", 
     const res = await app.inject({ method: "GET", url: "/api/fx/rates", headers: { cookie: "session=ok" } });
     assert.deepEqual([res.statusCode, res.headers["cache-control"], res.json().ok, res.json().date, res.json().rates], [200, "no-store", true, "2026-10-14", RATES]);
     assert.deepEqual(res.json().billing.claude, { label: "Anthropic", currency: "USD" });
-    assert.equal(res.json().billing.deepseek.currency, null, "devise selon le compte : non affirmée");
+    assert.equal(res.json().billing.deepseek_api.currency, null, "devise selon le compte : non affirmée");
     // Hors fetch injecté, aucun appel réseau sous NODE_ENV=test ; sans aucun taux, la devise de facturation reste lisible.
     _setFxFetchForTest(null);
     db.prepare("DELETE FROM settings WHERE key = 'fx.ecb.last'").run();

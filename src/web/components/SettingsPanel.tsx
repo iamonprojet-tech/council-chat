@@ -12,7 +12,6 @@ import { AskHumanSettings } from "./AskHumanSettings.tsx";
 import { FeatureSettings } from "./FeatureSettings.tsx";
 import { useUIStore } from "../store/uiStore.ts";
 import { currencyOptions, fxNote, parseFxReply, type FxRates } from "../lib/money.ts";
-
 const CURRENCY_NAMES = new Intl.DisplayNames("fr", { type: "currency" });
 
 interface Props {

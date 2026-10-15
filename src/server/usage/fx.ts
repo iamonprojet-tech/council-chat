@@ -13,16 +13,17 @@ const KEY = "fx.ecb.last";
 const DATE = /^\d{4}-\d{2}-\d{2}$/;
 const CODE = /^[A-Z]{3}$/;
 
-/** Fournisseur (familles de billing/budget.ts, quotas.ts, médias) → nom, devise de facturation (vérifiée le 15/10/2026).
- * null : selon le compte (Google : compte Cloud Billing ; DeepSeek : CNY ou USD), boby ne l'affirme pas. */
+/** Identifiant de connecteur (comme `ProviderQuota.id`, `daily_agent_calls.agent`) ou de média → nom, devise de facturation
+ * (vérifiée le 15/10/2026). null : selon le compte (Google : compte Cloud Billing ; DeepSeek : CNY ou USD, ou OpenRouter). */
 export const BILLING: Record<string, { label: string; currency: string | null }> = {
   claude: { label: "Anthropic", currency: "USD" },
   codex: { label: "OpenAI", currency: "USD" },
   gemini: { label: "Google", currency: null },
   kimi: { label: "Moonshot", currency: "USD" },
-  deepseek: { label: "DeepSeek", currency: null },
-  grok: { label: "xAI", currency: "USD" },
-  glm: { label: "Z.ai", currency: "USD" },
+  moonshot_api: { label: "Moonshot", currency: "USD" },
+  deepseek_api: { label: "DeepSeek", currency: null },
+  grok_api: { label: "xAI", currency: "USD" },
+  glm_api: { label: "Z.ai", currency: "USD" },
   openrouter: { label: "OpenRouter", currency: "USD" },
   fal: { label: "fal", currency: "USD" },
 };
