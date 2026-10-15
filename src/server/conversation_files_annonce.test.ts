@@ -4,6 +4,7 @@
 import "./test_helpers/force_test_db.ts";
 
 import assert from "node:assert/strict";
+import { tmpdir } from "node:os";
 import { test } from "node:test";
 import Fastify from "fastify";
 
@@ -11,7 +12,7 @@ import { parseSendCommand } from "./app.ts";
 import { getConnector } from "./connectors/registry.ts";
 import type { AskRequest, ReplyChunk, ReplyHandle } from "./connectors/types.ts";
 import { registerConversationFileRoutes } from "./conversation_files.ts";
-import { createConversation, listMessages } from "./db.ts";
+import { createConversation, listMessages, setContextPath } from "./db.ts";
 import { upsertEntry } from "./mcp/gateway/tools_registry.ts";
 import { runTurn } from "./orchestrator.ts";
 
@@ -36,6 +37,26 @@ test("parseSendCommand : fileIds facultatif, tableau de 10 chaînes au plus", ()
   const cmd = { type: "send", conversationId: "c", mode: "direct", text: "t", participantIds: ["mock"] };
   assert.deepEqual((parseSendCommand({ ...cmd, fileIds: ["f1"] }) as { fileIds?: string[] }).fileIds, ["f1"]);
   for (const fileIds of ["f1", [1], Array(11).fill("f")]) assert.equal(parseSendCommand({ ...cmd, fileIds }), "fileIds invalide");
+});
+
+test("tour avec pièce jointe : aucun dossier de contexte (donc aucun outil de lecture) n'est ouvert", async () => {
+  const mock = getConnector("mock")!;
+  const originalSend = mock.sendMessage;
+  const originalFetch = mock.fetchReply;
+  const seen: Array<string | undefined> = [];
+  mock.sendMessage = async (req: AskRequest): Promise<ReplyHandle> => { seen.push(req.contextPath); return { connectorId: mock.id, internal: req }; };
+  mock.fetchReply = async function* (): AsyncGenerator<ReplyChunk> { yield { delta: "ok" }; };
+  try {
+    const conv = createConversation("contexte", "direct");
+    setContextPath(conv.id, tmpdir());
+    const send = (fileIds?: string[]) => runTurn({ type: "send", conversationId: conv.id, mode: "direct", text: "lis", participantIds: ["mock"], fileIds }, () => {});
+    await send();
+    await send([(await upload(conv.id, "n.txt", Buffer.from("note"))).json().file.id]);
+    assert.deepEqual(seen, [tmpdir(), undefined]);
+  } finally {
+    mock.sendMessage = originalSend;
+    mock.fetchReply = originalFetch;
+  }
 });
 
 test("une pièce jointe ne déclenche aucune proposition d'outil", async () => {

@@ -698,6 +698,9 @@ async function runTurnInner(input: SendCommand, emit: Emit, signal?: AbortSignal
       meta: userMeta,
     });
     emit({ type: "message.created", message: userMsg });
+    // Plan v3 2.5 — les fichiers désignés par l'envoi sont rattachés à ce message
+    // (jamais réannoncés), même si ASI01 refuse le tour plus bas.
+    const filesBlock = claimPendingFiles(conversationId, userMsg.id, input.fileIds ?? []);
 
     // Titre dérivé du premier message : sans ça, toutes les conversations
     // héritaient du gabarit `Conseil HH:MM — <projet>` et étaient
@@ -778,12 +781,12 @@ async function runTurnInner(input: SendCommand, emit: Emit, signal?: AbortSignal
       }
     }
 
-    // Plan v3 2.5 — les fichiers désignés par l'envoi sont rattachés à ce message
-    // (jamais réannoncés). Leur annonce ne rejoint QUE le prompt des réponses :
-    // titre, ASI01, routage, recherche, mémoire et moteur gardent le texte de Bibi.
-    const filesBlock = claimPendingFiles(conversationId, userMsg.id, input.fileIds ?? []);
+    // Leur annonce ne rejoint QUE le prompt des réponses : titre, ASI01, routage,
+    // recherche, mémoire, moteur et propositions gardent le texte de Bibi, et
+    // aucun outil de lecture (dossier de contexte) n'est ouvert à ce tour.
     const promptText = filesBlock ? `${text}${filesBlock}` : text;
     const answerInput = filesBlock ? { ...input, text: promptText } : input;
+    const answerContextPath = filesBlock ? undefined : contextPath;
 
     // PR4 — projectId pour l'injection mémoire (no-op si null).
     const projectId: string | null = conv.project_id ?? null;
@@ -819,7 +822,7 @@ async function runTurnInner(input: SendCommand, emit: Emit, signal?: AbortSignal
                 {
                   prompt: promptText,
                   history: priorHistory,
-                  contextPath,
+                  contextPath: answerContextPath,
                   signal,
                   system,
                   // tools-dans-chat — outils suggérés par le cerveau, priorisés
@@ -885,7 +888,7 @@ async function runTurnInner(input: SendCommand, emit: Emit, signal?: AbortSignal
             runConnector(
               c,
               conversationId,
-              { prompt: promptText, history: priorHistory, contextPath, signal, system: groundBlock },
+              { prompt: promptText, history: priorHistory, contextPath: answerContextPath, signal, system: groundBlock },
               0,
               emit,
               "assistant",
@@ -909,7 +912,7 @@ async function runTurnInner(input: SendCommand, emit: Emit, signal?: AbortSignal
         const m = await runConnector(
           c,
           conversationId,
-          { prompt: promptText, history: [...priorHistory, ...additions], contextPath, signal, system },
+          { prompt: promptText, history: [...priorHistory, ...additions], contextPath: answerContextPath, signal, system },
           0,
           emit,
           "assistant",
@@ -921,11 +924,11 @@ async function runTurnInner(input: SendCommand, emit: Emit, signal?: AbortSignal
         prevMessages.push(m);
       }
     } else if (mode === "discussion") {
-      await runDiscussion(answerInput, participants, priorHistory, emit, contextPath, signal, projectId);
+      await runDiscussion(answerInput, participants, priorHistory, emit, answerContextPath, signal, projectId);
     } else if (mode === "boss") {
-      await runBoss(answerInput, participants, priorHistory, emit, contextPath, signal, projectId);
+      await runBoss(answerInput, participants, priorHistory, emit, answerContextPath, signal, projectId);
     } else {
-      await runDebate(answerInput, participants, priorHistory, emit, contextPath, signal, projectId);
+      await runDebate(answerInput, participants, priorHistory, emit, answerContextPath, signal, projectId);
     }
     // PR-UX-V2 — `shareThinking` est wired plus bas dans runDebate/runDiscussion
     // via `effectiveShareThinking(input)` ; le default est ON pour ces modes.
@@ -1167,7 +1170,8 @@ export async function runDiscussion(
     if (additions.length > 0 && fairGroup.length > 0) {
       const last = additions[additions.length - 1];
       for (const p of fairGroup) {
-        if (mentionRegex(p).test(last.content)) {
+        // Une pièce jointe ne désigne pas le prochain locuteur (plan v3 2.5).
+        if (mentionRegex(p).test(last.content.split(FILES_BLOCK_HEADER)[0]!)) {
           nextSpeaker = p;
           break;
         }
