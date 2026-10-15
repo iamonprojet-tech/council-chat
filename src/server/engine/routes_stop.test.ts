@@ -320,6 +320,13 @@ test("done_actions : tiré des données (audit, outils des runs liés, patch), s
   assert.equal(actions.some((a) => a.label.includes("danger")), false, "les refus de sécurité ne sont pas des actions faites");
   assert.equal(actions.length, 6);
   assert.ok(actions.every((a, i) => i === 0 || (actions[i - 1]!.at ?? "") <= (a.at ?? "")), "ordre chronologique");
+
+  // Auto-fix encore en cours (pas encore d'audit engine.autofix) : ses outils comptent déjà (constat Codex P2).
+  const running = createRun({ user_id: "bibi", conversation_id: `engine:${run.id}`, goal: "fix en cours", model: "m" });
+  appendEvent(running.id, { iteration: 1, fn_name: "fs__edit", tool_id: "filesystem.edit_file", args: {}, ok: true, result_preview: "modifié" });
+  const withRunning = missionDoneActions(getEngineRun(run.id)!);
+  assert.equal(withRunning.filter((a) => a.label === "filesystem.edit_file").length, 1);
+  assert.equal(withRunning.length, 7);
 });
 
 test("arrêt pendant la collecte du diff : ni patch ni livraison, statut aborted", async () => {

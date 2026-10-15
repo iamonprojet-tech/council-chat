@@ -56,8 +56,11 @@ export function missionDoneActions(run: EngineRunRow): DoneAction[] {
     }
     actions.push({ label: AUDIT_LABELS[row.kind]!(p), at: row.ts, ok });
   }
+  // Runs de la conversation de la mission aussi : un auto-fix encore en cours n'a pas encore son audit.
+  const children = db.prepare("SELECT id FROM agentic_runs WHERE conversation_id=?").all(engineConvId(run.id)) as { id: string }[];
+  agenticRunIds.push(...children.map((c) => c.id));
   // Appels d'outils des runs agentiques liés : même définition que l'arrêt d'un run agentique.
-  for (const agenticRunId of agenticRunIds) actions.push(...listDoneActions(agenticRunId));
+  for (const agenticRunId of new Set(agenticRunIds)) actions.push(...listDoneActions(agenticRunId));
   const patch = run.patch_proposal_id ? getPatchProposal(run.patch_proposal_id) : null;
   if (patch) actions.push({ label: "Patch proposé (à approuver)", at: patch.created_at, ok: true });
   return actions.sort((a, b) => (a.at ?? "").localeCompare(b.at ?? ""));
