@@ -1,0 +1,294 @@
+// POST /api/engine/runs/:id/stop — arrêt effectif d'UNE mission.
+//
+// Chaque cas part d'un état réel (exécution en vol dans ce processus, plan en
+// attente signé, orphelin, mission terminée) et vérifie ce que la base dit
+// après l'arrêt : jamais un statut supposé.
+
+import { test, after, before } from "node:test";
+import assert from "node:assert/strict";
+import { mkdirSync, rmSync } from "node:fs";
+import { resolve } from "node:path";
+import Fastify from "fastify";
+
+// DB et racine de projets jetables AVANT tout import de db.ts ; aucun driver
+// agentique réel disponible (openrouter sans clé).
+const TMP = `/tmp/boby-engine-stop-${process.pid}`;
+mkdirSync(resolve(TMP, "projects"), { recursive: true });
+process.env.BOBY_DB_PATH = resolve(TMP, "db.sqlite");
+process.env.BOBY_PROJECTS_ROOT = resolve(TMP, "projects");
+process.env.BOBY_GATEWAY_KEY =
+  process.env.BOBY_GATEWAY_KEY ??
+  "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
+process.env.BOBY_AGENTIC_DRIVER = "openrouter";
+delete process.env.OPENROUTER_API_KEY;
+
+const { registerEngineRoutes } = await import("./routes.ts");
+const { db, createConversation, setSetting } = await import("../db.ts");
+const { createEngineRun, getEngineRun, updateEngineRun } = await import("./store.ts");
+const { createPlanConfirm } = await import("./plan_approval.ts");
+const { getPendingConfirm } = await import("../mcp/gateway/human_confirm.ts");
+const { listConnectors, setKilled } = await import("../connectors/registry.ts");
+const { upsertEntry } = await import("../mcp/gateway/tools_registry.ts");
+const { runEngine } = await import("./run_engine.ts");
+const { stopEngineRun, missionDoneActions } = await import("./stop.ts");
+const { getRun, createRun, appendEvent } = await import("../agentic/store.ts");
+const { insertAuditEvent, createPatchProposal } = await import("../db.ts");
+
+type Opts = Parameters<typeof runEngine>[0];
+type Driver = NonNullable<Opts["driver"]>;
+type Resp = Awaited<ReturnType<Driver["complete"]>>;
+type Participant = NonNullable<Opts["participants"]>[number];
+
+const app = Fastify({ logger: false });
+registerEngineRoutes(app, () => {});
+
+before(async () => {
+  for (const c of listConnectors()) setKilled(c.id, true);
+  setSetting("engine.plan_approval.enabled", "false");
+  setSetting("engine.verify.enabled", "false");
+  setSetting("engine.review.enabled", "false");
+  const now = new Date().toISOString();
+  db.prepare(
+    "INSERT INTO projects (id,name,color,created_at,updated_at,slug,repo_path) VALUES (?,?,?,?,?,?,?)",
+  ).run("stop-ws", "stop-ws", "#fff", now, now, "stop-ws", TMP);
+  upsertEntry({
+    tool_id: "tavily.search",
+    server_id: "tavily",
+    description: "Recherche web",
+    install_status: "ready",
+    risk_level: "low",
+    requires_confirm: false,
+  });
+  await app.ready();
+});
+
+after(async () => {
+  await app.close();
+  rmSync(TMP, { recursive: true, force: true });
+});
+
+function stop(id: string) {
+  return app.inject({ method: "POST", url: `/api/engine/runs/${id}/stop` });
+}
+
+function auditKinds(runId: string, kind: string): Array<Record<string, unknown>> {
+  return (db.prepare(
+    "SELECT payload_json FROM audit_events WHERE kind=? AND json_extract(payload_json,'$.run_id')=?",
+  ).all(kind, runId) as { payload_json: string }[]).map((r) => JSON.parse(r.payload_json));
+}
+
+/** Driver : un appel d'outil réel, un refus de sécurité, puis attend l'arrêt. */
+function toolThenWaitDriver(onWaiting: () => void): Driver {
+  let calls = 0;
+  return {
+    model: "mock-stop",
+    complete: async (_messages, _specs, signal) => {
+      calls++;
+      if (calls === 1) {
+        return {
+          content: "", thinking: "", finish_reason: "tool_calls",
+          tool_calls: [{ id: "c1", name: "tavily__search", arguments: JSON.stringify({ args: { query: "x" } }) }],
+        } as Resp;
+      }
+      onWaiting();
+      return await new Promise<Resp>((_resolve, reject) => {
+        signal?.addEventListener("abort", () => reject(new Error("aborted")), { once: true });
+      });
+    },
+  };
+}
+
+test("mission en vol : arrêt confirmé, statut final aborted non écrasé, actions réellement faites", async () => {
+  const conv = createConversation("arrêt en vol", "projet", null);
+  let waiting!: () => void;
+  const atWait = new Promise<void>((r) => { waiting = r; });
+  const pending = runEngine({
+    goal: "cherche puis attends",
+    conversationId: conv.id,
+    emit: () => undefined,
+    testMode: true,
+    driver: toolThenWaitDriver(() => waiting()),
+    workspaceProvider: async () => ({
+      projectId: "stop-ws", slug: "stop-ws", repoPath: TMP, targetRepoPath: TMP, baseRef: "HEAD", created: true,
+    }),
+  });
+  await atWait;
+  const runId = (db.prepare("SELECT id FROM engine_runs WHERE conversation_id=?").get(conv.id) as { id: string }).id;
+
+  const res = await stop(runId);
+  assert.equal(res.statusCode, 200);
+  const body = res.json();
+  assert.equal(body.ok, true);
+  assert.equal(body.kind, "mission");
+  assert.equal(body.id, runId);
+  assert.equal(body.status, "aborted");
+  assert.equal(body.confirmed, true);
+  assert.equal(typeof body.cost_usd, "number");
+  const labels = (body.done_actions as Array<{ label: string; at: string | null; ok: boolean }>).map((a) => a.label);
+  assert.ok(labels.includes("Mission démarrée"), labels.join(" | "));
+  const tool = body.done_actions.find((a: { label: string }) => a.label.includes("tavily.search"));
+  assert.ok(tool, "l'appel d'outil réellement fait figure dans le compte rendu");
+  assert.equal(tool.ok, true);
+  assert.ok(tool.at);
+
+  const final = await pending;
+  assert.equal(final.status, "aborted", "la fin de runEngine n'écrase pas l'arrêt en error");
+  assert.equal(getEngineRun(runId)!.status, "aborted");
+  assert.equal(getRun(final.agentic_run_id!)!.status, "aborted", "la boucle agentique enfant est arrêtée");
+  const audits = auditKinds(runId, "engine.stop");
+  assert.equal(audits.length, 1);
+  assert.equal(audits[0]!.previous_status, "executing");
+  assert.equal(audits[0]!.confirmed, true);
+});
+
+/** Participant council qui ne répond qu'à l'arrêt (ou jamais si ignoreSignal). */
+function waitingParticipant(onAsked: () => void, release?: Promise<void>): Participant {
+  return {
+    id: "claude",
+    displayName: "Claude",
+    async sendMessage(req: { signal?: AbortSignal }) {
+      onAsked();
+      if (release) await release;
+      else {
+        await new Promise<void>((_r, reject) => {
+          req.signal?.addEventListener("abort", () => reject(new Error("aborted")), { once: true });
+        });
+      }
+      throw new Error("aborted");
+    },
+    async *fetchReply() { yield { delta: "" }; },
+  } as unknown as Participant;
+}
+
+test("arrêt pendant la planification : aucun workspace préparé ensuite", async () => {
+  const conv = createConversation("arrêt plan", "projet", null);
+  let asked!: () => void;
+  const atAsk = new Promise<void>((r) => { asked = r; });
+  let provisioned = false;
+  const pending = runEngine({
+    goal: "planifie longuement",
+    conversationId: conv.id,
+    emit: () => undefined,
+    participants: [waitingParticipant(() => asked())],
+    driver: toolThenWaitDriver(() => undefined),
+    workspaceProvider: async () => {
+      provisioned = true;
+      throw new Error("ne doit pas être appelé");
+    },
+  });
+  await atAsk;
+  const runId = (db.prepare("SELECT id FROM engine_runs WHERE conversation_id=?").get(conv.id) as { id: string }).id;
+  const res = await stop(runId);
+  assert.equal(res.statusCode, 200);
+  assert.equal(res.json().status, "aborted");
+  const final = await pending;
+  assert.equal(final.status, "aborted");
+  assert.equal(provisioned, false, "aucun workspace préparé après l'arrêt");
+});
+
+test("arrêt demandé mais non confirmé dans le délai : 202, puis aborted", async () => {
+  const conv = createConversation("arrêt lent", "projet", null);
+  let asked!: () => void;
+  const atAsk = new Promise<void>((r) => { asked = r; });
+  let release!: () => void;
+  const released = new Promise<void>((r) => { release = r; });
+  const pending = runEngine({
+    goal: "planifie sans écouter",
+    conversationId: conv.id,
+    emit: () => undefined,
+    participants: [waitingParticipant(() => asked(), released)],
+    driver: toolThenWaitDriver(() => undefined),
+    workspaceProvider: async () => { throw new Error("ne doit pas être appelé"); },
+  });
+  await atAsk;
+  const runId = (db.prepare("SELECT id FROM engine_runs WHERE conversation_id=?").get(conv.id) as { id: string }).id;
+  const r = await stopEngineRun(runId, 20);
+  assert.equal(r.code, 202);
+  assert.equal(r.body.ok, true);
+  assert.equal(r.body.confirmed, false);
+  assert.equal(r.body.status, "planning");
+  release();
+  assert.equal((await pending).status, "aborted");
+});
+
+test("plan en attente : arrêt atomique en aborted, confirmation refusée, approve-plan impossible", async () => {
+  setSetting("engine.enabled", "true");
+  const conv = createConversation("plan en attente", "projet", null);
+  const run = createEngineRun({ conversation_id: conv.id, goal: "objectif en attente", test_mode: true });
+  const confirmId = createPlanConfirm(getEngineRun(run.id)!, "PLAN: 1) lire", run.goal, "bibi");
+  assert.equal(getEngineRun(run.id)!.status, "awaiting_plan_approval");
+
+  const res = await stop(run.id);
+  assert.equal(res.statusCode, 200);
+  const body = res.json();
+  assert.equal(body.status, "aborted");
+  assert.equal(body.confirmed, true);
+  assert.equal(body.cost_usd, null, "aucune dépense mesurée dans ce processus");
+  assert.equal(getPendingConfirm(confirmId)!.status, "denied");
+  assert.match(getEngineRun(run.id)!.error ?? "", /arrêt demandé/);
+
+  const approve = await app.inject({
+    method: "POST",
+    url: `/api/engine/runs/${run.id}/approve-plan`,
+    headers: { "content-type": "application/json" },
+    payload: { decision: "approved", confirm_id: confirmId },
+  });
+  assert.notEqual(approve.statusCode, 202);
+  assert.equal(approve.json().ok, false);
+  assert.equal(getEngineRun(run.id)!.status, "aborted");
+  assert.equal(auditKinds(run.id, "engine.stop")[0]!.previous_status, "awaiting_plan_approval");
+});
+
+test("orphelin actif sans exécution dans ce processus : aborted avec erreur explicite", async () => {
+  const conv = createConversation("orphelin", "projet", null);
+  const run = createEngineRun({ conversation_id: conv.id, goal: "orphelin" });
+  updateEngineRun(run.id, { status: "executing", phase: "execute" });
+  const res = await stop(run.id);
+  assert.equal(res.statusCode, 200);
+  const body = res.json();
+  assert.equal(body.status, "aborted");
+  assert.equal(body.confirmed, true);
+  assert.equal(body.cost_usd, null);
+  assert.match(getEngineRun(run.id)!.error ?? "", /aucune exécution en cours trouvée/);
+});
+
+test("mission déjà terminée : 409 ; mission inconnue : 404", async () => {
+  const conv = createConversation("fini", "projet", null);
+  const run = createEngineRun({ conversation_id: conv.id, goal: "fini" });
+  updateEngineRun(run.id, { status: "done", finished_at: new Date().toISOString() });
+  const res = await stop(run.id);
+  assert.equal(res.statusCode, 409);
+  assert.deepEqual(Object.keys(res.json()).sort(), ["error", "ok", "status"]);
+  assert.equal(res.json().ok, false);
+  assert.equal(res.json().status, "done");
+  assert.equal(getEngineRun(run.id)!.status, "done");
+  assert.equal((await stop("inconnue")).statusCode, 404);
+});
+
+test("done_actions : tiré des données (audit, outils des runs liés, patch), sans les refus", () => {
+  const conv = createConversation("compte rendu", "projet", null);
+  const run = createEngineRun({ conversation_id: conv.id, goal: "compte rendu" });
+  const main = createRun({ user_id: "bibi", conversation_id: conv.id, goal: "g", model: "m" });
+  const fix = createRun({ user_id: "bibi", conversation_id: conv.id, goal: "g", model: "m" });
+  appendEvent(main.id, { iteration: 1, fn_name: "fs__write", tool_id: "filesystem.write_file", args: {}, ok: true });
+  appendEvent(main.id, { iteration: 1, fn_name: "danger__rm", tool_id: "danger.rm", args: {}, ok: false, blocked_by_safety: true });
+  appendEvent(fix.id, { iteration: 1, fn_name: "fs__read", tool_id: null, args: {}, ok: false, error: "absent" });
+  insertAuditEvent("engine.start", "engine", { run_id: run.id });
+  insertAuditEvent("engine.verify", "engine", { run_id: run.id, command: "npm test", ok: false });
+  insertAuditEvent("engine.autofix", "engine", { run_id: run.id, attempt: 1, fix_status: "done", agentic_run_id: fix.id });
+  insertAuditEvent("engine.error", "engine", { run_id: run.id, error: "non listé" });
+  const patch = createPatchProposal({ projectId: "stop-ws", title: "t", diffText: "d" });
+  updateEngineRun(run.id, { agentic_run_id: main.id, patch_proposal_id: patch.id });
+
+  const actions = missionDoneActions(getEngineRun(run.id)!);
+  const byLabel = new Map(actions.map((a) => [a.label, a]));
+  assert.equal(byLabel.get("Mission démarrée")?.ok, true);
+  assert.equal(byLabel.get("Tests lancés (npm test)")?.ok, false);
+  assert.equal(byLabel.get("Correction automatique, tentative 1")?.ok, true);
+  assert.equal(byLabel.get("Outil : filesystem.write_file")?.ok, true);
+  assert.equal(byLabel.get("Outil : fs__read")?.ok, false, "outil du run d'auto-fix, nom de fonction à défaut d'identifiant");
+  assert.equal(byLabel.get("Patch proposé (à approuver)")?.at, patch.created_at);
+  assert.equal(actions.some((a) => a.label.includes("danger")), false, "les refus de sécurité ne sont pas des actions faites");
+  assert.equal(actions.length, 6);
+  assert.ok(actions.every((a, i) => i === 0 || (actions[i - 1]!.at ?? "") <= (a.at ?? "")), "ordre chronologique");
+});

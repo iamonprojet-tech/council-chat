@@ -468,13 +468,16 @@ function assertContinuityDispatchAuthorized(input: {
 export async function runEngine(opts: RunEngineOptions): Promise<EngineRunRow> {
   const execution = beginEngineExecution(opts.signal);
   try {
-    return await runEngineInternal({ ...opts, signal: execution.signal });
+    return await runEngineInternal({ ...opts, signal: execution.signal }, execution);
   } finally {
     execution.release();
   }
 }
 
-async function runEngineInternal(opts: RunEngineOptions): Promise<EngineRunRow> {
+async function runEngineInternal(
+  opts: RunEngineOptions,
+  execution: ReturnType<typeof beginEngineExecution>,
+): Promise<EngineRunRow> {
   // PR#3 — resume : réutilise le run en pause (sinon en crée un neuf).
   const existing = opts.resumeRunId ? getEngineRun(opts.resumeRunId) : null;
   const accessMode = opts.accessMode ?? existing?.access_mode ?? "WRITE";
@@ -513,6 +516,8 @@ async function runEngineInternal(opts: RunEngineOptions): Promise<EngineRunRow> 
       test_mode: opts.testMode === true,
       mode: opts.mode,
     });
+  // Arrêt ciblé (POST /api/engine/runs/:id/stop) : lié avant le premier await.
+  execution.bindRun(run.id);
   const conversationAtStart = getConversation(run.conversation_id);
   const targetAtStart = existing?.project_id ?? opts.projectId ?? null;
   let continuityPolicy = resolveEngineContinuityPolicy({
@@ -790,6 +795,13 @@ async function runEngineInternal(opts: RunEngineOptions): Promise<EngineRunRow> 
           `Ouvre le panneau **Moteur** pour l'approuver ou le refuser.`,
       );
       return finishPaused();
+    }
+
+    // Arrêt demandé pendant la planification : aucun workspace préparé ensuite.
+    if (opts.signal?.aborted) {
+      safeUpdate({ status: "aborted", finished_at: new Date().toISOString() });
+      push("\n⏹️ Interrompu.");
+      return finish("error");
     }
 
     // ── PHASE 2 — EXÉCUTION sur workspace réel ──────────────────────────────
@@ -1362,27 +1374,30 @@ async function runEngineInternal(opts: RunEngineOptions): Promise<EngineRunRow> 
     //  - OK + rien à livrer  → done  / phase=execute (pas de "deliver" trompeur).
     const completed = execOk && deliveryError === null;
     const finalStatus: "done" | "error" = completed ? "done" : "error";
+    // Un arrêt demandé (signal) reste `aborted` : ne pas l'écraser en done/error.
+    const finalDbStatus: EngineRunStatus = opts.signal?.aborted ? "aborted" : finalStatus;
     const finalPhase: EnginePhase = completed && patchId ? "deliver" : "execute";
     let finalError: string | null = null;
     if (deliveryError !== null) finalError = deliveryError.slice(0, 500);
     else if (!execOk) finalError = String(result.error ?? result.status).slice(0, 500);
     safeUpdate({
-      status: finalStatus,
+      status: finalDbStatus,
       phase: finalPhase,
       patch_proposal_id: patchId,
       error: finalError,
       finished_at: new Date().toISOString(),
     });
-    log("engine", { run_id: run.id, status: finalStatus, phase: finalPhase, patch: patchId });
+    log("engine", { run_id: run.id, status: finalDbStatus, phase: finalPhase, patch: patchId });
     return finish(finalStatus);
   } catch (err) {
     const m = err instanceof Error ? err.message : String(err);
     try { insertAuditEvent("engine.error", "engine", { run_id: run.id, error: m.slice(0, 300) }); } catch { /* best-effort */ }
     push(`\n\n⚠️ Erreur moteur : ${m}`);
-    safeUpdate({ status: "error", error: m.slice(0, 500), finished_at: new Date().toISOString() });
+    safeUpdate({ status: opts.signal?.aborted ? "aborted" : "error", error: m.slice(0, 500), finished_at: new Date().toISOString() });
     return finish("error");
   } finally {
     // Spec 007 — la mission n'est plus active : son cumul sort du registre.
+    execution.recordFinalCost(runCostLedger.missionSpendUsd(run.id));
     runCostLedger.forgetMission(run.id);
     // Anti-fuite : ferme l'adapter filesystem scopé de ce run (subprocess).
     if (!opts.testMode) {
