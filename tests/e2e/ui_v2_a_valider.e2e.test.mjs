@@ -161,6 +161,8 @@ async function mockSources(page, sent, opts = {}) {
         model: "claude", status: "needs_confirm", pending_tool_id: "gmail.send", confirm_id: "va-confirm", created_at: ago(14 * MIN) } });
     }
     if (path === "/api/tools/pending") {
+      // L'étape du workflow en pause a sa confirmation vivante tant qu'elle n'est pas décidée.
+      if (sent.workflow.length === 1) return json(route, { ok: true, pending: [{ id: "wf-cf", tool_id: "fs.write", args_json: "{}", status: "pending", expires_at: ahead(10 * MIN) }] });
       return json(route, { ok: true, pending: [{ id: "va-confirm", tool_id: "gmail.send", risk_level: "high", reason: "Envoi d’un e-mail à l’extérieur",
         estimated_cost: "0,002 $", expires_at: ahead(50 * MIN), status: "pending",
         args_json: JSON.stringify({ to: "b.lefevre@orange.fr", subject: "Facture F-2026-118, relance" }) }] });

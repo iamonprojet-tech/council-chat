@@ -2,7 +2,7 @@ import { strict as assert } from "node:assert";
 import { describe, it } from "node:test";
 import {
   agenticFacts, engineFacts, findPendingTool, inTab, itemsFromDay, mergeItems, nextKey, parseAgenticRun, parseEngineRun,
-  parseQuestions, parseToValidate, parseWorkflow, pausedWorkflowItems, planApprovable, planDecisionBody, prettyArgs, reversibleFact, riskLabel, shortAge, tabCounts, validUntil,
+  liveConfirmIds, parseQuestions, parseToValidate, parseWorkflow, pausedWorkflowItems, planApprovable, planDecisionBody, prettyArgs, reversibleFact, riskLabel, shortAge, tabCounts, validUntil,
   workflowDecisionBody, workflowFacts, type EngineRun, type InboxItem,
 } from "./a_valider.ts";
 import type { DayItem } from "./my_day.ts";
@@ -175,11 +175,18 @@ describe("a_valider", () => {
       { id: "w2", status: "paused", confirm_id: null, title: "Sans étape", created_at: "x" },
       { id: "w3", status: "pending_approval", confirm_id: "cf", title: "Proposition", created_at: "x" },
       { id: "w4", status: "paused", confirm_id: "cf", title: "", created_at: "x" }, null,
-    ] });
+      { id: "w5", status: "paused", confirm_id: "expiree", title: "Expirée", created_at: "x" },
+    ] }, new Set(["cf"]));
     assert.deepEqual(items, [
       { key: "workflow:w1", kind: "workflow", ref: "w1", title: "Classer", summary: "Workflow, étape à confirmer", at: "2026-10-14T08:00:00Z", target: null },
       { key: "workflow:w4", kind: "workflow", ref: "w4", title: "Workflow", summary: "Workflow, étape à confirmer", at: "x", target: null },
     ]);
-    assert.deepEqual(pausedWorkflowItems({ ok: false }), []);
+    assert.deepEqual(pausedWorkflowItems({ ok: false }, new Set()), []);
+    const live = liveConfirmIds({ ok: true, pending: [
+      { id: "a", status: "pending", expires_at: "2026-10-14T10:05:00Z" }, { id: "b", status: "expired", expires_at: "2026-10-14T10:05:00Z" },
+      { id: "c", status: "pending", expires_at: "2026-10-14T09:55:00Z" }, { id: "d", status: "pending" }, null,
+    ] }, NOW);
+    assert.deepEqual([...live], ["a"]);
+    assert.deepEqual([...liveConfirmIds(null, NOW)], []);
   });
 });

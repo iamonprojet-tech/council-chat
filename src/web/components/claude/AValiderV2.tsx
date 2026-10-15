@@ -9,7 +9,7 @@ import { api } from "../../lib/api.ts";
 import { ANSWER_MAX_CHARS, answerDraftError, type HumanQuestion } from "../../lib/ask_human.ts";
 import { emptyMessage, formatAge, type DayTarget } from "../../lib/my_day.ts";
 import {
-  agenticFacts, engineFacts, findPendingTool, inTab, itemsFromDay, mergeItems, nextKey, parseAgenticRun, parseEngineRun,
+  agenticFacts, engineFacts, findPendingTool, inTab, itemsFromDay, liveConfirmIds, mergeItems, nextKey, parseAgenticRun, parseEngineRun,
   parseQuestions, parseToValidate, parseWorkflow, pausedWorkflowItems, planApprovable, planDecisionBody, prettyArgs, riskLabel, shortAge, tabCounts, validUntil,
   workflowDecisionBody, workflowFacts,
   type AgenticRun, type EngineRun, type Fact, type InboxItem, type InboxTab, type PendingTool, type Workflow,
@@ -401,9 +401,9 @@ export function AValiderV2({ onOpen }: AValiderV2Props): React.ReactElement {
     const mine = ++generation.current;
     try {
       // Courtier : gate éteinte, la route répond 404 et rien n'en est affiché.
-      const [day, qs, broker, workflows] = await Promise.all([
+      const [day, qs, broker, workflows, pending] = await Promise.all([
         api.day(), api.questions.list({ status: "pending" }), getJson("/api/broker/effects").catch(() => null),
-        getJson("/api/workflows?limit=500").catch(() => null),
+        getJson("/api/workflows?limit=500").catch(() => null), getJson("/api/tools/pending").catch(() => null),
       ]);
       if (mine !== generation.current) return;
       // Réponses externes validées avant usage : un élément mal formé est écarté, pas fatal.
@@ -417,11 +417,13 @@ export function AValiderV2({ onOpen }: AValiderV2Props): React.ReactElement {
       setQuestions(qList);
       const down: string[] = [];
       if (!broker || (broker.status !== 200 && broker.status !== 404)) down.push("les actions externes du courtier");
-      if (!workflows || workflows.status !== 200) down.push("les workflows en pause");
+      if (!workflows || workflows.status !== 200 || !pending || pending.status !== 200) down.push("les workflows en pause");
       if (!qs.ok) down.push("le détail des questions");
       setMissing(down);
       const fromDay = itemsFromDay(tv.items, qList);
-      const paused = pausedWorkflowItems(workflows ? workflows.body : null).filter((p) => !fromDay.some((i) => i.key === p.key));
+      // Étape en pause listée seulement si sa confirmation est encore décidable (non expirée).
+      const live = liveConfirmIds(pending ? pending.body : null, new Date());
+      const paused = pausedWorkflowItems(workflows ? workflows.body : null, live).filter((p) => !fromDay.some((i) => i.key === p.key));
       setItems(mergeItems([...fromDay, ...paused], broker && broker.status === 200 ? brokerItems(broker.body) : []));
       setMore(Math.max(0, tv.total - tv.items.length));
       setErr(null);
