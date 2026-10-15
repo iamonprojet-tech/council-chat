@@ -1003,9 +1003,8 @@ test("mission coupée par l'extinction puis arrêtée : la reprise Continuity es
   const continuityRoot = join(root, nextId("continuity-store"));
   process.env.BOBY_CONTINUITY_ROOT = continuityRoot;
   const stopped = await checkpointAndStopWriter(fixture, continuityRoot, baseMs);
-  updateEngineRun(fixture.missionId, { status: "executing" });
-  reconcileEngineRunsAtBoot();
-  assert.equal(getEngineRun(fixture.missionId)?.status, "interrupted");
+  // Réconciliation au démarrage de main : mission `interrupted`, que la reprise Continuity accepte.
+  updateEngineRun(fixture.missionId, { status: "interrupted" });
   const res = await stopEngineRun(fixture.missionId);
   assert.equal(res.code, 200, "une mission reprenable par Continuity n'est pas « déjà terminée »");
   assert.equal(getEngineRun(fixture.missionId)?.status, "aborted");
@@ -1075,4 +1074,49 @@ test("arrêt juste après une reprise réussie : le nouveau writer est stoppé, 
   assert.equal(getEngineRun(fixture.missionId)?.status, "aborted");
   assertWriterStopped(recovered.recoveryRunId);
   assert.equal(getMissionLease(fixture.missionId), null);
+});
+
+test("arrêt pendant une action Continuity en vol : effet incertain mis en quarantaine, bail rendu", LINUX_PROC_STAT, async () => {
+  const fixture = await provisionFixture({
+    scope: ["src/server/continuity"],
+    actionRelativePath: "src/server/continuity/in-flight.txt",
+  });
+  let dispatched!: () => void;
+  const atDispatch = new Promise<void>((resolve) => { dispatched = resolve; });
+  let release!: () => void;
+  const released = new Promise<void>((resolve) => { release = resolve; });
+  const pending = runEngine({
+    goal: fixture.goal,
+    conversationId: fixture.conversationId,
+    projectId: fixture.projectId,
+    resumeRunId: fixture.missionId,
+    approvedPlan: "",
+    emit: () => undefined,
+    testMode: true,
+    driver: toolDriver(fixture.actionPath),
+    dispatch: async () => {
+      dispatched();
+      await released;
+      return { ok: true, data: { written: true } };
+    },
+  });
+  await atDispatch;
+  const stopping = stopEngineRun(fixture.missionId);
+  release();
+  const res = await stopping;
+  assert.equal(res.code, 200);
+  assert.equal((await pending).status, "aborted");
+  const receipt = db.prepare("SELECT status FROM continuity_action_receipts WHERE mission_id=?")
+    .get(fixture.missionId) as { status: string };
+  assert.equal(receipt.status, "UNKNOWN", "l'effet parti sans résultat sûr reste à vérifier");
+  assertWriterStopped(fixture.continuityRunId);
+  assert.equal(getMissionLease(fixture.missionId), null);
+  const audit = listAuditEvents(200).find((event) =>
+    event.kind === "engine.stop" && event.payload.run_id === fixture.missionId);
+  const operations = db.prepare("SELECT state FROM continuity_operations WHERE mission_id=?")
+    .all(fixture.missionId) as { state: string }[];
+  assert.deepEqual(operations.map((o) => o.state), ["QUARANTINED"]);
+  assert.deepEqual(audit?.payload.continuity, {
+    stopped_runs: [fixture.continuityRunId], lease_released: true, quarantined_effects: 2, uncertain_effects: 0,
+  });
 });

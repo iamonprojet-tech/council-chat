@@ -295,13 +295,13 @@ test("mission avec un run Continuity actif : l'arrêt passe par Continuity (writ
     .get(`cr-${run.id}`) as { state: string; interruption_reason: string };
   assert.deepEqual({ ...writer }, { state: "FAILED", interruption_reason: "arrêt demandé" });
   assert.deepEqual(auditKinds(run.id, "engine.stop")[0]!.continuity,
-    { stopped_runs: [`cr-${run.id}`], lease_released: false, uncertain_effects: 0 });
+    { stopped_runs: [`cr-${run.id}`], lease_released: false, quarantined_effects: 0, uncertain_effects: 0 });
 });
 
-test("Continuity : writer ACTIVE alors que le moteur a déjà écrit aborted → writer stoppé ; FINALIZING → 409 sans rien toucher", async () => {
+test("Continuity : writer ACTIVE alors que le moteur a déjà écrit aborted/error → writer stoppé ; FINALIZING → 409 sans rien toucher", async () => {
   const { appendRunLifecycleTransition } = await import("../continuity/run-lifecycle.ts");
   const now = new Date().toISOString();
-  const governed = (status: "aborted" | "executing") => {
+  const governed = (status: "aborted" | "error" | "executing") => {
     const conv = createConversation("continuity", "projet", null);
     const run = createEngineRun({ conversation_id: conv.id, goal: "gouvernée" });
     updateEngineRun(run.id, { status });
@@ -319,6 +319,11 @@ test("Continuity : writer ACTIVE alors que le moteur a déjà écrit aborted →
   assert.equal(res.statusCode, 200);
   assert.equal(res.json().status, "aborted");
   assert.equal(state(late), "FAILED");
+  const failed = governed("error");
+  const cleaned = await stop(failed);
+  assert.equal(cleaned.statusCode, 200, "writer nettoyé : jamais de 409 après coup");
+  assert.equal(cleaned.json().status, "error");
+  assert.equal(state(failed), "FAILED");
 
   const finalizing = governed("executing");
   for (const to_state of ["ACTIVE_READ_ONLY", "ACTIVE_WRITE", "FINALIZING"] as const) {

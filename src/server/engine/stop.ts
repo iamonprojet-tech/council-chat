@@ -24,6 +24,7 @@ import { findEngineExecution } from "./runtime.ts";
 import { missionCost } from "../billing/task_cost.ts";
 import { appendLeaseEvent, getMissionLease } from "../continuity/lease.ts";
 import { appendRunLifecycleTransition, getRunLifecycle } from "../continuity/run-lifecycle.ts";
+import { canonicalJson } from "../continuity/canonical.ts";
 
 const TERMINAL: ReadonlySet<EngineRunStatus> = new Set(["done", "aborted", "error", "interrupted"]);
 // Statuts que la reprise Continuity refuse (recovery.ts, lease.ts) : `interrupted` reste reprenable.
@@ -142,7 +143,9 @@ function underContinuity(id: string, status: EngineRunStatus): boolean {
     && db.prepare("SELECT 1 FROM continuity_mission_runs WHERE mission_id=? LIMIT 1").get(id) !== undefined;
 }
 
-type ContinuityStop = { stopped_runs: string[]; lease_released: boolean; uncertain_effects: number };
+type ContinuityStop = {
+  stopped_runs: string[]; lease_released: boolean; quarantined_effects: number; uncertain_effects: number;
+};
 
 /**
  * Arrêt par Continuity, en une transaction (sérialisée avec claim, Gate et bail) :
@@ -151,9 +154,13 @@ type ContinuityStop = { stopped_runs: string[]; lease_released: boolean; uncerta
  *   - writer ACTIVE → FAILED « arrêt demandé », lecture seule, sans jeton : son
  *     fencing tombe et aucune reprise ne peut partir de lui, même si le statut
  *     moteur était réécrit ensuite ;
+ *   - effet incertain (reçu PREPARED, opération intermédiaire) mis en
+ *     quarantaine AVANT que la mission devienne terminale (après, Continuity
+ *     n'accepte plus aucune transition) : reçu UNKNOWN, opération QUARANTINED,
+ *     tête QUARANTINED, comme la reprise le fait (réconciliation humaine) ;
  *   - bail rendu (événement RELEASED), quel que soit son détenteur (writer
- *     stoppé ou déjà interrompu), seulement sans effet incertain (reçu PREPARED,
- *     opération intermédiaire) : sinon il reste, preuve à réconcilier.
+ *     stoppé ou déjà interrompu). Seule exception : moteur déjà terminal avec un
+ *     effet incertain, que plus rien ne peut quarantiner ; le bail reste, compté.
  * Appelée AVANT de couper l'exécution d'ici : le fencing tombe tout de suite et
  * un refus ne suit jamais un arrêt déjà envoyé.
  * null = finalisation Continuity engagée : rien n'est touché.
@@ -169,6 +176,26 @@ function stopUnderContinuity(id: string): ContinuityStop | null {
     if (writers.some((w) => getRunLifecycle(w)?.to_state === "FINALIZING")) {
       db.exec("ROLLBACK");
       return null;
+    }
+    const uncertainCount = (): number => (db.prepare(
+      `SELECT (SELECT COUNT(*) FROM continuity_action_receipts WHERE mission_id=? AND status='PREPARED')
+            + (SELECT COUNT(*) FROM continuity_operations WHERE mission_id=?
+                 AND state IN ('PREPARED','STARTED','EFFECT_OBSERVED','UNCERTAIN')) AS n`,
+    ).get(id, id) as { n: number }).n;
+    const quarantined = CONTINUITY_TERMINAL.has(current.status) ? 0 : uncertainCount();
+    if (quarantined > 0) {
+      const proof = canonicalJson({ reason: "STOP_REQUESTED", observed_at: now });
+      db.prepare(
+        `UPDATE continuity_operations SET state='QUARANTINED', failure_reason='arrêt demandé : effet incertain',
+           reconciliation_result_json=? WHERE mission_id=? AND state IN ('PREPARED','STARTED','EFFECT_OBSERVED','UNCERTAIN')`,
+      ).run(proof, id);
+      db.prepare(
+        `UPDATE continuity_action_receipts SET status='UNKNOWN', resolution_proof_json=?, finished_at=?
+         WHERE mission_id=? AND status='PREPARED'`,
+      ).run(proof, now, id);
+      db.prepare(
+        "UPDATE continuity_checkpoint_heads SET continuity_status='QUARANTINED', updated_at=? WHERE mission_id=?",
+      ).run(now, id);
     }
     if (!CONTINUITY_TERMINAL.has(current.status)
         && abortEngineRunIfStatus(id, current.status, "arrêt demandé : mission sous Continuity")
@@ -191,11 +218,7 @@ function stopUnderContinuity(id: string): ContinuityStop | null {
         });
       }
     }
-    const uncertain = (db.prepare(
-      `SELECT (SELECT COUNT(*) FROM continuity_action_receipts WHERE mission_id=? AND status='PREPARED')
-            + (SELECT COUNT(*) FROM continuity_operations WHERE mission_id=?
-                 AND state IN ('PREPARED','STARTED','EFFECT_OBSERVED','UNCERTAIN')) AS n`,
-    ).get(id, id) as { n: number }).n;
+    const uncertain = uncertainCount();
     const lease = getMissionLease(id);
     const release = lease !== null && uncertain === 0;
     if (release) {
@@ -206,7 +229,7 @@ function stopUnderContinuity(id: string): ContinuityStop | null {
       appendLeaseEvent(db, lease, "RELEASED", now);
     }
     db.exec("COMMIT");
-    return { stopped_runs: writers, lease_released: release, uncertain_effects: uncertain };
+    return { stopped_runs: writers, lease_released: release, quarantined_effects: quarantined, uncertain_effects: uncertain };
   } catch (e) {
     db.exec("ROLLBACK");
     throw e;
@@ -256,7 +279,8 @@ export async function stopEngineRun(id: string): Promise<StopResponse> {
     abortEngineRunIfStatus(id, run.status, "arrêt demandé : aucune exécution en cours trouvée");
   }
   const ended = getEngineRun(id) ?? run;
-  if (path !== "children" && ended.status !== "aborted" && TERMINAL.has(ended.status) && openChildRunIds(id).length === 0) {
+  // Chemin Continuity : déjà agi (writer stoppé, bail rendu), jamais de 409 après coup.
+  if (path !== "children" && path !== "continuity" && ended.status !== "aborted" && TERMINAL.has(ended.status) && openChildRunIds(id).length === 0) {
     // La mission a fini d'elle-même avant que l'arrêt ne la touche.
     return { code: 409, body: { ok: false, error: "mission terminée avant l'arrêt", status: ended.status } };
   }
