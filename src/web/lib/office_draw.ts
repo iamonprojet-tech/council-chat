@@ -9,9 +9,9 @@ import { DESKS, SCENE_H as H, SCENE_W as W, type Season } from "./office_scene.t
 /** Ce que le dessin utilise du contexte 2D (un faux suffit aux tests). */
 export type Ctx = Pick<CanvasRenderingContext2D,
   "fillStyle" | "globalAlpha" | "globalCompositeOperation" | "imageSmoothingEnabled" | "fillRect" | "beginPath" | "moveTo" | "lineTo" |
-  "closePath" | "fill" | "rect" | "clip" | "save" | "restore" | "createRadialGradient" | "drawImage">;
+  "closePath" | "fill" | "rect" | "clip" | "save" | "restore" | "createRadialGradient" | "drawImage" | "clearRect">;
 
-/** Fabrique de canvas hors écran (le voile du soir). */
+/** Canvas hors écran du voile du soir, réutilisé d'une image à l'autre (effacé ici). */
 export type MakeLayer = (w: number, h: number) => { ctx: Ctx; image: CanvasImageSource };
 
 const C = {
@@ -201,6 +201,8 @@ export function drawScene(ctx: Ctx, cfg: SceneConfig, t: number | null, mk: Make
   if (night) {
     const layer = mk(W, H);
     const d = layer.ctx;
+    d.globalCompositeOperation = "source-over";
+    d.clearRect(0, 0, W, H);
     d.fillStyle = "rgba(16,14,28,0.7)"; d.fillRect(0, 0, W, H);
     d.globalCompositeOperation = "destination-out";
     const pool = (x0: number, y0: number, r: number, a: number): void => {

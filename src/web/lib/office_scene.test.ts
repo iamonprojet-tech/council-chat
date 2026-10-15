@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import {
-  CHEF_SPOT, DESKS, SCENE_H, SCENE_W, WALK_SPEED, assignSpots, deskSpot, moveTo, parisClock, parisParts, pct, poseAt, route,
+  CHEF_SPOT, DESKS, SCENE_H, SCENE_W, WALK_SPEED, assignSpots, deskSpot, isWalking, moveTo, parisClock, parisParts, pct, poseAt, route,
   routeLength, seasonOf, spriteBox, still, walkAt, type Spot,
 } from "./office_scene.ts";
 
@@ -97,6 +97,9 @@ test("mouvement : saut sans animation, marche avec, rien si la place ne change p
   assert.ok(walk.path);
   assert.equal(poseAt(walk, false, 20).walking, true);
   assert.equal(poseAt(walk, false, 1e9).walking, false);
+  assert.equal(isWalking(walk, 20), true);
+  assert.equal(isWalking(walk, 1e9), false, "arrivé : plus de rendu de marche");
+  assert.equal(isWalking(m0, 20), false);
   assert.deepEqual(poseAt(walk, true, null), still(b, false, 0));
   assert.equal(poseAt(m0, true, 0).frame, 4);
 });

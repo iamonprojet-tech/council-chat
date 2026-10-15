@@ -9,7 +9,7 @@ function fakeCtx(): Ctx & { rects: number; colors: Set<string>; images: number }
     rects: 0, colors: new Set<string>(), images: 0,
     fillStyle: "" as unknown, globalAlpha: 1, globalCompositeOperation: "source-over", imageSmoothingEnabled: true,
     fillRect() { ctx.rects++; if (typeof ctx.fillStyle === "string") ctx.colors.add(ctx.fillStyle); },
-    beginPath() {}, moveTo() {}, lineTo() {}, closePath() {}, fill() {}, rect() {}, clip() {}, save() {}, restore() {},
+    clearRect() {}, beginPath() {}, moveTo() {}, lineTo() {}, closePath() {}, fill() {}, rect() {}, clip() {}, save() {}, restore() {},
     createRadialGradient: () => ({ addColorStop() {} }),
     drawImage() { ctx.images++; },
   };

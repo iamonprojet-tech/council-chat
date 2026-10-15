@@ -211,10 +211,15 @@ export function moveTo(m: Motion | undefined, spot: Spot, now: number, animate: 
   return { spot, path: animate ? route(m.spot, spot) : null, start: now };
 }
 
+/** Encore en chemin à l'instant `now` ? */
+export function isWalking(m: Motion, now: number): boolean {
+  return m.path !== null && (now - m.start) * WALK_SPEED < routeLength(m.path);
+}
+
 /** Pose à l'instant `now` (`null` : scène figée, personnage à sa place). */
 export function poseAt(m: Motion, typing: boolean, now: number | null): Pose2D {
   if (now === null) return still(m.spot, false, 0);
-  if (m.path && (now - m.start) * WALK_SPEED < routeLength(m.path)) return walkAt(m.path, m.spot, now - m.start);
+  if (m.path && isWalking(m, now)) return walkAt(m.path, m.spot, now - m.start);
   return still(m.spot, typing, now);
 }
 

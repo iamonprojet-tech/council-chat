@@ -53,6 +53,10 @@ function seed() {
     const run = db.prepare(`INSERT INTO agentic_runs
       (id,user_id,conversation_id,goal,model,status,iterations,tool_calls,created_at,updated_at) VALUES (?,?,?,?,?,?,?,?,?,?)`);
     run.run("b-claude", "bibi", "agentic:b1", "Rédiger le devis Perrin", "opus", "running", 3, 7, at(360_000), at(5_000));
+    // Une réponse déjà commencée avant l'ouverture du bureau : relue depuis la conversation.
+    db.prepare("INSERT INTO conversations(id,title,mode,created_at,updated_at) VALUES(?,?,?,?,?)").run("b-solo", "Relance Lefèvre", "direct", at(30_000), new Date(Date.now() + 3_600_000).toISOString());
+    db.prepare(`INSERT INTO messages (id,conversation_id,role,author_id,author_name,tier,round,content,status,meta,created_at)
+      VALUES(?,?,?,?,?,?,?,?,?,?,?)`).run("b-solo-1", "b-solo", "assistant", "kimi", "Kimi", 1, 1, "", "streaming", "{}", at(20_000));
     run.run("b-gemini", "bibi", "agentic:b2", "Trier les e-mails du matin", "google/gemini-2.5-pro", "needs_confirm", 2, 3, at(3_600_000), at(60_000));
   } finally {
     db.close();
@@ -130,9 +134,11 @@ describe("interface v2 — Le bureau", () => {
     try {
       await assert.doesNotReject(page.getByRole("button", { name: "Le bureau" }).and(page.locator("[aria-current='page']")).waitFor());
       assert.match(await page.locator(".v2-tbar__h").innerText(), /Le bureau/);
+      const status = async (key) => tag(page, key).getAttribute("data-status");
+      await tag(page, "kimi").and(page.locator("[data-status='working']")).waitFor();
+      assert.match(await row(page, "kimi").innerText(), /Répond dans une discussion/);
       startDebate(box);
       await tag(page, "codex").and(page.locator("[data-status='meeting']")).waitFor();
-      const status = async (key) => tag(page, key).getAttribute("data-status");
       assert.equal(await status("claude"), "working");
       assert.equal(await status("gemini"), "waiting");
       assert.equal(await status("kimi"), "meeting");
@@ -198,6 +204,15 @@ describe("interface v2 — Le bureau", () => {
       // Limite atteinte en direct : Claude part à la cuisine.
       box.socket.send(JSON.stringify({ type: "cooldown", connectorId: "claude", connectorName: "Claude", reason: "quota", until: Date.now() + 600_000 }));
       await tag(page, "claude").and(page.locator("[data-status='cooldown']")).waitFor();
+      // Coupure : la reconnexion relit les discussions en cours.
+      const before = box.socket;
+      startDebate(box);
+      await tag(page, "codex").and(page.locator("[data-status='meeting']")).waitFor();
+      await before.close();
+      for (let i = 0; i < 50 && box.socket === before; i += 1) await page.waitForTimeout(100);
+      assert.notEqual(box.socket, before, "socket rouverte");
+      await tag(page, "codex").and(page.locator("[data-status='idle']")).waitFor();
+      assert.equal(await tag(page, "kimi").getAttribute("data-status"), "working");
       assert.deepEqual(errors, []);
     } finally {
       await ctx.close();

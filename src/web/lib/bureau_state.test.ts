@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import {
-  EMPTY_LIVE, FORGET_MS, STALE_MS, deriveBureau, modelLook, parisTime, parseAgentic, parseConnectors, parseDay, parseEngine,
+  EMPTY_LIVE, FORGET_MS, STALE_MS, deriveBureau, liveMessages, modelLook, recentConversations, parisTime, parseAgentic, parseConnectors, parseDay, parseEngine,
   parseQuota, parseQuotas, parseWorkflows, reduceLive, shortTitle, type LiveState, type Sources,
 } from "./bureau_state.ts";
 import type { Message, ServerEvent } from "./types.ts";
@@ -29,8 +29,8 @@ test("réponses inexploitables : null, jamais une liste inventée", () => {
   assert.deepEqual(parseDay({ ok: true, to_validate: { items: [{ id: "a" }, { id: 3 }, null], total: 2 } }), { ids: ["a"], total: 2 });
   assert.equal(parseQuota({ id: 3 }), null);
   assert.deepEqual(parseConnectors({ connectors: [{ id: "x" }, { nope: 1 }, "z"] }), [{ id: "x", name: "x", enabled: false, ready: false, checked: false, cooldownUntil: null }]);
-  assert.deepEqual(parseAgentic({ runs: [{ id: "r", status: "running" }] }), [{ id: "r", goal: "", model: "", status: "running", iterations: 0, toolCalls: 0 }]);
-  assert.deepEqual(parseEngine({ runs: [{ id: "e", status: "executing", phase: "verify", agentic_run_id: "r" }] }), [{ id: "e", goal: "", status: "executing", phase: "verify", agenticRunId: "r" }]);
+  assert.deepEqual(parseAgentic({ runs: [{ id: "r", status: "running" }] }), [{ id: "r", goal: "", model: "", status: "running", iterations: 0, toolCalls: 0, updatedAt: null }]);
+  assert.deepEqual(parseEngine({ runs: [{ id: "e", status: "executing", phase: "verify", agentic_run_id: "r", updated_at: "2026-10-15T08:00:00Z" }] }), [{ id: "e", goal: "", status: "executing", phase: "verify", agenticRunId: "r", updatedAt: NOW }]);
   assert.deepEqual(parseWorkflows({ workflows: [{ id: "w", status: "running", goal: "But", dag: [{ description: "Chercher" }, { tool_id: "slack.post" }, {}], current_step: 1, cost_usd: 0.02 }] }),
     [{ id: "w", title: "But", status: "running", steps: ["Chercher", "slack.post", "étape"], current: 1, costUsd: 0.02 }]);
   assert.deepEqual(parseWorkflows({ workflows: [{ id: "w", status: "running", title: "T" }] })?.[0].steps, []);
@@ -52,7 +52,7 @@ test("IA d'un run d'après son modèle, jamais devinée", () => {
 });
 
 test("au poste qui tape : une tâche en cours ; bulle = titre court", () => {
-  const v = deriveBureau(base({ agentic: [{ id: "r1", goal: "Rédiger le devis Perrin pour la salle de bain du premier étage", model: "opus", status: "running", iterations: 1, toolCalls: 2 }] }));
+  const v = deriveBureau(base({ agentic: [{ id: "r1", goal: "Rédiger le devis Perrin pour la salle de bain du premier étage", model: "opus", status: "running", iterations: 1, toolCalls: 2, updatedAt: NOW }] }));
   const claude = v.agents.find((a) => a.key === "claude")!;
   assert.equal(claude.status, "working");
   assert.equal(claude.place, "desk");
@@ -65,7 +65,7 @@ test("au poste qui tape : une tâche en cours ; bulle = titre court", () => {
 
 test("à la porte du chef : une demande à valider vient d'elle", () => {
   const v = deriveBureau(base({
-    agentic: [{ id: "r2", goal: "Trier les e-mails", model: "google/gemini-2.5-pro", status: "needs_confirm", iterations: 2, toolCalls: 3 }],
+    agentic: [{ id: "r2", goal: "Trier les e-mails", model: "google/gemini-2.5-pro", status: "needs_confirm", iterations: 2, toolCalls: 3, updatedAt: NOW }],
     day: { ids: ["agentic_run:r2", "question:q1"], total: 2 },
   }));
   const g = v.agents[0];
@@ -118,12 +118,12 @@ test("non connectée : absente de la scène, listée à part ; sans vérificatio
 
 test("missions : IA du run agentique piloté, étapes du moteur ; sinon sans IA identifiée", () => {
   const v = deriveBureau(base({
-    agentic: [{ id: "a1", goal: "", model: "openai/gpt-5", status: "done", iterations: 0, toolCalls: 0 }],
+    agentic: [{ id: "a1", goal: "", model: "openai/gpt-5", status: "done", iterations: 0, toolCalls: 0, updatedAt: NOW }],
     engine: [
-      { id: "e1", goal: "Corriger verify_identity", status: "executing", phase: "verify", agenticRunId: "a1" },
-      { id: "e2", goal: "", status: "planning", phase: null, agenticRunId: null },
-      { id: "e3", goal: "Plan", status: "awaiting_plan_approval", phase: "plan", agenticRunId: "a1" },
-      { id: "e4", goal: "Fini", status: "done", phase: null, agenticRunId: null },
+      { id: "e1", goal: "Corriger verify_identity", status: "executing", phase: "verify", agenticRunId: "a1", updatedAt: NOW },
+      { id: "e2", goal: "", status: "planning", phase: null, agenticRunId: null, updatedAt: NOW },
+      { id: "e3", goal: "Plan", status: "awaiting_plan_approval", phase: "plan", agenticRunId: "a1", updatedAt: NOW },
+      { id: "e4", goal: "Fini", status: "done", phase: null, agenticRunId: null, updatedAt: NOW },
     ],
   }));
   const codex = v.agents.find((a) => a.key === "codex")!;
@@ -147,7 +147,7 @@ test("workflows : sans IA identifiée, étapes, coût et arrêt par leur route",
 });
 
 test("run agentique d'un modèle inconnu : sans IA identifiée", () => {
-  const v = deriveBureau(base({ agentic: [{ id: "s", goal: "", model: "simulation:local", status: "running", iterations: 1, toolCalls: 1 }] }));
+  const v = deriveBureau(base({ agentic: [{ id: "s", goal: "", model: "simulation:local", status: "running", iterations: 1, toolCalls: 1, updatedAt: NOW }] }));
   assert.equal(v.unattributed[0].title, "Run agentique");
   assert.equal(v.unattributed[0].detail, "1 itération, 1 appel d'outils");
 });
@@ -209,7 +209,7 @@ test("événements sans rapport ou incomplets : état inchangé", () => {
 test("ordre : qui vous attend d'abord, puis pause, réunion, travail, repos", () => {
   const v = deriveBureau(base({
     connectors: parseConnectors({ connectors: [conn("claude", "Claude"), conn("codex", "Codex"), conn("gemini", "Gemini", { request_ready: false, health: { cooldownUntil: NOW + 1 } })] }),
-    agentic: [{ id: "r", goal: "x", model: "openai/gpt-5", status: "needs_confirm", iterations: 0, toolCalls: 0 }],
+    agentic: [{ id: "r", goal: "x", model: "openai/gpt-5", status: "needs_confirm", iterations: 0, toolCalls: 0, updatedAt: NOW }],
   }));
   assert.deepEqual(v.agents.map((a) => a.status), ["waiting", "cooldown", "idle"]);
 });
@@ -218,4 +218,58 @@ test("utilitaires : heure de Paris, titre court", () => {
   assert.equal(parisTime(Date.parse("2026-01-15T17:05:00Z")), "18 h 05");
   assert.equal(shortTitle("  court  "), "court");
   assert.equal(shortTitle("abcdefghij", 5), "abcd…");
+});
+
+test("mission qui pilote un run : une seule tâche ; run en attente → la mission attend", () => {
+  const v = deriveBureau(base({
+    agentic: [
+      { id: "a1", goal: "Sous-run", model: "opus", status: "running", iterations: 4, toolCalls: 9, updatedAt: NOW },
+      { id: "a2", goal: "Sous-run 2", model: "openai/gpt-5", status: "needs_confirm", iterations: 1, toolCalls: 1, updatedAt: null },
+    ],
+    engine: [
+      { id: "e1", goal: "Corriger le cache", status: "executing", phase: "execute", agenticRunId: "a1", updatedAt: null },
+      { id: "e2", goal: "Migrer", status: "executing", phase: "execute", agenticRunId: "a2", updatedAt: null },
+    ],
+    day: { ids: ["agentic_run:a2"], total: 1 },
+  }));
+  const claude = v.agents.find((a) => a.key === "claude")!;
+  assert.deepEqual(claude.tasks.map((t) => [t.id, t.detail]), [["engine:e1", "4 itérations, 9 appels d'outils"]]);
+  const codex = v.agents.find((a) => a.key === "codex")!;
+  assert.equal(codex.status, "waiting");
+  assert.equal(codex.line, "Migrer : attend votre accord");
+  assert.equal(v.pendingOther, 0);
+});
+
+test("run sans nouvelles depuis 2 min : on le dit au lieu de taper", () => {
+  const v = deriveBureau(base({ agentic: [{ id: "r", goal: "Long travail", model: "opus", status: "running", iterations: 1, toolCalls: 1, updatedAt: NOW - STALE_MS - 4 * 60_000 }] }));
+  assert.equal(v.agents.find((a) => a.key === "claude")!.bubble, "pas de nouvelles depuis 6 min");
+});
+
+test("remise à zéro des discussions suivies (montage, reconnexion)", () => {
+  const s = reduceLive(EMPTY_LIVE, msg("m1", "c1", "codex", 1), NOW);
+  const cd = reduceLive(s, { type: "cooldown", connectorId: "codex", connectorName: "Codex", reason: "", until: NOW + 1 }, NOW);
+  const r = reduceLive(cd, { type: "bureau.reset" }, NOW);
+  assert.deepEqual([r.convs, r.msgConv, r.cooldowns], [{}, {}, { codex: NOW + 1 }]);
+});
+
+test("relecture à l'ouverture : conversations récentes, réponses encore en cours", () => {
+  const iso = (ms: number) => new Date(ms).toISOString();
+  const convs = { conversations: [
+    { id: "a", updated_at: iso(NOW - 60_000) }, { id: "b", updated_at: iso(NOW - FORGET_MS - 1) }, { id: "c", updated_at: "abîmé" },
+    { id: "d", updated_at: iso(NOW) }, { id: "e", updated_at: iso(NOW) }, { id: "f", updated_at: iso(NOW) },
+  ] };
+  assert.deepEqual(recentConversations(convs, NOW), ["a", "d", "e"]);
+  assert.deepEqual(recentConversations(null, NOW), []);
+  const events = liveMessages({ messages: [
+    { id: "1", conversation_id: "a", author_id: "codex", status: "streaming", round: 2, role: "assistant" },
+    { id: "2", conversation_id: "a", author_id: "kimi", status: "pending", role: "assistant" },
+    { id: "3", conversation_id: "a", author_id: "claude", status: "done", round: 1, role: "assistant" },
+    { id: 4, conversation_id: "a", author_id: "x", status: "pending" },
+  ] });
+  assert.deepEqual(events.map((e) => e.type === "message.created" ? [e.message.id, e.message.round] : null), [["1", 2], ["2", 0]]);
+  assert.deepEqual(liveMessages(undefined), []);
+  let s = EMPTY_LIVE;
+  for (const e of events) s = reduceLive(s, e, NOW);
+  const v = deriveBureau(base({ live: s, connectors: parseConnectors({ connectors: [conn("codex", "Codex"), conn("kimi", "Kimi")] }) }));
+  assert.deepEqual(v.agents.map((a) => a.status), ["meeting", "meeting"]);
 });

@@ -8,14 +8,14 @@ import { useEffect, useMemo, useReducer, useRef, useState, type CSSProperties } 
 import { createPortal } from "react-dom";
 import { CircleCheck, CircleDot, Circle, ExternalLink, Ghost, Info, LayoutGrid, List, Pause, Play, Square, TreePine } from "lucide-react";
 import { api } from "../../lib/api.ts";
-import { onServerEvent } from "../../lib/ws.ts";
+import { onServerEvent, onServerReconnect } from "../../lib/ws.ts";
 import { AIAvatar } from "../PixelAvatar.tsx";
 import { LOOKS, person, portrait, runs, type Grid, type LookKey } from "../../lib/pixel_avatars.ts";
 import { avatarFigure, avatarPortrait, loadAvatar, randomAvatar, saveAvatar, HAIRS, SKINS, STYLES, TOPS, YOU_COLOR, type UserAvatar } from "../../lib/user_avatar.ts";
-import { CHEF_SPOT, SEASON_LABEL, assignSpots, moveTo, pct, poseAt, seasonOf, spriteBox, SCENE_H, SCENE_W, type Motion, type Place, type Spot } from "../../lib/office_scene.ts";
+import { CHEF_SPOT, SEASON_LABEL, assignSpots, isWalking, moveTo, pct, poseAt, seasonOf, spriteBox, SCENE_H, SCENE_W, type Motion, type Place, type Spot } from "../../lib/office_scene.ts";
 import { drawScene, type DrawAgent, type MakeLayer, type SceneConfig } from "../../lib/office_draw.ts";
 import {
-  EMPTY_LIVE, deriveBureau, parseAgentic, parseConnectors, parseDay, parseEngine, parseQuotas, parseWorkflows, reduceLive,
+  EMPTY_LIVE, deriveBureau, liveMessages, parseAgentic, parseConnectors, parseDay, parseEngine, parseQuotas, parseWorkflows, recentConversations, reduceLive,
   type AgentView, type BureauView, type Sources, type Task,
 } from "../../lib/bureau_state.ts";
 import type { DayTarget } from "../../lib/my_day.ts";
@@ -71,13 +71,29 @@ function useBureauData(): { view: BureauView; reload: () => void } {
   const [snap, setSnap] = useState<Omit<Sources, "live" | "now">>({ connectors: null, agentic: null, engine: null, workflows: null, day: null, quotas: null });
   const [now, setNow] = useState(() => Date.now());
   const [tick, setTick] = useState(0);
-  useEffect(() => onServerEvent((e) => { dispatch(e); setNow(Date.now()); }), []);
+  useEffect(() => {
+    // Une réponse commencée avant l'ouverture, ou pendant une coupure, n'a laissé aucun événement :
+    // on oublie les discussions suivies et on relit les conversations récentes.
+    const hydrate = async (): Promise<void> => {
+      dispatch({ type: "bureau.reset" });
+      const ids = recentConversations(await api.listConversations("active").catch(() => null), Date.now());
+      for (const id of ids) for (const e of liveMessages(await api.conversation(id).catch(() => null))) dispatch(e);
+      setNow(Date.now());
+    };
+    void hydrate();
+    const offEvent = onServerEvent((e) => { dispatch(e); setNow(Date.now()); });
+    const offReconnect = onServerReconnect(() => void hydrate());
+    return () => { offEvent(); offReconnect(); };
+  }, []);
   useEffect(() => {
     let alive = true;
     const load = async (): Promise<void> => {
       const [connectors, agentic, engine, workflows, day] = await Promise.all([
-        settle(api.connectors(), parseConnectors), settle(api.bureau.agenticRuns(), parseAgentic), settle(api.bureau.engineRuns(), parseEngine),
-        settle(api.bureau.workflows(), parseWorkflows), settle(api.day(), parseDay),
+        settle(api.connectors(), parseConnectors),
+        // Seuls les runs actifs comptent : filtrés côté serveur, aucun n'est caché par l'historique.
+        Promise.all([settle(api.bureau.agenticRuns("running"), parseAgentic), settle(api.bureau.agenticRuns("needs_confirm"), parseAgentic)])
+          .then(([a, b]) => (a && b ? [...a, ...b] : null)),
+        settle(api.bureau.engineRuns(), parseEngine), settle(api.bureau.workflows(), parseWorkflows), settle(api.day(), parseDay),
       ]);
       if (!alive) return;
       setSnap((s) => ({ ...s, connectors, agentic, engine, workflows, day }));
@@ -145,6 +161,7 @@ function OfficeScene(props: SceneProps): React.ReactElement {
   const tags = useRef(new Map<string, { tag: HTMLElement | null; bub: HTMLElement | null }>());
   const motions = useRef(new Map<LookKey, Motion>());
   const prevPlaces = useRef(new Map<LookKey, { place: Place; spot: Spot }>());
+  const layer = useRef<ReturnType<MakeLayer> | null>(null);
   const latest = useRef(props);
   latest.current = props;
   const onScene = props.view.agents.filter((a) => a.look !== null);
@@ -174,7 +191,7 @@ function OfficeScene(props: SceneProps): React.ReactElement {
     const frame = (now: number): void => {
       const p = latest.current;
       const t = p.frozen ? null : now;
-      const walking = [...motions.current.values()].some((m) => m.path !== null && t !== null);
+      const walking = t !== null && [...motions.current.values()].some((m) => isWalking(m, t));
       // Au plus 30 images/s en marche, 10 sinon ; rien quand l'onglet est caché (rAF suspendu).
       if (t === null || now - last >= (walking ? 33 : 100)) {
         last = now;
@@ -229,7 +246,7 @@ function OfficeScene(props: SceneProps): React.ReactElement {
       h: spriteBox(CHEF_SPOT, chef).h, chairBack: false, mug: false, hourglass: false, selected: false, dim: false,
     });
     place("vous", chef.x, chef.y, spriteBox(CHEF_SPOT, chef).below);
-    drawScene(ctx, { night: p.night, season: p.season, screens, occupied, meetSouth, agents }, t, makeLayer);
+    drawScene(ctx, { night: p.night, season: p.season, screens, occupied, meetSouth, agents }, t, (w, h) => (layer.current ??= makeLayer(w, h)));
   };
 
   const onClick = (e: React.MouseEvent<HTMLCanvasElement>): void => {

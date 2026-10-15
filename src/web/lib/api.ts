@@ -533,9 +533,9 @@ export const api = {
 
   // Spec 023 — « Le bureau » : lectures brutes, validées par lib/bureau_state.ts.
   bureau: {
-    agenticRuns: () => jget<unknown>("/api/agentic/runs?limit=100"),
+    agenticRuns: (status: "running" | "needs_confirm") => jget<unknown>(`/api/agentic/runs?status=${status}&limit=500`),
     engineRuns: () => jget<unknown>("/api/engine/runs?scope=active"),
-    workflows: () => jget<unknown>("/api/workflows"),
+    workflows: () => jget<unknown>("/api/workflows?limit=500"),
     cancelWorkflow: (id: string) => jpost<{ ok?: boolean; error?: string }>(`/api/workflows/${encodeURIComponent(id)}/cancel`),
   },
 
