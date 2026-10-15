@@ -341,7 +341,7 @@ describe("interface v2, À valider", () => {
       assert.deepEqual(await factLabels(page), ["Ce qui va se passer", "Destinataire", "Concerné", "Réversible", "Coût", "Compte", "Empreinte"]);
       assert.equal(await page.locator(".v2av-rev").textContent(), "Oui, supprimable");
       assert.equal(await page.locator(".v2av-alerts li").textContent(), "@mbertin");
-      assert.equal(await page.locator(".v2av-self").count(), 0, "aucune source à ouvrir");
+      assert.equal(await page.locator(".v2av-open, .v2av-self").count(), 0, "aucune source à ouvrir, rien à prendre en charge");
     } finally {
       await ctx.close();
     }
@@ -447,7 +447,7 @@ describe("interface v2, À valider", () => {
     }
   });
 
-  it("« Je le fais moi-même » ouvre la source sans décider ; courtier éteint, rien de lui ; workflow arrêté sur une étape ; fiche en panne, plan non approuvable", async () => {
+  it("« Ouvrir » ouvre la source sans décider ; courtier éteint, rien de lui ; workflow arrêté sur une étape ; fiche en panne, plan non approuvable", async () => {
     const extraDay = [{ id: "workflow:va-wf-pause", title: "Classer les factures d’octobre", status: "pending_approval", at: ago(20 * MIN), target: { nav: "proposals" } },
       { id: "workflow:va-wf-fail", title: "Envoyer le relevé", status: "pending_approval", at: ago(25 * MIN), target: { nav: "proposals" } }];
     const { ctx, page, sent } = await openInbox({ brokerOff: true, extraDay, ficheDown: true });
@@ -482,7 +482,7 @@ describe("interface v2, À valider", () => {
       await page.locator(".v2-side").getByRole("button", { name: /^À valider/ }).click();
       await page.locator(".v2av-row", { hasText: "Workflow, étape à confirmer" }).click();
       await page.locator(".v2av-sec h3", { hasText: "L’étape à confirmer" }).waitFor();
-      assert.equal(await page.locator(".v2av-self").count(), 0, "aucun autre écran ne traite cette étape");
+      assert.equal(await page.locator(".v2av-open").count(), 0, "aucun autre écran ne traite cette étape");
       await primary(page).click();
       await row(page, "factures d’octobre").waitFor({ state: "detached" });
       assert.deepEqual(sent.workflow, [{ decision: "approved", payload_sha256: "h", confirm_id: "" }, { decision: "approved", confirm_id: "wf-cf" }]);
@@ -494,7 +494,7 @@ describe("interface v2, À valider", () => {
       assert.equal(await page.locator(".v2av-deny").isDisabled(), false);
       assert.equal(await page.locator(".v2av-facts").count(), 0);
       await row(page, "Quel jour").click();
-      await page.locator(".v2av-self").click();
+      await page.locator(".v2av-open").click();
       await page.locator(".bclaude__conv--active", { hasText: "Avis Google de septembre" }).waitFor();
       assert.equal((await api(page, "GET", "/api/questions?status=pending")).questions.some((q) => q.id === "va-q-libre"), true);
       assert.deepEqual(sent, { ...newSent(), gone: ["workflow:va-wf-fail", "workflow:va-wf-pause"] });
@@ -518,11 +518,12 @@ describe("interface v2, À valider", () => {
       const bar = await page.locator(".v2av-decide").boundingBox();
       const body = await page.locator(".v2av-body").boundingBox();
       assert.ok(bar.y >= body.y + body.height - 1, "barre d'actions sous le contenu");
-      for (const sel of [".v2av-go", ".v2av-self", ".v2av-back"]) {
+      for (const sel of [".v2av-go", ".v2av-open", ".v2av-back"]) {
         const b = await page.locator(sel).boundingBox();
         assert.ok(b.height >= 44, `${sel} : ${b.height} px`);
       }
-      assert.equal(await page.locator(".v2av-self").innerText(), "Moi-même");
+      assert.equal(await page.locator(".v2av-open").innerText(), "Ouvrir");
+      assert.equal(await page.locator(".v2av-self").count(), 0, "une question ne se prend pas en charge");
       await page.locator(".v2av-back").click();
       await page.locator(".v2av-list").waitFor();
       // Dernière question de l'onglet traitée : retour à la liste, pas un détail vide.
@@ -647,7 +648,7 @@ describe("interface v2, À valider", () => {
       await row(partial.page, "Lefèvre").click();
       await partial.page.locator(".v2av-alert", { hasText: "Confirmations d’outils illisibles (HTTP 200)" }).waitFor();
       // Détail illisible : l'écran qui traite la demande reste ouvrable.
-      assert.equal(await partial.page.locator(".v2av-self").count(), 1);
+      assert.equal(await partial.page.locator(".v2av-open").count(), 1);
       assert.equal(await partial.page.locator(".v2av-go, .v2av-deny").count(), 0);
       assert.equal(await partial.page.getByText("expirée ou déjà traitée").count(), 0);
     } finally {
@@ -661,6 +662,68 @@ describe("interface v2, À valider", () => {
       assert.equal(await down.page.locator(".v2av-note").textContent(), "Chargement…");
     } finally {
       await down.ctx.close();
+    }
+  });
+
+  it("« Je le fais moi-même » : confirmation, la demande quitte la file, puis « C'est fait »", async () => {
+    // Quota de requêtes du labo partagé par la suite : demande semée avant l'ouverture, aucune relecture de plus.
+    const db = new DatabaseSync(harness.dbPath);
+    try {
+      db.prepare(`INSERT INTO workflows (id,user_id,title,goal,dag_json,status,current_step,test_mode,cost_usd,created_at,payload_sha256,expires_at)
+        VALUES(?,?,?,?,?,?,?,?,?,?,?,?)`)
+        .run("va-wf-moi", "bibi", "Commander les fournitures de novembre", "Passer la commande chez le grossiste",
+          JSON.stringify([{ index: 0, tool_id: "gmail.send", args: { to: "grossiste@exemple.fr" }, depends_on: [], description: "Envoyer le bon" }]),
+          "pending_approval", 0, 1, 0, ago(MIN), hashSteps([{ step: 0, tool_id: "gmail.send", args: { to: "grossiste@exemple.fr" }, depends_on: [] }]), ahead(60 * MIN));
+    } finally {
+      db.close();
+    }
+    const { ctx, page } = await openInbox();
+    try {
+      await row(page, "fournitures").click();
+      await page.locator(".v2av-steps").waitFor();
+      const count = page.locator(".v2-side .v2-count");
+      await count.filter({ hasText: /\d/ }).waitFor();
+      const before = Number(await count.textContent());
+
+      // Annuler la confirmation : rien n'est envoyé, la demande reste.
+      await page.locator(".v2av-self").click();
+      assert.equal(await page.locator(".v2av-take__ask").textContent(), "boby ne fera pas cette action. Vous la ferez vous-même.");
+      assert.equal(await page.locator(".v2av-go, .v2av-deny").count(), 0, "aucune autre décision pendant la confirmation");
+      await page.locator(".v2av-take__no").click();
+      await page.locator(".v2av-self").waitFor();
+
+      // Demande changée depuis son affichage (409) : message gardé, nouvelle tentative possible.
+      const sent = [];
+      await page.route(/\/api\/takeovers$/, (route) => {
+        if (route.request().method() !== "POST") return route.continue();
+        sent.push(route.request().postDataJSON());
+        if (sent.length > 1) return route.continue();
+        return route.fulfill({ status: 409, contentType: "application/json", body: JSON.stringify({ ok: false, error: "demande changée depuis son affichage : relisez-la" }) });
+      });
+      await page.locator(".v2av-self").click();
+      await page.locator(".v2av-take__yes").click();
+      await page.locator(".v2av-decide__err", { hasText: "demande changée depuis son affichage" }).waitFor();
+      assert.deepEqual(sent[0], { item_key: "workflow:va-wf-moi", confirm_id: "" }, "proposition affichée : aucune confirmation");
+
+      await page.locator(".v2av-self").click();
+      await page.locator(".v2av-take__yes").click();
+      await row(page, "fournitures").waitFor({ state: "detached" });
+      assert.equal(sent.length, 2);
+      await page.locator(".v2-side .v2-count", { hasText: String(before - 1) }).waitFor();
+      const item = page.locator(".v2av-taken li", { hasText: "Commander les fournitures de novembre" });
+      assert.match(await item.locator("span").textContent(), /^Workflow, pris en charge (à l'instant|il y a 1 min)$/);
+      const wf = await api(page, "GET", "/api/workflows/va-wf-moi");
+      assert.equal(wf.workflow.status, "cancelled", "boby ne la fera pas");
+      const taken = await api(page, "GET", "/api/takeovers?status=taken");
+      assert.deepEqual(taken.takeovers.map((t) => [t.item_key, t.status, t.done_at]), [["workflow:va-wf-moi", "taken", null]]);
+
+      await item.getByRole("button", { name: "C’est fait" }).click();
+      await page.locator(".v2av-taken").waitFor({ state: "detached" });
+      const done = await api(page, "GET", "/api/takeovers?status=done");
+      assert.deepEqual(done.takeovers.map((t) => [t.item_key, t.status]), [["workflow:va-wf-moi", "done"]]);
+      assert.ok(done.takeovers[0].done_at, "date de fin enregistrée, aucun résultat");
+    } finally {
+      await ctx.close();
     }
   });
 });

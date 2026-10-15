@@ -133,6 +133,16 @@
 .bclaude--v2 .v2av-btn--danger { color: var(--danger); }
 .bclaude--v2 .v2av-short { display: none; }
 
+/* ── « Je le fais moi-même » : confirmation, « Pris en charge par vous » ─── */
+.bclaude--v2 .v2av-take__ask { color: var(--fg); }
+.bclaude--v2 .v2av-taken { margin-top: 18px; padding: 0 2px; text-align: left; justify-self: stretch; }
+.bclaude--v2 .bclaude__panel-wrap .v2av-taken h2 { font: 600 13px/1.3 var(--sans); margin: 0 0 6px; padding: 0 10px; color: var(--fg); }
+.bclaude--v2 .v2av-taken li { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 2px 10px; align-items: center; padding: 10px; border-top: 1px solid var(--border); }
+.bclaude--v2 .v2av-taken b { font-weight: 500; font-size: 13.5px; line-height: 1.35; color: var(--fg); overflow-wrap: anywhere; }
+.bclaude--v2 .v2av-taken span { grid-column: 1; font-size: 12px; color: var(--fg-muted); }
+.bclaude--v2 .v2av-did { grid-column: 2; grid-row: 1 / span 2; }
+.bclaude--v2 .v2av-taken .v2av-btn svg { width: 16px; height: 16px; }
+
 /* ── État vide ───────────────────────────────────────────────────────────── */
 .bclaude--v2 .v2av-empty { grid-column: 1 / -1; display: grid; place-content: center; justify-items: center; gap: 10px; padding: 32px; color: var(--fg-muted); text-align: center; }
 .bclaude--v2 .v2av-empty svg { width: 28px; height: 28px; }
@@ -167,14 +177,16 @@
   .bclaude--v2 .v2av-decide__err { order: -3; }
   .bclaude--v2 .v2av-decide__note { order: -2; flex-basis: 100%; margin: 0; text-align: center; }
   .bclaude--v2 .v2av-go { order: -1; flex-basis: 100%; height: 48px; font-size: 15px; justify-content: center; }
-  .bclaude--v2 .v2av-edit, .bclaude--v2 .v2av-self, .bclaude--v2 .v2av-deny {
+  .bclaude--v2 .v2av-edit, .bclaude--v2 .v2av-self, .bclaude--v2 .v2av-deny, .bclaude--v2 .v2av-open, .bclaude--v2 .v2av-take__no {
     flex: 1 1 0; min-width: 0; height: 44px; padding: 0 6px; justify-content: center; font-size: 14px;
     border-color: var(--border-strong); background: var(--surface);
   }
   .bclaude--v2 .v2av-edit { order: 1; }
   .bclaude--v2 .v2av-self { order: 2; }
   .bclaude--v2 .v2av-deny { order: 3; }
-  .bclaude--v2 .v2av-edit svg, .bclaude--v2 .v2av-self svg, .bclaude--v2 .v2av-deny svg { display: none; }
+  .bclaude--v2 .v2av-edit svg, .bclaude--v2 .v2av-self svg, .bclaude--v2 .v2av-deny svg, .bclaude--v2 .v2av-open svg { display: none; }
+  .bclaude--v2 .v2av-take__yes { flex: 1 1 0; min-width: 0; height: 44px; justify-content: center; font-size: 14px; }
+  .bclaude--v2 .v2av-did { height: 44px; }
   .bclaude--v2 .v2av-long { display: none; }
   .bclaude--v2 .v2av-short { display: inline; }
   .bclaude--v2 .v2av-opt { min-height: 44px; }
