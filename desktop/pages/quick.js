@@ -5,8 +5,9 @@ const $ = (id) => document.getElementById(id);
 const q = $("q");
 let sending = false;
 let sent = false;
-// Partie, mais boby ne l'a pas encore : Entrée vérifie au lieu de renvoyer (pas de doublon).
-let pending = false;
+// Texte parti mais pas encore reçu par boby : Entrée le vérifie au lieu de le renvoyer (pas de
+// doublon), tant que le champ le contient (blancs autour ignorés).
+let pendingText = null;
 const ERR = {
   echec: "Non envoyée : boby ne répond pas. Votre texte est gardé.",
   refusee: "Non envoyée : boby ne l'a pas prise. Raison dans sa fenêtre.",
@@ -37,11 +38,10 @@ $("f").addEventListener("submit", async (e) => {
   if (!text || sending) return;
   sending = true;
   show("sending");
-  const result = await (pending ? api.quickCheck(text) : api.quickSubmit(text)).catch(() => "echec");
+  const result = await (text === pendingText ? api.quickCheck(text) : api.quickSubmit(text)).catch(() => "echec");
   sending = false;
-  // Texte changé pendant l'envoi : Entrée enverra le nouveau, pas une vérification de l'ancien.
-  pending = result === "en-attente" && q.value.trim() === text;
-  if (result === "en-attente") return show("pending");
+  pendingText = result === "en-attente" ? text : null;
+  if (result === "en-attente") return show(q.value.trim() === text ? "pending" : "idle");
   if (result in ERR) {
     $("err-text").textContent = ERR[result];
     return show("err");
@@ -60,7 +60,8 @@ $("open").addEventListener("click", () => api.quickOpen());
 $("open-err").addEventListener("click", () => api.quickOpen());
 $("open-pending").addEventListener("click", () => api.quickOpen());
 q.addEventListener("input", () => {
-  if (sent || pending) { sent = pending = false; show("idle"); }
+  if (sent) { sent = false; show("idle"); }
+  if (pendingText !== null) show(q.value.trim() === pendingText ? "pending" : "idle");
 });
 document.addEventListener("keydown", (e) => {
   if (e.key === "Escape") api.quickClose();

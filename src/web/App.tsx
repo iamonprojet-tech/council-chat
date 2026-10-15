@@ -500,7 +500,7 @@ export function App(): React.ReactElement {
   // confiée à la WebSocket, la conversation et si la demande est partie, ou null si rien n'est
   // parti ; la confirmation du coût se fait ici. `expired()` vrai : l'app a renoncé à attendre,
   // la demande ne doit plus partir. `boby:demande-suivi` { conversationId, reply } : vrai si le
-  // serveur a clos le tour de cette conversation sans enregistrer la demande (refus).
+  // serveur a refusé la commande ou clos le tour de cette conversation sans l'enregistrer.
   const [macAsk, setMacAsk] = useState<{ text: string; reply: (r: unknown) => void; expired: () => boolean } | null>(null);
   const macRefused = useRef(new Set<string>());
   useEffect(() => {
@@ -533,7 +533,7 @@ export function App(): React.ReactElement {
       if (r?.sent) {
         const off = onServerEvent((e) => {
           if (e.type === "message.created" && e.message.conversation_id === r.conversationId) off();
-          else if (e.type === "turn.complete" && e.conversationId === r.conversationId) {
+          else if ((e.type === "turn.complete" || e.type === "error") && e.conversationId === r.conversationId) {
             macRefused.current.add(r.conversationId);
             off();
           }

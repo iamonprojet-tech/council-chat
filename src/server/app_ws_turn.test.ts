@@ -50,8 +50,9 @@ test("un tour WebSocket avec le connecteur mock aboutit, un second envoi concurr
     }
     assert.ok(events.some((e) => e.type === "turn.complete"), `turn.complete attendu, reçu : ${events.map((e) => e.type).join(",")}`);
     assert.ok(
-      events.some((e) => e.type === "error" && /Un tour est encore actif/.test(String((e as { message?: unknown }).message))),
-      "le second envoi est refusé pendant le tour",
+      events.some((e) => e.type === "error" && /Un tour est encore actif/.test(String((e as { message?: unknown }).message))
+        && (e as { conversationId?: unknown }).conversationId === conv.id),
+      "le second envoi est refusé pendant le tour, refus relié à sa conversation",
     );
     const msgs = listMessages(conv.id);
     assert.deepEqual(msgs.map((m) => [m.role, m.author_id]), [["user", "user"], ["assistant", "mock"]]);

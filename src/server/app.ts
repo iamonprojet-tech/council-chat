@@ -975,20 +975,24 @@ export async function buildApp(opts: BuildAppOptions = {}): Promise<BuiltApp> {
         }
         return;
       }
+      // Refus avant tout tour : la conversation visée est dite, pour que le client relie le refus à sa commande.
+      const sentTo = (payload as Record<string, unknown>)?.conversationId;
+      const refused = (message: string): void =>
+        socket.send(JSON.stringify({ type: "error", message, ...(typeof sentTo === "string" ? { conversationId: sentTo } : {}) }));
       const cmd = parseSendCommand(payload);
       if (typeof cmd === "string") {
-        socket.send(JSON.stringify({ type: "error", message: `Commande rejetée : ${cmd}` }));
+        refused(`Commande rejetée : ${cmd}`);
         return;
       }
       if (!checkRate(`ws:${wsSid}`, WS_RATE_MAX)) {
         insertAuditEvent("ratelimit.hit", "system", { key: `ws:${wsSid}`, path: "/ws" });
-        socket.send(JSON.stringify({ type: "error", message: "Trop de commandes (rate-limit WS)" }));
+        refused("Trop de commandes (rate-limit WS)");
         return;
       }
       // One active turn per conversation, including Direct and Agentique.
       const turn = startServerTurn(cmd);
       if (!turn) {
-        socket.send(JSON.stringify({ type: "error", message: "Un tour est encore actif dans cette conversation." }));
+        refused("Un tour est encore actif dans cette conversation.");
         return;
       }
       await turn;
