@@ -11,7 +11,7 @@ import { emptyMessage, formatAge, type DayTarget } from "../../lib/my_day.ts";
 import {
   agenticDecidable, agenticDecisionBody, agenticStale, findPendingTool, inTab, itemsFromDay, listReply, liveConfirmIds, mergeItems, nextKey, parseAgenticRun, parseEngineRun,
   parseQuestions, parseToValidate, parseWorkflow, pausedWorkflowItems, planApprovable, planDecisionBody, planPending, prettyArgs, riskLabel, shortAge, tabCounts, validUntil,
-  verifyCheckpoint, workflowDecisionBody, workflowFacts,
+  verifyCheckpoint, withDetails, workflowDecisionBody, workflowFacts,
   type AgenticRun, type EngineRun, type Fact, type InboxItem, type InboxTab, type PendingTool, type Workflow,
 } from "../../lib/a_valider.ts";
 import {
@@ -476,11 +476,11 @@ export function AValiderV2({ onOpen }: AValiderV2Props): React.ReactElement {
       if (!listReply(qs, "questions")) down.push("le détail des questions");
       setMissing(down);
       const fromDay = itemsFromDay(tv.items, qList);
-      // Étape en pause listée seulement si le serveur dit sa confirmation encore en attente.
+      // La liste et le total sont ceux de /api/day (le badge) ; workflows en pause et courtier n'en complètent que le détail.
       const live = liveConfirmIds(pending ? pending.body : null);
       if (pending && listReply(pending.body, "pending") && agenticShown.current && !live.has(agenticShown.current)) setReread((n) => n + 1);
-      const paused = pausedWorkflowItems(workflows ? workflows.body : null, live).filter((p) => !fromDay.some((i) => i.key === p.key));
-      const merged = mergeItems([...fromDay, ...paused], broker && broker.status === 200 ? brokerItems(broker.body) : []);
+      const merged = withDetails(fromDay, [...pausedWorkflowItems(workflows ? workflows.body : null, live),
+        ...(broker && broker.status === 200 ? brokerItems(broker.body) : [])]);
       const kept = stick.current;
       setItems(kept && !merged.some((i) => i.key === kept.key) ? mergeItems(merged, [kept]) : merged);
       setMore(Math.max(0, tv.total - tv.items.length));
@@ -591,7 +591,7 @@ export function AValiderV2({ onOpen }: AValiderV2Props): React.ReactElement {
     }
   };
 
-  const counts = tabCounts(items ?? []);
+  const counts = tabCounts(items ?? [], more);
   const pick = (t: InboxTab): void => {
     // Changer d'onglet, c'est quitter l'élément : son refus affiché ne le retient plus.
     stick.current = null;

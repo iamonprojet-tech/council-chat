@@ -1,7 +1,7 @@
 // Spec 019 PR 3 — « Ma journée » : logique pure de l'écran (libellés, âges,
 // budget). Contrat de GET /api/day : src/server/day/routes.ts.
 
-export type DayNav = "chats" | "engine-runs" | "agentic-runs" | "proposals" | "routines" | "telegram";
+export type DayNav = "chats" | "engine-runs" | "agentic-runs" | "proposals" | "routines" | "telegram" | "inbox";
 export type DayTarget = { nav: DayNav; conversation_id?: string };
 export type DayBlockId = "to_validate" | "today" | "todo";
 
@@ -64,15 +64,16 @@ const TARGET: Record<DayNav, string> = {
   proposals: "Ouvrir les propositions",
   routines: "Ouvrir les routines",
   telegram: "Suivi sur Telegram",
+  inbox: "À décider dans À valider",
 };
 
 export function targetLabel(target: DayTarget): string {
   return TARGET[target.nav];
 }
 
-/** Telegram n'a pas d'écran dans le cockpit : l'élément s'affiche sans lien. */
+/** Telegram n'a pas d'écran dans le cockpit, `inbox` aucun autre que « À valider » : l'élément s'affiche sans lien. */
 export function isOpenable(target: DayTarget): boolean {
-  return target.nav !== "telegram";
+  return target.nav !== "telegram" && target.nav !== "inbox";
 }
 
 const usd = (n: number): string => `${n.toLocaleString("fr-FR", { minimumFractionDigits: 2, maximumFractionDigits: 2 })} $`;

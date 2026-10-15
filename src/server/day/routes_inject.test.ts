@@ -22,6 +22,28 @@ const { stopRoutinesScheduler } = await import("../routines/scheduler.ts");
 const { createJob } = await import("../jobs/store.ts");
 const { recordAgentCall } = await import("../billing/budget.ts");
 const { buildDay } = await import("./routes.ts");
+const { createPendingConfirm } = await import("../mcp/gateway/human_confirm.ts");
+const { updateWorkflow } = await import("../workflows/store.ts");
+const { db, setSetting } = await import("../db.ts");
+
+/** Confirmation réelle (`tools_pending_confirm`), vivante 15 min ; `expiresInMs` la fait échoir. */
+function confirm(user_id: string, expiresInMs?: number): string {
+  const c = createPendingConfirm({ user_id, tool_id: "fs.write", args: {}, risk_level: "high", reason: "test" });
+  if (expiresInMs !== undefined) {
+    db.prepare("UPDATE tools_pending_confirm SET expires_at = ? WHERE id = ?").run(new Date(Date.now() + expiresInMs).toISOString(), c.id);
+  }
+  return c.id;
+}
+function waitingRun(user_id: string, conversation_id: string, goal: string, confirmId = confirm(user_id)) {
+  const r = agentic.createRun({ user_id, conversation_id, goal, model: "m" });
+  agentic.updateRun(r.id, { status: "needs_confirm", confirm_id: confirmId });
+  return r;
+}
+function planToApprove(user_id: string, conversation_id: string, goal: string, confirmId = confirm(user_id)) {
+  const m = engine.createEngineRun({ conversation_id, goal });
+  engine.updateEngineRun(m.id, { status: "awaiting_plan_approval", confirm_id: confirmId });
+  return m;
+}
 type DayItem = import("./routes.ts").DayItem;
 
 let app: Awaited<ReturnType<typeof buildApp>>["app"];
@@ -74,7 +96,7 @@ describe("GET /api/day", () => {
 
     const paused = agentic.createRun({ user_id: "bibi", conversation_id: conv.id, goal: "Corriger la CI", model: "opus",
       driver_identity: { version: 1, provider: "cli", model: "opus", executable: "claude" } });
-    agentic.updateRun(paused.id, { status: "needs_confirm" });
+    agentic.updateRun(paused.id, { status: "needs_confirm", confirm_id: confirm("bibi") });
     const done = agentic.createRun({ user_id: "bibi", conversation_id: conv.id, goal: "Relire la PR", model: "m" });
     agentic.updateRun(done.id, { status: "done", finished_at: new Date().toISOString() });
     const failed = agentic.createRun({ user_id: "bibi", conversation_id: conv.id, goal: "Migrer", model: "m" });
@@ -82,8 +104,7 @@ describe("GET /api/day", () => {
 
     const wf = createWorkflow({ user_id: "bibi", title: "Diagnostiquer la PR #12", goal: "g", dag: [], initial_status: "pending_approval", agent_ids: ["kimi"] });
     createWorkflow({ user_id: "bibi", title: "Planifié", goal: "g", dag: [] });
-    const mission = engine.createEngineRun({ conversation_id: conv.id, goal: "Refondre l'accueil" });
-    engine.updateEngineRun(mission.id, { status: "awaiting_plan_approval" });
+    const mission = planToApprove("bibi", conv.id, "Refondre l'accueil");
     engine.addEngineRunAgents(mission.id, ["claude", "gemini"]);
 
     const routine = routines.createRoutine({
@@ -186,8 +207,7 @@ describe("buildDay", () => {
 
   it("finding Codex P2 : 100 runs récents ne masquent ni une confirmation ni un échec", () => {
     const conv = createConversation("Masquage", "direct");
-    const waiting = agentic.createRun({ user_id: "masque", conversation_id: conv.id, goal: "En pause", model: "m" });
-    agentic.updateRun(waiting.id, { status: "needs_confirm" });
+    const waiting = waitingRun("masque", conv.id, "En pause");
     const failed = agentic.createRun({ user_id: "masque", conversation_id: conv.id, goal: "Échoué", model: "m" });
     agentic.updateRun(failed.id, { status: "error" });
     for (let i = 0; i < 101; i++) {
@@ -199,5 +219,100 @@ describe("buildDay", () => {
     assert.deepEqual(day.todo.items.map((i) => i.id), [`agentic_run:${failed.id}`]);
     assert.equal(day.today.total, 101);
     assert.equal(day.today.items.length, 20);
+  });
+});
+
+describe("À valider : seulement les décisions humaines, une fois chacune", () => {
+  const mine = (userId: string): string[] => buildDay({ userId, now: new Date() }).to_validate.items.map((i) => i.id);
+
+  it("une confirmation échue (même encore `pending` en base) ou expirée n'est pas une demande", () => {
+    const conv = createConversation("Échues", "direct");
+    const live = waitingRun("echu", conv.id, "Vivante");
+    const lazy = waitingRun("echu", conv.id, "Échue, pas encore marquée", confirm("echu", -1000));
+    const marked = waitingRun("echu", conv.id, "Marquée expirée");
+    db.prepare("UPDATE tools_pending_confirm SET status = 'expired' WHERE id = ?").run(agentic.getRun(marked.id)!.confirm_id);
+    const ids = mine("echu");
+    assert.ok(ids.includes(`agentic_run:${live.id}`));
+    assert.ok(!ids.includes(`agentic_run:${lazy.id}`));
+    assert.ok(!ids.includes(`agentic_run:${marked.id}`));
+  });
+
+  it("workflow en pause : compté si sa confirmation est vivante, sinon non", () => {
+    const pause = (title: string, confirmId: string | null) => {
+      const wf = createWorkflow({ user_id: "wfp", title, goal: "g", dag: [] });
+      updateWorkflow(wf.id, { status: "paused", confirm_id: confirmId });
+      return wf;
+    };
+    const live = pause("Classer les factures", confirm("wfp"));
+    const stale = pause("Échu", confirm("wfp", -1000));
+    const bare = pause("Pause sans confirmation", null);
+    const day = buildDay({ userId: "wfp", now: new Date() });
+    const item = day.to_validate.items.find((i) => i.id === `workflow:${live.id}`);
+    assert.deepEqual(item && { status: item.status, title: item.title, target: item.target },
+      { status: "paused", title: "Classer les factures", target: { nav: "inbox" } });
+    assert.ok(!mine("wfp").includes(`workflow:${stale.id}`));
+    assert.ok(!mine("wfp").includes(`workflow:${bare.id}`));
+    assert.ok(!mine("autre").includes(`workflow:${live.id}`), "filtre utilisateur");
+  });
+
+  it("plan de mission : à décider tant que ni approuvé ni refusé (une demande expirée se réémet), filtré par utilisateur", () => {
+    const conv = createConversation("Plans", "direct");
+    const live = planToApprove("plan", conv.id, "Vivant");
+    const expired = planToApprove("plan", conv.id, "Expiré", confirm("plan", -1000));
+    const decided = planToApprove("plan", conv.id, "Déjà approuvé");
+    db.prepare("UPDATE tools_pending_confirm SET status = 'approved' WHERE id = ?").run(engine.getEngineRun(decided.id)!.confirm_id);
+    const theirs = planToApprove("autre-plan", conv.id, "D'autrui");
+    const ids = mine("plan");
+    assert.ok(ids.includes(`engine_plan:${live.id}`));
+    assert.ok(ids.includes(`engine_plan:${expired.id}`));
+    assert.ok(!ids.includes(`engine_plan:${decided.id}`));
+    assert.ok(!ids.includes(`engine_plan:${theirs.id}`));
+    assert.ok(mine("autre-plan").includes(`engine_plan:${theirs.id}`));
+  });
+
+  it("approbation `smoke` (autotest Telegram) jamais comptée", () => {
+    const smoke = createApproval({ kind: "smoke", subject: "smoke: test" });
+    const gate = createApproval({ kind: "boby.job.gate", subject: "Valider le job" });
+    const ids = mine("bibi");
+    assert.ok(!ids.includes(`approval:${smoke.id}`));
+    assert.ok(ids.includes(`approval:${gate.id}`));
+  });
+
+  it("courtier : compté seulement gate allumée, proposition vivante ou à trancher, de l'utilisateur", async () => {
+    await import("../broker/schema.ts");
+    const effect = db.prepare(`INSERT INTO broker_effects (id, kind, kind_version, payload_json, target_json, account_json, origin_json,
+      simulation, render_version, envelope_hash, dedup_key, status, created_at, expires_at) VALUES (?, 'k', 1, '{}', '{}', '{}', ?, 0, 1, 'h', ?, ?, ?, ?)`);
+    const now = Date.now();
+    const add = (id: string, user: string, status: string, expiresInMs: number) =>
+      effect.run(id, JSON.stringify({ user_id: user }), id, status, new Date(now).toISOString(), new Date(now + expiresInMs).toISOString());
+    add("fx-live", "fx", "proposee", 3600_000);
+    add("fx-echu", "fx", "proposee", -1000);
+    add("fx-trancher", "fx", "a_trancher", -1000);
+    add("fx-fait", "fx", "approuvee", 3600_000);
+    add("fx-autrui", "autre-fx", "proposee", 3600_000);
+    setSetting("broker.enabled", "0");
+    assert.deepEqual(mine("fx").filter((id) => id.startsWith("broker:")), []);
+    setSetting("broker.enabled", "1");
+    try {
+      const day = buildDay({ userId: "fx", now: new Date() });
+      const fx = day.to_validate.items.filter((i) => i.id.startsWith("broker:"));
+      assert.deepEqual(fx.map((i) => i.id).sort(), ["broker:fx-live", "broker:fx-trancher"]);
+      assert.deepEqual(fx[0]!.target, { nav: "inbox" });
+    } finally {
+      setSetting("broker.enabled", "0");
+    }
+  });
+
+  it("le run agentique d'une mission en cours n'attend qu'une fois ; total = liste, sans doublon", () => {
+    const conv = createConversation("Mission", "direct");
+    const run = waitingRun("dup", conv.id, "Étape de la mission");
+    const mission = engine.createEngineRun({ conversation_id: conv.id, goal: "Mission" });
+    engine.updateEngineRun(mission.id, { status: "executing", agentic_run_id: run.id });
+    const day = buildDay({ userId: "dup", now: new Date() });
+    const ids = day.to_validate.items.map((i) => i.id);
+    assert.ok(ids.includes(`agentic_run:${run.id}`));
+    assert.ok(!ids.includes(`engine_plan:${mission.id}`));
+    assert.equal(new Set(ids).size, ids.length);
+    assert.equal(day.to_validate.total, ids.length);
   });
 });

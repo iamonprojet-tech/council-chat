@@ -2,9 +2,18 @@
 //
 // Lecture seule : agrège des sources EXISTANTES, sans rien écrire ni appeler
 // d'IA ou de sous-processus.
-//   À valider   : questions à l'humain, approbations Telegram, runs agentiques en
-//                 pause `needs_confirm`, propositions `pending_approval`, plans
-//                 de mission à valider ;
+//   À valider   : ce qui attend une décision humaine, et seulement cela :
+//                 questions à l'humain ; approbations Telegram (hors `smoke`,
+//                 un test) ; runs agentiques `needs_confirm` et workflows en
+//                 pause dont la confirmation est encore décidable (une
+//                 confirmation expirée n'est plus une demande : pause
+//                 technique) ; propositions `pending_approval` non expirées ;
+//                 plans de mission encore à décider (une demande expirée se
+//                 réémet à l'identique, la décision reste due) ; effets du
+//                 courtier proposés ou à trancher, gate `broker.enabled`.
+//                 Une ligne = une demande, identifiant préfixé par son type ;
+//                 le run agentique d'une mission n'attend qu'une fois (la
+//                 mission n'est plus en attente de plan quand il tourne).
 //   Aujourd'hui : runs agentiques, jobs et runs de routines des dernières 24 h ;
 //   À faire     : ceux de ces travaux qui ont échoué, à reprendre.
 // Les PR ouvertes n'ont pas de source lisible : le scanner `prs` ne garde que
@@ -17,7 +26,7 @@
 // UNTRUSTED), bornés ici.
 
 import type { FastifyInstance, FastifyRequest } from "fastify";
-import { db, getProject } from "../db.ts";
+import { db, getProject, getSetting } from "../db.ts";
 import { getDailyBudgetUsd, getDailyCostUsd } from "../billing/budget.ts";
 import { QUESTION_KIND } from "../questions/store.ts";
 import { getRun } from "../agentic/store.ts";
@@ -28,7 +37,8 @@ import { getEntry } from "../mcp/gateway/tools_registry.ts";
 import { agenticFiche, enginePlanFiche, type Fiche } from "./fiche.ts";
 import { parseAgentIds } from "../connectors/attribution.ts";
 
-export type DayNav = "chats" | "engine-runs" | "agentic-runs" | "proposals" | "routines" | "telegram";
+// `inbox` : aucun autre écran ne traite la demande, elle se décide dans « À valider ».
+export type DayNav = "chats" | "engine-runs" | "agentic-runs" | "proposals" | "routines" | "telegram" | "inbox";
 
 export interface DayItem {
   id: string;
@@ -59,6 +69,8 @@ const MAX_ITEMS = 20;
 export const TITLE_MAX = 140;
 const FAILED_RUNS = ["error", "max_iterations", "cost_exceeded", "guard_stopped"];
 const FAILED_JOBS = ["FROZEN", "REVIEW_FAILED", "ROLLED_BACK"];
+/** Approbations qui n'attendent aucune décision réelle : `smoke` = autotest Telegram (`telegram/smoke.ts`). */
+const NOT_DECISIONS = ["smoke"];
 
 type Row = Record<string, string>;
 type Param = string | number;
@@ -114,20 +126,32 @@ export function buildDay(o: BuildDayOpts): Day {
   });
   const runs = `FROM agentic_runs WHERE user_id = ?${byConv}`;
   const runCols = "id, goal, status, updated_at AS at, agent_ids_json";
-  take(toValidate, runCols, `${runs} AND status = 'needs_confirm'`, [o.userId, ...convParams], run);
+  // Confirmation encore décidable : `pending` et non échue (l'expiration en base est paresseuse,
+  // `human_confirm.getPendingConfirm` : échue quand expires_at < maintenant).
+  const live = "c.status = 'pending' AND c.expires_at >= ?";
+  take(toValidate, "a.id AS id, a.goal AS goal, a.status AS status, a.updated_at AS at, a.agent_ids_json AS agent_ids_json",
+    `FROM agentic_runs a JOIN tools_pending_confirm c ON c.id = a.confirm_id
+      WHERE a.user_id = ?${conv ? " AND a.conversation_id = ?" : ""} AND a.status = 'needs_confirm' AND ${live}`,
+    [o.userId, ...convParams, now], run);
   take(todo, runCols, `${runs} AND updated_at >= ? AND status IN (${marks(FAILED_RUNS)})`,
     [o.userId, ...convParams, since, ...FAILED_RUNS], run);
   take(today, runCols, `${runs} AND updated_at >= ? AND status NOT IN ('needs_confirm', ${marks(FAILED_RUNS)})`,
     [o.userId, ...convParams, since, ...FAILED_RUNS], run);
-  take(toValidate, "id, conversation_id, goal, updated_at AS at, agent_ids_json",
-    `FROM engine_runs WHERE status = 'awaiting_plan_approval'${byConv}`, convParams,
+  // Plan de mission : l'utilisateur est celui de sa confirmation (engine_runs n'en a pas) ;
+  // `pending` ou `expired` = décision encore due, `approved`/`denied`/`used` = déjà prise.
+  take(toValidate,
+    "r.id AS id, r.conversation_id AS conversation_id, r.goal AS goal, r.updated_at AS at, r.agent_ids_json AS agent_ids_json",
+    `FROM engine_runs r JOIN tools_pending_confirm c ON c.id = r.confirm_id
+      WHERE r.status = 'awaiting_plan_approval' AND c.user_id = ? AND c.status IN ('pending', 'expired')${conv ? " AND r.conversation_id = ?" : ""}`,
+    [o.userId, ...convParams],
     (r) => ({
       id: `engine_plan:${r.id}`, title: title(r.goal, "Mission"), status: "awaiting_plan_approval", at: r.at,
       target: { nav: "engine-runs", conversation_id: r.conversation_id }, agent_ids: parseAgentIds(r.agent_ids_json),
     }));
 
   if (!conv) {
-    take(toValidate, "id, subject, created_at AS at", "FROM approvals WHERE kind <> ? AND status = 'pending'", [QUESTION_KIND],
+    take(toValidate, "id, subject, created_at AS at",
+      `FROM approvals WHERE kind NOT IN (?, ${marks(NOT_DECISIONS)}) AND status = 'pending'`, [QUESTION_KIND, ...NOT_DECISIONS],
       (r) => ({
         id: `approval:${r.id}`, title: title(r.subject, "Approbation"), status: "pending", at: r.at,
         target: { nav: "telegram" }, agent_ids: [],
@@ -139,6 +163,24 @@ export function buildDay(o: BuildDayOpts): Day {
         id: `workflow:${r.id}`, title: title(r.title, "Proposition"), status: "pending_approval", at: r.at,
         target: { nav: "proposals" }, agent_ids: parseAgentIds(r.agent_ids_json),
       }));
+    take(toValidate, "w.id AS id, w.title AS title, w.created_at AS at, w.agent_ids_json AS agent_ids_json",
+      `FROM workflows w JOIN tools_pending_confirm c ON c.id = w.confirm_id WHERE w.user_id = ? AND w.status = 'paused' AND ${live}`,
+      [o.userId, now],
+      (r) => ({
+        id: `workflow:${r.id}`, title: title(r.title, "Workflow"), status: "paused", at: r.at, target: { nav: "inbox" },
+        agent_ids: parseAgentIds(r.agent_ids_json),
+      }));
+    // Courtier : gate éteinte, ses tables n'existent pas. Attendent une main humaine : une
+    // proposition non échue (`broker.expireOverdue`) ou un effet à trancher (Refaire).
+    if (getSetting("broker.enabled") === "1" && db.prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'broker_effects'").get()) {
+      take(toValidate, "id, status, created_at AS at",
+        `FROM broker_effects WHERE json_extract(origin_json, '$.user_id') = ?
+          AND ((status = 'proposee' AND expires_at > ?) OR status = 'a_trancher')`,
+        [o.userId, now],
+        (r) => ({
+          id: `broker:${r.id}`, title: "Action externe", status: r.status, at: r.at, target: { nav: "inbox" }, agent_ids: [],
+        }));
+    }
     const job = (r: Row): DayItem => ({
       id: `job:${r.id}`, title: title(typeof r.intent_text === "string" ? r.intent_text : null, "Job"),
       status: r.current_state, at: r.at, target: { nav: "telegram" }, agent_ids: [],
