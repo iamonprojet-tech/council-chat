@@ -1,4 +1,4 @@
-# 026 — Devise d'affichage
+# 029 — Devise d'affichage
 
 - **Statut** : proposed (décision n° 8 de Bibi, 15/10/2026). Code : branche `feat/v3-devise-20261015`, à fusionner après cette spec.
 - **Goal** : lire chaque montant dans la devise choisie, au taux BCE daté, sans perdre le montant facturé par le fournisseur.
