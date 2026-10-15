@@ -9,7 +9,7 @@ import { api } from "../../lib/api.ts";
 import { ANSWER_MAX_CHARS, answerDraftError, type HumanQuestion } from "../../lib/ask_human.ts";
 import { emptyMessage, formatAge, type DayTarget } from "../../lib/my_day.ts";
 import {
-  agenticFacts, engineFacts, findPendingTool, inTab, itemsFromDay, liveConfirmIds, mergeItems, nextKey, parseAgenticRun, parseEngineRun,
+  agenticFacts, engineFacts, findPendingTool, inTab, itemsFromDay, listReply, liveConfirmIds, mergeItems, nextKey, parseAgenticRun, parseEngineRun,
   parseQuestions, parseToValidate, parseWorkflow, pausedWorkflowItems, planApprovable, planDecisionBody, planPending, prettyArgs, riskLabel, shortAge, tabCounts, validUntil,
   workflowDecisionBody, workflowFacts,
   type AgenticRun, type EngineRun, type Fact, type InboxItem, type InboxTab, type PendingTool, type Workflow,
@@ -431,11 +431,11 @@ export function AValiderV2({ onOpen }: AValiderV2Props): React.ReactElement {
       const qList = parseQuestions(qs);
       setQuestions(qList);
       const down: string[] = [];
-      if (!broker || (broker.status !== 200 && broker.status !== 404)) down.push("les actions externes du courtier");
-      if (!workflows || workflows.status !== 200 || !pending || pending.status !== 200) down.push("les workflows en pause");
-      // Réponse externe : sa forme est vérifiée avant de lire `ok` (null ou texte ne cassent rien).
-      const qsOk = qs !== null && typeof qs === "object" && (qs as { ok?: unknown }).ok === true;
-      if (!qsOk) down.push("le détail des questions");
+      // Une source n'est disponible que si sa réponse a la forme attendue ; un 200 informe est une panne.
+      const brokerOn = broker !== null && broker.status === 200 && listReply(broker.body, "effects");
+      if (!brokerOn && !(broker !== null && broker.status === 404)) down.push("les actions externes du courtier");
+      if (!(workflows && listReply(workflows.body, "workflows") && pending && listReply(pending.body, "pending"))) down.push("les workflows en pause");
+      if (!listReply(qs, "questions")) down.push("le détail des questions");
       setMissing(down);
       const fromDay = itemsFromDay(tv.items, qList);
       // Étape en pause listée seulement si le serveur dit sa confirmation encore en attente.

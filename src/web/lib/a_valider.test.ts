@@ -2,7 +2,7 @@ import { strict as assert } from "node:assert";
 import { describe, it } from "node:test";
 import {
   agenticFacts, engineFacts, findPendingTool, inTab, itemsFromDay, mergeItems, nextKey, parseAgenticRun, parseEngineRun,
-  liveConfirmIds, parseQuestions, parseToValidate, parseWorkflow, pausedWorkflowItems, planApprovable, planDecisionBody, planPending, prettyArgs, reversibleFact, riskLabel, shortAge, tabCounts, validUntil,
+  listReply, liveConfirmIds, parseQuestions, parseToValidate, parseWorkflow, pausedWorkflowItems, planApprovable, planDecisionBody, planPending, prettyArgs, reversibleFact, riskLabel, shortAge, tabCounts, validUntil,
   workflowDecisionBody, workflowFacts, type EngineRun, type InboxItem,
 } from "./a_valider.ts";
 import type { DayItem } from "./my_day.ts";
@@ -191,5 +191,13 @@ describe("a_valider", () => {
     ] });
     assert.deepEqual([...live], ["a"]);
     assert.deepEqual([...liveConfirmIds(null)], []);
+  });
+
+  it("réponse de liste exploitable, vide comprise ; informe, non", () => {
+    assert.equal(listReply({ ok: true, effects: [] }, "effects"), true);
+    assert.equal(listReply({ ok: true }, "effects"), false);
+    assert.equal(listReply({ ok: true, effects: "x" }, "effects"), false);
+    assert.equal(listReply({ ok: false, effects: [] }, "effects"), false);
+    assert.equal(listReply(null, "effects"), false);
   });
 });

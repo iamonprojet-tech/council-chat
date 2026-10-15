@@ -360,3 +360,8 @@ export function pausedWorkflowItems(j: unknown, live: ReadonlySet<string>): Inbo
       summary: "Workflow, étape à confirmer", at: w.created_at as string, target: null,
     }));
 }
+
+/** Réponse de liste exploitable : `{ ok: true, <champ>: [...] }`. Une liste vide valide n'est pas une panne. */
+export function listReply(j: unknown, field: string): boolean {
+  return isObj(j) && j.ok === true && Array.isArray(j[field]);
+}

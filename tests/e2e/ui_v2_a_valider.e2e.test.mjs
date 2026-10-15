@@ -539,11 +539,12 @@ describe("interface v2, À valider", () => {
       await ctx.close();
     }
 
-    // Courtier en panne (500, pas le 404 de la gate) et questions illisibles : la liste se dit incomplète,
+    // Courtier en panne (pas le 404 de la gate) et questions illisibles : la liste se dit incomplète,
     // et une question dont le texte complet manque ne se répond pas ici. Confirmations d'outils en
     // panne : une erreur de lecture, pas une confirmation « expirée ».
     const partial = await harness.newPage({ beforeGoto: async (p) => {
-      await p.route(/\/api\/broker\/effects$/, (route) => json(route, { ok: false, error: "boom" }, 500));
+      // Courtier : 200 mais corps informe, une panne aussi.
+      await p.route(/\/api\/broker\/effects$/, (route) => json(route, { ok: true }));
       // Réponse JSON valide mais informe (`null`) : seule la source des questions manque.
       await p.route(/\/api\/questions\?/, (route) => route.fulfill({ status: 200, contentType: "application/json", body: "null" }));
       await p.route(/\/api\/tools\/pending$/, (route) => json(route, { ok: false, error: "boom" }, 500));
