@@ -24,11 +24,13 @@ export interface CagePaths {
   template: string;
   /** deploy/sandbox du serveur (Dockerfile de l'image de travail). */
   sandboxDir: string;
+  /** Arrêt de l'app : sous-processus tués, attente abandonnée. */
+  signal?: AbortSignal;
 }
 
 function run(file: string, args: string[], p: CagePaths, timeoutMs: number, extraEnv: Record<string, string> = {}): Promise<{ ok: boolean; stdout: string; stderr: string }> {
   return new Promise((resolve) => {
-    execFile(file, args, { timeout: timeoutMs, encoding: "utf8", maxBuffer: 8 * 1024 * 1024, env: { PATH: p.path, HOME: p.home, ...extraEnv } }, (err, stdout, stderr) =>
+    execFile(file, args, { timeout: timeoutMs, signal: p.signal, encoding: "utf8", maxBuffer: 8 * 1024 * 1024, env: { PATH: p.path, HOME: p.home, ...extraEnv } }, (err, stdout, stderr) =>
       resolve({ ok: !err, stdout: stdout ?? "", stderr: stderr ?? "" }));
   });
 }
@@ -66,13 +68,13 @@ export async function ensureCage(p: CagePaths, log: (line: string) => void): Pro
     }
   }
   const host = { DOCKER_HOST: `unix://${cageSocket(p.home)}` };
-  for (let i = 0; i < 60; i++) {
+  for (let i = 0; i < 60 && !p.signal?.aborted; i++) {
     const info = await run(docker!, ["info", "--format", "{{json .DockerRootDir}}"], p, 10_000, host);
     const dockerRootDir = info.ok ? parseDockerRootDir(info.stdout) : null;
     if (dockerRootDir && existsSync(cageEpochFile(p.dataRoot))) return { ready: true, home: p.home, dataRoot: p.dataRoot, dockerRootDir };
     await new Promise((r) => setTimeout(r, 1000));
   }
-  log("[boby] l'espace isolé ne répond pas (daemon ou époque absents)");
+  if (!p.signal?.aborted) log("[boby] l'espace isolé ne répond pas (daemon ou époque absents)");
   return { ready: false };
 }
 

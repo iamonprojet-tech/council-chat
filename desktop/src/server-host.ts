@@ -25,6 +25,7 @@ const STABLE_MS = 120_000;
 let log: WriteStream | null = null;
 let logBytes = 0;
 let loginPath: Promise<string> | null = null;
+let cancelStartup: () => void = () => {};
 
 /** Dossier du serveur : la copie embarquée dans l'app, ou le dépôt en développement. */
 export function serverRoot(): string {
@@ -115,7 +116,12 @@ async function spawnServer(): Promise<ChildLike | null> {
   }
   const env = serverEnv(process.env, { dataRoot: join(app.getPath("userData"), "data"), path });
   // Espace isolé prêt : la cage du VPS ; sinon poste sans cage (actions confinées refusées).
-  for (const [k, v] of Object.entries(cageEnv(await ensureCage(await cagePaths(), (line) => write(`${line}\n`))))) {
+  // L'arrêt de l'app annule l'attente de la VM, et alors rien n'est lancé.
+  const startup = new AbortController();
+  cancelStartup = () => startup.abort();
+  const cage = await ensureCage({ ...(await cagePaths()), signal: startup.signal }, (line) => write(`${line}\n`));
+  if (startup.signal.aborted) return null;
+  for (const [k, v] of Object.entries(cageEnv(cage))) {
     if (v === undefined) delete env[k];
     else env[k] = v;
   }
@@ -160,4 +166,7 @@ export const prepareLocalCage = async (): Promise<boolean> => {
 /** Vrai quand boby répond sur ce Mac (déjà lancé, ou démarré par l'app). */
 export const ensureLocalServer = (onGiveUp: () => void): Promise<boolean> => supervisor.ensure(onGiveUp);
 export const ownsServer = (): boolean => supervisor.owns();
-export const stopLocalServer = (): Promise<void> => supervisor.stop();
+export const stopLocalServer = (): Promise<void> => {
+  cancelStartup();
+  return supervisor.stop();
+};
