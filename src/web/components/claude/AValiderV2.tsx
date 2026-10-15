@@ -552,6 +552,8 @@ export function AValiderV2({ onOpen }: AValiderV2Props): React.ReactElement {
 
   const counts = tabCounts(items ?? []);
   const pick = (t: InboxTab): void => {
+    // Changer d'onglet, c'est quitter l'élément : son refus affiché ne le retient plus.
+    stick.current = null;
     setTab(t);
     setSelected(null);
   };
