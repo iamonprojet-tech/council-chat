@@ -29,7 +29,8 @@ interface SegmentedControlProps<T extends string> {
 export function SegmentedControl<T extends string>({ className, onChange, options, value, ...props }: SegmentedControlProps<T>) {
   const onKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
     const step = { ArrowRight: 1, ArrowDown: 1, ArrowLeft: -1, ArrowUp: -1 }[event.key] ?? 0;
-    if (!step) return;
+    // Alt+flèche (page précédente) et les autres combinaisons restent au navigateur.
+    if (!step || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
     event.preventDefault();
     const at = options.findIndex((o) => o.id === value);
     const next = (at + step + options.length) % options.length;

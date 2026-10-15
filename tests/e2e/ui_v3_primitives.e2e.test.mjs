@@ -89,6 +89,9 @@ describe("interface v3 : primitives, partie A", () => {
       assert.equal(describedBy[0], "aide-adresse");
       assert.equal(await page.locator(`[id="${describedBy[1]}"]`).textContent(), "Cette adresse est incomplète.");
       assert.equal(await adresse.getAttribute("aria-invalid"), "true");
+      // Même racine avec ou sans erreur : la mise en page ne saute pas à la validation.
+      const roots = await page.$$eval('[data-slot="input"], [data-slot="textarea"]', (els) => [...new Set(els.map((e) => e.parentElement.dataset.slot))]);
+      assert.deepEqual(roots, ["field"]);
 
       // Chargement : même largeur, occupé, désactivé, nom accessible gardé.
       const loadingButton = page.getByTestId("bouton-chargement");
@@ -115,6 +118,8 @@ describe("interface v3 : primitives, partie A", () => {
       assert.equal(await checked(), "Tout", "Bas : suivante, avec retour au début");
       await page.keyboard.press("ArrowUp");
       assert.equal(await checked(), "Questions", "Haut : précédente");
+      await page.keyboard.press("Alt+ArrowLeft");
+      assert.equal(await checked(), "Questions", "Alt+flèche reste au navigateur");
     } finally {
       await ctx.close();
     }
