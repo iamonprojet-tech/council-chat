@@ -3,7 +3,7 @@
 import { strict as assert } from "node:assert";
 import { describe, it } from "node:test";
 
-import { agenticFiche, DIRECT_EXECUTION, enginePlanFiche, reversibleFromCapabilities } from "./fiche.ts";
+import { agenticFiche, DIRECT_EXECUTION, enginePlanFiche, EXTERNAL_READ, reversibleFromCapabilities } from "./fiche.ts";
 
 const run = { id: "r1", model: "claude-opus", confirm_id: "c1", pending_tool_id: "filesystem.write_file" };
 const pending = (tool_id: string, args: unknown, estimated_cost: string | null = null) => ({
@@ -15,13 +15,18 @@ describe("reversibleFromCapabilities", () => {
     assert.equal(reversibleFromCapabilities(["external_write", "irreversible"]), "Non ; outil déclaré irréversible");
     assert.equal(reversibleFromCapabilities(["monetary"]), "Non ; outil déclaré avec dépense d’argent");
   });
-  it("oui seulement pour un outil déclaré en lecture seule", () => {
-    assert.equal(reversibleFromCapabilities(["external_read"]), "Oui ; outil déclaré en lecture seule");
+  it("non pour un appel à un service extérieur, lecture comprise : ce qui part ne se reprend pas", () => {
+    assert.match(EXTERNAL_READ, /^Non ; /);
+    for (const caps of [["external_read"], ["external_read", "credential_required"], ["external_write", "external_read"]]) {
+      assert.equal(reversibleFromCapabilities(caps), EXTERNAL_READ, caps.join(","));
+    }
   });
   it("inconnu sinon : outil sans capacités, écriture sans plus, outil hors registre", () => {
     assert.equal(reversibleFromCapabilities([]), null);
     assert.equal(reversibleFromCapabilities(["external_write"]), null);
-    assert.equal(reversibleFromCapabilities(["external_read", "credential_required"]), null);
+    assert.equal(reversibleFromCapabilities(["rate_limited"]), null);
+    // Scope d'autorisation, posé aussi sur des outils locaux : pas une preuve d'envoi extérieur.
+    assert.equal(reversibleFromCapabilities(["credential_required"]), null);
     assert.equal(reversibleFromCapabilities(null), null);
   });
 });

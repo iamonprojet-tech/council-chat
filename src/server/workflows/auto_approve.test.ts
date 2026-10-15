@@ -13,6 +13,7 @@ import { db } from "../db.ts";
 import { getWorkflow } from "./store.ts";
 import { execute, _setDispatchForTest } from "./executor.ts";
 import type { WorkflowStepSpec } from "./types.ts";
+import { reversibleFromCapabilities } from "../day/fiche.ts";
 
 const TEST_PREFIX = "test.autoapprove.";
 
@@ -445,4 +446,29 @@ test("tryCreateProposalFromMessage: enable_auto_approve=false (default) → touj
   const wf = getWorkflow(r.workflow!.id)!;
   assert.equal(wf.status, "pending_approval");
   cleanupTestTools();
+});
+
+test("cohérence fiche ↔ auto-approve : un outil au canal sortant n'est jamais « réversible » sur la fiche", () => {
+  cleanupTestTools();
+  const reg = (tool_id: string, capabilities: string[]) => upsertEntry({
+    tool_id, server_id: "test", description: "t", category: "search", risk_level: "low",
+    capabilities: capabilities as Parameters<typeof upsertEntry>[0]["capabilities"], requires_confirm: false, install_status: "ready",
+  });
+  reg(`${TEST_PREFIX}local`, []);
+  const cases = [[], ["external_read"], ["credential_required"], ["external_read", "credential_required"], ["rate_limited"]];
+  try {
+    cases.forEach((caps, i) => {
+      const id = `${TEST_PREFIX}c${i}`;
+      reg(id, caps);
+      // Alimenté par un step amont : auto-approve refuse si l'outil a un canal sortant.
+      const auto = canAutoApprove([step({ index: 0, tool_id: `${TEST_PREFIX}local` }), step({ index: 1, tool_id: id, depends_on: [0] })]);
+      const outbound = auto.blockers?.some((b) => /canal sortant/.test(b.reason)) ?? false;
+      const fiche = reversibleFromCapabilities(caps);
+      const msg = `${caps.join(",")} : auto=${auto.reason} fiche=${fiche}`;
+      if (outbound) assert.ok(!/^Oui/.test(fiche ?? ""), msg);
+      if (caps.includes("external_read")) assert.ok(outbound && /^Non/.test(fiche ?? ""), msg);
+    });
+  } finally {
+    cleanupTestTools();
+  }
 });
