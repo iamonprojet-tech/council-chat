@@ -25,16 +25,17 @@ test("placement par état : poste, salle de réunion, porte du chef, cuisine", (
   assert.equal(spots.get("deepseek")?.room, "kitchen");
 });
 
-test("une pièce pleine renvoie au poste ; la rangée sud masque sa chaise", () => {
+test("une place par personnage dans chaque lieu ; la rangée sud masque sa chaise", () => {
   const keys = ["claude", "codex", "gemini", "deepseek", "kimi", "grok", "locale"] as const;
   const meet = assignSpots(keys.map((key) => ({ key, place: "meeting" as const })));
   assert.equal(meet.get("kimi")?.south, 206);
   assert.equal(meet.get("grok")?.pose, "back");
   const kitchen = assignSpots(keys.map((key) => ({ key, place: "kitchen" as const })));
-  assert.equal(kitchen.get("kimi")?.room, "open");
-  assert.equal(kitchen.get("kimi")?.desk, 3);
+  assert.ok(keys.every((k) => kitchen.get(k)?.room === "kitchen" && kitchen.get(k)?.mug));
+  assert.equal(new Set(keys.map((k) => `${kitchen.get(k)?.x},${kitchen.get(k)?.y}`)).size, keys.length);
   const waiting = assignSpots(keys.map((key) => ({ key, place: "waiting" as const })));
-  assert.equal(waiting.get("deepseek")?.desk, 4);
+  assert.ok(keys.every((k) => waiting.get(k)?.hourglass));
+  assert.equal(new Set(keys.map((k) => `${waiting.get(k)?.x},${waiting.get(k)?.y}`)).size, keys.length);
 });
 
 test("aucun déplacement sans changement d'état : qui reste dans le lieu garde sa place", () => {

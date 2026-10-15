@@ -1449,7 +1449,7 @@ export function App(): React.ReactElement {
           </Suspense>
         )
       : activeNav === "inbox" && uiV2 ? <Suspense key="inbox" fallback={<LazyFallback />}><AValiderV2 onOpen={openDayTarget} /></Suspense>
-      : activeNav === "bureau" && uiV2 ? <Suspense fallback={<LazyFallback />}><Bureau onOpen={openDayTarget} onInbox={() => setActiveNav("inbox")} /></Suspense>
+      : activeNav === "bureau" && uiV2 ? <Suspense fallback={<LazyFallback />}><Bureau connectors={connectors} onOpen={openDayTarget} onInbox={() => setActiveNav("inbox")} /></Suspense>
       : activeNav === "packs" && packsEnabled ? <Suspense fallback={<LazyFallback />}><PacksPanel onOpenMemory={() => setActiveNav("memory")} /></Suspense>
       : activeNav === "agentic-runs" ? <Suspense fallback={<LazyFallback />}><AgenticRunsPanel onClose={() => setActiveNav("chats")} /></Suspense>
       : activeNav === "engine-runs" ? <Suspense fallback={<LazyFallback />}><EngineRunsPanel onClose={() => setActiveNav("chats")} conversationId={conversationId} refreshTick={engineTick} onStarted={(cid) => void handleSelectConversation(cid)} /></Suspense>

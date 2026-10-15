@@ -14,8 +14,8 @@ describe("interface v2 — Le bureau", () => {
     const mission = { id: "e-cache", goal: "Migrer le cache", status: "reviewing", phase: "review", agentic_run_id: "b-done", updated_at: new Date().toISOString() };
     const { ctx, page, errors, box } = await openBureau({ before: (p) => p.route(/\/api\/engine\/runs\?scope=active/, (r) => json(r, { ok: true, runs: [mission] })) });
     try {
-      // Par défaut, le détail de l'IA au travail est ouvert.
-      assert.equal(await row(page, "claude").getAttribute("aria-expanded"), "true");
+      // Par défaut, le détail de l'IA au travail est ouvert (dès que ses données sont lues).
+      await row(page, "claude").and(page.locator("[aria-expanded='true']")).waitFor();
       const focus = page.locator(".v2-focus", { hasText: "Rédiger le devis Perrin" });
       assert.match(await focus.innerText(), /3 itérations, 7 appels d'outils/);
       await tag(page, "codex").and(page.locator("[data-status='working']")).waitFor();

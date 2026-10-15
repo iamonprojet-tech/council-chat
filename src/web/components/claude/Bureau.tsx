@@ -19,6 +19,7 @@ import {
   type AgentView, type BureauView, type Sources, type Task,
 } from "../../lib/bureau_state.ts";
 import type { DayTarget } from "../../lib/my_day.ts";
+import type { ConnectorInfo } from "../../lib/types.ts";
 import { useDrawerFocus } from "../../lib/useDrawerFocus.ts";
 import { formatUsd } from "../../lib/shell_v2.ts";
 
@@ -66,9 +67,12 @@ function useDarkShell(ref: React.RefObject<HTMLElement | null>): boolean {
 const settle = <T,>(p: Promise<unknown>, parse: (r: unknown) => T | null): Promise<T | null> => p.then(parse, () => null);
 
 /** Vraies données : relues toutes les 8 s (quotas : 60 s), plus les événements WebSocket. */
-function useBureauData(): { view: BureauView; reload: () => void } {
+function useBureauData(connectorList: ConnectorInfo[]): { view: BureauView; reload: () => void } {
   const [live, dispatch] = useReducer((s: typeof EMPTY_LIVE, e: Parameters<typeof reduceLive>[1]) => reduceLive(s, e, Date.now()), EMPTY_LIVE);
-  const [snap, setSnap] = useState<Omit<Sources, "live" | "now">>({ connectors: null, agentic: null, engine: null, workflows: null, day: null, quotas: null });
+  const [snap, setSnap] = useState<Omit<Sources, "live" | "now" | "connectors">>({ agentic: null, engine: null, workflows: null, day: null, quotas: null });
+  // Connecteurs : ceux que l'application tient déjà à jour (événements de pause compris). Les relire
+  // ici toutes les 8 s relancerait les sondes de santé des CLI à chaque fois.
+  const connectors = useMemo(() => parseConnectors({ connectors: connectorList }), [connectorList]);
   const [now, setNow] = useState(() => Date.now());
   const [tick, setTick] = useState(0);
   useEffect(() => {
@@ -103,8 +107,7 @@ function useBureauData(): { view: BureauView; reload: () => void } {
   useEffect(() => {
     let alive = true;
     const load = async (): Promise<void> => {
-      const [connectors, agentic, engine, workflows, day] = await Promise.all([
-        settle(api.connectors(), parseConnectors),
+      const [agentic, engine, workflows, day] = await Promise.all([
         // Seuls les runs actifs comptent : filtrés côté serveur, aucun n'est caché par l'historique.
         Promise.all([settle(api.bureau.agenticRuns("running"), parseAgentic), settle(api.bureau.agenticRuns("needs_confirm"), parseAgentic)])
           .then(([a, b]) => (a && b ? [...a, ...b] : null)),
@@ -117,7 +120,7 @@ function useBureauData(): { view: BureauView; reload: () => void } {
       const runs = agentic ? [...agentic, ...linkedRuns.filter((r): r is NonNullable<typeof r> => r !== null)] : null;
       // Une lecture qui échoue garde la dernière valeur connue de sa source.
       setSnap((s) => ({
-        ...s, connectors: connectors ?? s.connectors, agentic: runs ?? s.agentic, engine: engine ?? s.engine,
+        ...s, agentic: runs ?? s.agentic, engine: engine ?? s.engine,
         workflows: workflows ?? s.workflows, day: day ?? s.day,
       }));
       setNow(Date.now());
@@ -136,7 +139,7 @@ function useBureauData(): { view: BureauView; reload: () => void } {
     const t2 = setInterval(() => void loadQuotas(), QUOTAS_MS);
     return () => { alive = false; clearInterval(t1); clearInterval(t2); };
   }, [tick]);
-  const view = useMemo(() => deriveBureau({ ...snap, live, now }), [snap, live, now]);
+  const view = useMemo(() => deriveBureau({ ...snap, connectors, live, now }), [snap, connectors, live, now]);
   return { view, reload: () => setTick((n) => n + 1) };
 }
 
@@ -509,13 +512,14 @@ function AvatarEditor({ initial, onSave, onClose }: AvatarEditorProps): React.Re
 // ── Écran ────────────────────────────────────────────────────────────────
 
 export interface BureauProps {
+  connectors: ConnectorInfo[];
   onOpen: (t: DayTarget) => void;
   onInbox: () => void;
 }
 
-export default function Bureau({ onOpen, onInbox }: BureauProps): React.ReactElement {
+export default function Bureau({ connectors, onOpen, onInbox }: BureauProps): React.ReactElement {
   const root = useRef<HTMLDivElement>(null);
-  const { view, reload } = useBureauData();
+  const { view, reload } = useBureauData(connectors);
   const narrow = useMedia("(max-width: 900px)");
   const reduced = useMedia("(prefers-reduced-motion: reduce)");
   const night = useDarkShell(root);

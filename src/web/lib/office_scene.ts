@@ -56,12 +56,20 @@ const KITCHEN: ReadonlyArray<Omit<Spot, "room">> = [
   { x: 412, y: 82, pose: "front", seated: true, crop: 16, tagBelow: 31, mug: true },
   { x: 384, y: 94, pose: "front", seated: false, mug: true },
   { x: 452, y: 68, pose: "front", seated: false, mug: true },
+  { x: 470, y: 100, pose: "front", seated: false, mug: true },
+  { x: 396, y: 122, pose: "front", seated: false, mug: true },
+  { x: 500, y: 104, pose: "front", seated: false, mug: true },
+  { x: 430, y: 130, pose: "front", seated: false, mug: true },
 ];
 /** Devant la porte du bureau du chef, sablier en main. */
 const WAITING: ReadonlyArray<Omit<Spot, "room">> = [
   { x: 104, y: 158, pose: "front", seated: false, tagBelow: 26, hourglass: true },
   { x: 128, y: 188, pose: "front", seated: false, hourglass: true },
   { x: 80, y: 188, pose: "front", seated: false, hourglass: true },
+  { x: 152, y: 188, pose: "front", seated: false, hourglass: true },
+  { x: 56, y: 188, pose: "front", seated: false, hourglass: true },
+  { x: 176, y: 188, pose: "front", seated: false, hourglass: true },
+  { x: 32, y: 188, pose: "front", seated: false, hourglass: true },
 ];
 
 export interface Placement {
@@ -79,7 +87,8 @@ function slots(place: Exclude<Place, "desk">): Spot[] {
 /**
  * Une place par personnage. Qui reste dans le même lieu garde sa place (aucun
  * déplacement sans changement d'état) ; les autres prennent la première place
- * libre ; une pièce pleine renvoie à son poste plutôt que d'empiler.
+ * libre. Chaque lieu a une place pour chacun des sept personnages : la liste
+ * et la scène disent toujours le même lieu.
  */
 export function assignSpots(list: Placement[], prev: Map<LookKey, { place: Place; spot: Spot }> = new Map()): Map<LookKey, Spot> {
   const out = new Map<LookKey, Spot>();
@@ -93,9 +102,9 @@ export function assignSpots(list: Placement[], prev: Map<LookKey, { place: Place
     else rest.push({ key: p.key, place: p.place });
   }
   for (const p of rest) {
-    const free = slots(p.place).find((s) => !taken.has(id(s)));
-    if (free) taken.add(id(free));
-    out.set(p.key, free ?? deskSpot(p.key));
+    const free = slots(p.place).find((s) => !taken.has(id(s))) as Spot;
+    taken.add(id(free));
+    out.set(p.key, free);
   }
   return out;
 }
