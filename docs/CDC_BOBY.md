@@ -82,6 +82,10 @@ Budget : eval cost-stop $10, Spheron $0.88/h, H24 ≥60M tokens/mois 30j.
 
 ## 7. JOURNAL
 
+### 2026-10-15 soir — Interface v3 : jetons (vague 1.1 du plan v3)
+Quoi : `src/web/styles/tokens.css` (couleurs clair/sombre, `--on-accent`, typographie, rayons, ombres, mouvement, échelle z, exposés à Tailwind par `@theme`) ; réglage `ui.v3.enabled` (essentiel, suppose `ui.v2.enabled`, réversible) qui pose `v3` et `data-theme` sur `<html>` pour que les surcouches en portail lisent les mêmes jetons ; anciens noms v2 redirigés vers les jetons v3. Tests de contraste WCAG des encres depuis le fichier de jetons.
+Pourquoi : fondation de la v3 (« une encre, quatre rayons, deux ombres ») sans rien changer quand le réglage est éteint.
+
 ### 2026-10-15 soir — Interface v2 : défauts ponctuels (vague 0.5 du plan v3)
 Quoi : ⌘K depuis l'Accueil ouvre vraiment la discussion choisie (elle était sélectionnée, l'écran restait sur l'Accueil) ; plus de lueur indigo sur les interrupteurs allumés des Réglages (règle de l'ancien thème qui fuyait). « Sans IA identifiée » qui passe à la ligne après chaque mot : correctif dans Le bureau, laissé à la session 7 (Bureau 3).
 Pourquoi : écarts relevés par l'étude Hermes (ECARTS_BOBY, captures 15 et 30).

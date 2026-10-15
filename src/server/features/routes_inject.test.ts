@@ -24,7 +24,7 @@ const KEYS = [
   "autonomy.daemon.enabled", "council.fast_pool.enabled", "council.chatham_house.enabled",
   "brain.router.enabled", "answer.search_grounding.enabled", "cli_hooks.enabled", "cli_hooks.enforce",
   "guard.hard_stop", "cyber_mode.enabled", "workorder.policy.enabled", "day.screen.enabled",
-  "packs.enabled", "tools.catalog.enabled", "ui.v2.enabled",
+  "packs.enabled", "tools.catalog.enabled", "ui.v2.enabled", "ui.v3.enabled",
 ];
 const ADVANCED = ["autonomy.daemon.enabled", "cli_hooks.enforce", "guard.hard_stop", "cyber_mode.enabled", "engine.enabled", "agentic.loop.enabled"];
 
@@ -203,6 +203,18 @@ describe("POST /api/settings/features — écriture", () => {
     assert.equal(getSetting("ui.v2.enabled"), "true");
     assert.equal((await post({ key: "ui.v2.enabled", value: false })).json().feature.enabled, false);
     assert.equal(getSetting("ui.v2.enabled"), "false");
+  });
+
+  it("interface v3 : réglage essentiel posé sur la v2, sans confirmation, réversible", async () => {
+    const on = await post({ key: "ui.v3.enabled", value: true });
+    assert.equal(on.statusCode, 200, on.body);
+    const feature = on.json().feature as Feature;
+    assert.equal(feature.group, "essentiel");
+    assert.equal(feature.requires, "ui.v2.enabled");
+    assert.equal(feature.enabled, true);
+    assert.equal(getSetting("ui.v3.enabled"), "true");
+    assert.equal((await post({ key: "ui.v3.enabled", value: false })).json().feature.enabled, false);
+    assert.equal(getSetting("ui.v3.enabled"), "false");
   });
 
   it("surveillance autonome : redémarrage en attente tant que le démon ne tourne pas", async () => {

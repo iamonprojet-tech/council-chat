@@ -66,6 +66,8 @@ export interface ClaudeShellProps {
   activeNav: NavId;
   /** Interface v2 (réglage `ui.v2.enabled`). Éteinte : rendu inchangé. */
   uiV2?: boolean;
+  /** Interface v3 (réglage `ui.v3.enabled`) : jetons v3 sur <html> (styles/tokens.css). */
+  uiV3?: boolean;
   /** Spec 019 — entrée « Ma journée », affichée seulement si la gate est allumée. */
   showDay?: boolean;
   /** Spec 019 — entrée « Packs », affichée seulement si `packs.enabled` est allumée. */
@@ -200,6 +202,14 @@ export function ClaudeShell(props: ClaudeShellProps): React.ReactElement {
   useEffect(() => {
     try { localStorage.setItem("boby.claudeTheme", dark ? "dark" : "light"); } catch { /* quota */ }
   }, [dark]);
+  // Sur <html> et non sur ce conteneur : les surcouches en portail lisent les mêmes jetons.
+  const v3 = props.uiV2 === true && props.uiV3 === true;
+  useEffect(() => {
+    const root = document.documentElement;
+    root.classList.toggle("v3", v3);
+    if (v3) root.dataset.theme = dark ? "dark" : "light";
+    else delete root.dataset.theme;
+  }, [v3, dark]);
   useEffect(() => {
     try { localStorage.setItem("boby.claudeSys", sysOpenLegacy ? "1" : "0"); } catch { /* quota */ }
   }, [sysOpenLegacy]);

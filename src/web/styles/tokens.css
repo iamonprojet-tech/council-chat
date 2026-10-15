@@ -1,0 +1,154 @@
+/* ============================================================================
+   JETONS v3 « l'atelier calme » (réglage `ui.v3.enabled`, qui suppose la v2).
+   Source : SYSTEME_DESIGN_BOBY_V3.md §2 à §6. Une encre en quatre niveaux, des
+   surfaces voisines, quatre rayons, deux ombres réservées à ce qui flotte.
+
+   Portée : la classe `v3` est posée sur <html> (ClaudeShell), pour que les
+   surcouches rendues hors de l'application (menus, dialogues, infobulles en
+   portail) lisent les mêmes jetons. Thème : `data-theme="dark"` sur <html>.
+   Dans l'application v2, les anciens noms (`--fg`, `--primary`…) sont
+   redirigés vers ces jetons : les écrans pas encore refaits suivent sans
+   changer de règles. Éteint : aucune règle de ce fichier ne s'applique.
+   ============================================================================ */
+
+@theme inline {
+  --color-side: var(--side);
+  --color-surface: var(--surface);
+  --color-surface-sunk: var(--surface-sunk);
+  --color-ink-1: var(--text-1);
+  --color-ink-2: var(--text-2);
+  --color-ink-3: var(--text-3);
+  --color-ink-4: var(--text-4);
+  --color-line: var(--line);
+  --color-line-strong: var(--line-strong);
+  --color-fill-hover: var(--fill-hover);
+  --color-fill-active: var(--fill-active);
+  --color-accent-hover: var(--accent-hover);
+  --color-accent-tint: var(--accent-tint);
+  --color-accent-line: var(--accent-line);
+  --color-on-accent: var(--on-accent);
+  --color-ok: var(--ok);
+  --color-ok-tint: var(--ok-tint);
+  --color-warn: var(--warn);
+  --color-danger: var(--danger);
+  --color-danger-tint: var(--danger-tint);
+  --color-scrim: var(--scrim);
+  --font-ui: "Hanken Grotesk", -apple-system, system-ui, sans-serif;
+  --font-serif: "Newsreader", Georgia, serif;
+  --text-micro: 11px;
+  --text-micro--line-height: 16px;
+  --text-meta: 12px;
+  --text-meta--line-height: 16px;
+  --text-ui: 13px;
+  --text-ui--line-height: 18px;
+  --text-body: 14.5px;
+  --text-body--line-height: 22px;
+  --text-section: 15px;
+  --text-section--line-height: 20px;
+  --text-title: 18px;
+  --text-title--line-height: 24px;
+  --text-deliverable: 17px;
+  --text-deliverable--line-height: 27px;
+  /* Rayons : ceux de Tailwind valent déjà 4, 6, 8 et 12 px (`rounded-sm`, `-md`, `-lg`, `-xl`).
+     Ombres : `shadow-(--shadow-pop)`, `shadow-(--shadow-overlay)` (même nom ici serait circulaire). */
+  --ease-out: cubic-bezier(.22, 1, .36, 1);
+  --ease-std: cubic-bezier(.4, 0, .2, 1);
+}
+
+/* ── Clair ─────────────────────────────────────────────────────────────── */
+:root.v3,
+:root.v3 .bclaude.bclaude--v2 {
+  --bg: #FAF8F4;
+  --side: #F2EFE8;
+  --surface: #FFFFFF;
+  --surface-sunk: #F5F2EC;
+  --ink: #1A1A18;
+  --text-1: #1A1A18;
+  --text-2: #3D3B36;
+  --text-3: #6E6B64;
+  --text-4: #9A968F;
+  --line: #E8E4DC;
+  --line-strong: #D9D3C8;
+  --fill-hover: rgba(26, 26, 24, .045);
+  --fill-active: #EAE6DD;
+  --accent: #B5512F;
+  --accent-hover: #9F4528;
+  --accent-tint: #F4E4DA;
+  --accent-line: #E9CDBC;
+  --on-accent: #FFFFFF;
+  --ok: #3F6E50;
+  --ok-tint: #E3EDE5;
+  --warn: #8A5A12;
+  --danger: #B04A3F;
+  --danger-tint: #F6E3DF;
+  --focus: 0 0 0 2px var(--bg), 0 0 0 4px var(--accent);
+  --scrim: rgba(40, 30, 22, .32);
+  --shadow-pop: 0 1px 2px rgba(60, 40, 25, .06), 0 6px 16px -8px rgba(60, 40, 25, .10), 0 0 0 1px var(--line);
+  --shadow-overlay: 0 1px 2px rgba(60, 40, 25, .06), 0 10px 24px -10px rgba(60, 40, 25, .18), 0 28px 48px -28px rgba(60, 40, 25, .22);
+  --dur-1: 100ms;
+  --dur-2: 150ms;
+  --dur-3: 200ms;
+  --dur-4: 250ms;
+  --z-panel: 100;
+  --z-popover: 140;
+  --z-modal: 200;
+  --z-toast: 300;
+  --z-palette: 310;
+  --z-boot: 1000;
+}
+
+/* ── Sombre ────────────────────────────────────────────────────────────── */
+:root.v3[data-theme="dark"],
+:root.v3[data-theme="dark"] .bclaude.bclaude--v2 {
+  --bg: #191714;
+  --side: #1E1C19;
+  --surface: #221F1C;
+  --surface-sunk: #211E1B;
+  --ink: #F2ECE3;
+  --text-1: #F2ECE3;
+  --text-2: #D9D2C8;
+  --text-3: #B3ADA5;
+  --text-4: #7D7973;
+  --line: #322E29;
+  --line-strong: #46413B;
+  --fill-hover: rgba(242, 236, 227, .05);
+  --fill-active: #2E2A26;
+  --accent: #E3825A;
+  --accent-hover: #EC9470;
+  --accent-tint: #3A2920;
+  --accent-line: #5A3A2A;
+  --on-accent: #1A120C;
+  --ok: #86B795;
+  --ok-tint: #24302A;
+  --warn: #D9A55A;
+  --danger: #E08476;
+  --danger-tint: #3A2420;
+  --scrim: rgba(8, 6, 4, .55);
+  --shadow-pop: 0 1px 2px rgba(0, 0, 0, .3), 0 8px 18px -10px rgba(0, 0, 0, .5), 0 0 0 1px var(--line);
+  --shadow-overlay: 0 1px 2px rgba(0, 0, 0, .35), 0 14px 28px -12px rgba(0, 0, 0, .6), 0 32px 56px -30px rgba(0, 0, 0, .7);
+}
+
+/* ── Anciens noms v2, redirigés vers les jetons v3 ─────────────────────── */
+:root.v3 .bclaude.bclaude--v2 {
+  --fg: var(--text-1);
+  --fg-2: var(--text-2);
+  --fg-muted: var(--text-3);
+  --fg-subtle: var(--text-3);
+  --border: var(--line);
+  --border-strong: var(--line-strong);
+  --primary: var(--accent);
+  --primary-hover: var(--accent-hover);
+  --primary-fg: var(--on-accent);
+  --primary-tint: var(--accent-tint);
+  --tint-line: var(--accent-line);
+  --success: var(--ok);
+  --success-text: var(--ok);
+  --row-hover: var(--fill-hover);
+  --row-active: var(--fill-active);
+  --shadow-panel: var(--shadow-pop);
+  --shadow-float: var(--shadow-overlay);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  :root.v3 { --dur-1: 0ms; --dur-2: 0ms; --dur-3: 0ms; --dur-4: 0ms; }
+}

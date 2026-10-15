@@ -176,6 +176,8 @@ export function App(): React.ReactElement {
   const [packsEnabled, setPacksEnabled] = useState(false);
   // Interface v2 (réglage `ui.v2.enabled`), relue comme les gates ci-dessus.
   const [uiV2, setUiV2] = useState(false);
+  // Interface v3 (réglage `ui.v3.enabled`), seulement par-dessus la v2.
+  const [uiV3, setUiV3] = useState(false);
   // Interface v2 : on arrive sur l'accueil, une seule fois, à la première lecture des réglages,
   // sauf si l'utilisateur a déjà choisi où aller (écran, discussion, nouvelle demande).
   const landedRef = useRef(false);
@@ -199,6 +201,7 @@ export function App(): React.ReactElement {
       const v2 = r.features.some((f) => f.key === "ui.v2.enabled" && f.enabled);
       setUiV2(v2);
       setFeaturesRead(true);
+      setUiV3(v2 && r.features.some((f) => f.key === "ui.v3.enabled" && f.enabled));
       // Retour à l'interface actuelle : ses menus n'ont ni « À valider » ni, gate
       // éteinte, « Ma journée » ; sans redirection l'écran resterait vide.
       if (!v2) setActiveNav((nav) => navWithoutV2(nav, day));
@@ -1701,6 +1704,7 @@ export function App(): React.ReactElement {
         <ClaudeShell
           activeNav={activeNav}
           uiV2={uiV2}
+          uiV3={uiV3}
           showDay={dayEnabled}
           showPacks={packsEnabled}
           onSelectNav={(id) => { landedRef.current = true; setActiveNav(id); }}

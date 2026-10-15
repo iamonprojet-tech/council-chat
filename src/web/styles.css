@@ -6,6 +6,8 @@
      classes vanilla legacy. Migration progressive composant par composant. */
 
 @import "tailwindcss";
+/* Jetons v3 : leur @theme doit être dans la même compilation que Tailwind. */
+@import "./styles/tokens.css";
 
 /* Tokens design system exposés à Tailwind via @theme inline (v4 syntax).
    Les CSS vars existantes restent la source de vérité — @theme se contente
