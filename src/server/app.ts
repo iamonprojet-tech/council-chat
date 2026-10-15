@@ -2166,6 +2166,11 @@ export async function buildApp(opts: BuildAppOptions = {}): Promise<BuiltApp> {
     // explicite (avant : tout sauf "denied" → approved, donc ce relai
     // conversation approuvait un step sur POST malformé).
     const decision = normalizeApprovalDecision(b.decision);
+    // S.1 : approuver exige le checkpoint affiché, comme /api/workflows/:id/approve
+    // (une confirmation réémise ne s'approuve que par son propre identifiant).
+    if (decision === "approved" && b.confirm_id !== wf.confirm_id) {
+      return reply.code(409).send({ ok: false, error: "confirm_id ne correspond pas au checkpoint actif de ce workflow" });
+    }
     const r = _decideConfirm(confirm_id, wf.user_id, decision);
     insertAuditEvent("conversation.workflow.approve", "user", {
       conversationId,

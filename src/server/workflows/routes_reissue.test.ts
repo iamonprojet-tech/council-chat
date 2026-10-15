@@ -163,3 +163,45 @@ describe("POST /api/workflows/:id/reissue-confirm", () => {
     assert.deepEqual(sent, ["Confirmation demandée"]);
   });
 });
+
+describe("S.1 — confirmations antérieures et relais conversation", () => {
+  it("confirmation sans signature outil (antérieure) : pas annoncée à renouveler, réémission refusée", async () => {
+    const old = await paused("wf-reissue-legacy");
+    const row = db.prepare("SELECT args_json FROM tools_pending_confirm WHERE id=?").get(old) as { args_json: string };
+    const env = JSON.parse(row.args_json) as Record<string, unknown>;
+    delete env.tool_sig;
+    db.prepare("UPDATE tools_pending_confirm SET args_json=? WHERE id=?").run(JSON.stringify(env), old);
+    expire(old);
+    await withApp(async (app) => {
+      const shown = (await app.inject({ method: "GET", url: "/api/workflows/wf-reissue-legacy", headers: { "x-boby-user": "bibi" } })).json();
+      assert.equal(shown.confirm_reissue_available, false);
+      const res = await post(app, "/api/workflows/wf-reissue-legacy/reissue-confirm", { confirm_id: old });
+      assert.equal(res.statusCode, 409, res.body);
+      assert.equal(res.json().code, "CONFIRM_INVALID");
+    });
+  });
+
+  it("POST /api/conversations/:id/approve exige aussi le checkpoint affiché pour approuver", async () => {
+    const { buildApp, SESSION_TTL, SESSION_COOKIE } = await import("../app.ts");
+    const { createAuthSession, createConversation } = await import("../db.ts");
+    const live = await paused("wf-relay");
+    const conv = createConversation("relais", "direct");
+    const built = await buildApp({ port: 9972 });
+    await built.app.ready();
+    try {
+      const cookie = `${SESSION_COOKIE}=${createAuthSession(SESSION_TTL).id}`;
+      const relay = (payload: Record<string, unknown>) => built.app.inject({
+        method: "POST", url: `/api/conversations/${conv.id}/approve`, headers: { cookie }, payload: { workflow_id: "wf-relay", ...payload },
+      });
+      const unbound = await relay({ decision: "approved" });
+      assert.equal(unbound.statusCode, 409, unbound.body);
+      assert.equal(hc.getPendingConfirm(live)?.status, "pending");
+      assert.deepEqual(calls, []);
+      const ok = await relay({ decision: "approved", confirm_id: live });
+      assert.equal(ok.statusCode, 200, ok.body);
+      assert.deepEqual(calls, [{ amount: 100 }]);
+    } finally {
+      await built.app.close();
+    }
+  });
+});
