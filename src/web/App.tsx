@@ -1756,8 +1756,9 @@ export function App(): React.ReactElement {
               currentProject={currentProject}
               mode={mode}
               onSwitchProject={switchProject}
-              // Depuis l'Accueil (ou tout autre écran), choisir une discussion l'ouvre aussi à l'écran.
-              onSelectConversation={(id) => { void handleSelectConversation(id).then((ok) => { if (ok) setActiveNav("chats"); }); }}
+              // Depuis l'Accueil (ou tout autre écran), choisir une discussion l'ouvre aussi à l'écran ;
+              // la palette attend le chargement avant de se fermer : une navigation faite entre-temps n'est pas écrasée.
+              onSelectConversation={async (id) => { if (await handleSelectConversation(id)) setActiveNav("chats"); }}
               onSwitchMode={(m: Mode) => setMode(m)}
               onExecuteCommand={handleCommand}
               onToggleRightPanel={toggleRightPanel}
