@@ -4,20 +4,23 @@
 import { db } from "./db.ts";
 import type { Emit, ServerEvent } from "./protocol.ts";
 
-let sink: Emit = () => {};
+const sinks = new Set<Emit>();
 
-/** Branché une fois par app.ts sur la diffusion WebSocket (ou par un test). */
-export function setLiveEmit(emit: Emit): void {
-  sink = emit;
+/** Branché par chaque instance d'app.ts sur sa diffusion WebSocket (ou par un test) ; renvoie le débranchement. */
+export function addLiveEmit(emit: Emit): () => void {
+  sinks.add(emit);
+  return () => {
+    sinks.delete(emit);
+  };
 }
 
 export function emitLive(e: ServerEvent): void {
-  sink(e);
+  for (const sink of sinks) sink(e);
 }
 
 /** Signale à « À valider » une transition qui touche un état en attente de décision (entrée, sortie, passage de l'un à l'autre). */
 export function emitIfToValidate(waiting: readonly string[], before: string | null, after: string): void {
-  if (waiting.includes(before ?? "") || waiting.includes(after)) sink({ type: "to_validate.changed" });
+  if (waiting.includes(before ?? "") || waiting.includes(after)) emitLive({ type: "to_validate.changed" });
 }
 
 /** Statut courant d'une ligne, lu avant une mise à jour pour ne diffuser que les vrais changements. */

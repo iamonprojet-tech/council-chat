@@ -18,7 +18,7 @@ const ctx = { kind: "bot" as const, user_id: "u1", bot_id: "b1", run_id: "r1", s
 const approver = { user_id: "u1", session_id_hash: "s1", channel: "web" as const };
 const hash = (id: string): string => (db.prepare("SELECT envelope_hash AS v FROM broker_effects WHERE id = ?").get(id) as { v: string }).v;
 let changed = 0;
-live.setLiveEmit((e) => { if (e.type === "to_validate.changed") changed += 1; });
+live.addLiveEmit((e) => { if (e.type === "to_validate.changed") changed += 1; });
 
 it("proposition, doublon, refus, expiration : seules les entrées et sorties d'« À valider » sont signalées", async () => {
   const { effect_id } = await b.proposeEffect(ctx, { kind: "test.noop", payload: { note: "a" } });

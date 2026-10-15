@@ -92,7 +92,7 @@ import { isCyberModeEnabled, setCyberModeEnabled } from "./prompts/cyber_context
 import { isPerfModeEnabled, setPerfModeEnabled } from "./connectors/perf_mode.ts";
 import { registerWorkflowsRoutes } from "./workflows/routes.ts";
 import { registerAgenticRoutes } from "./agentic/routes.ts";
-import { setLiveEmit } from "./live.ts";
+import { addLiveEmit } from "./live.ts";
 import { registerGuardRoutes } from "./guard/routes.ts";
 import { registerFeatureSettingsRoutes } from "./features/routes.ts";
 import { registerEngineRoutes } from "./engine/routes.ts";
@@ -842,7 +842,8 @@ export async function buildApp(opts: BuildAppOptions = {}): Promise<BuiltApp> {
     }
   }
   // Temps réel : les stores (runs, workflows, routines, approvals) diffusent leurs transitions.
-  setLiveEmit(broadcast);
+  const offLive = addLiveEmit(broadcast);
+  app.addHook("onClose", async () => { offLive(); });
 
   // Keepalive WebSocket.
   //

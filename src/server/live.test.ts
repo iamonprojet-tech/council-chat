@@ -17,9 +17,11 @@ const approvals = await import("./telegram/approvals.ts");
 import type { ServerEvent } from "./protocol.ts";
 
 let got: ServerEvent[] = [];
+let off = (): void => {};
 beforeEach(() => {
   got = [];
-  live.setLiveEmit((e) => got.push(e));
+  off();
+  off = live.addLiveEmit((e) => got.push(e));
 });
 const types = (): string[] => got.map((e) => e.type);
 const CHANGED = { type: "to_validate.changed" };
@@ -124,4 +126,13 @@ test("approvals : création, décision, réponse, expirations", () => {
   assert.deepEqual(approvals.expireOldApprovalsOfKind("question", 0, Date.now() + 1000), []);
   assert.deepEqual(approvals.expireOpenApprovalsForRef("job-1", "test"), []);
   assert.deepEqual(got, [], "rien à expirer : rien n'est diffusé");
+});
+
+test("plusieurs instances : chacune reçoit, un débranchement n'affecte que la sienne", () => {
+  const other: ServerEvent[] = [];
+  const offOther = live.addLiveEmit((e) => other.push(e));
+  live.emitLive({ type: "to_validate.changed" });
+  offOther();
+  live.emitLive({ type: "to_validate.changed" });
+  assert.deepEqual([got.length, other.length], [2, 1]);
 });

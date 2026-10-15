@@ -59,7 +59,8 @@ function useDashboard(event: HomeEvent | null): Loaded {
     // Relectures séparées : une lecture lente bloquée ne fige pas la relecture des tâches.
     let fast: FastReads | null = null;
     let tick = 0;
-    // Début de la lecture de la journée appliquée en dernier : une lecture lente partie avant ne la défait pas.
+    // Dernière journée relue seule, et le début de sa lecture : une lecture lente partie avant ne la défait pas.
+    let freshDay: SlowReads["day"] = null;
     let dayReadAt = 0;
     const show = (): void => {
       if (!fast) return;
@@ -69,7 +70,7 @@ function useDashboard(event: HomeEvent | null): Loaded {
     const runSlow = coalesce(async () => {
       const started = Date.now();
       const slow = await readSlow(api);
-      last.slow = last.slow && dayReadAt > started ? { ...slow, day: last.slow.day } : slow;
+      last.slow = dayReadAt > started ? { ...slow, day: freshDay } : slow;
       last.slowAt = Date.now();
       show();
       if (alive) setPending(false);
@@ -86,10 +87,10 @@ function useDashboard(event: HomeEvent | null): Loaded {
     const runDay = coalesce(async () => {
       const started = Date.now();
       const day = await api.day().catch(() => null);
-      if (last.slow && day !== null) {
-        last.slow = { ...last.slow, day };
-        dayReadAt = started;
-      }
+      if (day === null) return;
+      freshDay = day;
+      dayReadAt = started;
+      if (last.slow) last.slow = { ...last.slow, day };
       show();
     });
     reloadRef.current = () => run(true);
@@ -106,7 +107,11 @@ function useDashboard(event: HomeEvent | null): Loaded {
       const topic = liveTopic(e);
       if (topic === "tasks") runFast();
       else if (topic === "routines") runSlow();
-      else if (topic === "to_validate") runDay();
+      // À valider : la journée, et les tâches (une mission en attente d'accord en fait partie).
+      else if (topic === "to_validate") {
+        runDay();
+        runFast();
+      }
     });
     // Événements perdus pendant une coupure : tout est relu.
     const offReconnect = onServerReconnect(() => run(true));
