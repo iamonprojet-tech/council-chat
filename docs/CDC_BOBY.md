@@ -82,6 +82,10 @@ Budget : eval cost-stop $10, Spheron $0.88/h, H24 ≥60M tokens/mois 30j.
 
 ## 7. JOURNAL
 
+### 2026-10-15 soir — Interface v3 : primitives, partie A (vague 1.2a du plan v3)
+Quoi : `src/web/components/ui/` — Button (5 variantes, 28/32/40 px, chargement à largeur constante), IconButton (`aria-label` obligatoire, point d'accroche de l'infobulle 1.2b), champs Input/Textarea (forme commune, erreur sous le champ), SegmentedControl (groupe radio, flèches), Badge, StatusDot (5 états), Kbd ; `src/web/lib/cn.ts` ; page interne `/?echantillons` (clair/sombre) mesurée par `ui_v3_primitives.e2e`. Code repris de Hermes Desktop (MIT, d923a5eb) et adapté ; bloc ajouté à THIRD_PARTY_NOTICES.md. Dépendances : radix-ui, class-variance-authority, tailwind-merge, clsx. Laissés pour tenir 600 lignes : Skeleton, EmptyState, ErrorState.
+Pourquoi : une primitive par besoin (règle 12) avant de refaire les écrans. Constat : `* { padding: 0 }` et `button { font: inherit }` de `styles.css` sont hors couche et écrasent les utilitaires Tailwind ; les primitives forcent padding et police (`!`), à régler à la source plus tard.
+
 ### 2026-10-15 soir — Interface v3 : jetons (vague 1.1 du plan v3)
 Quoi : `src/web/styles/tokens.css` (couleurs clair/sombre, `--on-accent`, typographie, rayons, ombres, mouvement, échelle z, exposés à Tailwind par `@theme`) ; réglage `ui.v3.enabled` (essentiel, suppose `ui.v2.enabled`, réversible) qui pose `v3` et `data-theme` sur `<html>` pour que les surcouches en portail lisent les mêmes jetons ; anciens noms v2 redirigés vers les jetons v3. Tests de contraste WCAG des encres depuis le fichier de jetons.
 Pourquoi : fondation de la v3 (« une encre, quatre rayons, deux ombres ») sans rien changer quand le réglage est éteint.

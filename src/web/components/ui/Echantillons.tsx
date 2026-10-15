@@ -1,0 +1,92 @@
+// Page d'échantillons interne (`/?echantillons`) : chaque primitive v3 dans ses
+// états, en clair et en sombre. Sert aux mesures E2E et à la critique design.
+import { Plus, Settings, X } from "lucide-react";
+import { type ReactNode, useEffect, useState } from "react";
+
+import { Badge } from "./badge.tsx";
+import { Button, IconButton } from "./button.tsx";
+import { Input } from "./input.tsx";
+import { Kbd } from "./kbd.tsx";
+import { SegmentedControl } from "./segmented-control.tsx";
+import { StatusDot } from "./status-dot.tsx";
+import { Textarea } from "./textarea.tsx";
+
+function Section({ title, children }: { title: string; children: ReactNode }) {
+  return (
+    <section className="grid gap-3">
+      <h2 className="text-section font-semibold text-ink-1">{title}</h2>
+      <div className="flex flex-wrap items-center gap-3">{children}</div>
+    </section>
+  );
+}
+
+export default function Echantillons() {
+  const [dark, setDark] = useState(false);
+  const [loading, setLoading] = useState(false);
+  const [filter, setFilter] = useState<"tout" | "actions" | "questions">("tout");
+  const [mode, setMode] = useState<"simple" | "expert">("simple");
+
+  useEffect(() => {
+    const root = document.documentElement;
+    root.classList.add("v3");
+    root.dataset.theme = dark ? "dark" : "light";
+  }, [dark]);
+
+  return (
+    <main className="h-full overflow-auto bg-bg font-ui text-ui text-ink-1" data-echantillons>
+      <div className="mx-auto! grid max-w-[960px] gap-8 p-8!">
+        <header className="flex items-center justify-between">
+          <h1 className="text-title font-semibold">Primitives v3</h1>
+          <Button onClick={() => setDark(!dark)}>{dark ? "Passer en thème clair" : "Passer en thème sombre"}</Button>
+        </header>
+
+        <Section title="Boutons">
+          <Button variant="primary">Approuver</Button>
+          <Button>Annuler</Button>
+          <Button variant="quiet">Refuser</Button>
+          <Button variant="text">Ouvrir les réglages</Button>
+          <Button variant="danger">Supprimer</Button>
+          <Button disabled variant="primary">Désactivé</Button>
+          <Button size="sm"><Plus />Petit</Button>
+          <Button size="lg" variant="primary">Grand</Button>
+          <Button data-testid="bascule-chargement" onClick={() => setLoading(!loading)} variant="quiet">
+            {loading ? "Arrêter le chargement" : "Simuler le chargement"}
+          </Button>
+          <Button data-testid="bouton-chargement" loading={loading} variant="primary">Enregistrer les réglages</Button>
+        </Section>
+
+        <Section title="Boutons à icône">
+          <IconButton aria-label="Réglages" icon={<Settings />} size="sm" /><IconButton aria-label="Fermer" icon={<X />} />
+          <IconButton aria-label="Nouvelle discussion" icon={<Plus />} variant="secondary" /><IconButton aria-label="Indisponible" disabled icon={<Plus />} />
+        </Section>
+
+        <Section title="Champs">
+          <div className="grid w-[280px] gap-3">
+            <Input aria-label="Nom" placeholder="Nom du projet" />
+            <Input aria-label="Nom désactivé" disabled value="Désactivé" readOnly />
+            <Input aria-label="Adresse" defaultValue="lefevre@" error="Cette adresse est incomplète." />
+            <Textarea aria-label="Consigne" placeholder="Décrivez la tâche" />
+            <Textarea aria-label="Consigne vide" error="Écrivez au moins une phrase." />
+          </div>
+        </Section>
+
+        <Section title="Contrôle segmenté">
+          <SegmentedControl
+            aria-label="Filtre"
+            onChange={setFilter}
+            options={[{ id: "tout", label: "Tout" }, { id: "actions", label: "Actions" }, { id: "questions", label: "Questions" }]}
+            value={filter}
+          />
+          <SegmentedControl aria-label="Mode" onChange={setMode} options={[{ id: "simple", label: "Simple" }, { id: "expert", label: "Expert" }]} value={mode} />
+        </Section>
+
+        <Section title="Badges, pastilles, touches">
+          <Badge>brouillon</Badge><Badge tone="accent">à valider</Badge>
+          <Badge tone="ok">envoyé</Badge><Badge tone="danger">échec</Badge>
+          {(["running", "waiting", "unread", "paused", "error"] as const).map((s) => <StatusDot key={s} status={s} />)}
+          <span className="inline-flex gap-1"><Kbd>⌘</Kbd><Kbd>K</Kbd></span><Kbd>Échap</Kbd>
+        </Section>
+      </div>
+    </main>
+  );
+}
