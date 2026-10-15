@@ -308,8 +308,9 @@ export function registerWorkflowsRoutes(app: FastifyInstance): void {
     }
     const steps = listSteps(id);
     // S.1 : étape en pause dont la confirmation a expiré = à renouveler (…/reissue-confirm).
-    const confirm_reissue_available = wf.status === "paused" && !!wf.confirm_id &&
-      getPendingConfirm(wf.confirm_id)?.status === "expired";
+    const c = wf.status === "paused" && wf.confirm_id ? getPendingConfirm(wf.confirm_id) : null;
+    // Sans signature outil comprise (confirmation antérieure), la réémission est refusée : pas annoncée.
+    const confirm_reissue_available = c?.status === "expired" && !!c.tool_signature;
     return reply.send({ ok: true, workflow: wf, steps, confirm_reissue_available });
   });
 
