@@ -7,6 +7,16 @@ export interface WsClient {
   close: () => void;
 }
 
+const listeners = new Set<(e: ServerEvent) => void>();
+
+/** Écoute en plus les événements du serveur (le bureau) ; renvoie le désabonnement. */
+export function onServerEvent(fn: (e: ServerEvent) => void): () => void {
+  listeners.add(fn);
+  return () => {
+    listeners.delete(fn);
+  };
+}
+
 export function connectWs(
   onEvent: (e: ServerEvent) => void,
   onStatus?: (connected: boolean) => void,
@@ -37,7 +47,9 @@ export function connectWs(
     };
     ws.onmessage = (ev: MessageEvent) => {
       try {
-        onEvent(JSON.parse(String(ev.data)) as ServerEvent);
+        const e = JSON.parse(String(ev.data)) as ServerEvent;
+        onEvent(e);
+        listeners.forEach((fn) => fn(e));
       } catch {
         /* trame illisible : ignorée */
       }

@@ -7,6 +7,7 @@ import "./styles/cockpit.css";
 import "./styles/claude.css";
 import "./styles/v2.css";
 import "./styles/v2-a-valider.css";
+import "./styles/bureau.css";
 import { setupSwUpdateToast, setupIosInstallHint } from "./lib/pwaUi.ts";
 
 // Route minimaliste via hash : pas de react-router, on regarde juste

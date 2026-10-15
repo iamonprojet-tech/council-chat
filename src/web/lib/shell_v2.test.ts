@@ -8,7 +8,7 @@ import {
 
 const ALL: NavId[] = [
   "projects", "chats", "proposals", "agentic-runs", "engine-runs", "editor", "marketplace", "connectors",
-  "workorders", "classroom", "memory", "routines", "day", "packs", "inbox", "home", "settings",
+  "workorders", "classroom", "memory", "routines", "day", "packs", "inbox", "home", "bureau", "settings",
 ];
 
 test("chaque écran existant a sa place : un espace, ou le pied pour Réglages", () => {
@@ -35,6 +35,8 @@ test("titre et sous-titre de la barre d'outils", () => {
   assert.deepEqual(screenHeading("home", ctx), { title: "Accueil", sub: "Mercredi 14 octobre" });
   assert.deepEqual(screenHeading("day", ctx), { title: "Accueil", sub: "Ma journée" });
   assert.deepEqual(screenHeading("inbox", ctx), { title: "À valider", sub: "3 demandes" });
+  assert.deepEqual(screenHeading("bureau", ctx), { title: "Le bureau", sub: "Mercredi 14 octobre, 8 h 12" });
+  assert.equal(spaceOf("bureau")?.id, "travaux");
   assert.deepEqual(screenHeading("inbox", { ...ctx, inboxTotal: 1 }), { title: "À valider", sub: "1 demande" });
   assert.deepEqual(screenHeading("inbox", { ...ctx, inboxTotal: 0 }), { title: "À valider", sub: "Rien à valider" });
   assert.deepEqual(screenHeading("inbox", { ...ctx, inboxTotal: null }), { title: "À valider", sub: "" });
@@ -45,7 +47,7 @@ test("titre et sous-titre de la barre d'outils", () => {
   assert.deepEqual(screenHeading("settings", ctx), { title: "Réglages", sub: "" });
   assert.deepEqual(screenHeading("proposals", ctx), { title: "À valider", sub: "Propositions" });
   for (const space of SPACES.filter((s) => s.id === "travaux" || s.id === "bibliotheque")) {
-    for (const e of space.entries) assert.deepEqual(screenHeading(e.nav, ctx), { title: space.label, sub: e.label });
+    for (const e of space.entries.filter((x) => x.nav !== "bureau")) assert.deepEqual(screenHeading(e.nav, ctx), { title: space.label, sub: e.label });
   }
 });
 
@@ -119,6 +121,7 @@ test("valeurs inconnues gardées, retour à l'interface actuelle sans écran vid
   assert.equal(keepKnown("oui", null), null);
   assert.equal(navWithoutV2("inbox", true), "chats");
   assert.equal(navWithoutV2("home", true), "chats");
+  assert.equal(navWithoutV2("bureau", true), "chats");
   assert.equal(navWithoutV2("day", false), "chats");
   assert.equal(navWithoutV2("day", true), "day");
   assert.equal(navWithoutV2("projects", false), "projects");

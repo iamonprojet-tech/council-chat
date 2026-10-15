@@ -531,6 +531,14 @@ export const api = {
       jpost<Ok<{ enabled: boolean; auto_resume: boolean }> | Err>("/api/questions/settings", patch),
   },
 
+  // Spec 023 — « Le bureau » : lectures brutes, validées par lib/bureau_state.ts.
+  bureau: {
+    agenticRuns: () => jget<unknown>("/api/agentic/runs?limit=100"),
+    engineRuns: () => jget<unknown>("/api/engine/runs?scope=active"),
+    workflows: () => jget<unknown>("/api/workflows"),
+    cancelWorkflow: (id: string) => jpost<{ ok?: boolean; error?: string }>(`/api/workflows/${encodeURIComponent(id)}/cancel`),
+  },
+
   // Spec 021 — écran « Fonctions » : liste fermée de réglages booléens.
   features: {
     list: () => jget<Ok<{ features: FeatureState[] }> | Err>("/api/settings/features"),
