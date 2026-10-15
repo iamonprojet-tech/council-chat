@@ -31,6 +31,8 @@ export interface PendingConfirm {
   tool_id: string;
   args_json: string;
   args_signature: string;
+  /** S.1 — HMAC outil compris (`""` : confirmation antérieure, non réémissible). */
+  tool_signature?: string;
   server?: string;
   conversationId?: string;
   risk_level: "low" | "medium" | "high";
@@ -68,6 +70,8 @@ export interface ConfirmContext {
 interface ArgsEnvelope {
   args: Record<string, unknown>;
   sig: string;
+  /** S.1 — HMAC liant aussi l'outil ; absente sur les confirmations antérieures. */
+  tool_sig?: string;
   server?: string;
   conversationId?: string;
 }
@@ -125,6 +129,19 @@ function signaturesEqual(expected: string, signature: string): boolean {
   }
 }
 
+/**
+ * S.1 — HMAC de l'action complète, outil compris (la signature historique ne
+ * couvre pas `tool_id`). Clé `kind` en plus : jamais égale à une signature de contexte.
+ */
+function signToolBinding(tool_id: string, input: ConfirmContext): string {
+  const h = createHmac("sha256", getGatewayMasterKey());
+  h.update(canonicalJson({
+    kind: "confirm.tool.v1", tool_id, args: input.args,
+    server: input.server ?? "", conversationId: input.conversationId ?? "",
+  }));
+  return h.digest("hex");
+}
+
 export function verifyConfirmContext(input: ConfirmContext, signature: string): boolean {
   if (signaturesEqual(signConfirmContext(input), signature)) return true;
   return signaturesEqual(signLegacyConfirmContext(input), signature);
@@ -157,9 +174,11 @@ export function createPendingConfirm(input: CreateConfirmInput, notify = true): 
     server: input.server,
     conversationId: input.conversationId,
   });
+  const tool_signature = signToolBinding(input.tool_id, input);
   const envelope: ArgsEnvelope = {
     args: input.args,
     sig: args_signature,
+    tool_sig: tool_signature,
   };
   if (input.server) envelope.server = input.server;
   if (input.conversationId) envelope.conversationId = input.conversationId;
@@ -199,6 +218,7 @@ export function createPendingConfirm(input: CreateConfirmInput, notify = true): 
     tool_id: input.tool_id,
     args_json: JSON.stringify(input.args),
     args_signature,
+    tool_signature,
     server: input.server,
     conversationId: input.conversationId,
     risk_level: input.risk_level,
@@ -233,12 +253,14 @@ export function getPendingConfirm(id: string): PendingConfirm | null {
 
   let args_json = "{}";
   let args_signature = "";
+  let tool_signature = "";
   let server: string | undefined;
   let conversationId: string | undefined;
   try {
     const env = JSON.parse(row.args_json) as ArgsEnvelope;
     args_json = JSON.stringify(env.args ?? {});
     args_signature = typeof env.sig === "string" ? env.sig : "";
+    tool_signature = typeof env.tool_sig === "string" ? env.tool_sig : "";
     if (typeof env.server === "string" && env.server.length > 0) server = env.server;
     if (typeof env.conversationId === "string" && env.conversationId.length > 0) {
       conversationId = env.conversationId;
@@ -279,6 +301,7 @@ export function getPendingConfirm(id: string): PendingConfirm | null {
     tool_id: row.tool_id,
     args_json,
     args_signature,
+    tool_signature,
     server,
     conversationId,
     risk_level,
@@ -402,9 +425,9 @@ export function reissueExpiredConfirm(
       return fail("CONFIRM_CLOSED", `Cette action a déjà été traitée (${previous.status}).`);
     }
     const args = JSON.parse(previous.args_json) as Record<string, unknown>;
-    // Une ligne réécrite en base ne doit pas devenir approuvable par la réémission.
+    // Une ligne réécrite en base (outil compris) ne doit pas devenir approuvable par la réémission.
     const context = { args, server: previous.server, conversationId: previous.conversationId };
-    if (!verifyConfirmContext(context, previous.args_signature)) {
+    if (!signaturesEqual(signToolBinding(previous.tool_id, context), previous.tool_signature ?? "")) {
       return fail("CONFIRM_INVALID", "Signature invalide sur l'action : réémission refusée.");
     }
     const fresh = createPendingConfirm({
