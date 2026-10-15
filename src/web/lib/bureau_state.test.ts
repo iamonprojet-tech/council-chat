@@ -70,7 +70,9 @@ test("mission à plusieurs IA dont le run attend : seule l'IA du run attend l'ac
   }));
   const st = (key: string) => v.agents.find((x) => x.key === key)!;
   assert.equal(st("codex").status, "waiting");
-  for (const key of ["claude", "gemini"]) assert.deepEqual([st(key).status, st(key).tasks.map((t) => t.id)], ["working", ["engine:e"]], key);
+  for (const key of ["claude", "gemini"]) assert.deepEqual([st(key).status, st(key).tasks.map((t) => [t.id, t.status])], ["working", [["engine:e", "en cours"]]], key);
+  assert.deepEqual(st("codex").tasks.map((t) => t.status), ["attend votre accord"]);
+  assert.equal(v.pendingOther, 0);
 });
 
 test("IA du run absente de la mission (écriture partielle) : jamais en attente sans le travail", () => {
