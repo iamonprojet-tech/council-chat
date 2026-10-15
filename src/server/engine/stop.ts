@@ -152,7 +152,7 @@ type ContinuityStop = {
  * Arrêt par Continuity, en une transaction (sérialisée avec claim, Gate et bail) :
  *   - mission `aborted` (plan en attente : confirmation refusée) : toute reprise
  *     Continuity refuse désormais une mission terminale ;
- *   - writer ACTIVE → FAILED « arrêt demandé », lecture seule, sans jeton : son
+ *   - writer ACTIVE (ou CREATED, avant son bail) → FAILED « arrêt demandé », lecture seule, sans jeton : son
  *     fencing tombe et aucune reprise ne peut partir de lui, même si le statut
  *     moteur était réécrit ensuite ;
  *   - effet incertain (reçu PREPARED, opération intermédiaire) mis en
@@ -174,7 +174,7 @@ function stopUnderContinuity(id: string): ContinuityStop | null {
   try {
     const current = getEngineRun(id)!;
     const writers = (db.prepare(
-      "SELECT run_id FROM continuity_mission_runs WHERE mission_id=? AND state='ACTIVE'",
+      "SELECT run_id FROM continuity_mission_runs WHERE mission_id=? AND state IN ('ACTIVE','CREATED')",
     ).all(id) as { run_id: string }[]).map((r) => r.run_id);
     if (writers.some((w) => getRunLifecycle(w)?.to_state === "FINALIZING")
         || (current.status === "done" && writers.length === 0)) {
@@ -217,7 +217,7 @@ function stopUnderContinuity(id: string): ContinuityStop | null {
         `UPDATE continuity_mission_runs
          SET state='FAILED', access_mode='READ_ONLY', fencing_token=NULL,
              finished_at=COALESCE(finished_at, ?), last_heartbeat_at=?, interruption_reason='arrêt demandé'
-         WHERE run_id=? AND state='ACTIVE'`,
+         WHERE run_id=? AND state IN ('ACTIVE','CREATED')`,
       ).run(now, now, runId);
       if (getRunLifecycle(runId)?.to_state === "ACTIVE_WRITE") {
         appendRunLifecycleTransition({

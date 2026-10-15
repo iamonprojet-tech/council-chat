@@ -301,7 +301,7 @@ test("mission avec un run Continuity actif : l'arrêt passe par Continuity (writ
 test("Continuity : writer ACTIVE alors que le moteur a déjà écrit aborted/error → writer stoppé ; FINALIZING → 409 sans rien toucher", async () => {
   const { appendRunLifecycleTransition } = await import("../continuity/run-lifecycle.ts");
   const now = new Date().toISOString();
-  const governed = (status: "aborted" | "error" | "executing") => {
+  const governed = (status: "aborted" | "error" | "executing", runState = "ACTIVE") => {
     const conv = createConversation("continuity", "projet", null);
     const run = createEngineRun({ conversation_id: conv.id, goal: "gouvernée" });
     updateEngineRun(run.id, { status });
@@ -309,7 +309,7 @@ test("Continuity : writer ACTIVE alors que le moteur a déjà écrit aborted/err
       `INSERT INTO continuity_mission_runs (run_id, mission_id, provider, cli, state, access_mode,
          worker_instance_id, worker_pid, worker_start_token, started_at, last_heartbeat_at)
        VALUES (?,?,?,?,?,?,?,?,?,?,?)`,
-    ).run(`cr-${run.id}`, run.id, "p", "c", "ACTIVE", "READ_ONLY", "w", 1, "t", now, now);
+    ).run(`cr-${run.id}`, run.id, "p", "c", runState, "READ_ONLY", "w", 1, "t", now, now);
     return run.id;
   };
   const state = (id: string) =>
@@ -324,6 +324,10 @@ test("Continuity : writer ACTIVE alors que le moteur a déjà écrit aborted/err
   assert.equal(cleaned.statusCode, 200, "writer nettoyé : jamais de 409 après coup");
   assert.equal(cleaned.json().status, "error");
   assert.equal(state(failed), "FAILED");
+  // Course avec un claim : run CREATED, pas encore de bail.
+  const claimed = governed("executing", "CREATED");
+  assert.equal((await stop(claimed)).statusCode, 200);
+  assert.equal(state(claimed), "FAILED");
 
   const finalizing = governed("executing");
   for (const to_state of ["ACTIVE_READ_ONLY", "ACTIVE_WRITE", "FINALIZING"] as const) {
