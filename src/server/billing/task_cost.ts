@@ -23,14 +23,15 @@ export function missionCost(missionId: string): TaskCost {
   return total(`${MEASURED_RUNS} AND conversation_id = ?`, `engine:${missionId}`);
 }
 
-/** Projet : coûts mesurés de ses missions et de ses workflows. */
-export function projectCost(projectId: string): TaskCost {
+/** Projet : coûts mesurés des missions de l'utilisateur (S.3) et des workflows du projet. */
+export function projectCost(projectId: string, userId: string): TaskCost {
   return total(
-    `${MEASURED_RUNS} AND conversation_id IN (SELECT 'engine:' || id FROM engine_runs WHERE project_id = ?)
+    `${MEASURED_RUNS} AND conversation_id IN (SELECT 'engine:' || id FROM engine_runs WHERE project_id = ? AND user_id = ?)
      UNION ALL
      SELECT w.cost_usd, w.cost_kind FROM workflows w JOIN project_workflows pw ON pw.workflow_id = w.id
      WHERE pw.project_id = ? AND w.cost_kind IS NOT NULL`,
     projectId,
+    userId,
     projectId,
   );
 }

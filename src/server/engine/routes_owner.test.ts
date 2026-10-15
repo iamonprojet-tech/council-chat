@@ -26,9 +26,17 @@ delete process.env.OPENROUTER_API_KEY;
     id TEXT PRIMARY KEY, conversation_id TEXT NOT NULL, project_id TEXT, goal TEXT NOT NULL,
     status TEXT NOT NULL DEFAULT 'created', phase TEXT, workflow_plan_id TEXT, agentic_run_id TEXT,
     patch_proposal_id TEXT, access_mode TEXT NOT NULL DEFAULT 'WRITE', test_mode INTEGER NOT NULL DEFAULT 0,
-    error TEXT, created_at TEXT NOT NULL, updated_at TEXT NOT NULL, finished_at TEXT)`);
-  legacy.prepare("INSERT INTO engine_runs (id, conversation_id, goal, status, created_at, updated_at) VALUES (?,?,?,?,?,?)")
-    .run("legacy-run", "legacy-conv", "mission historique", "done", "2026-01-01T00:00:00.000Z", "2026-01-01T00:00:00.000Z");
+    error TEXT, created_at TEXT NOT NULL, updated_at TEXT NOT NULL, finished_at TEXT, confirm_id TEXT)`);
+  legacy.exec(`CREATE TABLE tools_pending_confirm (
+    id TEXT PRIMARY KEY, user_id TEXT NOT NULL, tool_id TEXT NOT NULL, args_json TEXT NOT NULL,
+    risk_level TEXT NOT NULL, reason TEXT NOT NULL, estimated_cost TEXT, status TEXT NOT NULL DEFAULT 'pending',
+    created_at TEXT NOT NULL, decided_at TEXT, expires_at TEXT NOT NULL)`);
+  const at = "2026-01-01T00:00:00.000Z";
+  legacy.prepare("INSERT INTO tools_pending_confirm (id, user_id, tool_id, args_json, risk_level, reason, created_at, expires_at) VALUES (?,?,?,?,?,?,?,?)")
+    .run("legacy-confirm", "carol", "engine.plan", "{}", "high", "plan", at, at);
+  const insert = legacy.prepare("INSERT INTO engine_runs (id, conversation_id, goal, status, created_at, updated_at, confirm_id) VALUES (?,?,?,?,?,?,?)");
+  insert.run("legacy-run", "legacy-conv", "mission historique", "done", at, at, null);
+  insert.run("legacy-confirmed", "legacy-conv", "plan historique", "awaiting_plan_approval", at, at, "legacy-confirm");
   legacy.close();
 }
 
@@ -75,8 +83,9 @@ function aliceAwaiting(): { id: string; conversationId: string; confirmId: strin
   return { id: run.id, conversationId: conv.id, confirmId };
 }
 
-test("migration : une mission historique est attribuée au propriétaire unique « bibi »", () => {
+test("migration : une mission historique va à l'auteur de sa confirmation, sinon au propriétaire unique « bibi »", () => {
   assert.equal(getEngineRun("legacy-run")!.user_id, "bibi");
+  assert.equal(getEngineRun("legacy-confirmed")!.user_id, "carol");
   const col = db.prepare("SELECT \"notnull\" AS nn FROM pragma_table_info('engine_runs') WHERE name='user_id'").get() as { nn: number };
   assert.equal(col.nn, 1);
 });
@@ -139,4 +148,8 @@ test("statut de projet : la dernière mission n'est montrée qu'à son propriét
   const a = aliceAwaiting();
   assert.equal(getProjectStatus(project.id, "alice")!.latest_mission?.id, a.id);
   assert.equal(getProjectStatus(project.id, "bob")!.latest_mission, null);
+  db.prepare("INSERT INTO agentic_runs (id, user_id, conversation_id, goal, model, created_at, updated_at, cost_usd, cost_kind) VALUES (?,?,?,?,?,?,?,?,?)")
+    .run(`cost-${a.id}`, "bibi", `engine:${a.id}`, "g", "m", "2026-01-01", "2026-01-01", 0.25, "real");
+  assert.equal(getProjectStatus(project.id, "alice")!.spent_usd, 0.25);
+  assert.equal(getProjectStatus(project.id, "bob")!.spent_usd, null);
 });

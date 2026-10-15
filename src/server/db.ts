@@ -874,8 +874,16 @@ migrateAddColumn("ALTER TABLE engine_runs ADD COLUMN agent_ids_json TEXT NOT NUL
 migrateAddColumn("ALTER TABLE workflows ADD COLUMN agent_ids_json TEXT NOT NULL DEFAULT '[]'", "agent_ids_json");
 // S.3 — propriétaire de la mission, même identité que `agentic_runs.user_id` / `workflows.user_id`.
 // Les missions antérieures n'ont pas de propriétaire déductible (ni conversation ni projet n'en
-// portent) : elles reviennent à « bibi », l'utilisateur unique par défaut de toutes les routes.
+// portent), sauf celles dont la confirmation de plan nomme déjà l'utilisateur (ancien filtre
+// d'À valider) : elles lui reviennent. Les autres vont à « bibi », l'utilisateur unique par
+// défaut de toutes les routes. Rétro-remplissage fait une seule fois, à l'ajout de la colonne.
+const engineRunsHadOwner = (db.prepare("PRAGMA table_info(engine_runs)").all() as Array<{ name: string }>)
+  .some((c) => c.name === "user_id");
 migrateAddColumn("ALTER TABLE engine_runs ADD COLUMN user_id TEXT NOT NULL DEFAULT 'bibi'", "user_id");
+if (!engineRunsHadOwner) {
+  db.exec(`UPDATE engine_runs SET user_id = (SELECT c.user_id FROM tools_pending_confirm c WHERE c.id = engine_runs.confirm_id)
+    WHERE confirm_id IN (SELECT id FROM tools_pending_confirm)`);
+}
 db.exec("CREATE INDEX IF NOT EXISTS idx_engine_runs_user ON engine_runs(user_id, created_at DESC)");
 
 // ---------------------------------------------------------------------------

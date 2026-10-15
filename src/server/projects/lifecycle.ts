@@ -277,7 +277,7 @@ export function getProjectStatus(project_id: string, user_id: string): ProjectSt
         log_truncated: missionLog?.truncated ?? false,
       }
     : null;
-  const spent = projectCost(project_id);
+  const spent = projectCost(project_id, user_id);
   return { project, last_workflow: lastWorkflow, latest_mission, steps_progress, spent_usd: spent.cost_usd, spent_kind: spent.cost_kind };
 }
 
