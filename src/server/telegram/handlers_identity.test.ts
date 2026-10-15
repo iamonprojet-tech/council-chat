@@ -20,7 +20,7 @@ process.env.TELEGRAM_ALLOWED_USER_IDS = String(PRIVATE);
 
 const db = await import("../db.ts");
 const store = await import("../questions/store.ts");
-const { attachTelegramMessage, createApproval, getApproval } = await import("./approvals.ts");
+const { attachTelegramMessage, createApproval, decideApproval, getApproval } = await import("./approvals.ts");
 const { _resetAllowedChatIds } = await import("./auth.ts");
 const { handleUpdate } = await import("./handlers.ts");
 
@@ -181,6 +181,22 @@ describe("rejeu d'un callback_data valide depuis un autre chat", () => {
     await handleUpdate(click(`approval:${a.id}:defer`, PRIVATE, PRIVATE, 304), client);
     assert.equal(getApproval(a.id)?.status, "pending");
     assert.deepEqual(answers, ["Non autorisé"]);
+  });
+
+  it("/approvals : approbation décidée pendant l'envoi, clavier retiré", async () => {
+    const a = createApproval({ kind: "test", subject: "course" });
+    const cleared: number[] = [];
+    const racing = {
+      ...client,
+      async sendMessage(p: { chat_id: number; text: string }) {
+        if (p.text.includes(a.id)) decideApproval(a.id, "reject", { actor: "cockpit" });
+        return client.sendMessage(p);
+      },
+      async editMessageReplyMarkup(p: { message_id: number }) { cleared.push(p.message_id); return {}; },
+    } as unknown as typeof client;
+    await handleUpdate(text("/approvals", PRIVATE, PRIVATE), racing);
+    assert.equal(getApproval(a.id)?.tg_chat_id, null);
+    assert.equal(cleared.length, 1);
   });
 
   it("bouton d'une approbation jamais attachée : refusé", async () => {
