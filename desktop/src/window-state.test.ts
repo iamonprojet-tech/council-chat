@@ -14,6 +14,8 @@ test("position gardée si elle tombe sur un écran, oubliée sinon", () => {
   const s = { width: 1200, height: 800, x: 100, y: 60, isMaximized: false };
   assert.deepEqual(windowOptions(s, [SCREEN]), { width: 1200, height: 800, x: 100, y: 60 });
   assert.deepEqual(windowOptions({ ...s, x: 4000 }, [SCREEN]), { width: 1200, height: 800 });
+  // Écran du dessus débranché : le corps dépasse encore, mais plus la barre de titre.
+  assert.deepEqual(windowOptions({ ...s, y: -700 }, [SCREEN]), { width: 1200, height: 800 });
 });
 
 test("taille bornée au plus grand écran ; défaut sans état", () => {

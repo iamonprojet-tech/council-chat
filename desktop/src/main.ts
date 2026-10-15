@@ -196,6 +196,8 @@ async function sendRequest(text: string): Promise<boolean> {
     poll();
   })`);
   if (!ready) return false;
+  // Si le composer n'envoie pas (aucune IA choisie, confirmation de coût…), la demande reste
+  // écrite dans le composer de la fenêtre boby, au premier plan : elle n'est pas perdue.
   await wc.insertText(text);
   wc.sendInputEvent({ type: "keyDown", keyCode: "Return" });
   wc.sendInputEvent({ type: "char", keyCode: "\r" });

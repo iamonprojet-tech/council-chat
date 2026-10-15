@@ -7,7 +7,7 @@
 export const MIN_WIDTH = 900;
 export const MIN_HEIGHT = 600;
 const DEFAULT = { width: 1360, height: 880 };
-// Part de la fenêtre qui doit rester sur un écran pour garder la position : la barre de titre reste attrapable.
+// Hauteur de la bande du haut qui doit rester sur un écran pour garder la position : la barre de titre reste attrapable.
 const MIN_VISIBLE = 48;
 
 export interface Rect {
@@ -42,10 +42,10 @@ export function sanitizeWindowState(raw: unknown): WindowState | null {
   return state;
 }
 
-function visibleOn(b: Rect, a: Rect): boolean {
+/** Le haut de la fenêtre (feux macOS, zone de déplacement) tombe entièrement dans l'écran, sur au moins 48 px de large. */
+function titleBarOn(b: Rect, a: Rect): boolean {
   const w = Math.min(b.x + b.width, a.x + a.width) - Math.max(b.x, a.x);
-  const h = Math.min(b.y + b.height, a.y + a.height) - Math.max(b.y, a.y);
-  return w >= MIN_VISIBLE && h >= MIN_VISIBLE;
+  return w >= MIN_VISIBLE && b.y >= a.y && b.y + MIN_VISIBLE <= a.y + a.height;
 }
 
 /** Options de BrowserWindow : l'état gardé, borné aux écrans ; position oubliée si elle ne tombe sur aucun. */
@@ -57,5 +57,5 @@ export function windowOptions(state: WindowState | null, workAreas: Rect[]): { w
   const height = maxH ? Math.min(s.height, maxH) : s.height;
   if (s.x === undefined || s.y === undefined) return { width, height };
   const bounds = { x: s.x, y: s.y, width, height };
-  return workAreas.some((a) => visibleOn(bounds, a)) ? bounds : { width, height };
+  return workAreas.some((a) => titleBarOn(bounds, a)) ? bounds : { width, height };
 }
