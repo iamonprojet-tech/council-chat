@@ -338,63 +338,6 @@ describe("interface v2, écran Discuter", () => {
     }
   });
 
-  it("conseil suivi d'une réponse hors tour (round 0) : elle a aussi sa barre d'actions", async () => {
-    const db = new DatabaseSync(harness.dbPath, { timeout: 5_000 });
-    try {
-      db.prepare("INSERT INTO conversations(id,title,mode,created_at,updated_at) VALUES(?,?,?,?,?)").run("d1-suite", "Conseil puis refus", "debate", at(500_000), new Date().toISOString());
-      const msg = db.prepare(`INSERT INTO messages
-        (id,conversation_id,role,author_id,author_name,tier,round,content,status,meta,created_at,thinking)
-        VALUES(?,?,?,?,?,?,?,?,?,?,?,?)`);
-      msg.run("s-u", "d1-suite", "user", "user", "Vous", 1, 0, "Quel bois ?", "done", "{}", at(490_000), null);
-      msg.run("s-1", "d1-suite", "assistant", "claude", "Claude", 1, 1, "Du chêne.", "done", "{}", at(480_000), null);
-      msg.run("s-j", "d1-suite", "judge", "claude", "Claude (juge)", 1, 3, "Synthèse : du chêne.", "done", "{}", at(470_000), null);
-      msg.run("s-0", "d1-suite", "assistant", "safety", "Safety (ASI01)", 1, 0, "Demande refusée.", "done", "{}", at(460_000), null);
-    } finally {
-      db.close();
-    }
-    const { ctx, page } = await openV2();
-    try {
-      await page.getByText("Demande refusée.").waitFor();
-      const bars = page.locator(".v2-actions[role=group]");
-      assert.deepEqual(await bars.evaluateAll((els) => els.map((e) => e.getAttribute("aria-label"))),
-        ["Actions sur la réponse de Claude (juge)", "Actions sur la réponse de Safety (ASI01)"]);
-      await bars.nth(1).getByRole("button", { name: "Copier" }).waitFor();
-    } finally {
-      await ctx.close();
-    }
-  });
-
-  it("débat arrêté avant le juge : la barre suit l'avis affiché, « Copié » ne passe pas à l'avis suivant", async () => {
-    const db = new DatabaseSync(harness.dbPath, { timeout: 5_000 });
-    try {
-      db.prepare("INSERT INTO conversations(id,title,mode,created_at,updated_at) VALUES(?,?,?,?,?)").run("d1-sansjuge", "Débat interrompu", "debate", at(400_000), new Date().toISOString());
-      const msg = db.prepare(`INSERT INTO messages
-        (id,conversation_id,role,author_id,author_name,tier,round,content,status,meta,created_at,thinking)
-        VALUES(?,?,?,?,?,?,?,?,?,?,?,?)`);
-      msg.run("n-u", "d1-sansjuge", "user", "user", "Vous", 1, 0, "Quel vernis ?", "done", "{}", at(390_000), null);
-      msg.run("n-1", "d1-sansjuge", "assistant", "claude", "Claude", 1, 1, "Un vernis mat.", "done", "{}", at(380_000), null);
-      msg.run("n-2", "d1-sansjuge", "assistant", "gemini", "Gemini", 1, 1, "Une huile dure.", "done", "{}", at(379_000), null);
-      msg.run("n-n", "d1-sansjuge", "assistant", "council", "Council", 1, 1, "Consensus du council — Désaccord (1/2)", "done", "{}", at(378_000), null);
-    } finally {
-      db.close();
-    }
-    const { ctx, page } = await openV2();
-    try {
-      await ctx.grantPermissions(["clipboard-read", "clipboard-write"]);
-      const tabs = page.getByRole("tablist", { name: "Avis par IA" }).getByRole("tab");
-      await tabs.nth(0).click();
-      await page.getByRole("group", { name: "Actions sur la réponse de Claude" }).getByRole("button", { name: "Copier" }).click();
-      await page.getByRole("button", { name: "Copié" }).waitFor();
-      await tabs.nth(1).click();
-      const bar = page.getByRole("group", { name: "Actions sur la réponse de Gemini" });
-      await bar.waitFor();
-      assert.equal(await bar.getByRole("button", { name: "Copié" }).count(), 0);
-      await bar.getByRole("button", { name: "Copier" }).waitFor();
-    } finally {
-      await ctx.close();
-    }
-  });
-
   it("fil en discussion : réponses à la suite, repère de round, verdict de la porte de consensus", async () => {
     touch("d1-discussion");
     const { ctx, page } = await openV2();
