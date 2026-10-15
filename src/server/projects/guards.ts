@@ -27,7 +27,7 @@
 import { spawnSync } from "node:child_process";
 import { realpathSync } from "node:fs";
 import { isDockerAvailable } from "../jobs/docker-sandbox.ts";
-import { isSandboxLifecycleReady } from "../jobs/sandbox_lifecycle.ts";
+import { isSandboxLifecycleAbsent, isSandboxLifecycleReady, SANDBOX_ABSENT_MESSAGE } from "../jobs/sandbox_lifecycle.ts";
 import {
   assertUnderProjectsRoot,
   PathTraversalError,
@@ -131,6 +131,7 @@ export function assertWriteAllowed(input: WriteGuardInput): { repoPathCanonical:
   // 3. writeEnabled — l'override TESTS bypasse l'agrégation d'un coup.
   const writeEnabled = input.writeEnabledOverride ?? isWriteEnabled();
   if (!writeEnabled) {
+    if (isSandboxLifecycleAbsent()) throw new WriteRefusedError(SANDBOX_ABSENT_MESSAGE);
     const s = getSandboxStatus();
     // Ordonnance les messages du check le plus structurel au plus runtime.
     if (!s.realWorkspaceSandboxWired) {

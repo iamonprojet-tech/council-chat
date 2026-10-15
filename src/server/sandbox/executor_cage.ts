@@ -19,6 +19,8 @@ import {
 import {
   getSandboxLifecycleState,
   initializeSandboxLifecycleRuntime,
+  isSandboxLifecycleAbsent,
+  SANDBOX_ABSENT_MESSAGE,
   sandboxDockerDaemonBoundaryFromEnv,
   type LifecycleState,
   type SandboxResidueProbeResult,
@@ -158,6 +160,7 @@ export function probeExecutorCage(
   if (deps === undefined) deps = {};
   const env = deps.env ?? process.env;
   const config = executorCageConfig(executor, env);
+  if (isSandboxLifecycleAbsent()) return failed(executor, "lifecycle_unavailable", SANDBOX_ABSENT_MESSAGE);
   if (!config.apiKey?.trim()) {
     return failed(executor, "provider_key_missing", `variable ${config.keyEnv} absente`);
   }

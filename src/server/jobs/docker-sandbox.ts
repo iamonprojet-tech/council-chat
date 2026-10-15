@@ -49,6 +49,8 @@ import {
 import {
   acquireSandboxLifecycleLease,
   initializeSandboxLifecycleRuntime,
+  isSandboxLifecycleAbsent,
+  SANDBOX_ABSENT_MESSAGE,
   SANDBOX_MANAGED_LABEL,
   strictCleanupSandboxRun,
   type SandboxLifecycleLease,
@@ -599,6 +601,8 @@ export function isDockerRootless(opts?: { dockerBin?: string; sourceEnv?: NodeJS
  * des codes agent typiques.
  */
 export async function runInSandbox(opts: SandboxRunOptions): Promise<SandboxRunResult> {
+  // Avant toute commande Docker : sans cage, rien ne s'exécute, et le motif est celui de l'utilisateur.
+  if (isSandboxLifecycleAbsent()) throw new Error(SANDBOX_ABSENT_MESSAGE);
   const initialAvailability = isDockerAvailable({
     dockerBin: opts.dockerBin ?? "docker",
     // Le relais exige le client direct : sudo filtre son environnement privé.
