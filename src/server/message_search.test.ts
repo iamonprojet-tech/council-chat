@@ -100,7 +100,9 @@ describe("index FTS5 des messages", () => {
     const id = say(conv.id, "La facture d'Électricité a doublé");
     assert.deepEqual(searchMessages("electricite").map((h) => h.messageId), [id]);
     assert.deepEqual(searchMessages("électri").map((h) => h.messageId), [id], "préfixe");
-    assert.equal(searchMessages("é").length, 0, "pas de préfixe d'une seule lettre");
+    for (const single of ["é", "e\u0301", "É.", "l'é"]) {
+      assert.equal(searchMessages(single).length, 0, `pas de préfixe d'une seule lettre : ${single}`);
+    }
   });
 });
 

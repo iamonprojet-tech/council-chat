@@ -26,20 +26,19 @@ export interface SearchHit {
 }
 
 /**
- * Saisie libre → requête FTS5 inerte : chaque mot devient une chaîne entre
- * guillemets (guillemets internes doublés), suivie de `*` (préfixe) dès deux
- * caractères (un préfixe d'une lettre parcourrait tout l'index), mots liés
- * par ET implicite. Opérateurs, colonnes, parenthèses, NEAR restent du texte.
- * Les caractères de contrôle (NUL casse l'analyseur FTS5) sont retirés ; un
- * mot sans lettre ni chiffre ne produirait aucun jeton et est ignoré.
+ * Saisie libre → requête FTS5 inerte. On découpe comme le tokenizer
+ * `unicode61` : seules les suites de lettres, chiffres et diacritiques
+ * restent (guillemets, opérateurs, `:`, `*`, parenthèses, contrôles tombent),
+ * chacune entre guillemets, liées par ET implicite. Préfixe `*` seulement à
+ * partir de deux lettres ou chiffres : un préfixe d'une lettre parcourrait
+ * tout l'index.
  */
 function toFtsQuery(raw: string): string {
-  return raw
-    .replace(/\p{Cc}/gu, " ")
-    .split(/\s+/)
-    .filter((word) => /[\p{L}\p{N}]/u.test(word))
+  return (raw.match(/[\p{L}\p{N}\p{M}]+/gu) ?? [])
+    .map((word) => ({ word, size: [...word.replace(/\p{M}/gu, "")].length }))
+    .filter(({ size }) => size > 0)
     .slice(0, 16)
-    .map((word) => `"${word.replaceAll('"', '""')}"${[...word].length > 1 ? "*" : ""}`)
+    .map(({ word, size }) => `"${word}"${size > 1 ? "*" : ""}`)
     .join(" ");
 }
 
