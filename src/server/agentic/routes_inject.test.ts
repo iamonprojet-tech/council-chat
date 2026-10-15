@@ -218,6 +218,44 @@ describe("accord lié à l'action vue (POST /api/agentic/runs/:id/approve)", () 
     assert.equal(await attempts(run.id), 1);
   });
 
+  it("plan v3 : l'effet approuvé est parti → réponse sans « Annuler », avec son heure", async () => {
+    const { upsertEntry } = await import("../mcp/gateway/tools_registry.ts");
+    const { getAdapter, setServerStateForConv } = await import("../mcp/gateway/gateway.ts");
+    const { createRun, updateRun } = await import("./store.ts");
+    const { createPendingConfirm } = await import("../mcp/gateway/human_confirm.ts");
+    upsertEntry({ tool_id: "tavily.search", server_id: "tavily", description: "recherche", capabilities: ["external_read"], install_status: "ready" });
+    const args = { query: "météo" };
+    const run = createRun({ user_id: "bibi", conversation_id: `fixture-effet-${Math.random()}`, goal: "chercher", model: "simulation:local", driver_identity: { version: 1, provider: "simulation", model: "simulation:local" } });
+    setServerStateForConv(run.conversation_id, "tavily", { enabled: true, grantedScopes: ["web:read"] });
+    const confirmation = createPendingConfirm({ user_id: "bibi", tool_id: "tavily.search", args, risk_level: "high", reason: "fixture", server: "tavily", conversationId: run.conversation_id });
+    updateRun(run.id, { status: "needs_confirm", confirm_id: confirmation.id, pending_tool_id: "tavily.search", pending: { queue: [{ id: "one", name: "tavily__search", arguments: JSON.stringify(args) }], iteration: 1, total_tool_calls: 0 } });
+    const shown = (await app.inject({ method: "GET", url: `/api/agentic/runs/${run.id}`, headers: { cookie } })).json().run;
+    const adapter = getAdapter("tavily")!;
+    const { call, isConnected } = adapter;
+    let calls = 0;
+    adapter.isConnected = () => true;
+    adapter.call = async () => { calls += 1; return { ok: true, data: { results: [] } }; };
+    try {
+      const res = await approve(run.id, { decision: "approved", confirm_id: confirmation.id, action_sha256: shown.action_sha256 });
+      assert.equal(res.statusCode, 200, res.body);
+      assert.equal(calls, 1);
+      assert.equal(res.json().cancellable, false);
+      assert.match(res.json().effect_started_at, /^\d{4}-\d{2}-\d{2}T/);
+    } finally {
+      adapter.call = call;
+      adapter.isConnected = isConnected;
+    }
+  });
+
+  it("plan v3 : accord sans effet parti et run de nouveau en pause → « Annuler » possible", async () => {
+    const { run, confirmation, shown } = await paused();
+    const { getRun } = await import("./store.ts");
+    const res = await approve(run.id, { decision: "approved", confirm_id: confirmation.id, action_sha256: shown.action_sha256 });
+    assert.equal(res.statusCode, 200, res.body);
+    assert.equal(res.json().effect_started_at, null, "outil hors registre : rien n'est parti");
+    assert.equal(res.json().cancellable, getRun(run.id)?.status === "needs_confirm");
+  });
+
   it("POST /api/tools/confirm ne décide pas la confirmation d'un run agentique", async () => {
     const { getPendingConfirm } = await import("../mcp/gateway/human_confirm.ts");
     const { run, confirmation } = await paused();

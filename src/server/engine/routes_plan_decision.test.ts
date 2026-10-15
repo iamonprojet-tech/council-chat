@@ -256,6 +256,21 @@ test("approbation du plan → 202, run relancé et instantané présenté", asyn
   // Le run n'est plus en attente : l'approbation a été consommée.
   assert.notEqual(body.run.status, "awaiting_plan_approval");
   assert.equal(getPendingConfirm(confirmId)!.status, "approved");
+  // Plan v3 : aucun effet parti à la réponse → « Annuler » (arrêter la mission) encore possible.
+  assert.equal(body.cancellable, !["done", "aborted", "error"].includes(body.run.status));
+  assert.equal(body.effect_started_at, null);
+  assert.equal(body.run.effect_started_at, null);
+  assert.equal(body.run.result_to_verify, false);
+});
+
+test("après le départ d'un effet de la mission, la fiche le montre (plus d'« Annuler »)", async () => {
+  setSetting("engine.enabled", "true");
+  const { trackEffect } = await import("../effect_log.ts");
+  const { id } = seedAwaitingRun();
+  assert.equal((await post(id, "approved")).json().effect_started_at, null);
+  trackEffect({ conversation_id: `engine:${id}`, tool: "github.create_pr" }).start();
+  const shown = (await app.inject({ method: "GET", url: `/api/engine/runs/${id}`, headers: { "x-boby-user": "bibi" } })).json().run;
+  assert.ok(shown.effect_started_at);
 });
 
 test("double approbation concurrente → un seul resume et aucun écrasement par le second POST", async () => {

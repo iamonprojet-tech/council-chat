@@ -842,6 +842,20 @@ export function backfillPausedRunCosts(): void {
       AND json_type(pending_json, '$.cost_usd') IN ('real', 'integer') AND json_extract(pending_json, '$.cost_usd') > 0`);
 }
 backfillPausedRunCosts();
+// Plan v3 (questions 15-16) — un effet parti vraiment, et son retour (effect_log.ts).
+db.exec(`
+  CREATE TABLE IF NOT EXISTS effect_dispatches (
+    id              INTEGER PRIMARY KEY AUTOINCREMENT,
+    conversation_id TEXT NOT NULL,   -- engine:<mission> | workflow:<id> | conversation du run
+    run_id          TEXT,            -- run agentique, s'il y en a un
+    tool            TEXT NOT NULL,
+    started_at      TEXT NOT NULL,
+    finished_at     TEXT,
+    outcome         TEXT             -- NULL en cours | ok | failed | cut (coupé par l'extinction)
+  );
+  CREATE INDEX IF NOT EXISTS idx_effect_dispatches_conv ON effect_dispatches(conversation_id, started_at);
+  CREATE INDEX IF NOT EXISTS idx_effect_dispatches_run  ON effect_dispatches(run_id, started_at);
+`);
 
 // « Je le fais moi-même » : demande retirée de la file de l'IA, que l'utilisateur
 // fera lui-même. `taken` puis `done` quand il dit l'avoir faite ; aucun résultat

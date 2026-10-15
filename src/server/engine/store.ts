@@ -12,6 +12,7 @@ import { mergeAgentIds, parseAgentIds } from "../connectors/attribution.ts";
 import { emitIfToValidate, emitLive, statusOf } from "../live.ts";
 import { projectStatusForEngineStatus } from "../projects/engine_projection.ts";
 import type { EngineWorkspaceAccessMode } from "./workspace_context.ts";
+import { hasCutEffect, markEffectsCutAtBoot } from "../effect_log.ts";
 
 export type EngineRunStatus =
   | "created"
@@ -52,6 +53,8 @@ export interface EngineRunRow {
   guard_reason: string | null;
   /** IA du registre qui ont planifié, exécuté ou relu la mission (vide : sans IA identifiée). */
   agent_ids: string[];
+  /** Plan v3 (S.5) — un effet de la mission est parti sans revenir, coupé par l'extinction. */
+  result_to_verify: boolean;
   created_at: string;
   updated_at: string;
   finished_at: string | null;
@@ -120,6 +123,7 @@ function rowToRun(r: DbEngineRun): EngineRunRow {
     guard_level: r.guard_level ?? null,
     guard_reason: r.guard_reason ?? null,
     agent_ids: parseAgentIds(r.agent_ids_json),
+    result_to_verify: hasCutEffect(`engine:${r.id}`),
     created_at: r.created_at,
     updated_at: r.updated_at,
     finished_at: r.finished_at,
@@ -321,13 +325,14 @@ export function abortEngineRunIfStatus(id: string, expected: EngineRunStatus, er
 
 /**
  * Au démarrage : tout run resté "actif" (crash inter-phase) est marqué
- * `interrupted` (pattern reconcileProjectsAtBoot). Renvoie le nombre réconcilié.
+ * `aborted` (pattern reconcileProjectsAtBoot). Renvoie le nombre réconcilié.
  */
 /**
  * Statuts d'un run réellement ORPHELIN au démarrage : un processus était en vol
- * et le redémarrage l'a coupé. Leur issue est INCERTAINE (un effet a pu partir
- * sans que le résultat soit enregistré) → réconciliation explicite en
- * `interrupted`, jamais de rejeu silencieux.
+ * et l'extinction l'a coupé → `aborted` (plan v3, question 15), jamais de rejeu
+ * silencieux. Si un effet tracé était parti sans revenir, la mission porte
+ * « résultat à vérifier » (`result_to_verify`, lu dans effect_dispatches).
+ * Marqué ici et non à l'arrêt : une extinction brutale n'exécute rien.
  *
  * `awaiting_plan_approval` N'EN FAIT PAS PARTIE (MISSION_RESUME_V1 /
  * BOBY-AUDIT-0003) : aucun processus n'était en vol, l'état est durable et
@@ -342,7 +347,7 @@ const STATUTS_RUN_ORPHELIN = [
 ] as const;
 
 export interface BootEngineReconciliation {
-  /** Runs orphelins passés à `interrupted`. */
+  /** Runs orphelins passés à `aborted`. */
   interrupted: number;
   /** Runs en attente d'approbation PRÉSERVÉS tels quels. */
   awaitingPreserved: number;
@@ -353,6 +358,7 @@ export function reconcileEngineRunsAtBoot(): number {
 }
 
 export function reconcileEngineRunsAtBootDetailed(): BootEngineReconciliation {
+  markEffectsCutAtBoot();
   const now = new Date().toISOString();
   const placeholders = STATUTS_RUN_ORPHELIN.map(() => "?").join(",");
 
@@ -371,21 +377,23 @@ export function reconcileEngineRunsAtBootDetailed(): BootEngineReconciliation {
 
   const res = db
     .prepare(
-      `UPDATE engine_runs SET status='interrupted', error='réconcilié au démarrage (run orphelin)',
+      `UPDATE engine_runs SET status='aborted', error='coupée par l''extinction du serveur',
          updated_at=?, finished_at=?
        WHERE status IN (${placeholders})`,
     )
     .run(now, now, ...STATUTS_RUN_ORPHELIN);
 
   for (const run of orphelins) {
+    const resultToVerify = hasCutEffect(`engine:${run.id}`);
     insertAuditEvent("engine.interrupted_at_boot", "engine", {
       run_id: run.id,
       project_id: run.project_id,
       previous_status: run.status,
       phase: run.phase,
-      // L'issue de l'effet en cours n'est pas connue : c'est précisément ce que
-      // l'opérateur doit réconcilier à la main avant toute relance.
-      effect_outcome: "unknown",
+      // Effet parti sans retour : son issue n'est pas connue, c'est précisément
+      // ce que l'opérateur doit réconcilier à la main avant toute relance.
+      effect_outcome: resultToVerify ? "unknown" : "none_traced_in_flight",
+      result_to_verify: resultToVerify,
     });
   }
 
