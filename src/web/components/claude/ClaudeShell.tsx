@@ -414,7 +414,7 @@ export function ClaudeShell(props: ClaudeShellProps): React.ReactElement {
         {v2 ? (
           <V2Toolbar
             nav={props.activeNav}
-            heading={{ conversationTitle: conversationTitle(props.conversations, props.conversationId), modeLabel: MODE_LABEL[props.mode], inboxTotal: shellStatus.inboxTotal, now: new Date() }}
+            heading={{ conversationTitle: conversationTitle(props.conversations, props.conversationId), modeLabel: MODE_LABEL[props.mode], inboxTotal: shellStatus.inboxTotal, inboxOldestAt: shellStatus.inboxOldestAt, now: new Date() }}
             meta={isChat ? chatMeta(props.tokenCount, budget, historyChars, props.sessionCost) : null}
             metaWarn={contexteTendu}
             sideOpen={sideOpen}
@@ -545,7 +545,7 @@ export function ClaudeShell(props: ClaudeShellProps): React.ReactElement {
             </div>
           </PixelAvatarsContext.Provider>
         ) : (
-          <div className={`bclaude__panel-wrap${props.activeNav === "editor" ? " bclaude__panel-wrap--full" : (props.activeNav === "projects" || props.activeNav === "marketplace") ? " bclaude__panel-wrap--wide" : ""}`}>{props.legacyPanel}</div>
+          <div className={`bclaude__panel-wrap${props.activeNav === "editor" || props.activeNav === "inbox" ? " bclaude__panel-wrap--full" : (props.activeNav === "projects" || props.activeNav === "marketplace") ? " bclaude__panel-wrap--wide" : ""}`}>{props.legacyPanel}</div>
         )}
 
         {/* Région live PERMANENTE : une région insérée en même temps que son

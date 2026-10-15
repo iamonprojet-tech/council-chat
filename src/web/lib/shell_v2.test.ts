@@ -29,7 +29,7 @@ test("Packs n'apparaît que réglage allumé", () => {
 });
 
 test("titre et sous-titre de la barre d'outils", () => {
-  const ctx = { conversationTitle: "Fournisseur de chêne", modeLabel: "Débat", inboxTotal: 3, now: new Date(2026, 9, 14, 8, 12) };
+  const ctx = { conversationTitle: "Fournisseur de chêne", modeLabel: "Débat", inboxTotal: 3, inboxOldestAt: null, now: new Date(2026, 9, 14, 8, 12) };
   assert.deepEqual(screenHeading("chats", ctx), { title: "Fournisseur de chêne", sub: "Débat" });
   assert.deepEqual(screenHeading("chats", { ...ctx, conversationTitle: null }), { title: "Discuter", sub: "Débat" });
   assert.deepEqual(screenHeading("day", ctx), { title: "Accueil", sub: "Mercredi 14 octobre" });
@@ -37,6 +37,10 @@ test("titre et sous-titre de la barre d'outils", () => {
   assert.deepEqual(screenHeading("inbox", { ...ctx, inboxTotal: 1 }), { title: "À valider", sub: "1 demande" });
   assert.deepEqual(screenHeading("inbox", { ...ctx, inboxTotal: 0 }), { title: "À valider", sub: "Rien à valider" });
   assert.deepEqual(screenHeading("inbox", { ...ctx, inboxTotal: null }), { title: "À valider", sub: "" });
+  const hourAgo = new Date(2026, 9, 14, 7, 12).toISOString();
+  assert.deepEqual(screenHeading("inbox", { ...ctx, inboxOldestAt: hourAgo }), { title: "À valider", sub: "3 demandes, la plus ancienne il y a 1 h" });
+  assert.deepEqual(screenHeading("inbox", { ...ctx, inboxTotal: 1, inboxOldestAt: hourAgo }), { title: "À valider", sub: "1 demande, il y a 1 h" });
+  assert.deepEqual(screenHeading("inbox", { ...ctx, inboxOldestAt: "pas une date" }), { title: "À valider", sub: "3 demandes" });
   assert.deepEqual(screenHeading("settings", ctx), { title: "Réglages", sub: "" });
   assert.deepEqual(screenHeading("proposals", ctx), { title: "À valider", sub: "Propositions" });
   for (const space of SPACES.filter((s) => s.id === "travaux" || s.id === "bibliotheque")) {
@@ -135,7 +139,11 @@ test("titre de discussion, méta de la barre d'outils, Réglages et projet", () 
 
 test("réponse de /api/day validée avant usage", () => {
   const ok = { ok: true, to_validate: { total: 3, items: [] }, budget: { spent_usd: 0.18, limit_usd: 3 } };
-  assert.deepEqual(dayStatus(ok), { inboxTotal: 3, budget: { spent_usd: 0.18, limit_usd: 3 } });
+  assert.deepEqual(dayStatus(ok), { inboxTotal: 3, inboxOldestAt: null, budget: { spent_usd: 0.18, limit_usd: 3 } });
+  // Liste complète : la plus ancienne est connue ; tronquée, elle ne l'est pas.
+  const items = [{ at: "2026-10-14T08:00:00.000Z" }, { at: "2026-10-14T07:00:00.000Z" }, null];
+  assert.equal((dayStatus({ ...ok, to_validate: { total: 2, items } }) as { inboxOldestAt: string }).inboxOldestAt, "2026-10-14T07:00:00.000Z");
+  assert.equal((dayStatus({ ...ok, to_validate: { total: 5, items } }) as { inboxOldestAt: null }).inboxOldestAt, null);
   for (const bad of [
     null, "x", { ok: false, error: "e" }, { ok: true }, { ok: true, to_validate: {}, budget: ok.budget },
     { ok: true, to_validate: { total: "3" }, budget: ok.budget }, { ok: true, to_validate: ok.to_validate },
