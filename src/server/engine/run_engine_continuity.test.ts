@@ -1059,6 +1059,7 @@ test("arrêt pendant une reprise en attente du Gate : la reprise s'abandonne, é
     "SELECT COUNT(*) AS n FROM continuity_mission_runs WHERE mission_id=? AND (state='ACTIVE' OR access_mode='WRITE')",
   ).get(fixture.missionId) as { n: number };
   assert.equal(writers.n, 0, "aucun writer ne subsiste");
+  assert.equal(getMissionLease(fixture.missionId), null, "le bail de l'ancien writer interrompu est rendu");
 });
 
 test("arrêt juste après une reprise réussie : le nouveau writer est stoppé, bail rendu", LINUX_PROC_STAT, async () => {

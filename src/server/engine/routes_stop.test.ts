@@ -298,6 +298,39 @@ test("mission avec un run Continuity actif : l'arrêt passe par Continuity (writ
     { stopped_runs: [`cr-${run.id}`], lease_released: false, uncertain_effects: 0 });
 });
 
+test("Continuity : writer ACTIVE alors que le moteur a déjà écrit aborted → writer stoppé ; FINALIZING → 409 sans rien toucher", async () => {
+  const { appendRunLifecycleTransition } = await import("../continuity/run-lifecycle.ts");
+  const now = new Date().toISOString();
+  const governed = (status: "aborted" | "executing") => {
+    const conv = createConversation("continuity", "projet", null);
+    const run = createEngineRun({ conversation_id: conv.id, goal: "gouvernée" });
+    updateEngineRun(run.id, { status });
+    db.prepare(
+      `INSERT INTO continuity_mission_runs (run_id, mission_id, provider, cli, state, access_mode,
+         worker_instance_id, worker_pid, worker_start_token, started_at, last_heartbeat_at)
+       VALUES (?,?,?,?,?,?,?,?,?,?,?)`,
+    ).run(`cr-${run.id}`, run.id, "p", "c", "ACTIVE", "READ_ONLY", "w", 1, "t", now, now);
+    return run.id;
+  };
+  const state = (id: string) =>
+    (db.prepare("SELECT state FROM continuity_mission_runs WHERE run_id=?").get(`cr-${id}`) as { state: string }).state;
+  const late = governed("aborted");
+  const res = await stop(late);
+  assert.equal(res.statusCode, 200);
+  assert.equal(res.json().status, "aborted");
+  assert.equal(state(late), "FAILED");
+
+  const finalizing = governed("executing");
+  for (const to_state of ["ACTIVE_READ_ONLY", "ACTIVE_WRITE", "FINALIZING"] as const) {
+    appendRunLifecycleTransition({ mission_id: finalizing, run_id: `cr-${finalizing}`, to_state, evidence: {}, created_at: now });
+  }
+  const refused = await stop(finalizing);
+  assert.equal(refused.statusCode, 409);
+  assert.match(refused.json().error, /finalisation Continuity/);
+  assert.equal(getEngineRun(finalizing)!.status, "executing");
+  assert.equal(state(finalizing), "ACTIVE");
+});
+
 test("done_actions : tiré des données (audit, outils des runs liés, patch), sans les refus", () => {
   const conv = createConversation("compte rendu", "projet", null);
   const run = createEngineRun({ conversation_id: conv.id, goal: "compte rendu" });

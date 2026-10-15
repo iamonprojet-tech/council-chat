@@ -132,8 +132,12 @@ function cancelPlan(run: EngineRunRow): string | null {
   return run.confirm_id;
 }
 
-/** Un writer Continuity a détenu la mission et la reprise ne la refuse pas encore. */
+/**
+ * Sous Continuity : un writer ACTIVE (quel que soit le statut moteur, déjà écrit
+ * ou non), ou un writer passé et une mission que la reprise ne refuse pas encore.
+ */
 function underContinuity(id: string, status: EngineRunStatus): boolean {
+  if (db.prepare("SELECT 1 FROM continuity_mission_runs WHERE mission_id=? AND state='ACTIVE'").get(id)) return true;
   return !CONTINUITY_TERMINAL.has(status)
     && db.prepare("SELECT 1 FROM continuity_mission_runs WHERE mission_id=? LIMIT 1").get(id) !== undefined;
 }
@@ -147,9 +151,12 @@ type ContinuityStop = { stopped_runs: string[]; lease_released: boolean; uncerta
  *   - writer ACTIVE → FAILED « arrêt demandé », lecture seule, sans jeton : son
  *     fencing tombe et aucune reprise ne peut partir de lui, même si le statut
  *     moteur était réécrit ensuite ;
- *   - bail rendu (événement RELEASED) seulement sans effet incertain (reçu
- *     PREPARED, opération intermédiaire) : sinon il reste, preuve à réconcilier.
- * null = finalisation Continuity engagée ou mission finie d'elle-même : rien n'est touché.
+ *   - bail rendu (événement RELEASED), quel que soit son détenteur (writer
+ *     stoppé ou déjà interrompu), seulement sans effet incertain (reçu PREPARED,
+ *     opération intermédiaire) : sinon il reste, preuve à réconcilier.
+ * Appelée AVANT de couper l'exécution d'ici : le fencing tombe tout de suite et
+ * un refus ne suit jamais un arrêt déjà envoyé.
+ * null = finalisation Continuity engagée : rien n'est touché.
  */
 function stopUnderContinuity(id: string): ContinuityStop | null {
   const now = new Date().toISOString();
@@ -159,7 +166,7 @@ function stopUnderContinuity(id: string): ContinuityStop | null {
     const writers = (db.prepare(
       "SELECT run_id FROM continuity_mission_runs WHERE mission_id=? AND state='ACTIVE'",
     ).all(id) as { run_id: string }[]).map((r) => r.run_id);
-    if (current.status === "done" || writers.some((w) => getRunLifecycle(w)?.to_state === "FINALIZING")) {
+    if (writers.some((w) => getRunLifecycle(w)?.to_state === "FINALIZING")) {
       db.exec("ROLLBACK");
       return null;
     }
@@ -190,7 +197,7 @@ function stopUnderContinuity(id: string): ContinuityStop | null {
                  AND state IN ('PREPARED','STARTED','EFFECT_OBSERVED','UNCERTAIN')) AS n`,
     ).get(id, id) as { n: number }).n;
     const lease = getMissionLease(id);
-    const release = lease !== null && writers.includes(lease.run_id) && uncertain === 0;
+    const release = lease !== null && uncertain === 0;
     if (release) {
       db.prepare(
         `UPDATE continuity_mission_leases SET lease_id=NULL, holder_run_id=NULL, expires_at_ms=NULL, renewed_at=?
@@ -225,15 +232,14 @@ export async function stopEngineRun(id: string): Promise<StopResponse> {
     path = "children";
   } else if (governed) {
     path = "continuity";
-    // Le run/CLI d'ici est coupé d'abord (son reçu en vol peut se clore), puis Continuity.
+    continuity = stopUnderContinuity(id);
+    if (!continuity) {
+      return { code: 409, body: { ok: false, error: "mission en cours de finalisation Continuity", status: run.status } };
+    }
+    // Puis le run/CLI d'ici, sans await entre les deux : son écriture finale reste `aborted`.
     if (execution) {
       execution.controller.abort();
       await waitAtMost(execution.done);
-    }
-    continuity = stopUnderContinuity(id);
-    if (!continuity) {
-      const now = getEngineRun(id) ?? run;
-      return { code: 409, body: { ok: false, error: "mission en cours de finalisation Continuity", status: now.status } };
     }
   } else if (execution) {
     path = "execution";
