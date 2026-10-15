@@ -1,5 +1,5 @@
 import { strict as assert } from "node:assert";
-import { test } from "node:test";
+import { mock, test } from "node:test";
 import { coalesce, liveTopic } from "./live_refresh.ts";
 
 test("liveTopic : chaque événement temps réel vise sa relecture, les autres rien", () => {
@@ -12,7 +12,7 @@ test("liveTopic : chaque événement temps réel vise sa relecture, les autres r
   assert.equal(liveTopic({ type: "turn.complete", conversationId: "c" }), null);
 });
 
-const tick = (): Promise<void> => new Promise((r) => setImmediate(r));
+const tick = (): Promise<void> => new Promise((r) => setTimeout(r, 5));
 
 test("coalesce : une relecture à la fois, les demandes pendant fondues en une seule", async () => {
   const pending: Array<() => void> = [];
@@ -20,7 +20,7 @@ test("coalesce : une relecture à la fois, les demandes pendant fondues en une s
   const refresh = coalesce(() => {
     calls += 1;
     return new Promise<void>((r) => pending.push(r));
-  });
+  }, 0);
   refresh();
   refresh();
   refresh();
@@ -40,7 +40,7 @@ test("coalesce : une lecture en échec libère la suivante", async () => {
   const refresh = coalesce(() => {
     calls += 1;
     return Promise.reject(new Error("panne"));
-  });
+  }, 0);
   refresh();
   refresh();
   await tick();
@@ -48,4 +48,29 @@ test("coalesce : une lecture en échec libère la suivante", async () => {
   assert.equal(calls, 2);
   refresh();
   assert.equal(calls, 3);
+});
+
+test("coalesce : au plus une relecture par écart, la dernière demande toujours suivie (constat Codex P2)", async () => {
+  mock.timers.enable({ apis: ["setTimeout"] });
+  try {
+    let calls = 0;
+    const refresh = coalesce(() => {
+      calls += 1;
+      return Promise.resolve();
+    }, 3_000);
+    refresh();
+    assert.equal(calls, 1, "la première part tout de suite");
+    await Promise.resolve();
+    for (let i = 0; i < 10; i++) refresh();
+    mock.timers.tick(2_999);
+    assert.equal(calls, 1, "rafale pendant l'écart : rien de plus");
+    mock.timers.tick(1);
+    assert.equal(calls, 2, "une seule relecture à la fin de l'écart");
+    await Promise.resolve();
+    mock.timers.tick(3_000);
+    refresh();
+    assert.equal(calls, 3, "écart écoulé sans demande : la suivante part tout de suite");
+  } finally {
+    mock.timers.reset();
+  }
 });

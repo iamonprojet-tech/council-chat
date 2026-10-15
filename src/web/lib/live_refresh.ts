@@ -21,11 +21,15 @@ export function liveTopic(e: ServerEvent): LiveTopic | null {
   }
 }
 
+/** Écart minimal entre deux relectures d'un même regroupement : borne le budget de 240 requêtes/min/session. */
+export const LIVE_GAP_MS = 3_000;
+
 /**
- * Relecture regroupée : une seule en cours ; les demandes arrivées pendant
- * sont fondues en une relecture, lancée à la fin de celle-ci.
+ * Relecture regroupée : une seule en cours, et au plus une toutes les `gapMs` ;
+ * les demandes arrivées pendant sont fondues en une relecture, lancée à la fin
+ * de l'écart (la dernière demande est donc toujours suivie d'une relecture).
  */
-export function coalesce(run: () => Promise<unknown>): () => void {
+export function coalesce(run: () => Promise<unknown>, gapMs = LIVE_GAP_MS): () => void {
   let busy = false;
   let again = false;
   const go = (): void => {
@@ -35,10 +39,12 @@ export function coalesce(run: () => Promise<unknown>): () => void {
     }
     busy = true;
     const done = (): void => {
-      busy = false;
-      if (!again) return;
-      again = false;
-      go();
+      setTimeout(() => {
+        busy = false;
+        if (!again) return;
+        again = false;
+        go();
+      }, gapMs);
     };
     run().then(done, done);
   };
