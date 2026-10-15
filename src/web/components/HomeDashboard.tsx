@@ -2,8 +2,9 @@
 // de lib/dashboard.ts (sources réelles, rien d'inventé) ; ce fichier ne fait
 // que les montrer et les rendre interactifs : filtres, panneau de détail,
 // projets dépliables, info-bulles des jauges et de la courbe, clavier.
-// Tâches relues toutes les 8 s, le reste toutes les ~64 s (le serveur limite
-// chaque session à 240 requêtes par minute), et en direct par la WebSocket.
+// Relu à chaque événement WebSocket qui le concerne (relecture regroupée) ;
+// en filet de sécurité, tâches toutes les 30 s, le reste toutes les 60 s (le
+// serveur limite chaque session à 240 requêtes par minute).
 
 import { useEffect, useId, useRef, useState, type FormEvent, type KeyboardEvent, type MouseEvent } from "react";
 import { ArrowRight, ChevronDown, ChevronRight, CircleAlert, CirclePause, Hourglass, SquarePen, X } from "lucide-react";
@@ -12,6 +13,8 @@ import { AIAvatar, PixelAvatarsContext } from "./PixelAvatar.tsx";
 import { WorkflowApprovalBanner } from "./WorkflowApprovalBanner.tsx";
 import { AppDialog } from "./AppDialog.tsx";
 import { api } from "../lib/api.ts";
+import { coalesce, liveTopic } from "../lib/live_refresh.ts";
+import { onServerEvent, onServerReconnect } from "../lib/ws.ts";
 import type { DayTarget } from "../lib/my_day.ts";
 import type { ServerEvent } from "../lib/types.ts";
 import {
@@ -24,9 +27,10 @@ import { previewAsk, type AskSettings } from "../lib/home_ask.ts";
 
 export type HomeEvent = Extract<ServerEvent, { type: "engine.phase" } | { type: "quota.update" }>;
 
-export const FAST_MS = 8_000;
-/** Les lectures lentes repartent une relecture rapide sur huit. */
-const SLOW_EVERY = 8;
+export const FAST_MS = 30_000;
+/** Les lectures lentes repartent une relecture rapide sur deux. */
+const SLOW_EVERY = 2;
+const ROUTINE_GAP_MS = 20_000;
 
 const KIND_LABEL: Record<DashTask["kind"], string> = { agentic: "Run agentique", mission: "Mission", workflow: "Workflow", routine: "Routine" };
 const SOURCE_OF: Record<DashTask["kind"], TaskSourceId> = { agentic: "agentic", mission: "missions", workflow: "workflows", routine: "routines" };
@@ -43,7 +47,8 @@ let applied: HomeEvent | null = null;
 const last: { data: DashboardData | null; slow: SlowReads | null; slowAt: number } = { data: null, slow: null, slowAt: 0 };
 
 /**
- * Lectures rapides toutes les 8 s, lentes une fois sur huit ; une relecture en cours n'est jamais doublée.
+ * Lectures rapides toutes les 30 s et à chaque événement, lentes une fois sur deux ; une relecture
+ * en cours n'est jamais doublée (les demandes arrivées pendant sont fondues en une, à la suite).
  * Les tâches s'affichent dès leur lecture : les sections lentes suivent quand elles arrivent.
  */
 function useDashboard(event: HomeEvent | null): Loaded {
@@ -52,51 +57,77 @@ function useDashboard(event: HomeEvent | null): Loaded {
   const reloadRef = useRef<() => void>(() => {});
   useEffect(() => {
     let alive = true;
-    // Gardes séparées : une lecture lente bloquée ne fige pas la relecture des tâches.
-    let fastBusy = false;
-    let slowBusy = false;
+    // Relectures séparées : une lecture lente bloquée ne fige pas la relecture des tâches.
     let fast: FastReads | null = null;
     let tick = 0;
+    // Dernière journée relue seule, et le début de sa lecture : une lecture lente partie avant ne la défait pas.
+    let freshDay: SlowReads["day"] = null;
+    let dayReadAt = 0;
     const show = (): void => {
       if (!fast) return;
       last.data = assemble(fast, last.slow ?? PENDING_SLOW, Date.now());
       if (alive) setData(last.data);
     };
-    const runSlow = async (): Promise<void> => {
-      if (slowBusy) return;
-      slowBusy = true;
-      last.slow = await readSlow(api);
+    const runSlow = coalesce(async () => {
+      const started = Date.now();
+      const slow = await readSlow(api);
+      // Accueil démonté : le cache partagé reste à l'instance suivante.
+      if (!alive) return;
+      last.slow = dayReadAt > started ? { ...slow, day: freshDay } : slow;
       last.slowAt = Date.now();
-      slowBusy = false;
       show();
       if (alive) setPending(false);
-    };
-    const run = async (withSlow: boolean): Promise<void> => {
-      if (withSlow || !last.slow) void runSlow();
-      if (fastBusy) return;
-      fastBusy = true;
-      fast = await readFast(api);
-      fastBusy = false;
+    });
+    const runFast = coalesce(async () => {
+      const read = await readFast(api);
+      if (!alive) return;
+      fast = read;
       show();
+    });
+    const run = (withSlow: boolean): void => {
+      if (withSlow) runSlow();
+      runFast();
     };
-    reloadRef.current = () => void run(true);
-    const fresh = Date.now() - last.slowAt >= FAST_MS * SLOW_EVERY;
-    void run(fresh);
-    // Retour sur l'accueil avec des lectures lentes récentes : la journée (demandes à valider)
-    // est relue tout de suite, comme le fait la barre latérale.
-    if (!fresh && last.slow) {
-      void api.day().catch(() => null).then((day) => {
-        if (last.slow && day !== null) last.slow = { ...last.slow, day };
-        show();
-      });
-    }
+    // La journée (demandes à valider) seule, sans refaire toutes les lectures lentes.
+    const runDay = coalesce(async () => {
+      const started = Date.now();
+      const day = await api.day().catch(() => null);
+      if (day === null || !alive) return;
+      freshDay = day;
+      dayReadAt = started;
+      if (last.slow) last.slow = { ...last.slow, day };
+      show();
+    });
+    reloadRef.current = () => run(true);
+    const fresh = !last.slow || Date.now() - last.slowAt >= FAST_MS * SLOW_EVERY;
+    run(fresh);
+    // Retour sur l'accueil avec des lectures lentes récentes : la journée est relue tout de suite,
+    // comme le fait la barre latérale.
+    if (!fresh) runDay();
     const timer = setInterval(() => {
       tick += 1;
-      void run(tick % SLOW_EVERY === 0);
+      run(tick % SLOW_EVERY === 0);
     }, FAST_MS);
+    // Une routine relit toutes les lectures lentes (jusqu'à 25 requêtes) : au plus une fois toutes les 20 s.
+    const routinesChanged = coalesce(async () => runSlow(), ROUTINE_GAP_MS);
+    const offEvent = onServerEvent((e) => {
+      const topic = liveTopic(e);
+      if (topic === "tasks") runFast();
+      else if (topic === "routines") routinesChanged();
+      // À valider : la journée, et les tâches (une mission en attente d'accord en fait partie).
+      else if (topic === "to_validate") {
+        runDay();
+        runFast();
+      }
+    });
+    // Événements perdus pendant une coupure : tout est relu.
+    const offReconnect = onServerReconnect(() => run(true));
     return () => {
       alive = false;
       clearInterval(timer);
+      offEvent();
+      offReconnect();
+      for (const c of [runSlow, runFast, runDay, routinesChanged]) c.stop();
     };
   }, []);
   useEffect(() => {

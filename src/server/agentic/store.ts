@@ -11,6 +11,7 @@ import { randomUUID } from "node:crypto";
 import { db } from "../db.ts";
 import type { CostKind } from "../billing/task_cost.ts";
 import { agentIdForDriver, mergeAgentIds, parseAgentIds } from "../connectors/attribution.ts";
+import { emitIfToValidate, emitLive, statusOf } from "../live.ts";
 
 export type AgenticRunStatus =
   | "running"
@@ -280,6 +281,7 @@ export function createRun(input: CreateRunInput): AgenticRunRow {
     input.driver_identity ? JSON.stringify(input.driver_identity) : null,
     JSON.stringify(mergeAgentIds([], [agentIdForDriver(input.driver_identity)])),
   );
+  emitLive({ type: "agentic.run", runId: id, status: "running" });
   return getRun(id)!;
 }
 
@@ -371,7 +373,13 @@ export function updateRun(
   sets.push("updated_at=?");
   vals.push(new Date().toISOString());
   vals.push(id);
+  const before = patch.status ? statusOf("agentic_runs", id) : null;
   db.prepare(`UPDATE agentic_runs SET ${sets.join(", ")} WHERE id=?`).run(...vals);
+  // Temps réel : changement de statut, ou nouvelle confirmation au même statut (pause needs_confirm = « À valider »).
+  if (patch.status && (patch.status !== before || patch.confirm_id !== undefined)) {
+    emitLive({ type: "agentic.run", runId: id, status: patch.status });
+    emitIfToValidate(["needs_confirm"], before, patch.status);
+  }
 }
 
 /**
@@ -379,9 +387,17 @@ export function updateRun(
  * à `running`, et seulement pour la confirmation attendue.
  */
 export function claimPausedRun(id: string, confirm_id: string): boolean {
-  return db.prepare(
+  const claimed = db.prepare(
     "UPDATE agentic_runs SET status='running', updated_at=? WHERE id=? AND status='needs_confirm' AND confirm_id=?",
   ).run(new Date().toISOString(), id, confirm_id).changes === 1;
+  if (claimed) runStatusChanged(id, "needs_confirm", "running");
+  return claimed;
+}
+
+/** Temps réel des transitions conditionnelles écrites hors updateRun. */
+function runStatusChanged(id: string, before: string, status: AgenticRunStatus): void {
+  emitLive({ type: "agentic.run", runId: id, status });
+  emitIfToValidate(["needs_confirm"], before, status);
 }
 
 /** Run en pause sur cette confirmation, s'il existe. */
@@ -407,7 +423,9 @@ export function abortRunIfStatus(
             finished_at=?, updated_at=?
       WHERE id=? AND status=?`,
   ).run(error, now, now, id, from);
-  return Number(res.changes ?? 0) === 1;
+  const aborted = Number(res.changes ?? 0) === 1;
+  if (aborted) runStatusChanged(id, from, "aborted");
+  return aborted;
 }
 
 export interface AppendEventInput {

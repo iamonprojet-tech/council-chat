@@ -10,6 +10,7 @@ import { getGatewayMasterKey } from "./credentials.ts";
 import { reasonFingerprint } from "../../audit_goal.ts";
 import { pushTrigger } from "../../push/triggers.ts";
 import { sha256Canonical } from "../../continuity/canonical.ts";
+import { emitLive } from "../../live.ts";
 
 const TTL_MS = 15 * 60 * 1000;
 
@@ -329,6 +330,8 @@ export function decideConfirm(
     tool_id: current.tool_id,
     risk_level: current.risk_level,
   });
+  // Temps réel : la confirmation quitte « À valider » avant même la reprise de son run ou workflow.
+  emitLive({ type: "to_validate.changed" });
   return { ok: true, final: decision };
 }
 

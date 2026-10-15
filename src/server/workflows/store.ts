@@ -5,6 +5,7 @@ import { db } from "../db.ts";
 import type { CostKind } from "../billing/task_cost.ts";
 import { mergeAgentIds, parseAgentIds } from "../connectors/attribution.ts";
 import { pushTrigger } from "../push/triggers.ts";
+import { emitIfToValidate, emitLive, statusOf } from "../live.ts";
 import type {
   WorkflowRow,
   WorkflowStatus,
@@ -201,6 +202,7 @@ export function createWorkflow(input: CreateWorkflowInput): WorkflowRow {
       null,
     );
   }
+  workflowChanged(id, null, input.initial_status ?? "planned");
   // Spec 003 — proposition (chat ou daemon autonomie) qui attend Bibi.
   if ((input.initial_status ?? "planned") === "pending_approval") {
     pushTrigger({ title: "Proposition à approuver", body: input.title, tag: `wf-pending-${id}` });
@@ -273,7 +275,13 @@ export function updateWorkflow(
   // Un workflow arrêté le reste : aucune écriture de statut (done/failed/
   // paused…) d'une exécution encore en vol ne peut écraser `cancelled`.
   const guard = patch.status !== undefined && patch.status !== "cancelled" ? " AND status != 'cancelled'" : "";
+  const before = statusOf("workflows", id);
   const res = db.prepare(`UPDATE workflows SET ${sets.join(", ")} WHERE id=?${guard}`).run(...vals);
+  // Temps réel : statut, nouvelle confirmation ou étape courante changés (affichés par l'Accueil et Le bureau).
+  const status = patch.status ?? before;
+  if (Number(res.changes ?? 0) > 0 && status && (status !== before || patch.confirm_id !== undefined || patch.current_step !== undefined)) {
+    workflowChanged(id, before, status);
+  }
   // Spec 003 — fin de workflow : une notification, titre lu en base.
   if (Number(res.changes ?? 0) > 0 && (patch.status === "done" || patch.status === "failed")) {
     const wf = getWorkflow(id);
@@ -283,6 +291,12 @@ export function updateWorkflow(
       tag: `wf-${patch.status}-${id}`,
     });
   }
+}
+
+/** Temps réel : statut diffusé ; proposition ou étape en pause = contenu d'« À valider ». */
+function workflowChanged(id: string, before: string | null, status: string): void {
+  emitLive({ type: "workflow.update", workflowId: id, status });
+  emitIfToValidate(["pending_approval", "paused"], before, status);
 }
 
 export function updateStep(
@@ -336,6 +350,7 @@ export function expireOldProposals(now = new Date()): number {
     db.prepare(
       "UPDATE workflows SET status='expired', error='TTL pending_approval dépassé', finished_at=? WHERE id=?",
     ).run(cutoff, r.id);
+    workflowChanged(r.id, "pending_approval", "expired");
   }
   return rows.length;
 }

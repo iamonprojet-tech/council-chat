@@ -3,6 +3,7 @@
 
 import { randomUUID } from "node:crypto";
 import { db, migrateAddColumn } from "../db.ts";
+import { emitLive } from "../live.ts";
 import type { CouncilAgent } from "../telegram/council.ts";
 import type { CostKind } from "../billing/task_cost.ts";
 
@@ -250,6 +251,7 @@ export function startRun(routineId: string, trigger: RunTrigger): RoutineRun {
   db.prepare(
     "INSERT INTO routine_runs (id, routine_id, trigger, status, started_at) VALUES (?, ?, ?, 'running', ?)",
   ).run(id, routineId, trigger, now);
+  emitLive({ type: "routine.run", routineId, runId: id, status: "running" });
   return getRun(id) as RoutineRun;
 }
 
@@ -261,7 +263,9 @@ export function finishRun(id: string, status: Exclude<RunStatus, "running">, out
     error,
     id,
   );
-  return getRun(id);
+  const run = getRun(id);
+  if (run) emitLive({ type: "routine.run", routineId: run.routineId, runId: id, status });
+  return run;
 }
 
 export function setRunCost(id: string, usd: number, kind: CostKind): void {

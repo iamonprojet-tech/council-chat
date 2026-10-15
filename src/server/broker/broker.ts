@@ -3,6 +3,7 @@ import { createHmac, randomBytes, timingSafeEqual } from "node:crypto";
 import { sha256Canonical, type JsonValue } from "../continuity/canonical.ts";
 import { beginAuditJsonlBuffering, db, discardAuditJsonlBuffer, flushAuditJsonlBuffer, getSetting, insertAuditEvent } from "../db.ts";
 import type { GuardLevel } from "../guard/run_guard.ts";
+import { emitIfToValidate, emitLive } from "../live.ts";
 import { getGatewayMasterKey } from "../mcp/gateway/credentials.ts";
 import { pushTrigger } from "../push/triggers.ts";
 import { envelopeHash, type EnvelopeInput } from "./envelope.ts";
@@ -85,9 +86,14 @@ export function tx<T>(fn: (now: Date) => T): T {
   }
 }
 const newId = (prefix: string): string => `${prefix}_${randomBytes(16).toString("hex")}`;
-export const setStatus = (id: string, from: EffectStatus, to: EffectStatus, reason: ReasonCode | null = null): number =>
-  Number(db.prepare("UPDATE broker_effects SET status = ?, status_reason = ? WHERE id = ? AND status = ?")
+/** Statuts listés dans « À valider » : une transition qui les touche y est signalée en temps réel. */
+const TO_VALIDATE: readonly EffectStatus[] = ["proposee", "a_trancher"];
+export const setStatus = (id: string, from: EffectStatus, to: EffectStatus, reason: ReasonCode | null = null): number => {
+  const changed = Number(db.prepare("UPDATE broker_effects SET status = ?, status_reason = ? WHERE id = ? AND status = ?")
     .run(to, reason, id, from).changes);
+  if (changed === 1) emitIfToValidate(TO_VALIDATE, from, to);
+  return changed;
+};
 
 const refuse = (code: BrokerRefusal["code"]): never => { throw new BrokerRefusal(code); };
 export const loadEffect = (effectId: string): EffectRow =>
@@ -145,6 +151,7 @@ async function insertProposal(kind: EffectKind, payload: Obj, target: Obj, origi
     if (parent) insertAuditEvent("broker.effect.superseded", "broker", { effect_id: parent.id, superseded_by: effectId });
     return { effect_id: effectId, status: live?.status ?? "proposee", fresh: live === undefined };
   });
+  if (r.fresh) emitLive({ type: "to_validate.changed" });
   // §7.4 : notification sans le texte, lien vers l'aperçu, dédupliquée par tag ; ni pour une simulation, ni pour une édition humaine.
   if (r.fresh && !simulation && !parent) pushTrigger({ title: "À valider", body: "Une action proposée attend votre accord.",
     tag: `effect-${r.effect_id}`, url: `/?effect=${r.effect_id}` });
@@ -154,6 +161,7 @@ function expireOverdue(now: Date): void {
   const overdue = db.prepare(`UPDATE broker_effects SET status = 'expiree', status_reason = 'expiree'
     WHERE status = 'proposee' AND expires_at <= ? RETURNING id`).all(now.toISOString()) as Array<{ id: string }>;
   for (const { id } of overdue) insertAuditEvent("broker.effect.expired", "broker", { effect_id: id });
+  if (overdue.length > 0) emitLive({ type: "to_validate.changed" });
 }
 
 /** B1 : l'agent ne peut que proposer ; il ne reçoit qu'un identifiant et un statut. */
