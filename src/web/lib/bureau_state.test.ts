@@ -83,6 +83,14 @@ test("IA du run absente de la mission (écriture partielle) : jamais en attente 
   assert.deepEqual(v.agents.map((a) => [a.key, a.status, a.tasks.length]), [["claude", "working", 1], ["codex", "idle", 0], ["gemini", "idle", 0]]);
 });
 
+test("IA qui attend : sa ligne cite le travail qui attend, pas un travail en pause", () => {
+  const v = deriveBureau(base({ workflows: [
+    { id: "w1", title: "Veille", status: "paused", steps: [], current: 0, agentIds: ["kimi"] },
+    { id: "w2", title: "Proposition", status: "pending_approval", steps: [], current: 0, agentIds: ["kimi"] },
+  ], connectors: parseConnectors({ connectors: [conn("kimi", "Kimi")] }) }));
+  assert.deepEqual([v.agents[0].status, v.agents[0].line], ["waiting", "Proposition : attend votre accord"]);
+});
+
 test("GLM sans personnage : son travail sur sa ligne, sans dessin", () => {
   const v = deriveBureau(base({
     connectors: parseConnectors({ connectors: [conn("glm_api", "GLM")] }),

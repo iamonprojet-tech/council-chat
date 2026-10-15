@@ -422,7 +422,7 @@ export function deriveBureau(src: Sources): BureauView {
     else if (!c.checked || !sourcesOk) status = "unknown";
     else status = "idle";
 
-    const first = tasks.find((t) => (status === "waiting" ? t.status !== "en cours" : true));
+    const first = tasks.find((t) => (status === "waiting" ? t.status === "attend votre accord" : true));
     const staleMin = (at: number): string | null => (now - at > STALE_MS ? `pas de nouvelles depuis ${Math.floor((now - at) / 60_000)} min` : null);
     let bubble: string, line: string;
     let stale = false;
