@@ -455,6 +455,8 @@ export function AValiderV2({ onOpen }: AValiderV2Props): React.ReactElement {
   const visible = inTab(items ?? [], tab);
   const current = visible.find((i) => i.key === selected) ?? visible[0] ?? null;
   const currentKey = current ? current.key : null;
+  // Question affichée sans son texte complet : relue dès que /api/questions la fournit.
+  const questionKnown = current !== null && current.kind === "question" && questions.some((q) => q.id === current.ref);
   // Élément affiché à l'instant : une réponse arrivée après un changement d'élément n'y écrit rien.
   const shown = useRef<string | null>(null);
   shown.current = currentKey;
@@ -473,7 +475,7 @@ export function AValiderV2({ onOpen }: AValiderV2Props): React.ReactElement {
     );
     return () => { live = false; };
     // Relu à chaque changement d'élément, pas à chaque rendu de la liste.
-  }, [currentKey, reread]);
+  }, [currentKey, reread, questionKnown]);
 
   const done = (key: string): void => {
     const next = nextKey(visible, key);
