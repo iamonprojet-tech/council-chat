@@ -27,7 +27,8 @@ const { registerEngineRoutes } = await import("./routes.ts");
 const { db, createConversation, setSetting } = await import("../db.ts");
 const { createEngineRun, getEngineRun, updateEngineRun } = await import("./store.ts");
 const { createPlanConfirm } = await import("./plan_approval.ts");
-const { getPendingConfirm } = await import("../mcp/gateway/human_confirm.ts");
+const { getPendingConfirm, createPendingConfirm } = await import("../mcp/gateway/human_confirm.ts");
+const { trackActiveRun, isRunActive } = await import("../agentic/active_runs.ts");
 const { listConnectors, setKilled } = await import("../connectors/registry.ts");
 const { upsertEntry } = await import("../mcp/gateway/tools_registry.ts");
 const { runEngine } = await import("./run_engine.ts");
@@ -458,4 +459,39 @@ test("statut aborted écrit mais exécution encore dans le registre : 202, non c
     _setStopWaitForTest(null);
     execution.release();
   }
+});
+
+test("runs agentiques de la mission : pause close et accord révoqué, run encore en vol arrêté (constat Codex P1)", async () => {
+  const conv = createConversation("enfants", "projet", null);
+  const run = createEngineRun({ conversation_id: conv.id, goal: "enfants" });
+  updateEngineRun(run.id, { status: "executing" });
+  const execution = beginEngineExecution();
+  execution.bindRun(run.id);
+  execution.signal.addEventListener("abort", () => {
+    updateEngineRun(run.id, { status: "aborted" });
+    execution.release();
+  }, { once: true });
+  // Pause d'un enfant persistée malgré l'arrêt, accord déjà donné : ne doit plus pouvoir reprendre.
+  const paused = createRun({ user_id: "bibi", conversation_id: `engine:${run.id}`, goal: "pause", model: "x" });
+  const confirm = createPendingConfirm({ user_id: "bibi", tool_id: "fs.write", args: {}, risk_level: "high", reason: "test" });
+  updateRun(paused.id, { status: "needs_confirm", confirm_id: confirm.id });
+  db.prepare("UPDATE tools_pending_confirm SET status='approved' WHERE id=?").run(confirm.id);
+  // Enfant repris après accord, qui tourne ici hors de l'exécution de la mission.
+  const resumed = createRun({ user_id: "bibi", conversation_id: `engine:${run.id}`, goal: "reprise", model: "x" });
+  const tracked = trackActiveRun(resumed.id, undefined);
+  tracked.signal!.addEventListener("abort", () => {
+    updateRun(resumed.id, { status: "aborted" });
+    tracked.release();
+  }, { once: true });
+  // Enfant `running` sans exécution nulle part (processus redémarré).
+  const orphan = createRun({ user_id: "bibi", conversation_id: `engine:${run.id}`, goal: "orphelin", model: "x" });
+
+  const res = await stop(run.id);
+  assert.equal(res.statusCode, 200);
+  assert.equal(res.json().confirmed, true);
+  assert.equal(getRun(paused.id)!.status, "aborted");
+  assert.equal(getPendingConfirm(confirm.id)!.status, "denied", "accord déjà donné révoqué");
+  assert.equal(getRun(resumed.id)!.status, "aborted");
+  assert.equal(isRunActive(resumed.id), false);
+  assert.equal(getRun(orphan.id)!.status, "aborted");
 });
