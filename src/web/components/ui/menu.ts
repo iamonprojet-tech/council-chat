@@ -7,6 +7,9 @@
 export const menuSurfaceClass =
   "z-(--z-popover) min-w-48 overflow-y-auto rounded-lg border border-line bg-surface p-1! text-ui text-ink-2 shadow-(--shadow-pop) font-ui outline-none";
 
+/** Niveau des surcouches ouvertes depuis un dialogue (au-dessus de `--z-modal`). */
+export const overDialogClass = "z-[calc(var(--z-modal)+1)]";
+
 /** Entrée et sortie : fondu + 4 px depuis l'ancre (styles/tokens.css, `v3-pop-in`). */
 export const menuMotionClass = "data-[state=open]:animate-[v3-pop-in_var(--dur-2)_var(--ease-out)]";
 

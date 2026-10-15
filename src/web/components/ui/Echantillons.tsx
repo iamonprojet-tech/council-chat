@@ -127,6 +127,7 @@ export default function Echantillons() {
                 <DialogClose asChild><Button variant="quiet">Annuler</Button></DialogClose>
                 <DialogClose asChild><Button variant="primary">Renommer</Button></DialogClose>
               </DialogFooter>
+              <DialogClose asChild><IconButton aria-label="Fermer le dialogue" className="absolute! top-3 right-3" icon={<X />} size="sm" /></DialogClose>
             </DialogContent>
           </Dialog>
           <Button onClick={async () => {

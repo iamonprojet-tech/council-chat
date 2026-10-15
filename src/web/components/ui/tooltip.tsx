@@ -9,6 +9,8 @@
 import { Tooltip as T } from "radix-ui";
 import { createContext, type FocusEvent, type ReactElement, type ReactNode, useContext } from "react";
 import { cn } from "../../lib/cn.ts";
+import { InDialog } from "./dialog.tsx";
+import { overDialogClass } from "./menu.ts";
 
 const Provided = createContext(false);
 
@@ -43,6 +45,7 @@ export interface TipProps {
 }
 
 export function Tip({ label, kbd, side = "top", children }: TipProps): ReactElement {
+  const inDialog = useContext(InDialog);
   const tip = (
     <T.Root>
       <T.Trigger asChild onFocus={keyboardOnly}>{children}</T.Trigger>
@@ -53,7 +56,7 @@ export function Tip({ label, kbd, side = "top", children }: TipProps): ReactElem
           collisionPadding={8}
           data-slot="tip"
           className={cn(
-            "z-(--z-popover) max-w-96 rounded-sm bg-ink-1 px-2! py-1! font-ui text-meta text-surface",
+            "z-(--z-popover)", inDialog && overDialogClass, "max-w-96 rounded-sm bg-ink-1 px-2! py-1! font-ui text-meta text-surface",
             "data-[state=delayed-open]:animate-[v3-pop-in_var(--dur-2)_var(--ease-out)] data-[state=closed]:animate-[v3-fade-out_var(--dur-1)_var(--ease-std)]",
           )}
         >

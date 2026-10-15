@@ -20,8 +20,9 @@ const buttonVariants = cva(
         secondary: "border border-line-strong bg-surface text-ink-1 hover:bg-fill-hover",
         quiet: "text-ink-2 hover:bg-fill-hover hover:text-ink-1",
         text: "text-accent underline-offset-3 hover:underline",
-        // Plein seulement dans un dialogue de suppression (vient avec Dialog, 1.2b).
         danger: "text-danger hover:bg-danger-tint",
+        // Plein : seulement l'action principale d'un dialogue de suppression.
+        destructive: "bg-danger text-on-accent hover:bg-danger/90",
       },
       size: {
         sm: "h-7 px-2.5! text-meta!",

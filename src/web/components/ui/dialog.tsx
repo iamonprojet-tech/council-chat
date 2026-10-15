@@ -6,12 +6,15 @@
 // d'origine (Radix). Sans les volets ni le verre propres à Electron.
 
 import { Dialog as D } from "radix-ui";
-import type { ComponentProps, ReactNode } from "react";
+import { type ComponentProps, createContext, type ReactNode } from "react";
 import { cn } from "../../lib/cn.ts";
 
 export const Dialog = D.Root;
 export const DialogTrigger = D.Trigger;
 export const DialogClose = D.Close;
+
+/** Vrai sous un dialogue : menus, panneaux et infobulles ouverts depuis lui passent au-dessus de son voile. */
+export const InDialog = createContext(false);
 
 export function DialogContent({ className, children, ...props }: ComponentProps<typeof D.Content>): React.ReactElement {
   return (
@@ -26,7 +29,7 @@ export function DialogContent({ className, children, ...props }: ComponentProps<
         )}
         {...props}
       >
-        {children}
+        <InDialog.Provider value>{children}</InDialog.Provider>
       </D.Content>
     </D.Portal>
   );

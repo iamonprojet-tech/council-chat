@@ -14,7 +14,6 @@ export interface ConfirmRequest {
   description?: string;
   confirmLabel?: string;
   cancelLabel?: string;
-  busyLabel?: string;
   doneLabel?: string;
   destructive?: boolean;
   onConfirm?: () => Promise<void>;

@@ -6,9 +6,10 @@
 // sous-menus de Hermes (pas d'usage dans boby pour l'instant).
 
 import { DropdownMenu as M } from "radix-ui";
-import type { ComponentProps } from "react";
+import { type ComponentProps, useContext } from "react";
 import { cn } from "../../lib/cn.ts";
-import { menuItemClass, menuItemFocusClass, menuLabelClass, menuMotionClass, menuSurfaceClass } from "./menu.ts";
+import { InDialog } from "./dialog.tsx";
+import { menuItemClass, menuItemFocusClass, menuLabelClass, menuMotionClass, menuSurfaceClass, overDialogClass } from "./menu.ts";
 
 export const DropdownMenu = M.Root;
 export const DropdownMenuTrigger = M.Trigger;
@@ -20,7 +21,7 @@ export function DropdownMenuContent({ className, sideOffset = 4, collisionPaddin
       <M.Content
         sideOffset={sideOffset}
         collisionPadding={collisionPadding}
-        className={cn(menuSurfaceClass, menuMotionClass, "max-h-(--radix-dropdown-menu-content-available-height)", className)}
+        className={cn(menuSurfaceClass, useContext(InDialog) && overDialogClass, menuMotionClass, "max-h-(--radix-dropdown-menu-content-available-height)", className)}
         {...props}
       />
     </M.Portal>

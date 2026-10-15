@@ -17,7 +17,7 @@ const box = (locator) => locator.evaluate((e) => {
 });
 const activeName = (page) => page.evaluate(() => document.activeElement?.textContent ?? "");
 // Entrées des surcouches (fondu + échelle 98 %) : on mesure une fois finies.
-const settle = (page) => page.waitForFunction(() => !document.getAnimations().some((a) => a.animationName?.startsWith("v3-")));
+const settle = (page) => page.waitForFunction(() => !document.getAnimations().some((a) => ["v3-pop-in", "v3-fade-in"].includes(a.animationName)));
 describe("interface v3 : primitives, partie B", () => {
   it("menu, infobulle et confirm() au clavier", async () => {
     const { ctx, page } = await harness.newPage({ path: "/?echantillons", readySelector: "[data-echantillons]" });
@@ -40,7 +40,7 @@ describe("interface v3 : primitives, partie B", () => {
       assert.equal(await activeName(page), "Actions", "Échap rend le focus au bouton du menu");
 
       // Infobulle : rien au focus donné après un clic, la bulle au focus clavier.
-      const tip = page.locator('[data-slot="tip"]');
+      const tip = page.locator('[data-slot="tip"]:not([data-state="closed"])');
       await page.mouse.click(4, 4);
       await page.getByRole("button", { name: "Fermer", exact: true }).focus();
       await page.waitForTimeout(400);
@@ -50,6 +50,23 @@ describe("interface v3 : primitives, partie B", () => {
       await settle(page);
       assert.match(await tip.textContent(), /^Nouvelle discussion/);
       assert.equal((await box(tip)).radius, "4px");
+
+      // Une infobulle ouverte dans un dialogue passe au-dessus de son voile.
+      await page.getByRole("button", { name: "Renommer", exact: true }).click();
+      await page.getByRole("dialog").waitFor();
+      await page.keyboard.press("Shift+Tab");
+      await tip.waitFor();
+      await settle(page);
+      assert.match(await tip.textContent(), /^Fermer le dialogue/);
+      assert.ok(await tip.evaluate((e) => {
+        const r = e.getBoundingClientRect();
+        return e.contains(document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2));
+      }), "infobulle visible au-dessus du dialogue");
+      await page.keyboard.press("Escape"); // ferme d'abord l'infobulle, la surcouche du dessus
+      await page.waitForFunction(() => !document.querySelector('[data-slot="tip"]'));
+      assert.equal(await page.getByRole("dialog").count(), 1, "le dialogue reste ouvert");
+      await page.keyboard.press("Escape");
+      await page.getByRole("dialog").waitFor({ state: "detached" });
 
       // confirm() : focus sur l'action principale, Entrée confirme.
       const dialog = page.getByRole("dialog");
@@ -80,6 +97,13 @@ describe("interface v3 : primitives, partie B", () => {
       await page.getByRole("button", { name: "Supprimer (échec simulé)" }).click();
       await page.keyboard.press("Enter");
       await dialog.getByRole("alert").getByText("Le serveur ne répond pas. Réessayez dans un instant.").waitFor();
+      // Suppression : action principale pleine, en rouge, lisible.
+      const [fond, encre, danger] = await dialog.getByRole("button", { name: "Supprimer" }).evaluate((e) => [
+        getComputedStyle(e).backgroundColor, getComputedStyle(e).color,
+        getComputedStyle(document.documentElement).getPropertyValue("--danger").trim(),
+      ]);
+      assert.equal(fond, `rgb(${[1, 3, 5].map((i) => parseInt(danger.slice(i, i + 2), 16)).join(", ")})`, `fond ${fond} / ${danger}`);
+      assert.notEqual(encre, fond);
       assert.equal(await dialog.count(), 1);
       assert.equal(await activeName(page), "Supprimer");
       await page.keyboard.press("Escape");

@@ -5,9 +5,10 @@
 // Hermes), sans flèche ni verre ; il s'ouvre depuis son déclencheur.
 
 import { Popover as P } from "radix-ui";
-import type { ComponentProps } from "react";
+import { type ComponentProps, useContext } from "react";
 import { cn } from "../../lib/cn.ts";
-import { menuMotionClass, menuSurfaceClass } from "./menu.ts";
+import { InDialog } from "./dialog.tsx";
+import { menuMotionClass, menuSurfaceClass, overDialogClass } from "./menu.ts";
 
 export const Popover = P.Root;
 export const PopoverTrigger = P.Trigger;
@@ -20,7 +21,7 @@ export function PopoverContent({ className, align = "start", sideOffset = 4, col
         align={align}
         sideOffset={sideOffset}
         collisionPadding={collisionPadding}
-        className={cn(menuSurfaceClass, menuMotionClass, "w-72 p-2!", className)}
+        className={cn(menuSurfaceClass, useContext(InDialog) && overDialogClass, menuMotionClass, "w-72 p-2!", className)}
         {...props}
       />
     </P.Portal>

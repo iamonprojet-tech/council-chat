@@ -40,7 +40,7 @@ export function ConfirmHost(): React.ReactElement | null {
           </Button>
           <Button
             ref={primary}
-            variant={request.destructive ? "danger" : "primary"}
+            variant={request.destructive ? "destructive" : "primary"}
             loading={phase === "running"}
             onClick={() => void runConfirm(request)}
           >
