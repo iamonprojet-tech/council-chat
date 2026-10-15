@@ -82,6 +82,10 @@ Budget : eval cost-stop $10, Spheron $0.88/h, H24 ≥60M tokens/mois 30j.
 
 ## 7. JOURNAL
 
+### 2026-10-15 — Recherche plein texte dans les messages, partie serveur (plan v3 2.3)
+Quoi : index SQLite FTS5 `messages_fts` en contenu externe sur `messages` (jetons seulement, `unicode61 remove_diacritics 2` : accents et casse ignorés), tenu par trois déclencheurs (insertion, mise à jour du contenu, suppression), rempli une fois à sa création (`ensureMessageSearchIndex`, `src/server/db.ts`). `GET /api/search?q=&limit=` (`src/server/message_search.ts`) : saisie neutralisée (chaque mot entre guillemets + préfixe, contrôles retirés), paramètres liés, 20 résultats par défaut, 50 au plus, classement bm25, extrait en segments `{text, match}` (aucun HTML). Discussions archivées et messages orphelins exclus ; 400 si `q` vide ou > 200 caractères.
+Pourquoi : ⌘K ne voyait que les titres. Branche `feat/v3-recherche-20261015` ; contrat pour la palette v3 (session 6) dans la PR. À trancher par Bibi : boby est mono-utilisateur (pas de propriétaire de discussion) ; inclure ou non les archivées.
+
 ### 2026-10-15 — Fiche serveur obligatoire avant d'approuver dans l'écran À valider v2 (runs agentiques, plans de mission)
 Quoi : `GET /api/day/fiche/:key` (clés de `/api/day`) renvoie une fiche établie côté serveur (`src/server/day/fiche.ts`, module pur) : ce qui va se passer, cible, coût, réversible, préparé par, aperçu ; `null` = « inconnu », rien n'est déduit d'un nom d'outil (réversible « non » seulement sur capacité `irreversible`/`monetary` déclarée, « oui » seulement pour un outil déclaré en lecture seule ; cible seulement pour un schéma d'arguments connu). L'écran À valider (v2) affiche ces six lignes pour ces deux types et n'approuve pas sans la fiche de la confirmation affichée. Autres types : 422 « fiche non disponible pour ce type », affichage inchangé.
 Pourquoi : exigence de Bibi, les faits étaient fabriqués côté client. PR #254 (`feat/fiche-demande-20261015`). Hors périmètre, à trancher : workflows (PR suivante) ; les panneaux historiques « Runs agentiques » et « Missions » approuvent encore sans fiche.
