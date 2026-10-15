@@ -108,4 +108,30 @@ describe("interface v2 : barre d'actions, cas du conseil", () => {
     }
   });
 
+  it("réponse en échec : Copier et Repartir d'ici restent ; une copie refusée le dit", async () => {
+    const db = new DatabaseSync(harness.dbPath, { timeout: 5_000 });
+    try {
+      db.prepare("INSERT INTO conversations(id,title,mode,created_at,updated_at) VALUES(?,?,?,?,?)").run("d1-echec", "Réponse en échec", "direct", at(300_000), new Date().toISOString());
+      const msg = db.prepare(`INSERT INTO messages
+        (id,conversation_id,role,author_id,author_name,tier,round,content,status,meta,created_at,thinking)
+        VALUES(?,?,?,?,?,?,?,?,?,?,?,?)`);
+      msg.run("e-u", "d1-echec", "user", "user", "Vous", 1, 0, "Calcule la TVA.", "done", "{}", at(290_000), null);
+      msg.run("e-a", "d1-echec", "assistant", "claude", "Claude", 1, 1, "Claude n'a pas répondu à temps.", "error", "{}", at(280_000), null);
+    } finally {
+      db.close();
+    }
+    const { ctx, page } = await openV2();
+    try {
+      const bar = page.getByRole("group", { name: "Actions sur la réponse de Claude" });
+      await bar.getByRole("button", { name: "Repartir d’ici" }).waitFor();
+      // Presse-papiers refusé (permission, contexte non sécurisé).
+      await page.evaluate(() => { navigator.clipboard.writeText = () => Promise.reject(new Error("refusé")); });
+      await bar.getByRole("button", { name: "Copier" }).click();
+      await bar.getByRole("button", { name: "Copie impossible" }).waitFor();
+      await bar.getByRole("button", { name: "Copier" }).waitFor({ timeout: 4_000 });
+    } finally {
+      await ctx.close();
+    }
+  });
+
 });

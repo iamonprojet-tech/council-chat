@@ -183,25 +183,31 @@ interface MessageActionsProps {
  * Idée reprise de LibreChat (client/src/components/Chat/Messages/styles.ts).
  */
 function MessageActions({ m, onFork }: MessageActionsProps): React.ReactElement {
-  const [copied, setCopied] = useState(false);
+  // Retour de la copie, affiché deux secondes : réussie, ou refusée par le navigateur.
+  const [copied, setCopied] = useState<"Copié" | "Copie impossible" | null>(null);
   useEffect(() => {
     if (!copied) return;
-    const t = setTimeout(() => setCopied(false), 2000);
+    const t = setTimeout(() => setCopied(null), 2000);
     return () => clearTimeout(t);
   }, [copied]);
-  if (m.status !== "done") return <div className="v2-actions" aria-hidden="true" />;
+  // Seule l'écriture réserve la place ; une réponse arrêtée ou en échec garde ses actions.
+  if (m.status === "pending" || m.status === "streaming") return <div className="v2-actions" aria-hidden="true" />;
   const copy = (): void => {
-    void navigator.clipboard.writeText(m.content).then(() => setCopied(true));
+    // `clipboard` manque hors contexte sécurisé : l'appel lève avant toute promesse.
+    Promise.resolve().then(() => navigator.clipboard.writeText(m.content))
+      .then(() => setCopied("Copié"), () => setCopied("Copie impossible"));
   };
   return (
     <div className="v2-actions" role="group" aria-label={`Actions sur la réponse de ${m.author_name}`}>
-      <button type="button" className="v2-quiet" onClick={copy}>
-        {copied ? <Check aria-hidden="true" /> : <Copy aria-hidden="true" />}
-        <span>{copied ? "Copié" : "Copier"}</span>
-      </button>
+      {m.content.trim() && (
+        <button type="button" className="v2-quiet v2-quiet--sm" onClick={copy}>
+          {copied === "Copié" ? <Check aria-hidden="true" /> : <Copy aria-hidden="true" />}
+          <span>{copied ?? "Copier"}</span>
+        </button>
+      )}
       {/* Une sortie locale (/search) n'est pas en base : on ne peut pas en repartir. */}
       {onFork && !m.meta?.local && (
-        <button type="button" className="v2-quiet" onClick={() => onFork(m.id)}>
+        <button type="button" className="v2-quiet v2-quiet--sm" onClick={() => onFork(m.id)}>
           <GitBranch aria-hidden="true" /><span>Repartir d’ici</span>
         </button>
       )}
@@ -273,10 +279,11 @@ function CouncilAnswer({ view, showThinking, onFork }: CouncilProps): React.Reac
           <div className="v2-answer__lead">
             <SafeMessageBubble m={synthesis} showThinking={showThinking} />
           </div>
-          <MessageActions m={synthesis} onFork={onFork} />
         </>
       )}
       {note && <p className="v2-consensus__note">{note.content}</p>}
+      {/* La barre ferme la synthèse, après sa ligne de verdict. */}
+      {synthesis && <MessageActions m={synthesis} onFork={onFork} />}
       {current && (
         <div className="v2-opinions">
           <h3 className="v2-h2">L’avis de chaque IA</h3>

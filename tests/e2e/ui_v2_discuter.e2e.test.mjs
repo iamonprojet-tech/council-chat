@@ -299,6 +299,8 @@ describe("interface v2, écran Discuter", () => {
       // Une barre d'actions sous la synthèse ; « Repartir d'ici » une seule fois (six avant).
       const bar = answer.getByRole("group", { name: "Actions sur la réponse de Claude (juge)" });
       await bar.waitFor();
+      const [noteBox, barBox] = [await note.boundingBox(), await bar.boundingBox()];
+      assert.ok(barBox.y >= noteBox.y + noteBox.height, "la barre ferme la réponse, après la ligne de verdict");
       assert.equal(await page.getByRole("button", { name: "Repartir d’ici" }).count(), 1);
       assert.equal(await bar.evaluate((el) => getComputedStyle(el).opacity), "1", "dernier tour : visible sans survol");
       await ctx.grantPermissions(["clipboard-read", "clipboard-write"]);

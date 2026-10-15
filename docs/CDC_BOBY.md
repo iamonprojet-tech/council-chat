@@ -85,6 +85,7 @@ Budget : eval cost-stop $10, Spheron $0.88/h, H24 ≥60M tokens/mois 30j.
 ### 2026-10-15 soir — Discuter v2 : barre d'actions des messages (vague 0.2 du plan v3)
 Quoi : sous chaque réponse, une barre « Copier » (le Markdown de la réponse) et « Repartir d'ici » ; une seule barre sous la synthèse du conseil (« Repartir d'ici » y apparaissait six fois, sous la demande, la note et chaque avis) ; révélée au survol et au focus, toujours visible sur le dernier tour et au tactile (44 px) ; hauteur réservée pendant l'écriture.
 Pourquoi : aucune action sur une réponse (P0 de l'étude LibreChat). Empilée sur la PR 0.1.
+Critique design : une réponse arrêtée ou en échec garde Copier et Repartir d'ici (seule l'écriture réserve la place) ; « Copie impossible » si le presse-papiers refuse ; taille 28 px en variante `.v2-quiet--sm` (icônes 16 px) ; courbe du jeton ; au conseil, la barre suit la ligne de verdict.
 
 ### 2026-10-15 — Bureau v3, PR 4 : moteur de la scène (calques, cache, cadence)
 Quoi : fond immobile pré-rendu, dessins mis en cache, boucle unique à 30 images/s en marche, 12 pour la micro-vie, 0 au repos, onglet caché, en pause ou en mouvement réduit ; échelle entière à DPR ≥ 2, suivie même boucle arrêtée. Rendu identique octet pour octet à DPR 1 (22 images du canvas). Appels de dessin par image ≈ 4 230 → 36 sur le labo.

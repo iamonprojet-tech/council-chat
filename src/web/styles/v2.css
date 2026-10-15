@@ -43,6 +43,7 @@
 .bclaude--v2 .v2-quiet:hover { background: var(--row-hover); color: var(--fg); }
 .bclaude--v2 .v2-quiet[aria-pressed="true"] { color: var(--danger); }
 .v2-quiet svg { width: 16px; height: 16px; }
+.bclaude--v2 .v2-quiet--sm { height: 28px; gap: 6px; font-size: 12px; }
 .bclaude--v2 .v2-route {
   margin-left: auto; display: inline-flex; align-items: center; gap: 6px; min-width: 0; height: 30px; padding: 0 8px;
   border: 0; border-radius: 6px; background: none; color: var(--fg-muted); font: 400 12.5px/1 var(--sans);
@@ -185,11 +186,9 @@
 .bclaude--v2 .v2-thread .msg__thinking { margin: 10px 0 0; }
 /* Barre d'actions d'une réponse : au survol et au focus ; toujours visible sur
    le dernier tour et au tactile. Sa hauteur est réservée pendant l'écriture. */
-.v2-actions { display: flex; gap: 2px; min-height: 28px; margin: 8px 0 0 -8px; opacity: 0; transition: opacity 100ms ease; }
+.v2-actions { display: flex; gap: 2px; min-height: 28px; margin: 8px 0 0 -8px; opacity: 0; transition: opacity 100ms cubic-bezier(.4, 0, .2, 1); }
 .v2-turn:hover .v2-actions, .v2-actions:focus-within, .v2-turn[data-last] .v2-actions { opacity: 1; }
 @media (hover: none) { .v2-actions { opacity: 1; } }
-.bclaude--v2 .v2-actions .v2-quiet { height: 28px; gap: 6px; font-size: 12px; }
-.v2-actions .v2-quiet svg { width: 14px; height: 14px; }
 /* Tableaux des réponses (.tbl) : filets, chiffres tabulaires. */
 .bclaude--v2 .v2-thread .msg__body table { width: 100%; border-collapse: collapse; font: 400 13.5px/1.45 var(--sans); font-variant-numeric: tabular-nums; }
 .bclaude--v2 .v2-thread .msg__body th { text-align: left; font-weight: 500; font-size: 12.5px; color: var(--fg-muted); padding: 0 12px 8px 0; border-bottom: 1px solid var(--border-strong); }

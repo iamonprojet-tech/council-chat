@@ -131,6 +131,10 @@ describe("interface v2 : arrêter une réponse", () => {
         // Arrêter disparu, le focus n'est pas perdu : il revient à la zone de saisie.
         await page.waitForFunction(() => document.activeElement?.matches("textarea.composer__input"));
         assert.equal(await page.locator(".v2-progress").count(), 0);
+        // Réponse arrêtée : ses actions restent (copier le début, repartir d'ici).
+        const bar = page.locator(".v2-actions[role=group]").last();
+        await bar.getByRole("button", { name: "Copier" }).waitFor();
+        await bar.getByRole("button", { name: "Repartir d’ici" }).waitFor();
       } finally {
         await ctx.close();
       }
