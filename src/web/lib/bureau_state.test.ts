@@ -141,9 +141,11 @@ test("workflows : sans IA identifiée, étapes, coût et arrêt par leur route",
     { id: "w3", title: "Prop", status: "pending_approval", steps: [], current: 0, costUsd: null },
     { id: "w4", title: "Fini", status: "done", steps: [], current: 0, costUsd: null },
   ] }));
-  assert.deepEqual(v.unattributed.map((t) => [t.title, t.status, t.cancelId]), [["Veille", "en cours", "w1"], ["Workflow", "en pause", "w2"], ["Prop", "attend votre accord", "w3"]]);
+  assert.deepEqual(v.unattributed.map((t) => [t.title, t.status, t.cancelId]), [["Veille", "en cours", null], ["Workflow", "en pause", "w2"], ["Prop", "attend votre accord", null]]);
   assert.deepEqual(v.unattributed[0].steps.map((s) => s.state), ["done", "now"]);
   assert.equal(v.unattributed[0].costUsd, 0.04);
+  // Seule une proposition en attente a un écran qui la montre.
+  assert.deepEqual(v.unattributed.map((t) => t.target), [null, null, { nav: "proposals" }]);
 });
 
 test("run agentique d'un modèle inconnu : sans IA identifiée", () => {
@@ -258,7 +260,7 @@ test("relecture à l'ouverture : conversations récentes, réponses encore en co
     { id: "a", updated_at: iso(NOW - 60_000) }, { id: "b", updated_at: iso(NOW - FORGET_MS - 1) }, { id: "c", updated_at: "abîmé" },
     { id: "d", updated_at: iso(NOW) }, { id: "e", updated_at: iso(NOW) }, { id: "f", updated_at: iso(NOW) },
   ] };
-  assert.deepEqual(recentConversations(convs, NOW), ["a", "d", "e"]);
+  assert.deepEqual(recentConversations(convs, NOW), ["a", "d", "e", "f"]);
   assert.deepEqual(recentConversations(null, NOW), []);
   const events = liveMessages({ messages: [
     { id: "1", conversation_id: "a", author_id: "codex", status: "streaming", round: 2, role: "assistant" },
@@ -322,4 +324,19 @@ test("mission qui vérifie après la fin de son run : le run est relu pour garde
   const done = parseAgenticOne({ ok: true, run: { id: "done-run", status: "done", model: "openai/gpt-5" } })!;
   const v = deriveBureau(base({ engine, agentic: [...live, done] }));
   assert.deepEqual(v.agents.find((a) => a.key === "codex")!.tasks.map((t) => t.id), ["engine:e1"]);
+});
+
+test("références de messages purgées à la fin d'une réponse ou d'un tour", () => {
+  let s = reduceLive(EMPTY_LIVE, msg("m1", "c1", "codex", 1), NOW);
+  s = reduceLive(s, msg("m2", "c1", "kimi", 1), NOW);
+  s = reduceLive(s, { type: "message.done", messageId: "m1", status: "done" }, NOW);
+  assert.deepEqual(Object.keys(s.msgConv), ["m2"]);
+  s = reduceLive(s, { type: "turn.complete", conversationId: "c1" }, NOW);
+  assert.deepEqual(s.msgConv, {});
+});
+
+test("demandes sans IA : depuis le total non plafonné, moins celles déjà montrées", () => {
+  const runs = Array.from({ length: 21 }, (_, i) => ({ id: `r${i}`, goal: "", model: "simulation:local", status: "needs_confirm", iterations: 0, toolCalls: 0, updatedAt: NOW }));
+  const v = deriveBureau(base({ agentic: runs, day: { ids: runs.slice(0, 20).map((r) => `agentic_run:${r.id}`), total: 21 } }));
+  assert.equal(v.pendingOther, 0);
 });

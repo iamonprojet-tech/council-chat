@@ -23,11 +23,15 @@ export interface Task {
   title: string;
   /** État lisible (« en cours », « attend votre accord »…). */
   status: string;
-  target: DayTarget;
+  /** Écran existant qui montre ce travail ; `null` si aucun ne le montre. */
+  target: DayTarget | null;
   steps: Step[];
   detail: string | null;
   costUsd: number | null;
-  /** Workflow arrêtable par sa route existante (`POST /api/workflows/:id/cancel`). */
+  /**
+   * Workflow arrêtable par sa route existante (`POST /api/workflows/:id/cancel`) : seulement en
+   * pause, car cette route n'interrompt pas une exécution déjà lancée.
+   */
   cancelId: string | null;
   /** Dernières nouvelles (ms), si la source les date. */
   at: number | null;
@@ -205,14 +209,18 @@ export function reduceLive(s: LiveState, e: LiveAction, now: number): LiveState 
       const sp = conv && ref ? conv.authors[ref.author] : undefined;
       if (!ref || !conv || !sp) return s;
       const active = e.type !== "message.done";
-      return { ...s, convs: { ...s.convs, [ref.conv]: { at: now, authors: { ...conv.authors, [ref.author]: { ...sp, at: now, active } } } } };
+      const msgConv = { ...s.msgConv };
+      // Réponse terminée : sa référence ne sert plus (pas d'accumulation sur un onglet ouvert longtemps).
+      if (!active) delete msgConv[e.messageId];
+      return { ...s, msgConv, convs: { ...s.convs, [ref.conv]: { at: now, authors: { ...conv.authors, [ref.author]: { ...sp, at: now, active } } } } };
     }
     case "turn.complete":
     case "discussion.stopped": {
       if (!s.convs[e.conversationId]) return s;
       const convs = { ...s.convs };
       delete convs[e.conversationId];
-      return { ...s, convs };
+      const msgConv = Object.fromEntries(Object.entries(s.msgConv).filter(([, r]) => r.conv !== e.conversationId));
+      return { ...s, convs, msgConv };
     }
     case "cooldown":
       return { ...s, cooldowns: { ...s.cooldowns, [e.connectorId]: e.until } };
@@ -225,11 +233,10 @@ export function reduceLive(s: LiveState, e: LiveAction, now: number): LiveState 
   }
 }
 
-/** Conversations touchées depuis moins de 15 min (au plus `max`) : où une réponse peut être en cours. */
-export function recentConversations(res: unknown, now: number, max = 3): string[] {
+/** Conversations touchées depuis moins de 15 min, toutes : où une réponse peut être en cours. */
+export function recentConversations(res: unknown, now: number): string[] {
   return (list(res, "conversations") ?? [])
     .filter((c) => isStr(c.id) && now - (time(c.updated_at) ?? 0) < FORGET_MS)
-    .slice(0, max)
     .map((c) => c.id as string);
 }
 
@@ -343,9 +350,10 @@ export function deriveBureau(src: Sources): BureauView {
     unattributed.push({
       id: `workflow:${w.id}`, surface: "workflow", title: w.title || "Workflow",
       status: w.status === "running" ? "en cours" : w.status === "paused" ? "en pause" : "attend votre accord",
-      target: { nav: "proposals" },
+      // Seules les propositions en attente ont un écran (Propositions).
+      target: w.status === "pending_approval" ? { nav: "proposals" } : null,
       steps: w.steps.map((label, i) => ({ label, state: i < w.current ? "done" : i === w.current ? "now" : "todo" })),
-      detail: null, costUsd: w.costUsd, cancelId: w.id, at: null,
+      detail: null, costUsd: w.costUsd, cancelId: w.status === "paused" ? w.id : null, at: null,
     });
   }
 
@@ -441,12 +449,10 @@ export function deriveBureau(src: Sources): BureauView {
   agents.sort((a, b) => RANK[a.status] - RANK[b.status] || a.name.localeCompare(b.name, "fr"));
   // Travail actif d'une IA absente du bureau (non connectée, désactivée) : montré quand même.
   for (const [key, tasks] of byLook) if (!seen.has(key)) unattributed.push(...tasks);
-  // Demandes à valider déjà montrées par leur travail : comptées une seule fois.
-  const shown = new Set([...agents.flatMap((a) => a.tasks), ...unattributed].map((t) => t.id
-    .replace(/^agentic:/, "agentic_run:").replace(/^engine:/, "engine_plan:")));
-  for (const r of engine) if (r.agenticRunId) shown.add(`agentic_run:${r.agenticRunId}`);
-  const ids = src.day ? src.day.ids : [];
+  // Demandes à valider déjà montrées par leur travail : comptées une seule fois, depuis le
+  // total non plafonné de « À valider » (sa liste s'arrête à 20).
+  const shownWaiting = [...agents.flatMap((a) => a.tasks), ...unattributed].filter((t) => t.status === "attend votre accord").length;
   const pendingTotal = src.day ? src.day.total : 0;
-  const pendingOther = Math.max(0, pendingTotal - ids.filter((id) => shown.has(id)).length);
+  const pendingOther = Math.max(0, pendingTotal - shownWaiting);
   return { agents, offline: offline.filter((o) => !seen.has(o.id)), unattributed, pendingOther, pendingTotal };
 }

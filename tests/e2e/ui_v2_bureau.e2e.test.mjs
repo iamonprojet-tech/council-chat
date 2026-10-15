@@ -74,7 +74,8 @@ const CONNECTORS = () => [
   connector("deepseek_api", "DeepSeek (API)", { request_ready: false, health: { ...healthy, ok: false, failed: true, cooldownUntil: Date.now() + 40 * 60_000 } }),
   connector("grok_api", "Grok (API)", { enabled: false, request_ready: false }),
 ];
-const WORKFLOW = { id: "wf-veille", title: "Veille des prix du chêne", status: "running", current_step: 1, cost_usd: 0.04,
+// En pause : seul état où la route d'arrêt existante interrompt vraiment le travail.
+const WORKFLOW = { id: "wf-veille", title: "Veille des prix du chêne", status: "paused", current_step: 1, cost_usd: 0.04,
   dag: [{ description: "Chercher les tarifs" }, { description: "Comparer" }, { description: "Résumer" }] };
 
 const json = (route, body) => route.fulfill({ contentType: "application/json", body: JSON.stringify(body) });
@@ -213,7 +214,7 @@ describe("interface v2 — Le bureau", () => {
       for (let i = 0; i < 50 && box.socket === before; i += 1) await page.waitForTimeout(100);
       assert.notEqual(box.socket, before, "socket rouverte");
       await tag(page, "codex").and(page.locator("[data-status='idle']")).waitFor();
-      assert.equal(await tag(page, "kimi").getAttribute("data-status"), "working");
+      await tag(page, "kimi").and(page.locator("[data-status='working']")).waitFor();
       assert.deepEqual(errors, []);
     } finally {
       await ctx.close();
@@ -275,7 +276,8 @@ describe("interface v2 — Le bureau", () => {
       const wf = page.locator(".v2-rrow--task", { hasText: "Veille des prix du chêne" });
       await wf.click();
       const wfFocus = page.locator(".v2-focus", { hasText: "Chercher les tarifs" });
-      assert.match(await wfFocus.innerText(), /Comparer[\s\S]*Coût de la tâche 0,04\s\$/);
+      assert.match(await wfFocus.innerText(), /Comparer[\s\S]*En pause[\s\S]*Coût de la tâche 0,04\s\$/);
+      assert.equal(await wfFocus.getByRole("button", { name: "Ouvrir le travail" }).count(), 0, "aucun écran ne montre un workflow en pause");
       await wfFocus.getByRole("button", { name: "Arrêter" }).click();
       await wfFocus.getByRole("button", { name: "Annuler" }).click();
       assert.equal(box.cancelled.length, 0);

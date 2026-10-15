@@ -337,7 +337,7 @@ function TaskBlock({ task, onOpen, onCancelled }: TaskBlockProps): React.ReactEl
         {task.costUsd !== null && <span>Coût de la tâche <b className="num">{formatUsd(task.costUsd)}</b></span>}
       </div>
       <div className="v2-focus__btns">
-        <button type="button" className="v2-btn" onClick={() => onOpen(task.target)}><ExternalLink aria-hidden="true" />Ouvrir le travail</button>
+        {task.target && <button type="button" className="v2-btn" onClick={() => onOpen(task.target as DayTarget)}><ExternalLink aria-hidden="true" />Ouvrir le travail</button>}
         {task.cancelId && !confirm && <button type="button" className="v2-btn v2-btn--danger" onClick={() => setConfirm(true)}><Square aria-hidden="true" />Arrêter</button>}
         {confirm && (
           <span className="v2-focus__confirm" role="group" aria-label="Confirmer l'arrêt">
