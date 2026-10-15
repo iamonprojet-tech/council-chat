@@ -179,7 +179,11 @@ toujours le choix du salarié, travail par travail, retirable (« Partager avec 
    salarié concerné : **15 jours proposés** (valeur de 023 B.5, à valider par le juriste). Pendant
    ce délai, le salarié voit la date d'effet et le nouveau texte de la notice.
 3. Un réglage plus restrictif s'applique tout de suite.
-4. Chaque élargissement redemande les attestations (D18 : un préavis ne remplace pas une nouvelle
+4. **Projets partagés** : créer un projet partagé, y ajouter un membre ou y afficher le nom de
+   qui a lancé un travail est un élargissement : mêmes attestations, information des salariés
+   dont les travaux deviennent visibles, et même délai, **même si la vue d'équipe est
+   désactivée**. Retirer un membre s'applique tout de suite.
+5. Chaque élargissement redemande les attestations (D18 : un préavis ne remplace pas une nouvelle
    vérification).
 
 ## 6. Cadre légal français (vérifié sur le web le 15 octobre 2026)
@@ -320,7 +324,20 @@ Vérifié sur `origin/main` au commit `7a66b42` :
   12 fichiers) : `agentic/routes.ts:59`, `broker/routes.ts:14`, `connectors_marketplace/routes.ts:52`,
   `day/routes.ts:215`, `engine/routes.ts:67`, `integrations/routes.ts:7`, `mcp/gateway/routes.ts:118`,
   `mcp/gateway/routes_v2.ts:109`, `media/routes.ts:19`, `oauth/routes.ts:22`,
-  `projects/routes.ts:71`, `workflows/routes.ts:39`. **Acceptable en mono-utilisateur, inacceptable en multi-sièges** : un
+  `projects/routes.ts:71`, `workflows/routes.ts:39`.
+- **Identité « bibi » codée en dur ailleurs** (`grep -rn '"bibi"' src/server`, tests exclus :
+  34 occurrences dans 21 fichiers), dont : création et exécution des runs du moteur avec
+  `user_id: "bibi"` (`src/server/engine/run_engine.ts:1043`, `1065`, `1140`, `1143`) ; politique
+  des outils MCP qui donne tout à cette identité (`src/server/mcp/gateway/policy.ts:50`,
+  commentaire l.8 « MVP mono-tenant ») ; aussi `orchestrator.ts`, `agentic/orchestrator_glue.ts`,
+  `autonomy/daemon.ts`, `oauth/store.ts`, `integrations/bootstrap.ts`,
+  `council/answer_grounding.ts`, `mcp/external/oauth_link.ts`. Corriger l'en-tête seul ne suffit
+  donc pas : le travail d'un salarié s'exécuterait avec l'identité et les droits de Bibi (R1).
+- **Aucune autorisation par objet** : `GET /api/projects/lifecycle` liste tous les projets
+  (`src/server/projects/routes.ts:47-50`) ; `GET /api/engine/runs/:id` renvoie n'importe quel run
+  (`src/server/engine/routes.ts:507-511`) et la table `engine_runs` n'a pas de colonne `user_id`
+  (`db.ts:769`). En multi-sièges, connaître un identifiant suffirait à lire le travail d'un autre
+  (R8). **Acceptable en mono-utilisateur, inacceptable en multi-sièges** : un
   salarié pourrait se faire passer pour un autre en changeant l'en-tête (risque R1).
 - **Projets sans propriétaire ni membres** : table `projects` (`db.ts:214-223`).
 - **Diffusion à tous** : `broadcast` écrit sur toutes les sockets (`app.ts:833-842`) ;
@@ -340,17 +357,21 @@ Les PR B0 à B6 de la 023 restent valables ; les lignes « S » sont ajoutées p
 | B0 (023) | note juridique validée, notice (7.2), éléments CSE (7.3), fiche registre (7.4), AIPD type | juriste |
 | S0 | rédiger la spec 014 (comptes d'entreprise, sièges, rôles, rattachements, cycle de vie d'un siège, coffre par siège) | validation de cette spec |
 | S1 | comptes nominatifs : table des sièges, connexion par personne, session → siège | S0 |
-| S2 | identité **centralisée** : un seul point dérive `user_id` de la session pour toutes les routes (les 12 fichiers de la section 8 et toute route future) ; en-tête `x-boby-user` ignoré en mode Équipe ; test d'en-tête forgé sur chacune de ces routes (runs, approbations, projets, workflows…) et test qui échoue si un nouveau fichier lit cet en-tête | S1 |
+| S2 | identité **centralisée** : plus aucune identité codée en dur (les 21 fichiers de la section 8 : moteur, politique MCP, démon d'autonomie, OAuth…), le siège de la session est propagé jusqu'aux runs et aux outils ; test de bout en bout depuis un second siège (une mission lancée par lui s'exécute avec son identité et ses droits, jamais ceux d'un autre) ; et : un seul point dérive `user_id` de la session pour toutes les routes (les 12 fichiers de la section 8 et toute route future) ; en-tête `x-boby-user` ignoré en mode Équipe ; test d'en-tête forgé sur chacune de ces routes (runs, approbations, projets, workflows…) et test qui échoue si un nouveau fichier lit cet en-tête | S1 |
+| S2b | **autorisation par objet** sur chaque liste, lecture et mutation (projets, runs agentiques et moteur, workflows, conversations, validations, fichiers…) : propriétaire, membre autorisé ou refus ; colonne propriétaire ajoutée où elle manque (`engine_runs`) ; tests croisés entre deux sièges qui connaissent l'identifiant de l'autre | S2 |
 | B1 (023) | routage WebSocket par destinataire (`sendTo`, abonnement vérifié) | S1 |
-| S3 | projets : propriétaire, projets partagés, membres, sélecteur « visible par … » | S2 |
+| S3 | projets : propriétaire, projets partagés, membres, sélecteur « visible par … » ; livré gate OFF ; le partage ne s'active qu'après B5 (attestations, délai de la section 5) | S2b, B0 |
 | B2 (023) | projection d'équipe minimisée selon la matrice 3.3, schéma strict, liste noire de champs | B1, S3 |
 | S4 | scène par projet partagé (IA et humains du projet) | B2 |
-| B3, B4, B5, B6 (023) | vue d'équipe, miroir et journal, réglages et attestations avec délai (section 5), validations et budgets | B2, B0 |
+| B3, B4 (023) | vue d'équipe et journal des consultations ; miroir, « Qui a consulté mon poste », partages | B2 |
+| B5 (023) | réglages, attestations, délai (section 5), plage horaire | B2, B0 |
+| B6 (023) | validations du responsable, budgets et quotas par personne | B3, specs 011 et 017 (023, Ordre de livraison) |
 | S5 | textes de la section 7.1 dans l'écran, notice de l'entreprise consultable | B5 |
 
 ## 10. Risques
 
-- **R1, usurpation d'identité** par l'en-tête `x-boby-user` (section 8). *Parade* : S2 avant tout
+- **R1, usurpation d'identité** par l'en-tête `x-boby-user`, et travail d'un salarié exécuté
+  sous l'identité « bibi » codée en dur (section 8). *Parade* : S2 avant tout
   multi-sièges.
 - **R2, fuite entre salariés** par `broadcast`. *Parade* : B1 bloquante (023), tests à trois sessions.
 - **R3, reconstitution d'une surveillance** à partir des projets partagés (compter ou filtrer par
@@ -361,6 +382,8 @@ Les PR B0 à B6 de la 023 restent valables ; les lignes « S » sont ajoutées p
   présent seulement, plage horaire, N1 par défaut, AIPD fournie ; avis du juriste.
 - **R6, attestations fausses** : boby ne peut pas vérifier l'information ni le CSE. *Parade* :
   attestations horodatées, visibles des salariés, responsabilité contractuelle du client.
+- **R8, lecture du travail d'un autre par son identifiant** (aucune autorisation par objet
+  aujourd'hui, section 8). *Parade* : S2b avant tout multi-sièges.
 - **R7, salariés hors de France** : règles d'information et de consultation différentes. *Parade* :
   offre Équipe vendue en France d'abord ; question au juriste.
 
