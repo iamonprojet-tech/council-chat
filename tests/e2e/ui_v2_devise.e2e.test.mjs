@@ -34,7 +34,7 @@ describe("Réglages : devise d'affichage", () => {
       await page.getByText("Aucun taux BCE disponible pour le moment").waitFor();
       assert.equal(await select.inputValue(), "");
       assert.deepEqual(await values(page), ["", "EUR", "USD"]);
-      assert.equal(await page.locator("#boby-currency option").first().textContent(), "Devise du fournisseur (sans conversion)");
+      assert.equal(await page.locator("#boby-currency option").first().textContent(), "Devise du fournisseur");
 
       fx = FX;
       await page.reload({ waitUntil: "networkidle" });

@@ -220,7 +220,7 @@ export function SettingsPanel(props: Props): React.ReactElement {
             </div>
           </div>
           <select id="boby-currency" aria-describedby="boby-currency-note" style={{ minHeight: 44, maxWidth: "100%" }} value={currency ?? ""} onChange={(e) => setCurrency(e.target.value || null)}>
-            <option value="">Devise du fournisseur (sans conversion)</option>
+            <option value="">Devise du fournisseur</option>
             {currencyOptions(fx ?? null, currency).map((c) => <option key={c} value={c}>{`${c} · ${CURRENCY_NAMES.of(c)}`}</option>)}
           </select>
         </div>
