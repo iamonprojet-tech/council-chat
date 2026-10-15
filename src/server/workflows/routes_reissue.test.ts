@@ -66,8 +66,14 @@ describe("POST /api/workflows/:id/reissue-confirm", () => {
       const shown = (await app.inject({ method: "GET", url: "/api/workflows/wf-reissue", headers: { "x-boby-user": "bibi" } })).json();
       assert.equal(shown.confirm_reissue_available, true);
 
+      const { addLiveEmit } = await import("../live.ts");
+      const events: unknown[] = [];
+      const unplug = addLiveEmit((e) => { events.push(e); });
       const res = await post(app, "/api/workflows/wf-reissue/reissue-confirm", { confirm_id: old });
+      unplug();
       assert.equal(res.statusCode, 200, res.body);
+      // Les écrans ouverts relisent la demande renouvelée.
+      assert.deepEqual(events, [{ type: "workflow.update", workflowId: "wf-reissue", status: "paused" }, { type: "to_validate.changed" }]);
       const body = res.json();
       assert.equal(body.previous_confirm_id, old);
       const fresh = body.checkpoint.confirm_id as string;

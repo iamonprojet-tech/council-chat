@@ -244,8 +244,13 @@ describe("accord lié à l'action vue (POST /api/agentic/runs/:id/approve)", () 
     const expired = (await app.inject({ method: "GET", url: `/api/agentic/runs/${run.id}`, headers: { cookie } })).json().run;
     assert.equal(expired.confirm_reissue_available, true);
 
+    const { addLiveEmit } = await import("../live.ts");
+    const events: unknown[] = [];
+    const unplug = addLiveEmit((e) => { events.push(e); });
     const res = await reissue(run.id, { confirm_id: confirmation.id });
+    unplug();
     assert.equal(res.statusCode, 200, res.body);
+    assert.deepEqual(events, [{ type: "agentic.run", runId: run.id, status: "needs_confirm" }, { type: "to_validate.changed" }]);
     const body = res.json();
     assert.equal(body.previous_confirm_id, confirmation.id);
     assert.notEqual(body.run.confirm_id, confirmation.id);
