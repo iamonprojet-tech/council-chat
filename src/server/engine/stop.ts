@@ -6,8 +6,9 @@
 //     terminal écrit par runEngine ;
 //   - plan en attente d'approbation → confirmation refusée et mission `aborted`
 //     dans une même transaction, conditionnée au statut lu ;
-//   - statut actif sans exécution ici (orphelin) → `aborted`, erreur explicite.
-// Dans les trois cas, ses runs agentiques ne restent ni en vol ni reprenables.
+//   - statut actif sans exécution ici (orphelin) → `aborted`, erreur explicite ;
+//   - mission déjà finie mais run agentique encore ouvert → seul celui-ci est arrêté.
+// Dans tous les cas, ses runs agentiques ne restent ni en vol ni reprenables.
 // Le compte rendu ne contient que ce que les données prouvent.
 
 import { db, getPatchProposal, insertAuditEvent } from "../db.ts";
@@ -75,12 +76,15 @@ export function missionDoneActions(run: EngineRunRow): DoneAction[] {
  * d'exécution ici (sinon il peut être en train de démarrer). true = l'un
  * d'eux tourne encore.
  */
-async function stopChildRuns(missionId: string): Promise<boolean> {
-  const children = db.prepare(
+function openChildRunIds(missionId: string): string[] {
+  return (db.prepare(
     "SELECT id FROM agentic_runs WHERE conversation_id=? AND status IN ('running','needs_confirm')",
-  ).all(engineConvId(missionId)) as { id: string }[];
+  ).all(engineConvId(missionId)) as { id: string }[]).map((c) => c.id);
+}
+
+async function stopChildRuns(missionId: string): Promise<boolean> {
   let stillActive = false;
-  for (const { id } of children) {
+  for (const id of openChildRunIds(missionId)) {
     const inFlight = abortActiveRun(id);
     if (inFlight) await waitAtMost(inFlight);
     if (isRunActive(id)) {
@@ -127,7 +131,9 @@ export async function stopEngineRun(id: string): Promise<StopResponse> {
   if (!run) return { code: 404, body: { ok: false, error: "engine run introuvable" } };
   const execution = findEngineExecution(id);
   // Statut final écrit mais exécution encore enregistrée (nettoyage) : on la suit.
-  if (TERMINAL.has(run.status) && !execution) {
+  // Mission finie mais run agentique encore ouvert (pause reprenable, outil en vol) : on l'arrête.
+  const finished = TERMINAL.has(run.status) && !execution;
+  if (finished && openChildRunIds(id).length === 0) {
     return { code: 409, body: { ok: false, error: "mission déjà terminée", status: run.status } };
   }
   // Continuity : une mission avec un run gouverné actif se termine par sa reprise
@@ -138,9 +144,11 @@ export async function stopEngineRun(id: string): Promise<StopResponse> {
       body: { ok: false, error: "mission sous Continuity : arrêt non pris en charge par cette route", status: run.status },
     };
   }
-  let path: "execution" | "plan" | "orphan";
+  let path: "execution" | "plan" | "orphan" | "children";
   let planConfirmId: string | null = null;
-  if (execution) {
+  if (finished) {
+    path = "children";
+  } else if (execution) {
     path = "execution";
     execution.controller.abort();
     await waitAtMost(execution.done);
@@ -154,14 +162,16 @@ export async function stopEngineRun(id: string): Promise<StopResponse> {
     path = "orphan";
     abortEngineRunIfStatus(id, run.status, "arrêt demandé : aucune exécution en cours trouvée");
   }
-  const after = getEngineRun(id) ?? run;
-  if (after.status !== "aborted" && TERMINAL.has(after.status)) {
+  const ended = getEngineRun(id) ?? run;
+  if (path !== "children" && ended.status !== "aborted" && TERMINAL.has(ended.status) && openChildRunIds(id).length === 0) {
     // La mission a fini d'elle-même avant que l'arrêt ne la touche.
-    return { code: 409, body: { ok: false, error: "mission terminée avant l'arrêt", status: after.status } };
+    return { code: 409, body: { ok: false, error: "mission terminée avant l'arrêt", status: ended.status } };
   }
   const childActive = await stopChildRuns(id);
+  // Relu après l'attente des runs agentiques : le moteur a pu finir entre-temps.
+  const after = getEngineRun(id) ?? ended;
   // Confirmé seulement si plus rien ne tourne ici (le nettoyage final peut traîner).
-  const confirmed = after.status === "aborted" && findEngineExecution(id) === null && !childActive;
+  const confirmed = TERMINAL.has(after.status) && findEngineExecution(id) === null && !childActive;
   insertAuditEvent("engine.stop", "engine", {
     run_id: id, previous_status: run.status, path, status: after.status, confirmed,
     ...(planConfirmId !== null ? { confirm_id: planConfirmId } : {}),

@@ -564,3 +564,51 @@ test("enfant sorti en pause après le délai d'arrêt (202) : clos et accord ré
     execution.release();
   }
 });
+
+test("mission finie en erreur avec un run agentique encore en pause : arrêté, accord révoqué (constat Codex P1)", async () => {
+  const conv = createConversation("fin avec pause", "projet", null);
+  const run = createEngineRun({ conversation_id: conv.id, goal: "fin avec pause" });
+  updateEngineRun(run.id, { status: "error" });
+  const child = createRun({ user_id: "bibi", conversation_id: `engine:${run.id}`, goal: "pause", model: "x" });
+  const confirm = createPendingConfirm({ user_id: "bibi", tool_id: "fs.write", args: {}, risk_level: "high", reason: "test" });
+  updateRun(child.id, { status: "needs_confirm", confirm_id: confirm.id });
+
+  const res = await stop(run.id);
+  assert.equal(res.statusCode, 200);
+  assert.equal(res.json().status, "error", "le statut final de la mission n'est pas réécrit");
+  assert.equal(res.json().confirmed, true);
+  assert.equal(getRun(child.id)!.status, "aborted");
+  assert.equal(getPendingConfirm(confirm.id)!.status, "denied");
+  assert.equal(auditKinds(run.id, "engine.stop")[0]!.path, "children");
+  assert.equal((await stop(run.id)).statusCode, 409, "plus rien d'ouvert : déjà terminée");
+});
+
+test("mission finie pendant l'attente de ses runs agentiques : compte rendu relu, arrêt confirmé (constat Codex P2)", async () => {
+  const conv = createConversation("fin pendant enfants", "projet", null);
+  const run = createEngineRun({ conversation_id: conv.id, goal: "fin pendant enfants" });
+  updateEngineRun(run.id, { status: "executing" });
+  const execution = beginEngineExecution();
+  execution.bindRun(run.id);
+  const child = createRun({ user_id: "bibi", conversation_id: `engine:${run.id}`, goal: "outil", model: "x" });
+  const tracked = trackActiveRun(child.id, undefined);
+  // Le moteur attend son run agentique : il ne finit qu'une fois celui-ci arrêté.
+  tracked.signal!.addEventListener("abort", () => setTimeout(() => {
+    updateRun(child.id, { status: "aborted" });
+    tracked.release();
+    updateEngineRun(run.id, { status: "aborted" });
+    execution.release();
+  }, 5), { once: true });
+  _setStopWaitForTest(30);
+  try {
+    const r = await stopEngineRun(run.id);
+    assert.equal(r.code, 200);
+    if (r.body.ok) {
+      assert.equal(r.body.status, "aborted");
+      assert.equal(r.body.confirmed, true);
+    }
+  } finally {
+    _setStopWaitForTest(null);
+    tracked.release();
+    execution.release();
+  }
+});
