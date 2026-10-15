@@ -107,6 +107,8 @@ export interface ClaudeShellProps {
   holdSend?: boolean;
   /** v3 : discussions en cours et terminées non lues (lib/live_history.ts). */
   liveHistory?: LiveHistory;
+  /** v3 : appliquer une équipe d'IA enregistrée. */
+  onSetTeam?: (ids: string[]) => void;
   /** Spec 019 — entrée « Ma journée », affichée seulement si la gate est allumée. */
   showDay?: boolean;
   /** Spec 019 — entrée « Packs », affichée seulement si `packs.enabled` est allumée. */
@@ -350,6 +352,7 @@ export function ClaudeShell(props: ClaudeShellProps): React.ReactElement {
         onSelectAll={props.onSelectAll}
         onSelectAllStrict={props.onSelectAllStrict}
         onSelectCoreCouncil={props.onSelectCoreCouncil}
+        onSetTeam={v3 ? props.onSetTeam : undefined}
         onJudge={props.onJudge}
         // Réussi, le brouillon de la nouvelle demande est vidé s'il n'a pas changé (le composer de l'Accueil a pu
       // disparaître entre-temps) ; repris pendant la création, il reste pour la prochaine demande.

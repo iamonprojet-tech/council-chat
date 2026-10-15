@@ -182,4 +182,34 @@ describe("interface v3 : composer unique", () => {
       await writer.ctx.close();
     }
   });
+
+  it("sélecteur d'IA : récapitulatif « mode · IA · coût », ⌘⇧M, équipe enregistrée appliquée en deux gestes", async () => {
+    const { ctx, page } = await harness.newPage();
+    try {
+      await openV3(page);
+      await page.keyboard.press("ControlOrMeta+n");
+      const recap = page.locator(".bclaude__dock .v2-route");
+      await recap.waitFor();
+      assert.match(await recap.textContent(), /^Direct · Claude/);
+      await page.keyboard.press("ControlOrMeta+Shift+M");
+      const picker = page.getByRole("dialog", { name: "Choisir les IA" });
+      await picker.waitFor();
+      assert.equal(await picker.getByRole("searchbox").or(picker.getByRole("textbox", { name: "Chercher une IA ou une équipe" })).first().evaluate((el) => el === document.activeElement), true);
+      await picker.getByRole("button", { name: "Enregistrer cette équipe" }).click();
+      await picker.getByRole("textbox", { name: "Nom de l'équipe" }).fill("Mon équipe devis");
+      await picker.getByRole("button", { name: "Enregistrer", exact: true }).click();
+      await picker.getByRole("option", { name: /Mon équipe devis/ }).waitFor();
+      await page.keyboard.press("Escape");
+      await picker.waitFor({ state: "detached" });
+
+      await page.reload({ waitUntil: "networkidle" });
+      await page.keyboard.press("ControlOrMeta+n");
+      await recap.click();
+      await page.getByRole("dialog", { name: "Choisir les IA" }).getByRole("option", { name: /Mon équipe devis/ }).click();
+      await page.getByRole("dialog", { name: "Choisir les IA" }).waitFor({ state: "detached" });
+      assert.match(await recap.textContent(), /^Direct · Claude/);
+    } finally {
+      await ctx.close();
+    }
+  });
 });

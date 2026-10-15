@@ -13,6 +13,8 @@ import { routeCost, routeLabel } from "../../lib/discuter_v2.ts";
 import type { TurnEstimateInput } from "../../lib/turn_estimate.ts";
 import { AIAvatar } from "../PixelAvatar.tsx";
 import { AppDialog } from "../AppDialog.tsx";
+import { AiPicker } from "./AiPicker.tsx";
+import { recapLabel } from "../../lib/ai_picker.ts";
 
 /** `start` : conversation vide ; `reply` : barre de réponse sous le fil. */
 export type ComposerV2Variant = "start" | "reply";
@@ -51,6 +53,8 @@ export interface ComposerV2Props {
   onToggle: (id: string) => void;
   onSelectAll: () => void;
   onSelectCoreCouncil: () => void;
+  /** v3 : récapitulatif « mode · IA · coût » qui ouvre le sélecteur d'IA (⌘⇧M) ; une équipe enregistrée s'applique d'un clic. */
+  onSetTeam?: (ids: string[]) => void;
 }
 
 /** Surcouches qui se ferment sur Échap : il les ferme avant d'arrêter quoi que ce soit. */
@@ -130,6 +134,20 @@ export function ComposerV2(p: ComposerV2Props): React.ReactElement {
   const team = p.connectors.filter((c) => p.selected.includes(c.id));
   const toggle = { "aria-expanded": open, "aria-controls": panelId, onClick: () => setOpen((v) => !v) };
   const dictation = p.dictation;
+  const [picking, setPicking] = useState(false);
+  // ⌘⇧M : choisir les IA de la prochaine réponse, d'où que l'on soit dans l'écran.
+  const v3 = p.onSetTeam !== undefined;
+  useEffect(() => {
+    if (!v3) return;
+    const onKey = (e: KeyboardEvent): void => {
+      if ((e.metaKey || e.ctrlKey) && e.shiftKey && e.key.toLowerCase() === "m") {
+        e.preventDefault();
+        setPicking((v) => !v);
+      }
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [v3]);
 
   return (
     <>
@@ -162,7 +180,22 @@ export function ComposerV2(p: ComposerV2Props): React.ReactElement {
             </button>
           )}
           {p.hint && <span className="v3-hint" aria-hidden="true">{p.hint}</span>}
-          {start ? (
+          {p.onSetTeam ? (
+            <AiPicker
+              open={picking}
+              onOpenChange={setPicking}
+              connectors={p.connectors}
+              selected={p.selected}
+              onToggle={p.onToggle}
+              onSetTeam={p.onSetTeam}
+              onSettings={() => { setPicking(false); setOpen(true); }}
+            >
+              <button type="button" className="v2-route" aria-haspopup="dialog" aria-expanded={picking} aria-keyshortcuts="Meta+Shift+M" onClick={() => setPicking((v) => !v)}>
+                <span>{recapLabel(p.mode, team.map((c) => c.displayName), cost)}</span>
+                <ChevronDown aria-hidden="true" />
+              </button>
+            </AiPicker>
+          ) : start ? (
             <button type="button" className="v2-route" {...toggle}>
               <span>{routeLabel(p.mode, p.selected.length)}{cost && `, ${cost}`}</span>
               <ChevronDown aria-hidden="true" />

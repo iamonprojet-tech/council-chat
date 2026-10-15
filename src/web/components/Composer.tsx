@@ -42,6 +42,8 @@ interface Props {
   onSelectAllStrict: () => void;
   /** Preset de salon partagé Claude · Codex · Kimi. */
   onSelectCoreCouncil: () => void;
+  /** v3 : appliquer une équipe enregistrée (sélecteur d'IA). */
+  onSetTeam?: (ids: string[]) => void;
   onJudge: (id: string) => void;
   /** Une promesse (v3, nouvelle demande) : le texte ne s'efface qu'une fois la discussion créée, et rien ne part en double. */
   onSend: (text: string, binding?: ComposerSendBinding) => void | Promise<boolean>;
@@ -632,6 +634,7 @@ export function Composer(props: Props): React.ReactElement {
         onToggle={props.onToggle}
         onSelectAll={props.onSelectAll}
         onSelectCoreCouncil={props.onSelectCoreCouncil}
+        onSetTeam={props.onSetTeam}
       />
     );
   }

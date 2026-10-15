@@ -1057,6 +1057,19 @@ export function App(): React.ReactElement {
     setMaxRounds(3);
   };
 
+  // v3 : une équipe enregistrée, réduite aux IA disponibles ; le juge reste dans l'équipe.
+  const setTeam = (ids: string[]): void => {
+    const ok = ids.filter((id) => { const c = connectors.find((x) => x.id === id); return c !== undefined && isConnectorSelectable(c); });
+    if (ok.length === 0) {
+      pushAlert("Aucune IA de cette équipe n'est disponible pour le moment.");
+      return;
+    }
+    const gone = ids.length - ok.length;
+    if (gone > 0) pushAlert(gone > 1 ? `${gone} IA de cette équipe sont indisponibles : l'équipe est appliquée sans elles.` : "Une IA de cette équipe est indisponible : l'équipe est appliquée sans elle.");
+    setSelected(ok);
+    if (!ok.includes(judgeId)) setJudgeId(ok[0]);
+  };
+
   const killSwitch = async (id: string, killed: boolean): Promise<void> => {
     await api.killSwitch(id, killed);
     await reloadConnectors();
@@ -1805,6 +1818,7 @@ export function App(): React.ReactElement {
           // Annulée si une autre discussion est ouverte pendant la création.
           onAskNew={uiV3 ? (t) => { const seq = convSelectSeqRef.current; return askFromHome(t, () => convSelectSeqRef.current !== seq); } : undefined}
           holdSend={creatingNewShown}
+          onSetTeam={setTeam}
           onExpertChange={(on) => {
             setUiExpert(on);
             // Refusé : l'affichage revient en arrière, et on le dit.
