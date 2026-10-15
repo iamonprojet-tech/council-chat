@@ -43,6 +43,16 @@ describe("lien direct ?nav=", () => {
       assert.equal((await created).status(), 200);
       assert.equal(new URL(page.url()).search, "");
       assert.equal(await page.evaluate(() => performance.getEntriesByType("navigation").length), before, "aucun rechargement");
+
+      // Interface v2 éteinte : pas d'écran « À valider », le lien retombe sur la discussion.
+      const off = await page.evaluate(async () => (await fetch("/api/settings/features", {
+        method: "POST", credentials: "same-origin", headers: { "content-type": "application/json" },
+        body: JSON.stringify({ key: "ui.v2.enabled", value: false }),
+      })).json());
+      assert.equal(off.ok, true, JSON.stringify(off));
+      await page.goto(`${harness.baseUrl}/?nav=inbox`, { waitUntil: "networkidle" });
+      await page.locator("textarea").first().waitFor();
+      assert.equal(new URL(page.url()).search, "");
       assert.deepEqual(errors, []);
     } finally {
       await ctx.close();
