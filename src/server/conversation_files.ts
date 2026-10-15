@@ -276,6 +276,8 @@ export function claimPendingFiles(conversationId: string, messageId: string, fil
     let text: string;
     // Lu avec une marge : un secret à cheval sur la coupure est masqué AVANT de couper.
     try { text = readPrefix(join(dataRoot(), "conversation-files", conversationId, r.storage_name), max + REDACT_LOOKAHEAD); } catch { return `${head} : illisible.`; }
+    // Contrôles, bidi et largeur nulle retirés (hors \n et \t) : rien de caché à l'œil, aucun secret coupé en deux.
+    text = text.replace(/(?![\n\t])[\p{Cc}\p{Cf}\u2028\u2029]/gu, "");
     budget -= Math.min(text.length, max);
     const cut = text.length > max;
     const redacted = redact(text);
@@ -284,7 +286,7 @@ export function claimPendingFiles(conversationId: string, messageId: string, fil
     const open = kept.search(/-----BEGIN [A-Z ]*PRIVATE KEY-----(?![\s\S]*-----END)/);
     const clean = open < 0 ? { text: kept, hits: redacted.hits } : { text: `${kept.slice(0, open)}[REDACTED:pem-private]`, hits: redacted.hits + 1 };
     const notes = [cut ? `${max} premiers caractères` : "", clean.hits ? "secrets masqués" : ""].filter(Boolean).join(", ");
-    return `${head}${notes ? ` — ${notes}` : ""} :\n<fichier nom="${name}">\n${neutralizeToolOutput(clean.text).replace(/<\/fichier/gi, "<\\/fichier")}\n</fichier>`;
+    return `${head}${notes ? ` — ${notes}` : ""} :\n<fichier nom="${name}">\n${neutralizeToolOutput(clean.text).replace(/<\s*\/\s*fichier/gi, "<\\/fichier")}\n</fichier>`;
   });
   return `${FILES_BLOCK_HEADER}${UNTRUSTED_TOOL_OUTPUT_GUARD}\n${parts.join("\n")}`;
 }

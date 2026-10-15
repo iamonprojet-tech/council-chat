@@ -819,7 +819,9 @@ async function runTurnInner(input: SendCommand, emit: Emit, signal?: AbortSignal
       // Les IA en ligne de commande qui ne savent pas couper leurs outils sont
       // retirées de tout le tour (juge et chef compris) : elles verraient le
       // fichier, ou les réponses qui le reprennent, avec leurs outils ouverts.
-      const { participants: safe, removed } = attachmentParticipants(participants, selected);
+      // Le repli ne réintroduit jamais une IA écartée par ASI01.
+      const asiKept = selected.filter((p) => !(asi01.action === "exclude-gemini" && asi01.excludeConnectorIds.includes(p.id)));
+      const { participants: safe, removed } = attachmentParticipants(participants, asiKept);
       participants = safe;
       if (removed.length > 0) {
         emit({ type: "error", message: `${removed.map((p) => p.displayName).join(", ")} : pièces jointes non lues sans outils, retiré(s) de ce tour.` });
