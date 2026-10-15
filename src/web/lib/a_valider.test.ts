@@ -126,7 +126,7 @@ describe("a_valider", () => {
     ]);
     const bare = parseWorkflow({ ok: true, workflow: { id: "w", title: "T", created_at: "x", cost_usd: "NaN", dag: [{}] } });
     assert.deepEqual(bare, { id: "w", title: "T", goal: "", status: "", checkpoint: null, created_at: "x", cost_usd: 0, expires_at: null, payload_sha256: null, steps: [{ tool_id: "", description: null }] });
-    assert.deepEqual(workflowDecisionBody(wf!, "denied"), { decision: "denied", payload_sha256: "h" });
+    assert.deepEqual(workflowDecisionBody(wf!, "denied"), { decision: "denied", payload_sha256: "h", confirm_id: "" });
     assert.deepEqual(workflowFacts({ ...bare!, cost_usd: 1.5 }), [{ label: "Coût", value: "1,50 $ dépensés jusqu’ici", detail: "Aucune estimation de la suite n’est fournie" }]);
     assert.equal(workflowFacts({ ...wf!, steps: [wf!.steps[0]] })[0].detail, "1 étape");
   });

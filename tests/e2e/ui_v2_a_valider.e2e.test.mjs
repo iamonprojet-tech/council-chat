@@ -395,7 +395,7 @@ describe("interface v2, À valider", () => {
       assert.equal(await page.locator(".v2av-self").count(), 0, "aucun autre écran ne traite cette étape");
       await primary(page).click();
       await row(page, "factures d’octobre").waitFor({ state: "detached" });
-      assert.deepEqual(sent.workflow, [{ decision: "approved", payload_sha256: "h" }, { decision: "approved", confirm_id: "wf-cf" }]);
+      assert.deepEqual(sent.workflow, [{ decision: "approved", payload_sha256: "h", confirm_id: "" }, { decision: "approved", confirm_id: "wf-cf" }]);
       sent.workflow.length = 0;
       await row(page, "Quel jour").click();
       await page.locator(".v2av-self").click();

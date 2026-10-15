@@ -448,6 +448,8 @@ export function AValiderV2({ onOpen }: AValiderV2Props): React.ReactElement {
   const visible = inTab(items ?? [], tab);
   const current = visible.find((i) => i.key === selected) ?? visible[0] ?? null;
   const currentKey = current ? current.key : null;
+  // État de l'élément vu par la liste : s'il change (proposition devenue étape en pause…), le détail est relu.
+  const currentState = current ? current.summary : null;
   // Question affichée sans son texte complet : relue dès que /api/questions la fournit.
   const questionKnown = current !== null && current.kind === "question" && questions.some((q) => q.id === current.ref);
   // Élément affiché à l'instant : une réponse arrivée après un changement d'élément n'y écrit rien.
@@ -468,7 +470,7 @@ export function AValiderV2({ onOpen }: AValiderV2Props): React.ReactElement {
     );
     return () => { live = false; };
     // Relu à chaque changement d'élément, pas à chaque rendu de la liste.
-  }, [currentKey, reread, questionKnown]);
+  }, [currentKey, currentState, reread, questionKnown]);
 
   // Au mobile, un onglet vidé (dernière demande traitée ici ou ailleurs) ramène à la liste et à ses onglets.
   useEffect(() => {

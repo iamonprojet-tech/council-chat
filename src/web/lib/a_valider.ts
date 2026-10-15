@@ -259,9 +259,14 @@ export function workflowFacts(wf: Workflow): Fact[] {
   return facts;
 }
 
-/** Décision d'un workflow : la proposition par son empreinte, un point de contrôle par sa confirmation affichée. */
+/**
+ * Décision d'un workflow : la proposition par son empreinte, un point de contrôle par sa
+ * confirmation affichée. Pour une proposition, `confirm_id: ""` : ignoré tant qu'elle est en
+ * attente, il fait refuser (409) par le serveur la décision si, entre-temps, le workflow s'est
+ * arrêté sur une étape jamais affichée ici.
+ */
 export function workflowDecisionBody(wf: Workflow, decision: "approved" | "denied"): Record<string, unknown> {
-  return wf.checkpoint ? { decision, confirm_id: wf.checkpoint.confirm_id } : { decision, payload_sha256: wf.payload_sha256 };
+  return wf.checkpoint ? { decision, confirm_id: wf.checkpoint.confirm_id } : { decision, payload_sha256: wf.payload_sha256, confirm_id: "" };
 }
 
 /** Corps de la décision d'un plan : la confirmation affichée, jamais une autre. */
