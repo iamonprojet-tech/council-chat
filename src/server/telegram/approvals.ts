@@ -296,6 +296,18 @@ export function attachTelegramMessage(
 }
 
 /**
+ * S.6 — `/approvals` renvoie le clavier d'une approval en attente dans le chat
+ * de l'expéditeur autorisé qui le demande : ce message devient la seule origine
+ * acceptée pour ses boutons (les anciens sont refusés).
+ */
+export function moveTelegramOrigin(id: string, chatId: number, messageId: number): boolean {
+  const r = db
+    .prepare("UPDATE approvals SET tg_chat_id = ?, tg_message_id = ? WHERE id = ? AND status = 'pending'")
+    .run(chatId, messageId, id);
+  return (r.changes ?? 0) === 1;
+}
+
+/**
  * Marque les approvals trop anciennes comme `expired`. Retourne le nombre
  * d'approvals expirées. Utilisé par un tick périodique (S2+).
  */

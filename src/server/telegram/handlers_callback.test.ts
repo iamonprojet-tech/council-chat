@@ -30,7 +30,7 @@ process.env.TELEGRAM_ALLOWED_CHAT_IDS = "860684596";
 process.env.TELEGRAM_ALLOWED_USER_IDS = "860684596";
 
 const { db } = await import("../db.ts");
-const { createApproval, decideApproval, getApproval } = await import("./approvals.ts");
+const { attachTelegramMessage, createApproval, decideApproval, getApproval } = await import("./approvals.ts");
 const { handleUpdate } = await import("./handlers.ts");
 const { deployApprovalId } = await import("../jobs/deploy.ts");
 const { QUARANTINE_VIA } = await import("../jobs/quarantine.ts");
@@ -74,6 +74,8 @@ beforeEach(() => {
 });
 
 function callbackUpdate(approvalId: string, decision: string): TelegramUpdate {
+  // S.6 — un bouton n'existe que sur un message attaché à son approval.
+  attachTelegramMessage(approvalId, CHAT_ID, 40);
   return {
     update_id: 1,
     callback_query: {

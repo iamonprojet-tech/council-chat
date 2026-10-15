@@ -22,7 +22,7 @@ Liste des secrets actuellement consommés par boby :
 | `COMPOSIO_API_KEY`                 | Recommandé  | Tool gateway adapter composio_github                    | composio.dev                                 |
 | `TELEGRAM_BOT_TOKEN`               | Recommandé  | Notifications + integration telegram.send_message       | @BotFather sur Telegram                      |
 | `TELEGRAM_ALLOWED_CHAT_IDS`        | Recommandé  | chat_id autorisés (CSV) ; les autres chats sont ignorés | `getUpdates` après /start au bot             |
-| `TELEGRAM_ALLOWED_USER_IDS`        | Optionnel   | user_id autorisés à décider (approbations, /halt)       | `getUpdates` après /start au bot             |
+| `TELEGRAM_ALLOWED_USER_IDS`        | Optionnel   | user_id autorisés à agir (tout message, bouton, /halt)  | `getUpdates` après /start au bot             |
 | `SLACK_BOT_TOKEN`                  | Optionnel   | Integration slack.post_message                          | api.slack.com → Apps → OAuth                 |
 | `FAL_KEY`                          | Optionnel   | Multimodal génération vidéo/image (PR-OMEGA-2)          | fal.ai/dashboard/keys                        |
 

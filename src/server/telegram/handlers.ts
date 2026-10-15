@@ -24,9 +24,9 @@ import {
   listAuditEvents,
 } from "../db.ts";
 import type { TelegramClient } from "./client.ts";
-import { isChatAllowed, isApprovalActorAllowed } from "./auth.ts";
+import { isApprovalActorAllowed, isSenderAllowed } from "./auth.ts";
 import type { TelegramCallbackQuery, TelegramMessage, TelegramUpdate } from "./types.ts";
-import { decideApproval, getApproval, listRecentApprovals, type Approval } from "./approvals.ts";
+import { decideApproval, getApproval, listRecentApprovals, moveTelegramOrigin, type Approval } from "./approvals.ts";
 import {
   createJob,
   getJob,
@@ -124,7 +124,9 @@ async function handleMessage(
   const chatId = msg.chat.id;
   const text = (msg.text ?? "").trim();
   if (!text) return;
-  if (!isChatAllowed(chatId, `message:${text.slice(0, 32)}`)) return;
+  // S.6 — expéditeur vérifié avant toute commande, réponse ou texte libre ;
+  // refus silencieux (audité sans le texte du message).
+  if (!isSenderAllowed({ chatId, chatType: msg.chat.type, userId: msg.from?.id, context: "message" })) return;
 
   insertAuditEvent("telegram.message", "user", {
     chat_id: chatId,
@@ -334,11 +336,19 @@ async function handleMessage(
       return;
     }
     for (const a of pending) {
-      await client.sendMessage({
+      const sentMsg = await client.sendMessage({
         chat_id: chatId,
         text: `Approval ${a.id} — ${a.subject}\nrequested: ${a.created_at}`,
         reply_markup: approvalKeyboard(a.id),
       });
+      // S.6 — ce message devient l'origine des boutons de l'approval ; l'ancien
+      // clavier, désormais refusé, est retiré. Décidée entre-temps : c'est le
+      // nouveau clavier, sans origine, qui est retiré (best-effort).
+      const moved = moveTelegramOrigin(a.id, chatId, sentMsg.message_id);
+      const stale = moved ? { chat_id: a.tg_chat_id, message_id: a.tg_message_id } : { chat_id: chatId, message_id: sentMsg.message_id };
+      if (stale.chat_id !== null && stale.message_id !== null) {
+        await client.editMessageReplyMarkup({ chat_id: stale.chat_id, message_id: stale.message_id }).catch(() => undefined);
+      }
     }
     return;
   }
@@ -388,16 +398,10 @@ async function handleCallback(
     await client.answerCallbackQuery({ callback_query_id: cb.id, text: "Contexte manquant" });
     return;
   }
-  if (!isChatAllowed(chatId, "callback")) {
-    // On répond quand même au callback pour que Telegram cesse de retransmettre.
-    await client.answerCallbackQuery({ callback_query_id: cb.id });
-    return;
-  }
-  // Autorisation au niveau UTILISATEUR (fix audit IDOR/escalade) : isChatAllowed
-  // n'authentifie que le chat ; dans un groupe whitelisté, tout membre pourrait
-  // approuver. On exige que l'acteur soit autorisé (TELEGRAM_ALLOWED_USER_IDS, ou
-  // à défaut chat privé uniquement).
-  if (!isApprovalActorAllowed({ chatType: cb.message?.chat.type ?? "", userId: cb.from.id, chatId })) {
+  // S.6 — chat ET acteur autorisés (dans un groupe whitelisté, tout membre
+  // pourrait sinon cliquer). On répond quand même au callback pour que Telegram
+  // cesse de retransmettre.
+  if (!isSenderAllowed({ chatId, chatType: cb.message?.chat.type ?? "", userId: cb.from.id, context: "callback" })) {
     await client.answerCallbackQuery({ callback_query_id: cb.id, text: "Non autorisé", show_alert: true });
     return;
   }
@@ -426,6 +430,7 @@ async function handleCallback(
     });
     return;
   }
+  if (!(await isCallbackFromOriginMessage(approval, cb, client))) return;
   if (approval.status !== "pending") {
     // Une approval consommée n'est PAS forcément une approval appliquée : entre
     // `decideApproval` et la transition du job il y a deux transactions, donc
@@ -698,6 +703,7 @@ async function handleQuestionCallback(
     await alert("Question introuvable");
     return;
   }
+  if (!(await isCallbackFromOriginMessage(question, cb, client))) return;
   if (question.status !== "pending") {
     await alert(`Déjà close (${question.status})`);
     return;
@@ -719,6 +725,31 @@ async function handleQuestionCallback(
 // ---------------------------------------------------------------------------
 // Helpers
 // ---------------------------------------------------------------------------
+
+/**
+ * S.6 — un callback_data n'est valable que sur le message auquel il est
+ * attaché (envoi initial ou dernier /approvals) : rejoué depuis un autre chat
+ * ou un autre message, même autorisé, ou sans message attaché, il est refusé
+ * et audité.
+ */
+async function isCallbackFromOriginMessage(
+  origin: { tg_chat_id: number | null; tg_message_id: number | null },
+  cb: TelegramCallbackQuery,
+  client: TelegramClient,
+): Promise<boolean> {
+  if (
+    origin.tg_chat_id !== null &&
+    origin.tg_chat_id === cb.message?.chat.id &&
+    origin.tg_message_id === cb.message.message_id
+  ) return true;
+  insertAuditEvent("telegram.unauthorized", "system", {
+    chat_id: cb.message?.chat.id ?? null,
+    user_id: cb.from.id,
+    context: "callback_origin_mismatch",
+  });
+  await client.answerCallbackQuery({ callback_query_id: cb.id, text: "Non autorisé", show_alert: true });
+  return false;
+}
 
 type ApprovalDecision = "approve" | "reject" | "defer";
 

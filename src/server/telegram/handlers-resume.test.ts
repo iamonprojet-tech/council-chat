@@ -90,7 +90,7 @@ describe("Telegram /resume", () => {
     sent.length = 0;
     await handleUpdate(resumeUpdate(jobId, 99), client);
     assert.equal(getJob(jobId)?.currentState, "FROZEN");
-    assert.equal(sent.at(-1), "Reprise non autorisée.");
+    assert.equal(sent.length, 0, "S.6 : refus silencieux");
   });
 
   it("rappelle l'usage quand la commande n'a pas d'identifiant exploitable", async () => {

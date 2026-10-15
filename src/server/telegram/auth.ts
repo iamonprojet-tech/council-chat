@@ -60,7 +60,7 @@ export function loadAllowedUserIds(env: NodeJS.ProcessEnv = process.env): Set<nu
     return null;
   }
   allowedUsers = new Set(
-    raw.split(/[,\s]+/).map((s) => Number(s.trim())).filter((n) => Number.isInteger(n)),
+    raw.split(/[,\s]+/).filter(Boolean).map((s) => Number(s.trim())).filter((n) => Number.isInteger(n)),
   );
   return allowedUsers;
 }
@@ -74,20 +74,41 @@ function getAllowedUserIds(): Set<number> | null {
  * `true` si l'utilisateur peut prendre une décision (approve/reject) depuis ce chat.
  *  - TELEGRAM_ALLOWED_USER_IDS défini → cb.from.id doit y figurer.
  *  - sinon (fail-closed sur les groupes) → on n'autorise QUE les chats privés
- *    (chat.type === "private", où chat.id === from.id, déjà authentifié par
- *    isChatAllowed). Un chat de groupe whitelisté ne suffit alors PAS.
+ *    (chat.type === "private") dont l'expéditeur est le titulaire
+ *    (from.id === chat.id, chat déjà authentifié par isChatAllowed). Un chat de
+ *    groupe whitelisté ne suffit alors PAS.
  * Loggue chaque rejet en audit.
  */
-export function isApprovalActorAllowed(opts: { chatType: string; userId: number; chatId: number }): boolean {
+export function isApprovalActorAllowed(opts: { chatType: string; userId: number; chatId: number; context?: string }): boolean {
   const users = getAllowedUserIds();
-  const ok = users ? users.has(opts.userId) : opts.chatType === "private";
+  const ok = users ? users.has(opts.userId) : opts.chatType === "private" && opts.userId === opts.chatId;
   if (!ok) {
     insertAuditEvent("telegram.unauthorized", "system", {
       chat_id: opts.chatId,
       user_id: opts.userId,
       chat_type: opts.chatType,
-      context: "callback_actor",
+      context: opts.context ?? "callback_actor",
     });
   }
   return ok;
+}
+
+/**
+ * S.6 — contrôle central de l'expéditeur, appliqué à TOUT update (message,
+ * commande, réponse à une question, bouton) avant la moindre action : chat
+ * autorisé ET expéditeur identifié et autorisé. Sans identité configurée
+ * (TELEGRAM_ALLOWED_CHAT_IDS vide), tout est refusé.
+ */
+export function isSenderAllowed(opts: {
+  chatId: number;
+  chatType: string;
+  userId: number | undefined;
+  context: string;
+}): boolean {
+  if (!isChatAllowed(opts.chatId, opts.context)) return false;
+  if (opts.userId === undefined) {
+    insertAuditEvent("telegram.unauthorized", "system", { chat_id: opts.chatId, context: "no_sender" });
+    return false;
+  }
+  return isApprovalActorAllowed({ ...opts, userId: opts.userId });
 }
