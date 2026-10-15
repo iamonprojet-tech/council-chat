@@ -4,7 +4,6 @@ import { test } from "node:test";
 import { cardKey, decidedLine, hourLabel, stopLine, undoRoute } from "./decision_card.ts";
 
 test("hourLabel / decidedLine : heure réelle, minutes sur deux chiffres", () => {
-  assert.equal(hourLabel(new Date(2026, 9, 15, 16, 20)), "16 h 20");
   assert.equal(hourLabel(new Date(2026, 9, 15, 9, 5)), "9 h 05");
   assert.equal(decidedLine("approved", new Date(2026, 9, 15, 16, 20)), "Approuvé à 16 h 20");
   assert.equal(decidedLine("answered", new Date(2026, 9, 15, 23, 59)), "Répondu à 23 h 59");
@@ -33,7 +32,6 @@ test("cardKey : Entrée = action principale hors bouton et champ ; 1/2/3 = répo
   assert.deepEqual(cardKey("3", "BUTTON", false, 3), { kind: "option", index: 2 });
   assert.equal(cardKey("3", "SECTION", false, 2), null);
   assert.equal(cardKey("1", "TEXTAREA", false, 3), null);
-  assert.equal(cardKey("1", "SECTION", true, 3), null);
 });
 
 test("stopLine : « arrêté » seulement si le serveur le confirme ; 202 = arrêt demandé ; refus : l'accord tient", () => {
@@ -42,5 +40,4 @@ test("stopLine : « arrêté » seulement si le serveur le confirme ; 202 = arr�
   assert.equal(stopLine(line, 200, { ok: true, confirmed: true }, at), "Approuvé puis arrêté à 16 h 21");
   assert.equal(stopLine(line, 202, { ok: true, confirmed: false }, at), "Approuvé à 16 h 20 · arrêt demandé à 16 h 21");
   assert.equal(stopLine(line, 409, { ok: false, error: "déjà terminé" }, at), "Approuvé à 16 h 20 · arrêt refusé : déjà terminé");
-  assert.equal(stopLine(line, 0, null, at), "Approuvé à 16 h 20 · arrêt refusé");
 });

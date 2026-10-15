@@ -781,6 +781,8 @@ export function AValiderV2({ onOpen, stack = false }: AValiderV2Props): React.Re
       extra={<>
         {current.target && <Button variant="quiet" onClick={() => onOpen(current.target as DayTarget)}><ArrowUpRight aria-hidden="true" />Ouvrir</Button>}
         {canTakeOver(current.kind) && <Button variant="quiet" disabled={busy} onClick={() => setConfirmTake(true)}><Hand aria-hidden="true" />Je le fais moi-même</Button>}
+        {stack && visible.length > 1 && /* une demande qui ne se décide pas ici ne bloque pas la pile */ (
+          <Button variant="quiet" onClick={() => setSelected(visible[(visible.indexOf(current) + 1) % visible.length].key)}>Suivante</Button>)}
         {canEdit && (editing === null
           ? <Button onClick={() => setEditing(detail !== null && detail.kind === "broker" ? detail.effect.texte : null)}><Pencil aria-hidden="true" />Modifier</Button>
           : <Button disabled={busy} onClick={() => void saveEdit()}><Pencil aria-hidden="true" />Proposer ce texte</Button>)}
