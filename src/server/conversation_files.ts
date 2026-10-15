@@ -5,7 +5,7 @@
 // multipart à ajouter, et l'écran reçoit naturellement une réponse par fichier.
 // Le fichier reste `pending` (message_id NULL) jusqu'au tour qui l'annonce aux IA.
 import { randomUUID } from "node:crypto";
-import { closeSync, constants, lstatSync, mkdirSync, openSync, readFileSync, realpathSync, writeSync } from "node:fs";
+import { closeSync, constants, lstatSync, mkdirSync, openSync, readFileSync, realpathSync, unlinkSync, writeFileSync } from "node:fs";
 import { join, sep } from "node:path";
 import type { FastifyInstance, FastifyReply } from "fastify";
 import { dataRoot } from "./data_root.ts";
@@ -14,7 +14,9 @@ import { neutralizeToolOutput, UNTRUSTED_TOOL_OUTPUT_GUARD } from "./security/to
 
 export const MAX_FILE_BYTES = 20 * 1024 * 1024;
 const MAX_NAME_CHARS = 120;
-const MAX_ANNOUNCED_TEXT_CHARS = 20_000;
+const MAX_ANNOUNCED_TEXT_CHARS = 20_000; // par fichier
+const MAX_ANNOUNCED_TOTAL_CHARS = 40_000; // pour tout le tour
+const MAX_PENDING_FILES = 10;
 const TEXT_EXTS = new Set(["txt", "md", "csv"]);
 const MIME: Record<string, string> = {
   pdf: "application/pdf",
@@ -39,9 +41,9 @@ interface FileRow {
   created_at: string;
 }
 
-/** Nom affichable sûr : ni séparateur, ni `..`, ni caractère de contrôle, longueur bornée. */
+/** Nom affichable sûr : ni séparateur, ni `..`, ni contrôle, ni balise, longueur bornée. */
 export function cleanFileName(raw: string): string {
-  let name = raw.normalize("NFC").replace(/[\u0000-\u001f\u007f/\\]/g, "_");
+  let name = raw.normalize("NFC").replace(/[\u0000-\u001f\u007f-\u009f\u2028\u2029/\\<>"]/g, "_");
   while (name.includes("..")) name = name.replace(/\.\.+/g, ".");
   name = name.replace(/^[.\s]+/, "").trim();
   if (name.length > MAX_NAME_CHARS) {
@@ -111,14 +113,20 @@ export function registerConversationFileRoutes(app: FastifyInstance): void {
       if (!MIME[ext] || !contentMatches(ext, body)) {
         return fail(reply, 415, "FILE_TYPE_REFUSED", "Type refusé (pdf, txt, md, csv, png, jpg, docx, xlsx)");
       }
+      const pending = db.prepare("SELECT COUNT(*) AS n FROM conversation_files WHERE conversation_id = ? AND message_id IS NULL").get(id) as { n: number };
+      if (pending.n >= MAX_PENDING_FILES) return fail(reply, 409, "TOO_MANY_FILES", `${MAX_PENDING_FILES} fichiers au plus par message`);
       const row: FileRow = {
         id: randomUUID(), conversation_id: id, message_id: null, original_name: name,
         storage_name: `${randomUUID()}.${ext}`, mime: MIME[ext], size: body.length, created_at: new Date().toISOString(),
       };
+      let path: string | null = null;
       try {
-        const fd = openSync(join(conversationDir(id), row.storage_name), constants.O_WRONLY | constants.O_CREAT | constants.O_EXCL | constants.O_NOFOLLOW, 0o600);
-        try { writeSync(fd, body); } finally { closeSync(fd); }
+        const target = join(conversationDir(id), row.storage_name);
+        const fd = openSync(target, constants.O_WRONLY | constants.O_CREAT | constants.O_EXCL | constants.O_NOFOLLOW, 0o600);
+        path = target;
+        try { writeFileSync(fd, body); } finally { closeSync(fd); }
       } catch {
+        if (path) try { unlinkSync(path); } catch { /* déjà absent */ }
         return fail(reply, 500, "STORAGE_REFUSED", "Stockage refusé");
       }
       db.prepare(
@@ -147,14 +155,19 @@ export function claimPendingFiles(conversationId: string, messageId: string): st
   ).all(messageId, conversationId) as unknown as FileRow[];
   if (rows.length === 0) return null;
   rows.sort((a, b) => a.created_at.localeCompare(b.created_at) || a.id.localeCompare(b.id));
+  let budget = MAX_ANNOUNCED_TOTAL_CHARS;
   const parts = rows.map((r) => {
-    const head = `- ${r.original_name} (${r.mime}, ${r.size} octets)`;
+    const name = neutralizeToolOutput(r.original_name);
+    const head = `- ${name} (${r.mime}, ${r.size} octets)`;
     const ext = r.storage_name.slice(r.storage_name.lastIndexOf(".") + 1);
     if (!TEXT_EXTS.has(ext)) return `${head} : contenu non extrait.`;
     let text: string;
     try { text = readFileSync(join(dataRoot(), "conversation-files", conversationId, r.storage_name), "utf8"); } catch { return `${head} : illisible.`; }
-    const cut = text.length > MAX_ANNOUNCED_TEXT_CHARS;
-    return `${head}${cut ? ` — ${MAX_ANNOUNCED_TEXT_CHARS} premiers caractères` : ""} :\n<fichier nom="${r.original_name.replace(/"/g, "'")}">\n${neutralizeToolOutput(text.slice(0, MAX_ANNOUNCED_TEXT_CHARS)).replace(/<\/fichier/gi, "<\\/fichier")}\n</fichier>`;
+    const max = Math.min(MAX_ANNOUNCED_TEXT_CHARS, budget);
+    if (max === 0) return `${head} : contenu non inclus (limite du tour atteinte).`;
+    budget -= Math.min(text.length, max);
+    const cut = text.length > max;
+    return `${head}${cut ? ` — ${max} premiers caractères` : ""} :\n<fichier nom="${name}">\n${neutralizeToolOutput(text.slice(0, max)).replace(/<\/fichier/gi, "<\\/fichier")}\n</fichier>`;
   });
   return `[Fichiers joints à ce message]\n${UNTRUSTED_TOOL_OUTPUT_GUARD}\n${parts.join("\n")}`;
 }

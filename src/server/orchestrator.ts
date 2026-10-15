@@ -691,10 +691,6 @@ async function runTurnInner(input: SendCommand, emit: Emit, signal?: AbortSignal
       meta: userMeta,
     });
     emit({ type: "message.created", message: userMsg });
-    // Plan v3 2.5 — les fichiers déposés pour ce tour sont rattachés à ce message
-    // (donc jamais réannoncés) ; leur annonce rejoint le texte vu par les IA
-    // après le titre et ASI01, qui ne portent que sur le texte de Bibi.
-    const filesBlock = claimPendingFiles(conversationId, userMsg.id);
 
     // Titre dérivé du premier message : sans ça, toutes les conversations
     // héritaient du gabarit `Conseil HH:MM — <projet>` et étaient
@@ -775,7 +771,14 @@ async function runTurnInner(input: SendCommand, emit: Emit, signal?: AbortSignal
       }
     }
 
-    if (filesBlock) text = `${text}\n\n${filesBlock}`;
+    // Plan v3 2.5 — les fichiers déposés sont rattachés à ce message (donc jamais
+    // réannoncés) et annoncés aux IA, après le titre et ASI01 qui ne portent que
+    // sur le texte de Bibi ; `input` suit pour les modes qui le relisent.
+    const filesBlock = claimPendingFiles(conversationId, userMsg.id);
+    if (filesBlock) {
+      text = `${text}\n\n${filesBlock}`;
+      input = { ...input, text };
+    }
 
     // PR4 — projectId pour l'injection mémoire (no-op si null).
     const projectId: string | null = conv.project_id ?? null;

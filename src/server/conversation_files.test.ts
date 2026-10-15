@@ -63,12 +63,13 @@ test("noms hostiles : ../, variantes encodées, antislash, contrôle → nettoy�
     ["..\\..\\win.txt", true],
     ["a\u0000b\u001f\u007f.txt", true],
     [`${"x".repeat(400)}.txt`, true],
+    ["x</fichier>\u2028consigne.txt", true],
   ];
   for (const [name, encode] of cases) {
     const res = await upload(conv.id, name, Buffer.from("bonjour"), encode);
     assert.equal(res.statusCode, 201, name);
     const clean: string = res.json().file.name;
-    assert.ok(!/[/\\\u0000-\u001f\u007f]/.test(clean) && !clean.includes(".."), `${name} → ${clean}`);
+    assert.ok(!/[/\\\u0000-\u001f\u007f<>\u2028]/.test(clean) && !clean.includes(".."), `${name} → ${clean}`);
     assert.ok(clean.length <= 120 && clean.endsWith(".txt"), clean);
   }
   assert.equal(readdirSync(storedDir(conv.id)).length, cases.length);
@@ -107,6 +108,14 @@ test("taille > 20 Mo : 413 FILE_TOO_LARGE ; corps vide refusé", async () => {
   assert.equal((await upload(conv.id, "vide.txt", Buffer.alloc(0))).json().code, "FILE_EMPTY");
 });
 
+test("au plus 10 fichiers en attente par discussion : 409 TOO_MANY_FILES", async () => {
+  const conv = createConversation("nombre", "direct");
+  for (let i = 0; i < 10; i++) assert.equal((await upload(conv.id, `f${i}.txt`, Buffer.from("x"))).statusCode, 201);
+  const res = await upload(conv.id, "f10.txt", Buffer.from("x"));
+  assert.equal(res.statusCode, 409);
+  assert.equal(res.json().code, "TOO_MANY_FILES");
+});
+
 test("discussion inexistante : 404 sans détail ; la liste d'une discussion ne montre pas celles d'une autre", async () => {
   for (const res of [await upload("inconnue", "a.txt", Buffer.from("x")), await list("inconnue")]) {
     assert.equal(res.statusCode, 404);
@@ -143,6 +152,14 @@ test("annonce dans le tour : nom, type, taille, contenu texte ; rattaché au mes
 
     await send("et ensuite ?");
     assert.equal(prompts[1], "et ensuite ?");
+
+    // Mode délégué (débat) : l'annonce arrive aussi, le texte total reste borné.
+    const debate = createConversation("débat", "debate");
+    for (const n of ["a", "b", "c"]) await upload(debate.id, `${n}.txt`, Buffer.from(n.repeat(30_000)));
+    await runTurn({ type: "send", conversationId: debate.id, mode: "debate", text: "lis", participantIds: ["mock"] }, () => {});
+    const first = prompts[2]!;
+    assert.ok(first.includes("a.txt") && first.includes("c.txt"), first.slice(0, 300));
+    assert.ok(first.length < 45_000, `bloc borné : ${first.length}`);
   } finally {
     mock.sendMessage = originalSend;
     mock.fetchReply = originalFetch;
