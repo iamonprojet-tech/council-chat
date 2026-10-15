@@ -548,6 +548,52 @@ test("arrêt pendant le nettoyage après la pause d'approbation : plan annulé, 
   }
 });
 
+test("finalisation Continuity engagée par un autre processus pendant un arrêt ordinaire : 409, writer intact (constat Codex P1)", async () => {
+  const { appendRunLifecycleTransition } = await import("../continuity/run-lifecycle.ts");
+  const finalizingWriter = (id: string) => {
+    const now = new Date().toISOString();
+    db.prepare(
+      `INSERT INTO continuity_mission_runs (run_id, mission_id, provider, cli, state, access_mode,
+         worker_instance_id, worker_pid, worker_start_token, started_at, last_heartbeat_at)
+       VALUES (?,?,?,?,?,?,?,?,?,?,?)`,
+    ).run(`cr-${id}`, id, "p", "c", "ACTIVE", "READ_ONLY", "w", 1, "t", now, now);
+    for (const to_state of ["ACTIVE_READ_ONLY", "ACTIVE_WRITE", "FINALIZING"] as const) {
+      appendRunLifecycleTransition({ mission_id: id, run_id: `cr-${id}`, to_state, evidence: {}, created_at: now });
+    }
+  };
+  const writerState = (id: string) =>
+    (db.prepare("SELECT state FROM continuity_mission_runs WHERE run_id=?").get(`cr-${id}`) as { state: string }).state;
+  // Exécution d'ici : le claim FINALIZING arrive pendant l'attente, runEngine écrit aborted.
+  const conv = createConversation("finalisation tardive", "projet", null);
+  const run = createEngineRun({ conversation_id: conv.id, goal: "finalisation tardive" });
+  updateEngineRun(run.id, { status: "executing" });
+  const execution = beginEngineExecution();
+  execution.bindRun(run.id);
+  execution.signal.addEventListener("abort", () => {
+    finalizingWriter(run.id);
+    updateEngineRun(run.id, { status: "aborted" });
+    execution.release();
+  }, { once: true });
+  const r = await stopEngineRun(run.id);
+  assert.equal(r.code, 409);
+  assert.match((r.body as { error: string }).error, /finalisation Continuity/);
+  assert.equal(writerState(run.id), "ACTIVE");
+  // Plan en pause : le claim arrive avant l'annulation, qui ne doit plus terminaliser.
+  const run2 = createEngineRun({ conversation_id: conv.id, goal: "plan puis finalisation", test_mode: true });
+  const execution2 = beginEngineExecution();
+  execution2.bindRun(run2.id);
+  const confirmId = createPlanConfirm(getEngineRun(run2.id)!, "PLAN: 1) lire", run2.goal, "bibi");
+  execution2.signal.addEventListener("abort", () => {
+    finalizingWriter(run2.id);
+    execution2.release();
+  }, { once: true });
+  const r2 = await stopEngineRun(run2.id);
+  assert.equal(r2.code, 409);
+  assert.equal(getEngineRun(run2.id)!.status, "awaiting_plan_approval");
+  assert.equal(getPendingConfirm(confirmId)!.status, "pending");
+  assert.equal(writerState(run2.id), "ACTIVE");
+});
+
 test("runs agentiques de la mission : pause close et accord révoqué, run encore en vol arrêté (constat Codex P1)", async () => {
   const conv = createConversation("enfants", "projet", null);
   const run = createEngineRun({ conversation_id: conv.id, goal: "enfants" });

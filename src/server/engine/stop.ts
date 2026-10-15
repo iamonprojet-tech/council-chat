@@ -117,11 +117,19 @@ function closeChildRun(missionId: string, id: string): void {
   }
 }
 
-/** Plan en attente : mission `aborted` et confirmation refusée dans une même transaction. */
+/** Un writer Continuity a existé pour la mission (claim commité, éventuellement par un autre processus). */
+function hasContinuityRun(id: string): boolean {
+  return db.prepare("SELECT 1 FROM continuity_mission_runs WHERE mission_id=? LIMIT 1").get(id) !== undefined;
+}
+
+/**
+ * Plan en attente : mission `aborted` et confirmation refusée dans une même transaction.
+ * Claim Continuity commité entre-temps : rien n'est touché, l'arrêt repasse par Continuity.
+ */
 function cancelPlan(run: EngineRunRow): string | null {
   db.exec("BEGIN IMMEDIATE");
   try {
-    if (abortEngineRunIfStatus(run.id, run.status, "arrêt demandé : plan non approuvé") && run.confirm_id) {
+    if (!hasContinuityRun(run.id) && abortEngineRunIfStatus(run.id, run.status, "arrêt demandé : plan non approuvé") && run.confirm_id) {
       db.prepare(
         "UPDATE tools_pending_confirm SET status='denied', decided_at=? WHERE id=? AND status='pending'",
       ).run(new Date().toISOString(), run.confirm_id);
@@ -244,6 +252,13 @@ function stopUnderContinuity(id: string): ContinuityStop | null {
   }
 }
 
+/** stopUnderContinuity a refusé : finalisation engagée, ou mission finie avant le verrou. */
+function continuityRefusal(id: string, run: EngineRunRow): StopResponse {
+  const now = getEngineRun(id) ?? run;
+  const error = now.status === "done" ? "mission terminée avant l'arrêt" : "mission en cours de finalisation Continuity";
+  return { code: 409, body: { ok: false, error, status: now.status } };
+}
+
 export async function stopEngineRun(id: string): Promise<StopResponse> {
   const run = getEngineRun(id);
   if (!run) return { code: 404, body: { ok: false, error: "engine run introuvable" } };
@@ -264,11 +279,7 @@ export async function stopEngineRun(id: string): Promise<StopResponse> {
   } else if (governed) {
     path = "continuity";
     continuity = stopUnderContinuity(id);
-    if (!continuity) {
-      const now = getEngineRun(id) ?? run;
-      const error = now.status === "done" ? "mission terminée avant l'arrêt" : "mission en cours de finalisation Continuity";
-      return { code: 409, body: { ok: false, error, status: now.status } };
-    }
+    if (!continuity) return continuityRefusal(id, run);
     // Puis le run/CLI d'ici, sans await entre les deux : son écriture finale reste `aborted`.
     if (execution) {
       execution.controller.abort();
@@ -286,13 +297,21 @@ export async function stopEngineRun(id: string): Promise<StopResponse> {
     planConfirmId = cancelPlan(run);
   } else {
     path = "orphan";
-    abortEngineRunIfStatus(id, run.status, "arrêt demandé : aucune exécution en cours trouvée");
+    // Même garde que cancelPlan, dans une transaction : un claim commité entre-temps l'emporte.
+    db.exec("BEGIN IMMEDIATE");
+    try {
+      if (!hasContinuityRun(id)) abortEngineRunIfStatus(id, run.status, "arrêt demandé : aucune exécution en cours trouvée");
+      db.exec("COMMIT");
+    } catch (e) {
+      db.exec("ROLLBACK");
+      throw e;
+    }
   }
-  // Claim Continuity commité par un autre processus entre la lecture et l'arrêt : la mission
-  // étant terminale, plus aucun claim ne peut suivre ; celui-là est clos à son tour.
-  if (!continuity && path !== "children"
-      && db.prepare("SELECT 1 FROM continuity_mission_runs WHERE mission_id=? LIMIT 1").get(id)) {
+  // Claim Continuity commité par un autre processus entre la lecture et l'arrêt : clos à son tour
+  // (plan et orphelin l'ont laissé à Continuity). Finalisation engagée entre-temps : 409, pas 200.
+  if (!continuity && path !== "children" && hasContinuityRun(id)) {
     continuity = stopUnderContinuity(id);
+    if (!continuity) return continuityRefusal(id, run);
   }
   const ended = getEngineRun(id) ?? run;
   // Chemin Continuity : déjà agi (writer stoppé, bail rendu), jamais de 409 après coup.
