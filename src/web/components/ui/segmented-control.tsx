@@ -25,10 +25,10 @@ interface SegmentedControlProps<T extends string> {
 }
 
 /** Choix exclusif de 2 à 4 options : un groupe de boutons radio (une seule
- *  tabulation, flèches gauche/droite pour changer, comme des radios natives). */
+ *  tabulation, quatre flèches pour changer, comme des radios natives). */
 export function SegmentedControl<T extends string>({ className, onChange, options, value, ...props }: SegmentedControlProps<T>) {
   const onKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
-    const step = event.key === "ArrowRight" ? 1 : event.key === "ArrowLeft" ? -1 : 0;
+    const step = { ArrowRight: 1, ArrowDown: 1, ArrowLeft: -1, ArrowUp: -1 }[event.key] ?? 0;
     if (!step) return;
     event.preventDefault();
     const at = options.findIndex((o) => o.id === value);

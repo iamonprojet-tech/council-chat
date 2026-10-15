@@ -10,13 +10,13 @@ import { useControlError } from "./input.tsx";
 type TextareaProps = Omit<ComponentProps<"textarea">, "title"> & { error?: string };
 
 export function Textarea({ className, error, ...props }: TextareaProps) {
-  const { fieldProps, wrap } = useControlError(error);
+  const { fieldProps, wrap } = useControlError(error, props["aria-describedby"]);
   return wrap(
     <textarea
       className={cn(controlVariants({ invalid: Boolean(error) }), "min-h-16 py-2!", className)}
       data-slot="textarea"
-      {...fieldProps}
       {...props}
+      {...fieldProps}
     />,
   );
 }

@@ -79,12 +79,24 @@ describe("interface v3 : primitives, partie A", () => {
       assert.equal(ring.name, "Passer en thème clair");
       assert.ok(ring.visible && ring.shadow.includes(THEMES.dark[4]), `anneau de focus : ${ring.shadow}`);
 
-      // Chargement : même largeur, occupé, désactivé.
+      // Un bouton ne soumet jamais un formulaire par défaut.
+      const types = await page.$$eval('[data-slot="button"], [data-slot="icon-button"]', (els) => [...new Set(els.map((e) => e.getAttribute("type")))]);
+      assert.deepEqual(types, ["button"]);
+
+      // Erreur de champ : reliée au champ en plus de la description de l'appelant.
+      const adresse = page.getByRole("textbox", { name: "Adresse" });
+      const describedBy = (await adresse.getAttribute("aria-describedby")).split(" ");
+      assert.equal(describedBy[0], "aide-adresse");
+      assert.equal(await page.locator(`[id="${describedBy[1]}"]`).textContent(), "Cette adresse est incomplète.");
+      assert.equal(await adresse.getAttribute("aria-invalid"), "true");
+
+      // Chargement : même largeur, occupé, désactivé, nom accessible gardé.
       const loadingButton = page.getByTestId("bouton-chargement");
       const before = await loadingButton.evaluate((e) => e.getBoundingClientRect().width);
       await page.getByTestId("bascule-chargement").click();
       await page.waitForSelector('[data-testid="bouton-chargement"][aria-busy="true"]:disabled');
       assert.equal(await loadingButton.evaluate((e) => e.getBoundingClientRect().width), before);
+      assert.equal(await page.getByRole("button", { name: "Enregistrer les réglages" }).getAttribute("aria-busy"), "true");
 
       // Contrôle segmenté : une seule tabulation, flèches gauche/droite (avec retour au bout).
       const filtre = page.getByRole("radiogroup", { name: "Filtre" });
@@ -99,6 +111,10 @@ describe("interface v3 : primitives, partie A", () => {
       await page.keyboard.press("ArrowLeft");
       assert.equal(await checked(), "Questions");
       assert.equal(await focused(), "Questions");
+      await page.keyboard.press("ArrowDown");
+      assert.equal(await checked(), "Tout", "Bas : suivante, avec retour au début");
+      await page.keyboard.press("ArrowUp");
+      assert.equal(await checked(), "Questions", "Haut : précédente");
     } finally {
       await ctx.close();
     }

@@ -64,7 +64,8 @@ export default function Echantillons() {
           <div className="grid w-[280px] gap-3">
             <Input aria-label="Nom" placeholder="Nom du projet" />
             <Input aria-label="Nom désactivé" disabled value="Désactivé" readOnly />
-            <Input aria-label="Adresse" defaultValue="lefevre@" error="Cette adresse est incomplète." />
+            <p className="text-meta text-ink-3" id="aide-adresse">Adresse de facturation du client.</p>
+            <Input aria-describedby="aide-adresse" aria-label="Adresse" defaultValue="lefevre@" error="Cette adresse est incomplète." />
             <Textarea aria-label="Consigne" placeholder="Décrivez la tâche" />
             <Textarea aria-label="Consigne vide" error="Écrivez au moins une phrase." />
           </div>

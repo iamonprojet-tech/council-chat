@@ -3,7 +3,6 @@
 // Voir THIRD_PARTY_NOTICES.md.
 import { cva, type VariantProps } from "class-variance-authority";
 import { Loader2 } from "lucide-react";
-import { Slot } from "radix-ui";
 import type { ComponentProps, ReactNode } from "react";
 
 import { cn } from "../../lib/cn.ts";
@@ -37,26 +36,25 @@ const buttonVariants = cva(
 
 type ButtonProps = Omit<ComponentProps<"button">, "title"> &
   VariantProps<typeof buttonVariants> & {
-    asChild?: boolean;
-    /** Travail en cours : libellé invisible mais en place sous l'indicateur (largeur inchangée). */
+    /** Travail en cours : libellé transparent mais en place sous l'indicateur (largeur et nom gardés). */
     loading?: boolean;
   };
 
-function Button({ className, variant, size, asChild = false, loading = false, children, disabled, ...props }: ButtonProps) {
-  const Comp = asChild ? Slot.Root : "button";
+function Button({ className, variant, size, loading = false, children, disabled, type = "button", ...props }: ButtonProps) {
   return (
-    <Comp
+    <button
       aria-busy={loading || undefined}
       className={cn(buttonVariants({ variant, size }), className)}
       data-size={size ?? "md"}
       data-slot="button"
       data-variant={variant ?? "secondary"}
       disabled={disabled || loading}
+      type={type}
       {...props}
     >
       {loading ? (
         <>
-          <span aria-hidden className="invisible inline-flex items-center gap-[inherit]">{children}</span>
+          <span className="inline-flex items-center gap-[inherit] opacity-0">{children}</span>
           <span aria-hidden className="absolute inset-0 grid place-items-center">
             <Loader2 className="animate-spin motion-reduce:animate-none" />
           </span>
@@ -64,7 +62,7 @@ function Button({ className, variant, size, asChild = false, loading = false, ch
       ) : (
         children
       )}
-    </Comp>
+    </button>
   );
 }
 
