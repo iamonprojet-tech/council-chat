@@ -247,7 +247,10 @@ async function sendRequest(text: string): Promise<"envoyee" | "a-confirmer" | "e
     const t0 = Date.now();
     const poll = () => {
       const el = document.activeElement;
-      if (el instanceof HTMLTextAreaElement && el.value === "") return resolve(true);
+      if (el instanceof HTMLTextAreaElement && el.value === "") {
+        el.dataset.bobyDemande = "1";
+        return resolve(true);
+      }
       if (Date.now() - t0 > 4000) return resolve(false);
       setTimeout(poll, 50);
     };
@@ -258,16 +261,18 @@ async function sendRequest(text: string): Promise<"envoyee" | "a-confirmer" | "e
   wc.sendInputEvent({ type: "keyDown", keyCode: "Return" });
   wc.sendInputEvent({ type: "char", keyCode: "\r" });
   wc.sendInputEvent({ type: "keyUp", keyCode: "Return" });
+  // Envoyée = le composer où la demande a été tapée s'est vidé (ou a disparu avec l'envoi) ; un
+  // dialogue de confirmation qui prend le focus laisse le texte en place.
   const emptied = await wc.executeJavaScript(`new Promise((resolve) => {
+    const el = document.querySelector("textarea[data-boby-demande]");
     const t0 = Date.now();
     const poll = () => {
-      const el = document.activeElement;
-      if (!(el instanceof HTMLTextAreaElement) || el.value === "") return resolve(true);
+      if (!el || !el.isConnected || el.value === "") return resolve(true);
       if (Date.now() - t0 > 1500) return resolve(false);
       setTimeout(poll, 50);
     };
     poll();
-  })`);
+  }).finally(() => document.querySelector("textarea[data-boby-demande]")?.removeAttribute("data-boby-demande"))`);
   if (emptied) return "envoyee";
   showMain();
   return "a-confirmer";
