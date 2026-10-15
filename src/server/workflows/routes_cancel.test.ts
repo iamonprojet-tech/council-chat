@@ -149,6 +149,42 @@ describe("POST /api/workflows/:id/cancel — workflow en cours", () => {
     await assert.rejects(run);
   });
 
+  it("une étape qui lève ne libère pas l'exécution tant qu'une autre étape de la vague tourne", async () => {
+    reg.upsertEntry({
+      tool_id: "tavily.search", server_id: "tavily", description: "Web search",
+      category: "search", tags: ["search"], risk_level: "low",
+    });
+    store.createWorkflow({
+      id: "wf-parallel", user_id: "bibi", title: "veille", goal: "veille", test_mode: false,
+      dag: [
+        { index: 0, tool_id: "tavily.search", args: { query: "a" }, depends_on: [], description: "A", requires_confirm: false },
+        { index: 1, tool_id: "tavily.search", args: { query: "b" }, depends_on: [], description: "B", requires_confirm: false },
+      ],
+    });
+    let release!: () => void;
+    let markSlow!: () => void;
+    const slowStarted = new Promise<void>((r) => { markSlow = r; });
+    const gate = new Promise<void>((r) => { release = r; });
+    exec._setDispatchForTest(async (_tool, _server, args) => {
+      if (args.query === "a") throw new Error("intégration en panne");
+      markSlow();
+      await gate;
+      return { ok: true, data: {} };
+    });
+    const run = exec.execute("wf-parallel");
+    run.catch(() => undefined);
+    await slowStarted;
+    _setStopWaitForTest(20);
+    await withApp(async (app) => {
+      const res = await cancelReq(app, "wf-parallel");
+      assert.equal(res.statusCode, 202, "l'étape B tourne encore");
+      assert.equal(res.json().confirmed, false);
+    });
+    release();
+    await assert.rejects(run);
+    assert.equal(exec.workflowInFlight("wf-parallel"), null);
+  });
+
   it("un 2e appel pendant l'exécution rend la même exécution (aucune étape relancée)", async () => {
     seedTwoWaves("wf-double");
     const d = slowDispatch();

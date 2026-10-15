@@ -606,7 +606,12 @@ async function executeInner(workflow_id: string): Promise<ExecuteResult> {
         confirmation_receipt: v.confirmation_receipt,
       }),
     );
-    const results = await Promise.all(invocations);
+    // Toute la vague est terminée avant de rendre la main, même si une étape
+    // lève : l'exécution (et son entrée au registre) ne finit qu'ensuite.
+    const settled = await Promise.allSettled(invocations);
+    const rejected = settled.find((r): r is PromiseRejectedResult => r.status === "rejected");
+    if (rejected) throw rejected.reason;
+    const results = settled.map((r) => (r as PromiseFulfilledResult<Awaited<(typeof invocations)[number]>>).value);
     // Arrêt pendant la vague : ses résultats sont gardés, rien d'autre n'est écrit.
     if (isCancelled(workflow_id)) {
       return { ok: false, workflow: getWorkflow(workflow_id)!, error: STOPPED_ERROR };
