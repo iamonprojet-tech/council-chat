@@ -347,11 +347,14 @@ const STATUTS_RUN_ORPHELIN = [
 ] as const;
 
 export interface BootEngineReconciliation {
-  /** Runs orphelins passés à `aborted`. */
+  /** Runs orphelins passés à `aborted` (`interrupted` sous Continuity). */
   interrupted: number;
   /** Runs en attente d'approbation PRÉSERVÉS tels quels. */
   awaitingPreserved: number;
 }
+
+const CONTINUITY_ACTIVE =
+  "EXISTS (SELECT 1 FROM continuity_mission_runs c WHERE c.mission_id=engine_runs.id AND c.state='ACTIVE')";
 
 export function reconcileEngineRunsAtBoot(): number {
   return reconcileEngineRunsAtBootDetailed().interrupted;
@@ -377,7 +380,12 @@ export function reconcileEngineRunsAtBootDetailed(): BootEngineReconciliation {
 
   const res = db
     .prepare(
-      `UPDATE engine_runs SET status='aborted', error='coupée par l''extinction du serveur',
+      // Mission sous Continuity (writer ACTIVE) : reste `interrupted`, seul statut
+      // que sa reprise canonique accepte (recovery.ts, lease.ts) ; l'arrêt passe par elle (S.4).
+      `UPDATE engine_runs SET
+         status=CASE WHEN ${CONTINUITY_ACTIVE} THEN 'interrupted' ELSE 'aborted' END,
+         error=CASE WHEN ${CONTINUITY_ACTIVE} THEN 'réconcilié au démarrage (run orphelin)'
+           ELSE 'coupée par l''extinction du serveur' END,
          updated_at=?, finished_at=?
        WHERE status IN (${placeholders})`,
     )

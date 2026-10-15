@@ -55,6 +55,18 @@ test("effet fini avant l'extinction : pas de mention ; aucune reprise d'effet au
   assert.equal((db.prepare("SELECT COUNT(*) AS n FROM effect_dispatches").get() as { n: number }).n, before, "rien n'est relancé");
 });
 
+test("mission sous Continuity (writer ACTIVE) : reste interrupted, reprenable par sa reprise canonique", () => {
+  const id = executingMission();
+  const ts = new Date().toISOString();
+  db.prepare(`INSERT INTO continuity_mission_runs (run_id, mission_id, provider, cli, state, access_mode,
+    worker_instance_id, worker_pid, worker_start_token, started_at, last_heartbeat_at)
+    VALUES (?,?,'p','c','ACTIVE','READ_ONLY','w',1,'t',?,?)`).run(`cr-${id}`, id, ts, ts);
+  trackEffect({ conversation_id: `engine:${id}`, tool: "x" }).start();
+  reconcileEngineRunsAtBootDetailed();
+  assert.equal(getEngineRun(id)!.status, "interrupted");
+  assert.equal(getEngineRun(id)!.result_to_verify, true);
+});
+
 test("« Annuler » possible seulement tant qu'aucun effet n'est parti depuis la décision", () => {
   const conv = `workflow:${Math.random()}`;
   const earlier = trackEffect({ conversation_id: conv, tool: "a" });
