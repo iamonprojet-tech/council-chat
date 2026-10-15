@@ -481,11 +481,30 @@ describe("interface v2, À valider", () => {
       await page.locator(".v2av-edit").click();
       await page.locator(".v2av-edit", { hasText: "Proposer ce texte" }).click();
       await page.locator(".v2av-decide__err", { hasText: "Ce texte est refusé par les règles du courtier." }).waitFor();
+
       // Réseau coupé : l'échec se lit, l'éditeur reste ouvert.
       await page.route(/\/api\/broker\/effects\/va-fx\/edit$/, (route) => route.abort());
       await page.locator(".v2av-edit", { hasText: "Proposer ce texte" }).click();
       await page.locator(".v2av-decide__err", { hasText: "Failed to fetch" }).waitFor();
       assert.equal(await page.getByLabel("Texte modifié").count(), 1);
+
+      // Effet « à trancher » : « Refaire » seul ; refusé tant que l'ancienne tentative peut partir.
+      await page.route(/\/api\/broker\/effects(\/va-fx(\/decision)?)?$/, (route) => {
+        const path = new URL(route.request().url()).pathname;
+        if (path === "/api/broker/effects") {
+          return json(route, { ok: true, csrf: "c".repeat(64), effects: [{ id: "va-fx", status: "a_trancher", simulation: false, created_at: ago(8 * MIN), quoi: "Commenter la PR #412 du dépôt vallaud/facturation-api" }] });
+        }
+        if (path === "/api/broker/effects/va-fx") return json(route, { ok: true, csrf: "c".repeat(64), effect: { ...brokerEffect(), status: "a_trancher" } });
+        return json(route, { ok: false, error: "conflit", message: "La proposition a changé, relisez-la." }, 409);
+      });
+      await page.evaluate(() => window.dispatchEvent(new Event("focus")));
+      await row(page, "Quel jour").click();
+      await page.locator(".v2av-row", { hasText: "Action externe, à trancher" }).click();
+      await page.locator(".v2av-decide__note", { hasText: "refaire peut créer un doublon" }).waitFor();
+      assert.equal(await page.locator(".v2av-deny, .v2av-edit").count(), 0);
+      assert.equal(await primary(page).textContent(), "Refaire");
+      await primary(page).click();
+      await page.locator(".v2av-decide__err", { hasText: "Pas encore possible : l’envoi précédent peut encore partir." }).waitFor();
 
       // Une question arrive écran ouvert : elle apparaît au retour sur l'onglet.
       const db = new DatabaseSync(harness.dbPath);

@@ -88,6 +88,8 @@ interface Outcome {
   hold?: boolean;
 }
 
+const RETRY_NOT_YET = "Pas encore possible : l’envoi précédent peut encore partir. Réessayez dans quelques minutes.";
+
 async function sendDecision(item: InboxItem, d: Detail, decision: "approved" | "denied", answer: string): Promise<Outcome> {
   const id = encodeURIComponent(item.ref);
   const ok: Outcome = { done: true, error: null, detail: null };
@@ -100,7 +102,10 @@ async function sendDecision(item: InboxItem, d: Detail, decision: "approved" | "
     if (r.status === 200) return ok;
     // Empreinte ou version de rendu changée : l'aperçu courant est relu avant tout nouveau clic.
     const b = r.body as { error?: unknown } | null;
-    return { done: false, error: brokerError(r.body, r.status), detail: b && b.error === "conflit" ? await loadDetail(item, []) : null };
+    const conflict = b !== null && b.error === "conflit";
+    // « Refaire » refusé : l'ancienne tentative peut encore partir (le serveur ne publie pas quand) ; le dire, pas « a changé ».
+    const error = conflict && brokerRetryable(d.effect) ? RETRY_NOT_YET : brokerError(r.body, r.status);
+    return { done: false, error, detail: conflict ? await loadDetail(item, []) : null };
   }
   if (d.kind === "engine_plan") {
     const r = await postJson(`/api/engine/runs/${id}/approve-plan`, planDecisionBody(d.run, decision));
