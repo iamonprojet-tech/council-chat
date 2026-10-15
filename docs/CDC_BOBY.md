@@ -82,6 +82,10 @@ Budget : eval cost-stop $10, Spheron $0.88/h, H24 ≥60M tokens/mois 30j.
 
 ## 7. JOURNAL
 
+### 2026-10-15 — Bureau v3, PR 4 : moteur de la scène (calques, cache, cadence)
+Quoi : fond immobile pré-rendu, dessins mis en cache, boucle unique à 30 images/s en marche, 12 pour la micro-vie, 0 au repos, onglet caché, en pause ou en mouvement réduit ; échelle entière à DPR ≥ 2, suivie même boucle arrêtée. Rendu identique octet pour octet à DPR 1 (22 images du canvas). Appels de dessin par image ≈ 4 230 → 36 sur le labo.
+Pourquoi : plan Bureau v3 §9 ligne 4 et §10 ; prérequis des PR personnages, marche, décor et lumière. Branche `feat/bureau-v3-moteur-20261015`.
+
 ### 2026-10-15 — S.4 : l'arrêt d'une mission sous Continuity passe par Continuity (plus de 409)
 Quoi : `POST /api/engine/runs/:id/stop` sur une mission sous Continuity (writer ACTIVE quel que soit le statut moteur, ou `interrupted` après extinction, encore reprenable) : d'abord une transaction Continuity (`stopUnderContinuity`, `src/server/engine/stop.ts`) : effet incertain mis en quarantaine (reçu UNKNOWN, opération et tête QUARANTINED), mission `aborted`, writer ACTIVE → `FAILED` « arrêt demandé » (lecture seule, sans jeton de fencing), bail rendu (RELEASED) ; puis le run/CLI d'ici est coupé. Toute reprise ultérieure (claim, Gate, bail) refuse une mission terminale ; une reprise en attente du Gate s'abandonne canoniquement. 409 conservé seulement si la finalisation Continuity est engagée sur un moteur encore complétable (y compris si elle survient pendant un arrêt ordinaire). Writer (ou reprise) détenu par un autre processus encore vivant : 202 non confirmé. `aborted` est définitif dans `updateEngineRun` (aucune écriture ne le remplace).
 Pourquoi : décision 14 de Bibi (plan v3, annexe). Le 409 de #258 évitait de laisser bail et run writer bloqués ; ils sont maintenant clos dans la même transaction que l'arrêt.
