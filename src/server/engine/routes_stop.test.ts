@@ -324,6 +324,10 @@ test("Continuity : writer ACTIVE alors que le moteur a déjà écrit aborted/err
   assert.equal(cleaned.statusCode, 200, "writer nettoyé : jamais de 409 après coup");
   assert.equal(cleaned.json().status, "error");
   assert.equal(state(failed), "FAILED");
+  // Claim CREATED commité avant que le moteur n'écrive aborted : clos aussi, pas de 409.
+  const lateClaim = governed("aborted", "CREATED");
+  assert.equal((await stop(lateClaim)).statusCode, 200);
+  assert.equal(state(lateClaim), "FAILED");
   // Course avec un claim : run CREATED, pas encore de bail.
   const claimed = governed("executing", "CREATED");
   assert.equal((await stop(claimed)).statusCode, 200);

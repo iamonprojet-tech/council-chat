@@ -143,11 +143,13 @@ function cancelPlan(run: EngineRunRow): string | null {
 }
 
 /**
- * Sous Continuity : un writer ACTIVE (quel que soit le statut moteur, déjà écrit
- * ou non), ou un writer passé et une mission que la reprise ne refuse pas encore.
+ * Sous Continuity : un writer ACTIVE, CREATED (avant son bail) ou en attente du Gate (quel que soit le
+ * statut moteur, déjà écrit ou non), ou un writer passé et une mission que la reprise ne refuse pas encore.
  */
 function underContinuity(id: string, status: EngineRunStatus): boolean {
-  if (db.prepare("SELECT 1 FROM continuity_mission_runs WHERE mission_id=? AND state='ACTIVE'").get(id)) return true;
+  if (db.prepare(
+    "SELECT 1 FROM continuity_mission_runs WHERE mission_id=? AND state IN ('ACTIVE','CREATED','AWAITING_GATE')",
+  ).get(id)) return true;
   return !CONTINUITY_TERMINAL.has(status)
     && db.prepare("SELECT 1 FROM continuity_mission_runs WHERE mission_id=? LIMIT 1").get(id) !== undefined;
 }
