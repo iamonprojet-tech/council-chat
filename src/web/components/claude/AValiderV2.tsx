@@ -25,6 +25,11 @@ import { canTakeOver, parseTakeovers, shownConfirmId, TAKE_CONFIRM, takenLine, t
 import { lookFor } from "../../lib/pixel_avatars.ts";
 import { AIAvatar, PixelAvatarsContext } from "../PixelAvatar.tsx";
 import { DAY_CHANGED, TOOLBAR_SLOT } from "./ShellV2.tsx";
+import { decidedLine, hourLabel, undoRoute, UNDO_MS } from "../../lib/decision_card.ts";
+import { Button } from "../ui/button.tsx";
+import { CardStack } from "../ui/card-stack.tsx";
+import { DECISION_SURFACE, DecidedLine, DecisionCard } from "../ui/decision-card.tsx";
+import { useV3 } from "./useV3.ts";
 
 type Detail =
   | { kind: "question"; q: HumanQuestion | null }
@@ -109,6 +114,8 @@ interface Outcome {
   done: boolean;
   error: string | null;
   detail: Detail | null;
+  /** Route d'arrêt qui vaut « Annuler » : seulement si le serveur dit l'effet pas encore parti. */
+  undo?: string | null;
 }
 
 const AGENTIC_STALE = "L’action a changé ou a expiré : relisez-la avant de décider.";
@@ -118,6 +125,7 @@ const RETRY_NOT_YET = "Pas encore possible : l’envoi précédent peut encore p
 async function sendDecision(item: InboxItem, d: Detail, decision: "approved" | "denied", answer: string): Promise<Outcome> {
   const id = encodeURIComponent(item.ref);
   const ok: Outcome = { done: true, error: null, detail: null };
+  const okFrom = (r: Reply): Outcome => ({ ...ok, undo: undoRoute(item.kind, item.ref, decision, r.body) });
   if (d.kind === "question") {
     const res = await api.questions.answer(item.ref, answer.trim());
     return res.ok ? ok : { done: false, error: res.error, detail: null };
@@ -135,7 +143,7 @@ async function sendDecision(item: InboxItem, d: Detail, decision: "approved" | "
   if (d.kind === "engine_plan") {
     const r = await postJson(`/api/engine/runs/${id}/approve-plan`, planDecisionBody(d.run, decision));
     const b = r.body as { ok?: unknown; code?: unknown } | null;
-    if (b && b.ok === true) return ok;
+    if (b && b.ok === true) return okFrom(r);
     // Confirmation réémise ou sécurisée : le serveur renvoie le run à jour, à relire avant un second clic.
     const fresh = parseEngineRun(r.body);
     if (fresh) return { done: false, error: errorOf(r), detail: { kind: "engine_plan", run: fresh, fiche: await loadFiche(item) } };
@@ -150,7 +158,7 @@ async function sendDecision(item: InboxItem, d: Detail, decision: "approved" | "
     if (r.status === 202 || (b && b.needs_human)) return { done: false, error: null, detail: await loadDetail(item, []) };
     // Refus après accord consommé (exécution en échec : workflow « failed ») : le détail relu
     // n'offre plus de bouton, aucun second clic sur une confirmation déjà utilisée.
-    return r.status < 300 ? ok : { done: false, error: errorOf(r), detail: await loadDetail(item, []).catch(() => null) };
+    return r.status < 300 ? okFrom(r) : { done: false, error: errorOf(r), detail: await loadDetail(item, []).catch(() => null) };
   }
   if (d.kind === "agentic_run" && agenticDecidable(d.pending)) {
     // Accord porté par la confirmation de la fiche affichée, jamais sans elle.
@@ -161,7 +169,7 @@ async function sendDecision(item: InboxItem, d: Detail, decision: "approved" | "
     if (r.status !== 200) return { done: false, error: errorOf(r), detail: null };
     // Repris puis arrêté sur une nouvelle action : relue, elle se décide à son tour.
     const b = r.body as { status?: unknown } | null;
-    return b && b.status === "needs_confirm" ? { done: false, error: null, detail: await loadDetail(item, []) } : ok;
+    return b && b.status === "needs_confirm" ? { done: false, error: null, detail: await loadDetail(item, []) } : okFrom(r);
   }
   // Telegram : aucune décision depuis cet écran (aucun bouton ne mène ici).
   return { done: false, error: "Cette demande ne se décide pas ici.", detail: null };
@@ -306,14 +314,16 @@ interface PreviewProps {
   editing: string | null;
   onDraft: (text: string) => void;
   onEdit: (text: string | null) => void;
+  /** v3 : les réponses proposées sont dans la carte de décision (touches 1 2 3). */
+  numbered?: boolean;
 }
 
-function Preview({ d, draft, editing, onDraft, onEdit }: PreviewProps): React.ReactElement {
+function Preview({ d, draft, editing, onDraft, onEdit, numbered }: PreviewProps): React.ReactElement {
   if (d.kind === "question") {
     return (
       <div className="v2av-preview">
         <div className="v2av-sec"><h3>Votre réponse</h3></div>
-        {d.q && d.q.options.length > 0 && (
+        {d.q && d.q.options.length > 0 && !numbered && (
           <div className="v2av-opts" role="group" aria-label="Réponses proposées">
             {d.q.options.map((o) => (
               <button key={o} type="button" className="v2av-opt" aria-pressed={draft === o} onClick={() => onDraft(o)}>{o}</button>
@@ -452,9 +462,24 @@ function Taken(p: TakenProps): React.ReactElement | null {
 
 interface AValiderV2Props {
   onOpen: (target: DayTarget) => void;
+  /** v3, Accueil : « Vous attendent », les demandes en pile de cartes, sans liste. */
+  stack?: boolean;
 }
 
-export function AValiderV2({ onOpen }: AValiderV2Props): React.ReactElement {
+/** Décision prise ici, repliée en une ligne (v3) ; `undo` tant que l'arrêt vaut encore « Annuler ». */
+interface Decided {
+  key: string;
+  title: string;
+  line: string;
+  undo: string | null;
+}
+
+export function AValiderV2({ onOpen, stack = false }: AValiderV2Props): React.ReactElement {
+  const v3 = useV3();
+  const [decided, setDecided] = useState<Decided[]>([]);
+  const card = useRef<HTMLElement>(null);
+  // Carte à focaliser au prochain détail chargé (ligne choisie, décision prise) : `Entrée` décide.
+  const focusCard = useRef(false);
   const [items, setItems] = useState<InboxItem[] | null>(null);
   const [more, setMore] = useState(0);
   const [total, setTotal] = useState(0);
@@ -603,6 +628,7 @@ export function AValiderV2({ onOpen }: AValiderV2Props): React.ReactElement {
 
   const done = (key: string): void => {
     stick.current = null;
+    focusCard.current = true;
     setSelected(nextKey(visible, key));
     setItems((list) => (list ?? []).filter((i) => i.key !== key));
     // Le total suit la liste tout de suite ; la relecture ci-dessous le resynchronise.
@@ -618,7 +644,15 @@ export function AValiderV2({ onOpen }: AValiderV2Props): React.ReactElement {
     setActionErr(null);
     try {
       const out = await sendDecision(current, detail, decision, draft);
-      if (out.done) done(current.key);
+      if (out.done) {
+        const verdict = detail.kind === "question" ? "answered" : decision;
+        const key = current.key;
+        setDecided((list) => [{ key, title: current.title, line: decidedLine(verdict, new Date()), undo: out.undo ?? null },
+          ...list.filter((x) => x.key !== key)].slice(0, 3));
+        // « Annuler » offert 5 s (SYSTEME v3 §1.2), puis la ligne ne garde que l'heure.
+        if (out.undo) setTimeout(() => setDecided((list) => list.map((x) => (x.key === key ? { ...x, undo: null } : x))), UNDO_MS);
+        done(current.key);
+      }
       // Workflow arrêté sur une étape : la liste relue le présente comme tel (source durable).
       else if (out.detail && out.detail.kind === "workflow" && out.detail.wf.checkpoint) void load();
       if (!out.done && shown.current === current.key) {
@@ -698,6 +732,22 @@ export function AValiderV2({ onOpen }: AValiderV2Props): React.ReactElement {
     }
   };
 
+  // « Annuler » = la route d'arrêt existante (contrat #286) ; la ligne dit ce qui s'est passé.
+  const undo = async (x: Decided): Promise<void> => {
+    if (!x.undo) return;
+    const url = x.undo;
+    setDecided((list) => list.map((y) => (y.key === x.key ? { ...y, undo: null } : y)));
+    const r = await postJson(url, {}).catch(() => null);
+    const line = r && r.status < 300 ? `Approuvé puis arrêté à ${hourLabel(new Date())}` : `${x.line} · arrêt refusé${r ? ` : ${errorOf(r)}` : ""}`;
+    setDecided((list) => list.map((y) => (y.key === x.key ? { ...y, line } : y)));
+    void load();
+  };
+
+  useEffect(() => {
+    if (v3 && currentKey && detail && focusCard.current) card.current?.focus();
+    if (!v3 || !currentKey || detail) focusCard.current = false;
+  }, [v3, currentKey, detail]);
+
   const counts = tabCounts(items ?? [], total);
   const pick = (t: InboxTab): void => {
     // Changer d'onglet, c'est quitter l'élément : son refus affiché ne le retient plus.
@@ -716,6 +766,61 @@ export function AValiderV2({ onOpen }: AValiderV2Props): React.ReactElement {
   const canDeny = detail !== null && deniable(detail);
   const canEdit = detail !== null && detail.kind === "broker" && brokerEditable(detail.effect);
   const note = detail ? noteOf(detail) : "";
+  const heading = current && current.kind === "question" && detail && detail.kind === "question" && detail.q ? detail.q.question : current?.title;
+  const decidedLines = decided.map((x) => <DecidedLine key={x.key} title={x.title} line={x.line} onUndo={x.undo ? () => void undo(x) : undefined} />);
+  const decisionCard = current && (
+    <DecisionCard
+      ref={card}
+      titleId="v2av-h"
+      meta={detail && <Crumb {...crumbOf(current, detail, now)} />}
+      title={heading}
+      options={detail && detail.kind === "question" && detail.q ? detail.q.options : undefined}
+      chosen={draft}
+      onOption={setDraft}
+      primary={editing === null ? primary : null}
+      primaryDisabled={busy || blocked}
+      busy={busy}
+      onPrimary={() => void decide("approved")}
+      onDeny={canDeny ? () => void decide("denied") : undefined}
+      note={note}
+      error={actionErr ?? detailErr}
+      extra={<>
+        {current.target && <Button variant="quiet" onClick={() => onOpen(current.target as DayTarget)}><ArrowUpRight aria-hidden="true" />Ouvrir</Button>}
+        {canTakeOver(current.kind) && <Button variant="quiet" disabled={busy} onClick={() => setConfirmTake(true)}><Hand aria-hidden="true" />Je le fais moi-même</Button>}
+        {canEdit && (editing === null
+          ? <Button onClick={() => setEditing(detail !== null && detail.kind === "broker" ? detail.effect.texte : null)}><Pencil aria-hidden="true" />Modifier</Button>
+          : <Button disabled={busy} onClick={() => void saveEdit()}><Pencil aria-hidden="true" />Proposer ce texte</Button>)}
+      </>}
+      footer={confirmTake ? (
+        <div className="flex flex-wrap items-center justify-end gap-2">
+          <span className="mr-auto text-meta text-ink-2">{TAKE_CONFIRM}</span>
+          <Button variant="quiet" onClick={() => setConfirmTake(false)}>Annuler</Button>
+          <Button variant="primary" loading={busy} onClick={() => void takeOver()}><Hand aria-hidden="true" />Je m’en occupe</Button>
+        </div>
+      ) : undefined}
+    >
+      {detail && <><Facts facts={factsOf(detail)} /><Preview d={detail} draft={draft} editing={editing} onDraft={setDraft} onEdit={setEditing} numbered /></>}
+    </DecisionCard>
+  );
+
+  if (stack) {
+    // Accueil v3 : la demande courante devant, les autres en tranche derrière elle.
+    const pile = current ? [current, ...visible.filter((i) => i !== current)] : [];
+    return (
+      <section aria-labelledby="v3-wait-h" className="col-span-full flex max-w-[720px] min-w-0 flex-col gap-2" data-slot="waiting">
+        <h2 className="m-0! text-section font-semibold text-ink-1" id="v3-wait-h">Vous attendent</h2>
+        {err && <p className="m-0! text-meta text-danger" role="alert">Impossible de charger les demandes : {err}</p>}
+        {decidedLines}
+        {items === null && !err ? <div aria-hidden="true" className="h-28 animate-pulse rounded-lg bg-fill-active motion-reduce:animate-none" />
+          : pile.length === 0 && !err ? (
+            <p className="m-0! flex flex-col gap-0.5 py-2! text-ui text-ink-1">
+              <span className="font-medium">Rien ne vous attend.</span>
+              <span className="text-meta text-ink-3">Les IA travaillent ; vous serez prévenu ici.</span>
+            </p>
+          ) : <CardStack getKey={(i) => i.key} items={pile} surfaceClassName={DECISION_SURFACE}>{(i) => (i.key === currentKey ? decisionCard : null)}</CardStack>}
+      </section>
+    );
+  }
 
   return (
     <div className="v2av" data-open={open}>
@@ -724,6 +829,7 @@ export function AValiderV2({ onOpen }: AValiderV2Props): React.ReactElement {
       {/* Une erreur prime sur « Rien à valider » : jamais de fausse absence de demandes. */}
       {items !== null && items.length === 0 && !err ? (
         <div className="v2av-empty">
+          {v3 && decidedLines}
           <Inbox aria-hidden="true" />
           <p>{emptyMessage("to_validate")}</p>
           <Taken list={taken} err={takenErr} doing={doing} now={now} onDone={(id) => void markDone(id)} />
@@ -741,7 +847,7 @@ export function AValiderV2({ onOpen }: AValiderV2Props): React.ReactElement {
                 {visible.map((it) => (
                   <li key={it.key}>
                     <button type="button" className="v2av-row" aria-current={current !== null && it.key === current.key ? "true" : undefined}
-                      onClick={() => { if (it.key !== currentKey) stick.current = null; setSelected(it.key); setOpen(true); }}>
+                      onClick={() => { if (it.key !== currentKey) stick.current = null; focusCard.current = true; setSelected(it.key); setOpen(true); }}>
                       <b>{it.title}</b>
                       <span className="v2av-row__sum">{it.summary}</span>
                       <span className="v2av-row__foot">
@@ -758,7 +864,14 @@ export function AValiderV2({ onOpen }: AValiderV2Props): React.ReactElement {
             <Taken list={taken} err={takenErr} doing={doing} now={now} onDone={(id) => void markDone(id)} />
           </div>
           <section className="v2av-detail" aria-labelledby="v2av-h">
-            {current && (
+            {current && v3 && (
+              <div className="v2av-body flex flex-col gap-2">
+                <button type="button" className="v2av-back" onClick={() => setOpen(false)}><ChevronLeft aria-hidden="true" />À valider</button>
+                {decidedLines}
+                {decisionCard}
+              </div>
+            )}
+            {current && !v3 && (
               <>
                 <div className="v2av-body">
                   <button type="button" className="v2av-back" onClick={() => setOpen(false)}><ChevronLeft aria-hidden="true" />À valider</button>

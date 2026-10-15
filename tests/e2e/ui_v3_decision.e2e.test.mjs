@@ -1,0 +1,140 @@
+// Interface v3, carte de décision (1.6), vrai serveur de labo : À valider, Accueil, question du fil (réponse réelle).
+// Runs agentiques simulés (leur semis réel exige des confirmations signées) ; corps envoyés vérifiés.
+
+import { strict as assert } from "node:assert";
+import { DatabaseSync } from "node:sqlite";
+import { after, before, describe, it } from "node:test";
+
+import { startHarness } from "./harness.mjs";
+
+let harness;
+before(async () => {
+  harness = await startHarness({ port: 8996, fixtureConnector: true });
+  const db = new DatabaseSync(harness.dbPath);
+  try {
+    const at = new Date(Date.now() - 60_000).toISOString();
+    db.prepare("INSERT INTO conversations(id,title,mode,created_at,updated_at) VALUES(?,?,?,?,?)").run("dc-conv", "Pose chez M. Garnier", "direct", at, at);
+    db.prepare(`INSERT INTO messages (id,conversation_id,role,author_id,author_name,tier,round,content,status,meta,created_at)
+      VALUES(?,?,?,?,?,?,?,?,?,?,?)`).run("dc-m1", "dc-conv", "user", "user", "Vous", 1, 1, "Planifie la pose chez M. Garnier", "done", "{}", at);
+    db.prepare("INSERT INTO approvals(id,kind,ref_id,subject,payload_json,status,created_at) VALUES(?,?,?,?,?,?,?)").run("dc-q", "question", "dc-conv",
+      "Quel jour pour la pose ?", JSON.stringify({ conversation_id: "dc-conv", question: "Quel jour pour la pose ?", options: ["Mardi", "Jeudi", "Vendredi"] }), "pending", at);
+  } finally { db.close(); }
+}, { timeout: 120_000 });
+after(async () => harness?.close());
+
+const json = (route, body, status = 200) => route.fulfill({ status, contentType: "application/json", body: JSON.stringify(body) }).catch(() => undefined);
+const ago = (min) => new Date(Date.now() - min * 60_000).toISOString();
+const RUNS = { "dc-a": "Relancer M. Lefèvre pour la facture F-2026-118", "dc-b": "Envoyer le devis Perrin" };
+// dc-a : accord avant tout effet (cancellable) ; dc-b : effet déjà parti.
+const REPLY = { "dc-a": { cancellable: true, effect_started_at: null }, "dc-b": { cancellable: false, effect_started_at: new Date().toISOString() } };
+
+async function mock(page, sent) {
+  await page.route(/\/api\/(day$|day\/fiche\/agentic_run|agentic\/runs\/dc-|tools\/pending)/, async (route) => {
+    const req = route.request();
+    const path = decodeURIComponent(new URL(req.url()).pathname);
+    const id = Object.keys(RUNS).find((k) => path.includes(k));
+    if (path === "/api/day") {
+      const day = await route.fetch().then((r) => r.json()).catch(() => null);
+      if (!day) return undefined;
+      const items = Object.keys(RUNS).filter((k) => !sent.gone.includes(k)).map((k, i) => ({ id: `agentic_run:${k}`, title: RUNS[k], status: "needs_confirm",
+        at: ago(5 + i), target: { nav: "agentic-runs" }, agent_ids: [] }));
+      return json(route, { ...day, to_validate: { items, total: items.length } });
+    }
+    if (path === "/api/tools/pending") {
+      return json(route, { ok: true, pending: Object.keys(RUNS).map((k) => ({ id: `cf-${k}`, tool_id: "gmail.send", risk_level: "high", status: "pending",
+        expires_at: new Date(Date.now() + 3_600_000).toISOString(), action_sha256: k.slice(-1).repeat(64), args_json: "{}" })) });
+    }
+    if (path.startsWith("/api/day/fiche/")) {
+      const v = (valeur) => ({ valeur });
+      return json(route, { ok: true, fiche: { type: "agentic_run", id, confirm_id: `cf-${id}`, quoi: v("Envoyer un e-mail"), cible: v(null), cout: v(null),
+        reversible: v(null), prepare_par: v("claude"), apercu: v(`{ "objet": "${RUNS[id]}" }`) } });
+    }
+    if (path.endsWith("/approve") || path.endsWith("/stop")) {
+      sent.posts.push([path, req.postDataJSON()]);
+      if (path.endsWith("/stop")) return json(route, { ok: true });
+      sent.gone.push(id);
+      return json(route, { ok: true, status: "running", run_id: id, ...REPLY[id] });
+    }
+    return json(route, { ok: true, events: [], run: { id, conversation_id: "dc-conv", goal: RUNS[id], model: "claude", status: "needs_confirm",
+      pending_tool_id: "gmail.send", confirm_id: `cf-${id}`, created_at: ago(5) } });
+  });
+}
+
+const setFeature = (page, key, value) => page.evaluate(async ([k, v]) => (await fetch("/api/settings/features", {
+  method: "POST", credentials: "same-origin", headers: { "content-type": "application/json" }, body: JSON.stringify({ key: k, value: v }),
+})).json(), [key, value]);
+
+async function openV3(space) {
+  const sent = { gone: [], posts: [] };
+  const { ctx, page } = await harness.newPage({ beforeGoto: (p) => mock(p, sent) });
+  for (const k of ["ui.v2.enabled", "ui.v3.enabled"]) assert.equal((await setFeature(page, k, true)).ok, true, k);
+  await page.reload({ waitUntil: "networkidle" });
+  await page.waitForFunction(() => document.documentElement.classList.contains("v3"));
+  await page.getByRole("navigation", { name: "Espaces" }).getByRole("button", { name: space }).click();
+  return { ctx, page, sent };
+}
+
+/** « Approuvé à 16 h 20 » : l'heure réelle de la décision, à la minute près. */
+function assertHour(text, verb) {
+  const m = /(Approuvé|Répondu) à (\d{1,2}) h (\d{2})/.exec(text);
+  assert.equal(m?.[1], verb, text);
+  const now = new Date();
+  const diff = Math.abs(now.getHours() * 60 + now.getMinutes() - (Number(m[2]) * 60 + Number(m[3])));
+  assert.ok(diff <= 1 || diff >= 1439, text);
+}
+
+const card = (page) => page.locator("[data-slot=decision-card]");
+
+describe("interface v3 : carte de décision", () => {
+  it("À valider : 1 clic approuve, repli « Approuvé à … · Annuler » qui appelle l'arrêt ; Entrée décide la suivante, sans Annuler (effet parti)", async () => {
+    const { ctx, page, sent } = await openV3(/^À valider/);
+    try {
+      await card(page).getByRole("heading", { name: RUNS["dc-a"] }).waitFor();
+      await card(page).getByRole("button", { name: /Approuver/ }).click();
+      const done = page.locator("[data-slot=decided-line]", { hasText: RUNS["dc-a"] });
+      assertHour(await done.innerText(), "Approuvé");
+      // La suivante est devant, focalisée : Entrée l'approuve.
+      await card(page).getByRole("heading", { name: RUNS["dc-b"] }).waitFor();
+      await page.waitForFunction(() => document.activeElement?.getAttribute("data-slot") === "decision-card");
+      await page.keyboard.press("Enter");
+      const second = page.locator("[data-slot=decided-line]", { hasText: RUNS["dc-b"] });
+      assertHour(await second.innerText(), "Approuvé");
+      assert.equal(await second.getByRole("button", { name: "Annuler" }).count(), 0, "effet parti : pas d'Annuler");
+      await done.getByRole("button", { name: "Annuler" }).click();
+      await done.getByText(/Approuvé puis arrêté à/).waitFor();
+      assert.deepEqual(sent.posts.map(([p, b]) => [p, b.decision ?? null]), [
+        ["/api/agentic/runs/dc-a/approve", "approved"], ["/api/agentic/runs/dc-b/approve", "approved"], ["/api/agentic/runs/dc-a/stop", null]]);
+      assert.equal(sent.posts[0][1].action_sha256, "a".repeat(64), "l'accord porte l'empreinte de l'action affichée");
+    } finally { await ctx.close(); }
+  });
+
+  it("Accueil : « Vous attendent » en pile ; Entrée approuve la carte de devant, la suivante passe devant", async () => {
+    const { ctx, page, sent } = await openV3("Accueil");
+    try {
+      const wait = page.locator("[data-slot=waiting]");
+      await wait.getByRole("heading", { name: "Vous attendent" }).waitFor();
+      assert.equal(await wait.locator("[data-slot=card-stack]").getAttribute("data-stack-count"), "2");
+      await card(page).getByRole("heading", { name: RUNS["dc-a"] }).waitFor();
+      await card(page).focus();
+      await page.keyboard.press("Enter");
+      await card(page).getByRole("heading", { name: RUNS["dc-b"] }).waitFor();
+      assertHour(await wait.locator("[data-slot=decided-line]").innerText(), "Approuvé");
+      assert.deepEqual(sent.posts.map(([p]) => p), ["/api/agentic/runs/dc-a/approve"]);
+    } finally { await ctx.close(); }
+  });
+
+  it("fil : la question se décide sur place, 2 répond « Jeudi » (réponse réelle), repli « Répondu à … »", async () => {
+    const { ctx, page } = await openV3("Discussions");
+    try {
+      await page.locator(".bclaude__side").getByText("Pose chez M. Garnier").click();
+      await card(page).getByRole("heading", { name: "Quel jour pour la pose ?" }).waitFor();
+      await card(page).focus();
+      await page.keyboard.press("2");
+      const done = page.locator("[data-slot=thread-decisions] [data-slot=decided-line]");
+      assertHour(await done.innerText(), "Répondu");
+      const q = await page.evaluate(async () => (await fetch("/api/questions?status=pending", { credentials: "same-origin" })).json());
+      assert.equal(q.questions.some((x) => x.id === "dc-q"), false, "la question n'est plus en attente");
+      await page.getByText("Jeudi", { exact: true }).first().waitFor();
+    } finally { await ctx.close(); }
+  });
+});
