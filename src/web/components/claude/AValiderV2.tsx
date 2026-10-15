@@ -34,6 +34,10 @@ import { Skeleton } from "../ui/skeleton.tsx";
 import { Textarea } from "../ui/textarea.tsx";
 import { DECISION_SURFACE, DecidedLine, DecisionCard } from "../ui/decision-card.tsx";
 import { useV3 } from "./useV3.ts";
+import { renewKeys, rowState, stepFrom, stepKey } from "../../lib/a_valider_v3.ts";
+import { cn } from "../../lib/cn.ts";
+import { SegmentedControl } from "../ui/segmented-control.tsx";
+import { StatusDot } from "../ui/status-dot.tsx";
 
 type Detail =
   | { kind: "question"; q: HumanQuestion | null }
@@ -479,6 +483,7 @@ type Decided = { key: string; title: string; line: string; undo: string | null; 
 
 export function AValiderV2({ onOpen, stack = false }: AValiderV2Props): React.ReactElement {
   const v3 = useV3();
+  const [renew, setRenew] = useState<ReadonlySet<string>>(new Set());
   const [decided, setDecided] = useState<Decided[]>([]);
   const card = useRef<HTMLElement>(null);
   // Carte à focaliser au prochain détail chargé (ligne choisie, décision prise) : `Entrée` décide.
@@ -547,6 +552,7 @@ export function AValiderV2({ onOpen, stack = false }: AValiderV2Props): React.Re
         setErr(typeof e === "string" ? e : "réponse illisible");
         return;
       }
+      setRenew(renewKeys(day));
       const qList = parseQuestions(qs);
       setQuestions(qList);
       const down: string[] = [];
@@ -758,6 +764,24 @@ export function AValiderV2({ onOpen, stack = false }: AValiderV2Props): React.Re
     if (!v3 || !currentKey || detail) focusCard.current = false;
   }, [v3, currentKey, detail]);
 
+  // v3 : J/K et ↑/↓ passent d'une demande à l'autre (SYSTEME v3 §1.3) ; la carte prend le focus.
+  const step = useRef({ keys: [] as string[], at: null as string | null });
+  step.current = { keys: visible.map((i) => i.key), at: currentKey };
+  useEffect(() => {
+    if (!v3 || stack) return;
+    const onKey = (e: KeyboardEvent): void => {
+      const d = stepKey(e.key, (e.target as HTMLElement).tagName, e.metaKey || e.ctrlKey || e.altKey);
+      const next = d ? stepFrom(step.current.keys, step.current.at, d) : null;
+      if (!d || !next) return;
+      e.preventDefault();
+      if (next !== step.current.at) stick.current = null;
+      focusCard.current = true;
+      setSelected(next);
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [v3, stack]);
+
   const counts = tabCounts(items ?? [], total);
   const pick = (t: InboxTab): void => {
     // Changer d'onglet, c'est quitter l'élément : son refus affiché ne le retient plus.
@@ -792,7 +816,7 @@ export function AValiderV2({ onOpen, stack = false }: AValiderV2Props): React.Re
       options={detail && detail.kind === "question" && detail.q ? detail.q.options : undefined}
       chosen={draft}
       onOption={(o) => { setDraft(o); void decide("approved", o); }}
-      primary={editing === null ? primary : null}
+      primary={editing === null ? (primary && detail?.kind === "engine_plan" && renew.has(current.key) ? "Renouveler" : primary) : null}
       primaryDisabled={busy || blocked}
       busy={busy}
       onPrimary={() => void decide("approved")}
@@ -850,6 +874,69 @@ export function AValiderV2({ onOpen, stack = false }: AValiderV2Props): React.Re
     );
   }
 
+  if (v3) {
+    const filters = [{ id: "all", label: `Tout ${counts.all}` }, { id: "actions", label: `Actions ${counts.actions}` },
+      { id: "questions", label: `Questions ${counts.questions}` }] as const;
+    const takenList = <Taken list={taken} err={takenErr} doing={doing} now={now} onDone={(id) => void markDone(id)} />;
+    return (
+      <div className="grid h-full min-h-0 grid-cols-[360px_minmax(0,1fr)] bg-bg text-ui text-ink-1 max-[900px]:grid-cols-1" data-slot="a-valider">
+        <h1 className="sr-only">À valider</h1>
+        {items !== null && items.length === 0 && !err ? (
+          // SYSTEME v3 §1.6 ; une erreur prime : jamais de fausse absence de demandes.
+          <div className="col-span-full mx-auto flex w-full max-w-[720px] flex-col gap-2 px-6! py-10!">
+            {decidedLines}
+            <p className="m-0! text-ui font-medium text-ink-1">Rien à valider.</p>
+            <p className="m-0! text-meta text-ink-3">Les demandes des IA arrivent ici, et sur Telegram si vous l’avez activé.</p>
+            <Button className="self-start" onClick={() => onOpen({ nav: "settings" })}>Régler les notifications</Button>
+            {takenList}
+          </div>
+        ) : (
+          <>
+            <div className={cn("flex min-h-0 flex-col gap-2 overflow-auto border-r border-line p-3!", open && "max-[900px]:hidden")}>
+              <SegmentedControl aria-label="Filtrer les demandes" onChange={pick} options={filters} value={tab} />
+              {err && <p className="m-0! text-meta text-danger" role="alert">Impossible de charger les demandes : {err}</p>}
+              {missing.length > 0 && <p className="m-0! text-meta text-danger" role="alert">Liste complète, mais détail indisponible pour l’instant : {missing.join(", ")}.</p>}
+              {items === null ? [0, 1, 2].map((i) => <div aria-hidden="true" className="h-11 animate-pulse rounded-md bg-fill-active motion-reduce:animate-none" key={i} />)
+                : visible.length === 0 ? <p className="m-0! p-2! text-meta text-ink-3">{tab === "questions" ? "Aucune question en attente." : "Aucune action en attente."}</p> : (
+                  <ul aria-label="Demandes à valider" className="m-0! flex list-none flex-col p-0!" id="v2av-list">
+                    {visible.map((it) => {
+                      const st = rowState(it.kind, renew.has(it.key));
+                      return (
+                        <li key={it.key}>
+                          <button aria-current={it.key === currentKey ? "true" : undefined} data-slot="list-row" type="button"
+                            className="grid h-11 w-full grid-cols-[24px_minmax(0,1fr)_auto] items-center gap-x-2 rounded-md px-2! text-left font-ui! outline-none hover:bg-fill-hover focus-visible:shadow-(--focus) aria-[current=true]:bg-fill-active"
+                            onClick={() => { if (it.key !== currentKey) stick.current = null; focusCard.current = true; setSelected(it.key); setOpen(true); }}>
+                            <span className="grid place-items-center"><StatusDot status={st.dot} /></span>
+                            <span className="flex min-w-0 flex-col">
+                              <span className="truncate text-ui font-medium text-ink-1">{it.title}</span>
+                              <span className="truncate text-meta text-ink-3">{it.summary}</span>
+                            </span>
+                            <span className="flex flex-col items-end text-micro text-ink-3">
+                              <span className={cn(st.dot === "paused" && "text-warn")}>{st.label}</span>
+                              <time dateTime={it.at}>{shortAge(it.at, now)}</time>
+                            </span>
+                          </button>
+                        </li>
+                      );
+                    })}
+                  </ul>
+                )}
+              {more > 0 && <p className="m-0! p-2! text-meta text-ink-3">{more} demande{more > 1 ? "s" : ""} plus ancienne{more > 1 ? "s" : ""} non affichée{more > 1 ? "s" : ""}.</p>}
+              {takenList}
+            </div>
+            <section aria-labelledby="v2av-h" className={cn("min-h-0 overflow-auto px-6! py-6! max-[900px]:px-4!", !open && "max-[900px]:hidden")}>
+              <div className="mx-auto flex max-w-[720px] flex-col gap-2">
+                <Button className="self-start min-[901px]:hidden" onClick={() => setOpen(false)} size="sm" variant="quiet"><ChevronLeft aria-hidden="true" />À valider</Button>
+                {decidedLines}
+                {decisionCard}
+              </div>
+            </section>
+          </>
+        )}
+      </div>
+    );
+  }
+
   return (
     <div className="v2av" data-open={open}>
       <h1 className="sr-only">À valider</h1>
@@ -857,7 +944,6 @@ export function AValiderV2({ onOpen, stack = false }: AValiderV2Props): React.Re
       {/* Une erreur prime sur « Rien à valider » : jamais de fausse absence de demandes. */}
       {items !== null && items.length === 0 && !err ? (
         <div className="v2av-empty">
-          {v3 && decidedLines}
           <Inbox aria-hidden="true" />
           <p>{emptyMessage("to_validate")}</p>
           <Taken list={taken} err={takenErr} doing={doing} now={now} onDone={(id) => void markDone(id)} />
@@ -892,15 +978,7 @@ export function AValiderV2({ onOpen, stack = false }: AValiderV2Props): React.Re
             <Taken list={taken} err={takenErr} doing={doing} now={now} onDone={(id) => void markDone(id)} />
           </div>
           <section className="v2av-detail" aria-labelledby="v2av-h">
-            {/* Les décisions récentes (et leur « Annuler ») restent à l'écran même si l'onglet n'a plus de demande. */}
-            {v3 && (current || decided.length > 0) && (
-              <div className="v2av-body flex flex-col gap-2">
-                {current && <button type="button" className="v2av-back" onClick={() => setOpen(false)}><ChevronLeft aria-hidden="true" />À valider</button>}
-                {decidedLines}
-                {current && decisionCard}
-              </div>
-            )}
-            {current && !v3 && (
+            {current && (
               <>
                 <div className="v2av-body">
                   <button type="button" className="v2av-back" onClick={() => setOpen(false)}><ChevronLeft aria-hidden="true" />À valider</button>

@@ -1,0 +1,122 @@
+// Interface v3, écran À valider (1.7), vrai serveur de labo : lignes de 44 px, détail ≤ 720 px, filtres en
+// contrôle segmenté, J/K et ↑/↓, « à renouveler » distinct, squelette, état vide, 390 px. Runs agentiques simulés.
+
+import { strict as assert } from "node:assert";
+import { DatabaseSync } from "node:sqlite";
+import { after, before, describe, it } from "node:test";
+
+import { startHarness } from "./harness.mjs";
+
+let harness;
+before(async () => {
+  harness = await startHarness({ port: 8998, fixtureConnector: true });
+  const db = new DatabaseSync(harness.dbPath);
+  try {
+    const at = new Date(Date.now() - 60 * 60_000).toISOString();
+    db.prepare("INSERT INTO conversations(id,title,mode,created_at,updated_at) VALUES(?,?,?,?,?)").run("av-conv", "Pose Garnier", "direct", at, at);
+    db.prepare("INSERT INTO approvals(id,kind,ref_id,subject,payload_json,status,created_at) VALUES(?,?,?,?,?,?,?)").run("av-q", "question", "av-conv",
+      "Quel jour pour la pose ?", JSON.stringify({ conversation_id: "av-conv", question: "Quel jour pour la pose ?", options: ["Mardi", "Jeudi"] }), "pending", at);
+  } finally { db.close(); }
+}, { timeout: 120_000 });
+after(async () => harness?.close());
+
+const json = (route, body, status = 200) => route.fulfill({ status, contentType: "application/json", body: JSON.stringify(body) }).catch(() => undefined);
+const ago = (min) => new Date(Date.now() - min * 60_000).toISOString();
+const RUNS = { "av-a": "Relancer M. Lefèvre pour la facture F-2026-118", "av-b": "Envoyer le devis Perrin" };
+
+async function mock(page, opts) {
+  await page.route(/\/api\/(day$|day\/fiche\/agentic_run|agentic\/runs\/av-|tools\/pending)/, async (route) => {
+    const path = decodeURIComponent(new URL(route.request().url()).pathname);
+    const id = Object.keys(RUNS).find((k) => path.includes(k));
+    if (path === "/api/day") {
+      if (opts.slow) await new Promise((r) => setTimeout(r, 1_500));
+      const day = await route.fetch().then((r) => r.json()).catch(() => null);
+      if (!day) return undefined;
+      // av-b : confirmation expirée, « à renouveler » (contrat #271).
+      const runs = Object.keys(RUNS).map((k, i) => ({ id: `agentic_run:${k}`, title: RUNS[k], status: "needs_confirm", at: ago(5 + i),
+        target: { nav: "agentic-runs" }, agent_ids: [], state: k === "av-b" ? "to_renew" : "ready" }));
+      const items = opts.empty ? [] : [...runs, ...day.to_validate.items];
+      return json(route, { ...day, to_validate: { items, total: items.length } });
+    }
+    if (path === "/api/tools/pending") return json(route, { ok: true, pending: [] });
+    if (path.startsWith("/api/day/fiche/")) return json(route, { ok: false, error: "introuvable" }, 404);
+    return json(route, { ok: true, events: [], run: { id, conversation_id: "av-conv", goal: RUNS[id], model: "claude", status: "needs_confirm",
+      pending_tool_id: "gmail.send", confirm_id: `cf-${id}`, created_at: ago(5) } });
+  });
+}
+
+const setFeature = (page, key, value) => page.evaluate(async ([k, v]) => (await fetch("/api/settings/features", {
+  method: "POST", credentials: "same-origin", headers: { "content-type": "application/json" }, body: JSON.stringify({ key: k, value: v }),
+})).json(), [key, value]);
+
+async function openInbox(opts = {}) {
+  const { ctx, page } = await harness.newPage({ width: opts.width, height: opts.height, beforeGoto: (p) => mock(p, opts) });
+  for (const k of ["ui.v2.enabled", "ui.v3.enabled"]) assert.equal((await setFeature(page, k, true)).ok, true, k);
+  await page.reload({ waitUntil: "networkidle" });
+  await page.waitForFunction(() => document.documentElement.classList.contains("v3"));
+  if (opts.width) await page.getByRole("button", { name: "Ouvrir le menu" }).click();
+  await page.getByRole("navigation", { name: "Espaces" }).getByRole("button", { name: /^À valider/ }).click();
+  return { ctx, page };
+}
+
+const rows = (page) => page.locator("[data-slot=list-row]");
+const heading = (page) => page.locator("#v2av-h");
+
+describe("interface v3 : À valider", () => {
+  it("lignes de 44 px, détail ≤ 720 px, filtres, J/K et ↑/↓, « à renouveler » distinct de « prête à approuver »", async () => {
+    const { ctx, page } = await openInbox();
+    try {
+      await rows(page).nth(2).waitFor();
+      assert.deepEqual([...new Set(await rows(page).evaluateAll((els) => els.map((e) => e.getBoundingClientRect().height)))], [44]);
+      assert.ok((await page.locator("[data-slot=decision-card]").evaluate((e) => e.getBoundingClientRect().width)) <= 720);
+      const row = (t) => rows(page).filter({ hasText: t });
+      await row(RUNS["av-a"]).getByText("prête à approuver").waitFor();
+      await row(RUNS["av-b"]).getByText("à renouveler").waitFor();
+      assert.equal(await row("Quel jour").getByText("à répondre").count(), 1);
+
+      const filters = page.getByRole("radiogroup", { name: "Filtrer les demandes" });
+      assert.deepEqual(await filters.getByRole("radio").allInnerTexts(), ["Tout 3", "Actions 2", "Questions 1"]);
+      await filters.getByRole("radio", { name: "Questions 1" }).click();
+      assert.deepEqual(await rows(page).allInnerTexts().then((t) => t.map((x) => x.split("\n")[0])), ["Quel jour pour la pose ?"]);
+      await filters.getByRole("radio", { name: "Tout 3" }).click();
+
+      // J/K et flèches : la ligne choisie et la carte suivent ; la carte prend le focus (Entrée décide).
+      const first = await heading(page).innerText();
+      await page.keyboard.press("j");
+      await page.waitForFunction((t) => document.getElementById("v2av-h")?.textContent !== t, first);
+      const second = await heading(page).innerText();
+      assert.equal(await rows(page).nth(1).getAttribute("aria-current"), "true");
+      await page.waitForFunction(() => document.activeElement?.getAttribute("data-slot") === "decision-card");
+      await page.keyboard.press("ArrowDown");
+      assert.equal(await rows(page).nth(2).getAttribute("aria-current"), "true");
+      await page.keyboard.press("k");
+      await page.keyboard.press("ArrowUp");
+      await page.waitForFunction((t) => document.getElementById("v2av-h")?.textContent === t, first);
+      assert.notEqual(first, second);
+      assert.equal(await rows(page).nth(0).getAttribute("aria-current"), "true");
+    } finally { await ctx.close(); }
+  });
+
+  it("chargement en squelette sans le mot « Chargement » ; état vide v3 avec son action", async () => {
+    const slow = await openInbox({ slow: true, empty: true });
+    try {
+      await slow.page.locator("[data-slot=a-valider] .animate-pulse").first().waitFor();
+      assert.equal(await slow.page.getByText(/Chargement/).count(), 0);
+      await slow.page.getByText("Rien à valider.", { exact: true }).waitFor();
+      await slow.page.getByText("Les demandes des IA arrivent ici, et sur Telegram si vous l’avez activé.").waitFor();
+      await slow.page.getByRole("button", { name: "Régler les notifications" }).waitFor();
+    } finally { await slow.ctx.close(); }
+  });
+
+  it("390 px : la liste, puis la demande et son retour ; aucun débordement", async () => {
+    const { ctx, page } = await openInbox({ width: 390, height: 844 });
+    try {
+      await rows(page).first().click();
+      await heading(page).waitFor();
+      assert.equal(await rows(page).first().isVisible(), false);
+      assert.equal(await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth), 0);
+      await page.getByRole("button", { name: "À valider", exact: true }).click();
+      await rows(page).first().waitFor();
+    } finally { await ctx.close(); }
+  });
+});
