@@ -82,6 +82,10 @@ Budget : eval cost-stop $10, Spheron $0.88/h, H24 ≥60M tokens/mois 30j.
 
 ## 7. JOURNAL
 
+### 2026-10-15 — Fiche obligatoire avant toute action à approuver (runs agentiques, plans de mission)
+Quoi : `GET /api/day/fiche/:key` (clés de `/api/day`) renvoie une fiche établie côté serveur (`src/server/day/fiche.ts`, module pur) : ce qui va se passer, cible, coût, réversible, préparé par, aperçu ; `null` = « inconnu », rien n'est déduit d'un nom d'outil (réversible « non » seulement sur capacité `irreversible`/`monetary` déclarée, « oui » seulement pour un outil déclaré en lecture seule ; cible seulement pour un schéma d'arguments connu). L'écran À valider (v2) affiche ces six lignes pour ces deux types et n'approuve pas sans la fiche de la confirmation affichée. Autres types : 422 « fiche non disponible pour ce type », affichage inchangé.
+Pourquoi : exigence de Bibi, les faits étaient fabriqués côté client. Branche `feat/fiche-demande-20261015`. Workflows : PR suivante.
+
 ### 2026-05-25 nuit — PHASE 2 (PR-A + PR-B + PR-C, Bibi parti, 4 principes Karpathy)
 **Mandat** : `docs/AUTONOMOUS_DIRECTIVE.md` mis à jour avec 4 principes Karpathy + pattern AutoResearch Loop. Phase 2 = 3 PRs séquentielles puis stop. PR-OMEGA-5 AUTO-IMPROVE explicitement reporté à Bibi (territoire safety).
 
