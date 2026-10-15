@@ -53,14 +53,14 @@ function seed() {
   const db = new DatabaseSync(harness.dbPath, { timeout: 5_000 });
   try {
     const run = db.prepare(`INSERT INTO agentic_runs
-      (id,user_id,conversation_id,goal,model,status,iterations,tool_calls,created_at,updated_at) VALUES (?,?,?,?,?,?,?,?,?,?)`);
-    run.run("b-claude", "bibi", "agentic:b1", "Rédiger le devis Perrin", "opus", "running", 3, 7, at(360_000), at(5_000));
+      (id,user_id,conversation_id,goal,model,status,iterations,tool_calls,created_at,updated_at,agent_ids_json) VALUES (?,?,?,?,?,?,?,?,?,?,?)`);
+    run.run("b-claude", "bibi", "agentic:b1", "Rédiger le devis Perrin", "opus", "running", 3, 7, at(360_000), at(5_000), '["claude"]');
     // Une réponse déjà commencée avant l'ouverture du bureau : relue depuis la conversation.
     db.prepare("INSERT INTO conversations(id,title,mode,created_at,updated_at) VALUES(?,?,?,?,?)").run("b-solo", "Relance Lefèvre", "direct", at(30_000), new Date(Date.now() + 3_600_000).toISOString());
     db.prepare(`INSERT INTO messages (id,conversation_id,role,author_id,author_name,tier,round,content,status,meta,created_at)
       VALUES(?,?,?,?,?,?,?,?,?,?,?)`).run("b-solo-1", "b-solo", "assistant", "kimi", "Kimi", 1, 1, "", "streaming", "{}", at(20_000));
-    run.run("b-done", "bibi", "agentic:b3", "Migrer le cache", "openai/gpt-5", "done", 5, 12, at(900_000), at(600_000));
-    run.run("b-gemini", "bibi", "agentic:b2", "Trier les e-mails du matin", "google/gemini-2.5-pro", "needs_confirm", 2, 3, at(3_600_000), at(60_000));
+    run.run("b-done", "bibi", "agentic:b3", "Migrer le cache", "openai/gpt-5", "done", 5, 12, at(900_000), at(600_000), '["codex"]');
+    run.run("b-gemini", "bibi", "agentic:b2", "Trier les e-mails du matin", "google/gemini-2.5-pro", "needs_confirm", 2, 3, at(3_600_000), at(60_000), '["gemini"]');
   } finally {
     db.close();
   }

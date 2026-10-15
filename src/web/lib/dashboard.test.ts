@@ -132,16 +132,16 @@ describe("aiFamily", () => {
 
 const agentic = (o: Partial<AgenticRunInput> & { id: string }): AgenticRunInput => ({
   goal: "Objectif", model: "opus", status: "running", iterations: 0, tool_calls: 0,
-  created_at: ago(1), updated_at: ago(1), ...o,
+  created_at: ago(1), updated_at: ago(1), agent_ids: [], ...o,
 });
 const mission = (o: Partial<MissionInput> & { id: string }): MissionInput => ({
   goal: "Mission", status: "executing", phase: "execute", project_id: null, project_name: null,
-  agentic_run_id: null, conversation_id: "c1", created_at: ago(1), updated_at: ago(1), ...o,
+  agentic_run_id: null, conversation_id: "c1", created_at: ago(1), updated_at: ago(1), agent_ids: [], ...o,
 });
 const workflow = (o: Partial<WorkflowInput> & { id: string }): WorkflowInput => ({
   title: "Workflow", goal: "But", status: "running", current_step: 0,
   dag: [{ description: "Un" }, { description: "Deux" }, { description: "Trois" }, { description: "Quatre" }],
-  cost_usd: 0, confirm_id: null, created_at: ago(10), started_at: ago(5), ...o,
+  cost_usd: 0, confirm_id: null, created_at: ago(10), started_at: ago(5), agent_ids: [], ...o,
 });
 const routine = (o: Partial<Routine> & { id: string }): Routine => ({
   name: "Routine", cron: "0 8 * * *", tz: "Europe/Paris",
@@ -156,19 +156,19 @@ const routineRun = (o: Partial<RoutineRun> & { id: string }): RoutineRun => ({
 describe("buildTasks", () => {
   const tasks = buildTasks({
     agentic: [
-      agentic({ id: "a1", goal: "  Rédiger\n le devis  ", iterations: 3, tool_calls: 1, created_at: ago(6) }),
+      agentic({ id: "a1", goal: "  Rédiger\n le devis  ", iterations: 3, tool_calls: 1, created_at: ago(6), agent_ids: ["claude"] }),
       agentic({ id: "a2", status: "needs_confirm", model: "anthropic/claude-opus-5", updated_at: ago(60), conversation_id: "c9", cost_usd: 0.05, cost_kind: "estimated" }),
       agentic({ id: "a3", model: "openai/gpt-5" }),
       agentic({ id: "a4", status: "done" }),
       agentic({ id: "a5", goal: "", model: "simulation:local", iterations: 1, tool_calls: 2, created_at: "pas une date" }),
     ],
     missions: [
-      mission({ id: "m1", goal: "Poser la cuisine", project_id: "p1", project_name: "Cuisine Garnier", agentic_run_id: "a3", created_at: ago(4), cost_usd: 0.12, cost_kind: "estimated" }),
+      mission({ id: "m1", goal: "Poser la cuisine", project_id: "p1", project_name: "Cuisine Garnier", agentic_run_id: "a3", created_at: ago(4), cost_usd: 0.12, cost_kind: "estimated", agent_ids: ["gemini", "codex"] }),
       mission({ id: "m2", status: "awaiting_plan_approval", phase: "plan", updated_at: ago(35), created_at: ago(90) }),
       mission({ id: "m3", status: "planning", phase: null, project_id: "p2", project_name: null, agentic_run_id: "absent" }),
     ],
     workflows: [
-      workflow({ id: "w1", current_step: 2, started_at: ago(3) }),
+      workflow({ id: "w1", current_step: 2, started_at: ago(3), agent_ids: ["kimi"] }),
       workflow({ id: "w2", status: "paused", confirm_id: "k", current_step: 1, started_at: ago(20) }),
       workflow({ id: "w3", status: "paused", current_step: 9, started_at: ago(15), cost_usd: 0.3 }),
       workflow({ id: "w4", status: "pending_approval", started_at: null, created_at: ago(50) }),
@@ -210,6 +210,7 @@ describe("buildTasks", () => {
     assert.equal(a2.since_ms, 60 * 60_000);
     assert.deepEqual(a2.open, { nav: "agentic-runs", id: "a2", conversation_id: "c9" });
     assert.deepEqual([a2.cost_usd, a2.cost_estimated], [0.05, true]);
+    assert.deepEqual(a2.ais, [], "IA enregistrées par le serveur, jamais déduites du modèle");
     const a5 = byId.get("agentic:a5")!;
     assert.equal(a5.title, "Run agentique");
     assert.deepEqual(a5.ais, []);
@@ -217,10 +218,10 @@ describe("buildTasks", () => {
     assert.equal(a5.step?.label, "1 itération, 2 appels d’outils");
   });
 
-  it("mission : projet, IA du run lié, étape de phase, attente du plan", () => {
+  it("mission : projet, IA enregistrées (plusieurs), étape de phase, attente du plan", () => {
     assert.deepEqual(byId.get("mission:m1"), {
       id: "mission:m1", kind: "mission", title: "Poser la cuisine", project_id: "p1", project: "Cuisine Garnier",
-      ais: ["codex"], state: "running", step: { label: "exécution, étape 2 sur 5", pct: 20 },
+      ais: ["gemini", "codex"], state: "running", step: { label: "exécution, étape 2 sur 5", pct: 20 },
       since_ms: 4 * 60_000, cost_usd: 0.12, cost_estimated: true, open: { nav: "engine-runs", id: "m1", conversation_id: "c1" },
     });
     const m2 = byId.get("mission:m2")!;
@@ -237,7 +238,7 @@ describe("buildTasks", () => {
   it("workflow : étape courante, accord, pause, proposition, coût non suivi = null", () => {
     assert.deepEqual(byId.get("workflow:w1"), {
       id: "workflow:w1", kind: "workflow", title: "Workflow", project_id: "p3", project: "Salle de bain Perrin",
-      ais: [], state: "running", step: { label: "étape 3 sur 4", pct: 50 }, since_ms: 3 * 60_000,
+      ais: ["kimi"], state: "running", step: { label: "étape 3 sur 4", pct: 50 }, since_ms: 3 * 60_000,
       cost_usd: null, open: { nav: "workflows", id: "w1" },
     });
     assert.equal(byId.get("workflow:w2")!.state, "wait");
@@ -320,6 +321,14 @@ describe("run agentique lancé seul", () => {
   it("conversation_id non textuel (version décalée) : source illisible, pas d'exception", async () => {
     const { client } = fakeClient({ agenticRuns: async () => ({ ok: true, runs: [{ ...agentic({ id: "a1" }), conversation_id: 42 }] }) });
     assert.deepEqual((await loadDashboard(client, NOW)).tasks?.missing, ["agentic"]);
+  });
+
+  it("agent_ids absent ou mal formé (version décalée) : source illisible, jamais une IA inventée", async () => {
+    const { client } = fakeClient({
+      activeEngineRuns: async () => ({ ok: true, runs: [{ ...mission({ id: "m1" }), agent_ids: undefined }] }),
+      workflows: async () => ({ ok: true, workflows: [{ ...workflow({ id: "w1" }), agent_ids: ["kimi", 3] }] }),
+    });
+    assert.deepEqual((await loadDashboard(client, NOW)).tasks?.missing, ["missions", "workflows"]);
   });
 });
 

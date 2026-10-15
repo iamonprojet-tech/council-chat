@@ -3,6 +3,7 @@
 import { randomUUID } from "node:crypto";
 import { db } from "../db.ts";
 import type { CostKind } from "../billing/task_cost.ts";
+import { mergeAgentIds, parseAgentIds } from "../connectors/attribution.ts";
 import { pushTrigger } from "../push/triggers.ts";
 import type {
   WorkflowRow,
@@ -31,6 +32,7 @@ interface DbWorkflow {
   payload_sha256: string | null;
   proposal_message_id: string | null;
   expires_at: string | null;
+  agent_ids_json: string;
 }
 
 interface DbStep {
@@ -112,6 +114,7 @@ function rowToWorkflow(r: DbWorkflow): WorkflowRow {
     payload_sha256: r.payload_sha256 ?? null,
     proposal_message_id: r.proposal_message_id ?? null,
     expires_at: r.expires_at ?? null,
+    agent_ids: parseAgentIds(r.agent_ids_json),
   };
 }
 
@@ -149,6 +152,7 @@ export interface CreateWorkflowInput {
   payload_sha256?: string | null;
   proposal_message_id?: string | null;
   expires_at?: string | null;
+  agent_ids?: string[];
 }
 
 export function createWorkflow(input: CreateWorkflowInput): WorkflowRow {
@@ -156,8 +160,8 @@ export function createWorkflow(input: CreateWorkflowInput): WorkflowRow {
   const now = new Date().toISOString();
   db.prepare(
     `INSERT INTO workflows
-     (id, user_id, title, goal, dag_json, status, current_step, confirm_id, test_mode, cost_usd, error, created_at, started_at, finished_at, payload_sha256, proposal_message_id, expires_at)
-     VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+     (id, user_id, title, goal, dag_json, status, current_step, confirm_id, test_mode, cost_usd, error, created_at, started_at, finished_at, payload_sha256, proposal_message_id, expires_at, agent_ids_json)
+     VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
   ).run(
     id,
     input.user_id,
@@ -176,6 +180,7 @@ export function createWorkflow(input: CreateWorkflowInput): WorkflowRow {
     input.payload_sha256 ?? null,
     input.proposal_message_id ?? null,
     input.expires_at ?? null,
+    JSON.stringify(mergeAgentIds([], input.agent_ids ?? [])),
   );
   for (const spec of input.dag) {
     db.prepare(

@@ -847,6 +847,13 @@ backfillPausedRunCosts();
 // racine mission canonique référencée par toutes les tables d'extension.
 applyContinuityMigrations(db);
 
+// Attribution réelle : IA du registre qui exécutent le travail (JSON, sans doublon,
+// ordre d'entrée), écrites quand l'exécution les connaît. Historique = `[]`, soit
+// « sans IA identifiée » : rien n'est déduit après coup.
+migrateAddColumn("ALTER TABLE agentic_runs ADD COLUMN agent_ids_json TEXT NOT NULL DEFAULT '[]'", "agent_ids_json");
+migrateAddColumn("ALTER TABLE engine_runs ADD COLUMN agent_ids_json TEXT NOT NULL DEFAULT '[]'", "agent_ids_json");
+migrateAddColumn("ALTER TABLE workflows ADD COLUMN agent_ids_json TEXT NOT NULL DEFAULT '[]'", "agent_ids_json");
+
 // ---------------------------------------------------------------------------
 // Types du modèle
 // ---------------------------------------------------------------------------

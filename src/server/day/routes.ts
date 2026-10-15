@@ -26,6 +26,7 @@ import { getVerifiedPendingPlan } from "../engine/plan_approval.ts";
 import { getPendingConfirm, verifyConfirmContext, type PendingConfirm } from "../mcp/gateway/human_confirm.ts";
 import { getEntry } from "../mcp/gateway/tools_registry.ts";
 import { agenticFiche, enginePlanFiche, type Fiche } from "./fiche.ts";
+import { parseAgentIds } from "../connectors/attribution.ts";
 
 export type DayNav = "chats" | "engine-runs" | "agentic-runs" | "proposals" | "routines" | "telegram";
 
@@ -35,6 +36,8 @@ export interface DayItem {
   status: string;
   at: string;
   target: { nav: DayNav; conversation_id?: string };
+  /** IA du registre que la source connaît (vide : sans IA identifiée). */
+  agent_ids: string[];
 }
 
 export interface DayBlock {
@@ -103,42 +106,42 @@ export function buildDay(o: BuildDayOpts): Day {
     `FROM approvals WHERE kind = ? AND status = 'pending'${conv ? " AND ref_id = ?" : ""}`, [QUESTION_KIND, ...convParams],
     (r) => ({
       id: `question:${r.id}`, title: title(r.subject, "Question"), status: "pending", at: r.at,
-      target: { nav: "chats", conversation_id: r.ref_id },
+      target: { nav: "chats", conversation_id: r.ref_id }, agent_ids: [],
     }));
   const run = (r: Row): DayItem => ({
     id: `agentic_run:${r.id}`, title: title(r.goal, "Run agentique"), status: r.status, at: r.at,
-    target: { nav: "agentic-runs" },
+    target: { nav: "agentic-runs" }, agent_ids: parseAgentIds(r.agent_ids_json),
   });
   const runs = `FROM agentic_runs WHERE user_id = ?${byConv}`;
-  const runCols = "id, goal, status, updated_at AS at";
+  const runCols = "id, goal, status, updated_at AS at, agent_ids_json";
   take(toValidate, runCols, `${runs} AND status = 'needs_confirm'`, [o.userId, ...convParams], run);
   take(todo, runCols, `${runs} AND updated_at >= ? AND status IN (${marks(FAILED_RUNS)})`,
     [o.userId, ...convParams, since, ...FAILED_RUNS], run);
   take(today, runCols, `${runs} AND updated_at >= ? AND status NOT IN ('needs_confirm', ${marks(FAILED_RUNS)})`,
     [o.userId, ...convParams, since, ...FAILED_RUNS], run);
-  take(toValidate, "id, conversation_id, goal, updated_at AS at",
+  take(toValidate, "id, conversation_id, goal, updated_at AS at, agent_ids_json",
     `FROM engine_runs WHERE status = 'awaiting_plan_approval'${byConv}`, convParams,
     (r) => ({
       id: `engine_plan:${r.id}`, title: title(r.goal, "Mission"), status: "awaiting_plan_approval", at: r.at,
-      target: { nav: "engine-runs", conversation_id: r.conversation_id },
+      target: { nav: "engine-runs", conversation_id: r.conversation_id }, agent_ids: parseAgentIds(r.agent_ids_json),
     }));
 
   if (!conv) {
     take(toValidate, "id, subject, created_at AS at", "FROM approvals WHERE kind <> ? AND status = 'pending'", [QUESTION_KIND],
       (r) => ({
         id: `approval:${r.id}`, title: title(r.subject, "Approbation"), status: "pending", at: r.at,
-        target: { nav: "telegram" },
+        target: { nav: "telegram" }, agent_ids: [],
       }));
-    take(toValidate, "id, title, created_at AS at",
+    take(toValidate, "id, title, created_at AS at, agent_ids_json",
       "FROM workflows WHERE user_id = ? AND status = 'pending_approval' AND (expires_at IS NULL OR expires_at > ?)",
       [o.userId, now],
       (r) => ({
         id: `workflow:${r.id}`, title: title(r.title, "Proposition"), status: "pending_approval", at: r.at,
-        target: { nav: "proposals" },
+        target: { nav: "proposals" }, agent_ids: parseAgentIds(r.agent_ids_json),
       }));
     const job = (r: Row): DayItem => ({
       id: `job:${r.id}`, title: title(typeof r.intent_text === "string" ? r.intent_text : null, "Job"),
-      status: r.current_state, at: r.at, target: { nav: "telegram" },
+      status: r.current_state, at: r.at, target: { nav: "telegram" }, agent_ids: [],
     });
     const jobCols =
       "id, current_state, updated_at AS at, CASE WHEN json_valid(intent) THEN json_extract(intent, '$.intent') END AS intent_text";
@@ -147,7 +150,7 @@ export function buildDay(o: BuildDayOpts): Day {
       [since, ...FAILED_JOBS], job);
     const routineRun = (r: Row): DayItem => ({
       id: `routine_run:${r.id}`, title: title(r.name, "Routine"), status: r.status, at: r.at,
-      target: { nav: "routines" },
+      target: { nav: "routines" }, agent_ids: [],
     });
     const rr = "FROM routine_runs rr JOIN routines r ON r.id = rr.routine_id WHERE rr.started_at >= ?";
     const rrCols = "rr.id AS id, rr.status AS status, COALESCE(rr.finished_at, rr.started_at) AS at, r.name AS name";

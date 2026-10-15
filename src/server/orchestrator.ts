@@ -326,6 +326,7 @@ async function runConnector(
           content,
           message_id: msg.id,
           conversation_id: conversationId,
+          agent_id: c.id,
           enable_auto_approve: true,
         });
         if (attempt.ok && attempt.workflow) {

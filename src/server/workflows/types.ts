@@ -52,6 +52,8 @@ export interface WorkflowRow {
   payload_sha256: string | null;
   proposal_message_id: string | null;
   expires_at: string | null;
+  /** IA du registre qui a proposé le workflow (vide : sans IA identifiée ; les étapes sont des outils). */
+  agent_ids: string[];
 }
 
 export interface WorkflowStepRow {

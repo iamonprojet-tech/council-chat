@@ -333,7 +333,7 @@ function TasksSection({ tasks, onSelect, onOpen }: TasksProps): React.ReactEleme
             <li key={t.id} className={`v2h-run v2h-run--${t.state}`}>
               <button type="button" className="v2h-run__main" aria-haspopup="dialog" onClick={() => onSelect(t)}>
                 <Avatars ais={t.ais} />
-                <span className="v2h-run__t"><b>{t.title}</b><span>{t.project ?? KIND_LABEL[t.kind]}</span></span>
+                <span className="v2h-run__t"><b>{t.title}</b><span>{t.project ?? KIND_LABEL[t.kind]}{t.ais.length === 0 && " · sans IA identifiée"}</span></span>
                 <StateLabel task={t} />
                 <span className="v2h-run__time num" aria-label={`depuis ${formatDuration(t.since_ms)}`}>{formatDuration(t.since_ms)}</span>
                 {withCost && <span className="v2h-run__cost num">{t.cost_usd === null ? "" : costLabel(t.cost_usd, t.cost_estimated)}</span>}

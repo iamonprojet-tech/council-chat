@@ -78,6 +78,7 @@ function toSummary(r: AgenticRunRow): Record<string, unknown> {
     conversation_id: r.conversation_id,
     goal: r.goal,
     model: r.model,
+    agent_ids: r.agent_ids,
     status: r.status,
     pending_tool_id: r.pending_tool_id,
     confirm_id: r.confirm_id,

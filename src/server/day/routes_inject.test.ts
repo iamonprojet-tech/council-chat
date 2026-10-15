@@ -72,17 +72,19 @@ describe("GET /api/day", () => {
     const { decideApproval } = await import("../telegram/approvals.ts");
     decideApproval(answered.id, "approve", { actor: "test" });
 
-    const paused = agentic.createRun({ user_id: "bibi", conversation_id: conv.id, goal: "Corriger la CI", model: "m" });
+    const paused = agentic.createRun({ user_id: "bibi", conversation_id: conv.id, goal: "Corriger la CI", model: "opus",
+      driver_identity: { version: 1, provider: "cli", model: "opus", executable: "claude" } });
     agentic.updateRun(paused.id, { status: "needs_confirm" });
     const done = agentic.createRun({ user_id: "bibi", conversation_id: conv.id, goal: "Relire la PR", model: "m" });
     agentic.updateRun(done.id, { status: "done", finished_at: new Date().toISOString() });
     const failed = agentic.createRun({ user_id: "bibi", conversation_id: conv.id, goal: "Migrer", model: "m" });
     agentic.updateRun(failed.id, { status: "error", error: "boom" });
 
-    const wf = createWorkflow({ user_id: "bibi", title: "Diagnostiquer la PR #12", goal: "g", dag: [], initial_status: "pending_approval" });
+    const wf = createWorkflow({ user_id: "bibi", title: "Diagnostiquer la PR #12", goal: "g", dag: [], initial_status: "pending_approval", agent_ids: ["kimi"] });
     createWorkflow({ user_id: "bibi", title: "Planifié", goal: "g", dag: [] });
     const mission = engine.createEngineRun({ conversation_id: conv.id, goal: "Refondre l'accueil" });
     engine.updateEngineRun(mission.id, { status: "awaiting_plan_approval" });
+    engine.addEngineRunAgents(mission.id, ["claude", "gemini"]);
 
     const routine = routines.createRoutine({
       name: "Point du matin", cron: "0 8 * * *", tz: "Europe/Paris",
@@ -122,6 +124,13 @@ describe("GET /api/day", () => {
     assert.equal(get(`routine_run:${koRun.id}`).title, "Point du matin");
     assert.equal(get(`job:${job.id}`).title, "Mettre à jour les dépendances");
     assert.equal(get(`agentic_run:${failed.id}`).status, "error");
+    // IA connues de la source ; question et approbation n'en connaissent aucune.
+    assert.deepEqual(get(`agentic_run:${paused.id}`).agent_ids, ["claude"]);
+    assert.deepEqual(get(`engine_plan:${mission.id}`).agent_ids, ["claude", "gemini"]);
+    assert.deepEqual(get(`workflow:${wf.id}`).agent_ids, ["kimi"]);
+    assert.deepEqual(get(`question:${q.ok && q.question.id}`).agent_ids, []);
+    assert.deepEqual(get(`approval:${deploy.id}`).agent_ids, []);
+    assert.deepEqual(get(`agentic_run:${failed.id}`).agent_ids, []);
   });
 
   it("aucune fuite entre conversations ni entre utilisateurs", async () => {
