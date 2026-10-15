@@ -2,8 +2,8 @@
 // révision d923a5eb, licence MIT. Copyright (c) 2025 Nous Research.
 // Voir THIRD_PARTY_NOTICES.md.
 // Repris : une silhouette, départ et promotion. Retirés : le glissé au doigt, la carte de devant retenue ici.
-import { AnimatePresence, motion, useReducedMotion } from "motion/react";
-import { type ReactNode, useLayoutEffect, useRef, useState } from "react";
+import { AnimatePresence, motion, useIsPresent, useReducedMotion } from "motion/react";
+import { type ReactNode, type Ref, useLayoutEffect, useRef, useState } from "react";
 
 import { cn } from "../../lib/cn.ts";
 
@@ -68,10 +68,16 @@ export function CardStack<T>({ items, getKey, children, surfaceClassName }: Card
             style={{ zIndex: 1, transformOrigin: "top center" }}
             transition={reduced ? { duration: 0 } : PROMOTION}
           >
-            <div ref={content}>{children(front)}</div>
+            <Present ref={content}>{children(front)}</Present>
           </motion.div>
         )}
       </AnimatePresence>
     </div>
   );
+}
+
+/** Carte qui part : ni focus ni clic, cachée aux lecteurs d'écran (Hermes : `inert`). */
+function Present({ children, ref }: { children: ReactNode; ref: Ref<HTMLDivElement> }) {
+  const present = useIsPresent();
+  return <div aria-hidden={!present || undefined} inert={!present} ref={ref}>{children}</div>;
 }

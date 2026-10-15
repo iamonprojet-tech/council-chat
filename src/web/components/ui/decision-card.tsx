@@ -1,7 +1,5 @@
-// Carte de décision v3 (SYSTEME v3 §5.12), la même dans le fil, l'Accueil et
-// À valider. Idée de `tool-approval-card` de Hermes Desktop (MIT), contenu refait
-// pour boby : la logique de décision reste chez l'appelant (routes, fiches,
-// empreintes) ; la carte ne porte que la mise en page et les touches.
+// Carte de décision v3 (SYSTEME v3 §5.12), la même dans le fil, l'Accueil et À valider. Idée de `tool-approval-card`
+// de Hermes Desktop (MIT), refaite : la décision (routes, fiches, empreintes) reste chez l'appelant.
 import { Check, Undo2 } from "lucide-react";
 import type { KeyboardEvent, ReactNode, Ref } from "react";
 

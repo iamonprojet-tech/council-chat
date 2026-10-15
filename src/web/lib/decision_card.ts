@@ -1,7 +1,5 @@
-// Carte de décision v3 (SYSTEME v3 §5.12) : logique pure. Ligne repliée après
-// décision, « Annuler » seulement si le serveur dit que l'effet n'est pas
-// encore parti (réponses d'accord : `cancellable`, contrat #286), touches de
-// la carte (`Entrée`, `1` `2` `3`).
+// Carte de décision v3 (SYSTEME v3 §5.12), logique pure : ligne repliée, « Annuler » seulement si l'effet
+// n'est pas parti (`cancellable`, contrat #286), touches `Entrée` et `1` `2` `3`.
 
 import type { InboxKind } from "./a_valider.ts";
 

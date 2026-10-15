@@ -1,5 +1,4 @@
-// Interface v3 active : la classe `v3` posée sur <html> par ClaudeShell
-// (réglage `ui.v3.enabled`). Lue sans passer par App, suivie si elle change.
+// Interface v3 active : classe `v3` posée sur <html> par ClaudeShell (`ui.v3.enabled`), suivie si elle change.
 import { useSyncExternalStore } from "react";
 
 function subscribe(onChange: () => void): () => void {

@@ -1,5 +1,4 @@
-// Interface v3, carte de décision (1.6), vrai serveur de labo : À valider, Accueil, question du fil (réponse réelle).
-// Runs agentiques simulés (leur semis réel exige des confirmations signées) ; corps envoyés vérifiés.
+// Carte de décision v3 (1.6), labo : À valider, Accueil, fil (réponse réelle) ; runs agentiques simulés, corps vérifiés.
 
 import { strict as assert } from "node:assert";
 import { DatabaseSync } from "node:sqlite";
