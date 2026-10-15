@@ -1153,37 +1153,48 @@ export function App(): React.ReactElement {
   // dans la zone pour être corrigée. Une relance qui demanderait une
   // confirmation de coût attend elle aussi dans la zone : Envoyer la passe par
   // la confirmation habituelle.
+  // Une relance à la fois : un double clic créerait deux variantes et deux tours facturés.
+  const relaunching = useRef(false);
   const relaunchFrom = async (userMessageId: string, text: string, edit: boolean, over?: { mode: Mode; participantIds: string[] }): Promise<void> => {
-    if (!conversationId) return;
+    if (!conversationId || relaunching.current) return;
     if (!edit && busy) {
       pushAlert("Un tour est en cours : attendez sa fin ou arrêtez-le.");
       return;
     }
-    const at = messages.findIndex((m) => m.id === userMessageId);
-    const historyChars = messages.slice(0, Math.max(0, at)).reduce((n, m) => n + m.content.length, 0);
-    const r = await api.forkConversation(conversationId, userMessageId, true);
-    if (!r.ok || !r.conversation) {
-      pushAlert(r.error ?? (edit ? "Impossible de corriger la demande." : "Impossible de relancer."));
-      return;
-    }
-    await reloadConversations();
-    await handleSelectConversation(r.conversation.id);
-    setActiveNav("chats");
     const turn = over ?? { mode, participantIds: selected };
-    if (over) {
-      setMode(over.mode);
-      setSelected(over.participantIds);
-    }
-    const confirm = turn.mode === "projet" || needsCostConfirmation(estimateTurnCost({
-      mode: turn.mode, participantIds: turn.participantIds, maxRounds, promptChars: text.length, historyChars,
-    }));
-    if (edit || confirm) {
-      setComposerDraft(text);
-      setComposerFocusSignal((n) => n + 1);
-      if (!edit) pushAlert("Relance prête dans la zone de saisie : vérifiez le coût, puis envoyez.");
+    if (!edit && turn.participantIds.length === 0) {
+      pushAlert("Choisissez au moins une IA avant de relancer.");
       return;
     }
-    sendTo(r.conversation.id, text, undefined, turn);
+    relaunching.current = true;
+    try {
+      const at = messages.findIndex((m) => m.id === userMessageId);
+      const historyChars = messages.slice(0, Math.max(0, at)).reduce((n, m) => n + m.content.length, 0);
+      const r = await api.forkConversation(conversationId, userMessageId, true);
+      if (!r.ok || !r.conversation) {
+        pushAlert(r.error ?? (edit ? "Impossible de corriger la demande." : "Impossible de relancer."));
+        return;
+      }
+      await reloadConversations();
+      await handleSelectConversation(r.conversation.id);
+      setActiveNav("chats");
+      if (over) {
+        setMode(over.mode);
+        setSelected(over.participantIds);
+      }
+      const confirm = turn.mode === "projet" || needsCostConfirmation(estimateTurnCost({
+        mode: turn.mode, participantIds: turn.participantIds, maxRounds, promptChars: text.length, historyChars,
+      }));
+      if (edit || confirm) {
+        setComposerDraft(text);
+        setComposerFocusSignal((n) => n + 1);
+        if (!edit) pushAlert("Relance prête dans la zone de saisie : vérifiez le coût, puis envoyez.");
+        return;
+      }
+      sendTo(r.conversation.id, text, undefined, turn);
+    } finally {
+      relaunching.current = false;
+    }
   };
 
   // P0 #10a — persiste le brouillon d'ordre de travail côté serveur.

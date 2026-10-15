@@ -67,9 +67,13 @@ describe("interface v2 : relancer et corriger la demande", () => {
     const commands = [];
     const { ctx, page } = await open("rl-1", commands);
     try {
-      await bar(page).getByRole("button", { name: "Relancer", exact: true }).click();
+      // Un double clic ne lance qu'une relance (une variante, un tour facturé).
+      await bar(page).getByRole("button", { name: "Relancer", exact: true }).dblclick();
       await page.getByText("Réponse locale du fournisseur simulé.").waitFor();
+      await page.waitForTimeout(1_000);
       assert.equal(sends(commands).length, 1);
+      assert.equal((await page.evaluate(async () => (await (await fetch("/api/conversations", { credentials: "same-origin" })).json()).conversations))
+        .filter((c) => c.title === "Délai de pose rl-1 — variante").length, 1);
       const sent = sends(commands)[0];
       assert.equal(sent.text, "Quel délai pour la pose ?");
       assert.notEqual(sent.conversationId, "rl-1", "dans la variante, pas dans l'original");
@@ -109,6 +113,25 @@ describe("interface v2 : relancer et corriger la demande", () => {
       await page.getByText("Réponse locale du fournisseur simulé.").waitFor();
       const sent = sends(commands)[0];
       assert.deepEqual([sent.mode, sent.participantIds, sent.text], ["direct", ["claude"], "Quel délai pour la pose ?"]);
+    } finally {
+      await ctx.close();
+    }
+  });
+
+  it("sans IA choisie, Relancer prévient et ne crée rien", async () => {
+    const commands = [];
+    const { ctx, page } = await open("rl-3", commands);
+    try {
+      let forks = 0;
+      page.on("request", (r) => { if (r.method() === "POST" && r.url().endsWith("/fork")) forks += 1; });
+      await page.getByRole("button", { name: /^Réglages avancés/ }).click();
+      await page.getByRole("group", { name: "IA participantes" }).getByRole("button", { name: /^@Claude/ }).click();
+      await page.keyboard.press("Escape");
+      await bar(page).getByRole("button", { name: "Relancer", exact: true }).click();
+      await page.getByText("Choisissez au moins une IA avant de relancer.").waitFor();
+      assert.equal(forks, 0);
+      assert.equal(sends(commands).length, 0);
+      await page.getByRole("button", { name: "Envoyer", exact: true }).waitFor();
     } finally {
       await ctx.close();
     }
