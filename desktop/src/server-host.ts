@@ -101,6 +101,9 @@ function write(chunk: Buffer | string): void {
 
 /** Prépare l'environnement puis lance `node src/server/index.ts` ; `null` (journalisé) si c'est impossible. */
 async function spawnServer(): Promise<ChildLike | null> {
+  // L'arrêt de l'app annule toute l'attente (PATH du shell, VM), et alors rien n'est lancé.
+  const startup = new AbortController();
+  cancelStartup = () => startup.abort();
   const root = serverRoot();
   const entry = join(root, "src", "server", "index.ts");
   openLog();
@@ -116,9 +119,7 @@ async function spawnServer(): Promise<ChildLike | null> {
   }
   const env = serverEnv(process.env, { dataRoot: join(app.getPath("userData"), "data"), path });
   // Espace isolé prêt : la cage du VPS ; sinon poste sans cage (actions confinées refusées).
-  // L'arrêt de l'app annule l'attente de la VM, et alors rien n'est lancé.
-  const startup = new AbortController();
-  cancelStartup = () => startup.abort();
+  if (startup.signal.aborted) return null;
   const cage = await ensureCage({ ...(await cagePaths()), signal: startup.signal }, (line) => write(`${line}\n`));
   if (startup.signal.aborted) return null;
   for (const [k, v] of Object.entries(cageEnv(cage))) {

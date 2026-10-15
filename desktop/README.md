@@ -82,7 +82,7 @@ Si rien ne répond sur `127.0.0.1:8787`, l'app démarre elle-même le serveur bo
 - environnement de l'utilisateur, plus le `PATH` de son shell de connexion (une app lancée du Finder
   n'a que `/usr/bin:/bin:…` : sans lui, ni `claude` ni `codex` ne seraient trouvés) ;
   données dans `~/Library/Application Support/boby/data` (`BOBY_DATA_ROOT`), jamais `<dépôt>/data` ;
-  ni `NODE_ENV` ni les variables d'Electron ; cage ou poste sans cage selon l'espace isolé ;
+  ni `NODE_ENV` de développement ou de test, ni les variables d'Electron ; cage ou poste sans cage selon l'espace isolé ;
 - santé par `GET /api/health`, relance après un arrêt inattendu (1, 2, 4, 8, 16 s ; au-delà de
   5 échecs rapprochés, page « boby ne répond pas ») ;
 - arrêt propre à la fermeture de l'app (SIGTERM, le serveur vide ses travaux ; forcé après 40 s) ;

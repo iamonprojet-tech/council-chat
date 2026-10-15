@@ -36,13 +36,14 @@ export function mergePath(...paths: (string | null | undefined)[]): string {
 /**
  * Environnement du serveur : celui de l'utilisateur, sans les variables propres à
  * Electron (ELECTRON_RUN_AS_NODE ferait d'un sous-processus Electron un Node), ni
- * NODE_OPTIONS, ni NODE_ENV, avec ses données dans le dossier de l'app (jamais `<cwd>/data`).
+ * NODE_OPTIONS, ni NODE_ENV de développement ou de test, avec ses données dans le dossier de l'app (jamais `<cwd>/data`).
  */
 export function serverEnv(base: Record<string, string | undefined>, opts: { dataRoot: string; path: string }): Record<string, string> {
   const env: Record<string, string> = {};
   for (const [k, v] of Object.entries(base)) {
-    // NODE_ENV=development|test autoriserait l'exécution directe sur le Mac (executor hôte).
-    if (v === undefined || k.startsWith("ELECTRON_") || k === "NODE_OPTIONS" || k === "NODE_ENV") continue;
+    // NODE_ENV=development|test autoriserait l'exécution directe sur le Mac (executor hôte) ;
+    // production, elle, garde ses protections.
+    if (v === undefined || k.startsWith("ELECTRON_") || k === "NODE_OPTIONS" || (k === "NODE_ENV" && v !== "production")) continue;
     env[k] = v;
   }
   env.PATH = opts.path;

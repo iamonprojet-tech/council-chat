@@ -34,7 +34,7 @@ disponible sur ce Mac ».
 |---|---|---|
 | Préparer (une fois) | Réglages > Espace isolé > « Préparer » (PR des réglages) | `limactl create` avec `cage/boby-docker.yaml` (Ubuntu 24.04 arm64, Docker CE du dépôt APT signé de Docker, daemon root masqué, daemon rootless de l'utilisateur), montages limités aux dossiers des cages, puis construction de l'image `boby-workspace-executor:v1`. Environ 1 min ici une fois l'image Ubuntu en cache (3,2 Go de cache Lima au premier téléchargement) ; la VM occupe 3,6 Go sur disque, 2 processeurs et 4 Go de mémoire au plus quand elle tourne. |
 | Démarrer | au lancement de « boby sur ce Mac » | si la VM est arrêtée, `limactl start` ; attente du daemon et de l'époque ; puis serveur lancé avec la frontière du daemon dédié (`BOBY_DOCKER_REQUIRE_DEDICATED=1`, socket `~/.lima/boby-docker/sock/docker.sock`, fichier d'époque, data-root du daemon). |
-| Sinon | | serveur en poste sans cage (`BOBY_SANDBOX_ABSENT=1`), et aucune variable héritée (`DOCKER_HOST`…) ne peut faire passer un autre daemon pour la cage. `NODE_ENV` n'est jamais transmis (en `development`, l'executor exécuterait directement sur le Mac). |
+| Sinon | | serveur en poste sans cage (`BOBY_SANDBOX_ABSENT=1`), et aucune variable héritée (`DOCKER_HOST`…) ne peut faire passer un autre daemon pour la cage. `NODE_ENV` de développement ou de test n'est jamais transmis (en `development`, l'executor exécuterait directement sur le Mac) ; `production` garde ses protections. |
 
 La VM ne voit **que** les dossiers que les cages montent : projets, `sandbox-gw-tmp`,
 `sandbox-results`, `egress-tmp`, `agentic-inputs`, `sandboxes`, `editor-workspace`, et le dossier de
