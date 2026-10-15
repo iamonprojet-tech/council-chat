@@ -20,6 +20,19 @@
 
 ---
 
+## Goal
+
+Dans une entreprise abonnée, chacun voit le vrai travail fait dans boby, projet par projet (IA et
+humains), selon des droits explicites et le plus restrictifs par défaut, sans jamais rien du poste
+de travail et dans le respect du Code du travail et du RGPD.
+
+Sections obligatoires du format (`docs/spec/README.md`) : **Goal** ci-dessus ; **Non-goals** =
+section 2 ; **Constraints** = sections 4, 5 et 6, et la « Porte » de la section 9 ; **Inputs** =
+les événements réels des travaux (023, A.3 et C.1), les réglages et attestations de l'entreprise
+(section 5), les sièges, rôles, rattachements et membres de projets (section 3) ; **Outputs** =
+les projections minimisées par destinataire (matrice 3.3), le miroir et le journal du salarié
+(023, B.3), les livrables de la section 7 ; **Acceptance** = section 13 et 023 B.8.
+
 ## 1. Contexte : la décision 4 de Bibi (15 octobre 2026)
 
 Décision 4 (`DECISIONS_BIBI_V3_20261015.md`, hors dépôt), reprise telle quelle : « Vie de bureau :
@@ -89,7 +102,7 @@ conservé, mais il n'est plus le seul moyen de rendre un travail visible : les *
 Légende : **oui** ; **non** ; **N1/N2** = selon le niveau de détail choisi par l'entreprise
 (section 5 ; N1 par défaut) ; **partagé** = seulement si le salarié a partagé ce travail.
 
-| Donnée | Le salarié lui-même | Membre d'un même projet partagé | Responsable rattaché | Administrateur (non responsable) | Autres salariés | Éditeur boby, IA |
+| Donnée | Le salarié lui-même | Membre d'un même projet partagé | Responsable rattaché | Administrateur (non responsable) | Autres salariés | Éditeur boby ; IA (hors exécution, voir règle 5) |
 |---|---|---|---|---|---|---|
 | Nom affiché et avatar choisi par le salarié (initiales par défaut) | oui | selon réglage (défaut : « un membre du projet ») | oui | oui (liste des sièges) | non | non |
 | État présent de ses travaux, par IA (au repos, en cours, attend une validation, bloqué, terminé) | oui | oui, pour les travaux **de ce projet** | oui (N1) | non | non | non |
@@ -104,6 +117,9 @@ Légende : **oui** ; **non** ; **N1/N2** = selon le niveau de détail choisi par
 | Horodatage de ses actions, historique de son activité | oui (dans son espace) | non | **non, jamais** (seul l'âge d'une validation en attente) | non | non | non |
 | Journal des consultations de son poste | oui | non | non | non | non | non |
 | Niveau en vigueur, notice d'information, date d'information, préavis en cours | oui | oui | oui | oui | oui | non |
+| Ses rôles et son rattachement (qui est son responsable) | oui | non | oui (les siens) | oui | non | non |
+| Projets partagés dont il est membre, et leurs membres | oui | oui (ce projet) | non | oui | non | non |
+| Attestations de l'entreprise (dates d'information, de consultation du CSE, registre) | oui | oui | oui | oui | oui | non |
 
 Règles :
 
@@ -120,7 +136,12 @@ Règles :
    et les responsables reçoivent une projection **par travail**, limitée à ce travail et à ce
    projet ; test d'isolement : un travail personnel ou d'un autre projet de la même IA n'apparaît
    jamais.
-5. Les droits sont **relus à chaque émission**, pas seulement à l'abonnement (023, C.3) : un
+5. **IA qui exécutent un travail** : quand un salarié confie un travail à une IA, elle reçoit ce
+   qu'il lui confie (consigne, conversation, fichiers autorisés, mémoire de son siège : 023 A,
+   fonctionnement existant) et le fournisseur de cette IA est destinataire de ces données pour
+   l'exécution seulement ; c'est hors de la vue d'équipe, que **aucune** IA ne reçoit (023 B.1,
+   C.4). La notice (7.2) et le registre (7.4) le disent.
+6. Les droits sont **relus à chaque émission**, pas seulement à l'abonnement (023, C.3) : un
    rattachement retiré coupe l'accès tout de suite.
 
 ### 3.4 Projets partagés (« projet par projet », décision 4)
@@ -169,8 +190,9 @@ l'audit chaîné. Or cet audit refuse toute suppression et toute modification (d
 `audit_events_no_update` et `audit_events_no_delete`, `src/server/db.ts:116-121`) : une durée de
 conservation y serait impossible à tenir (RGPD art. 5.1.e). Le journal nominatif des
 consultations va donc dans une **table dédiée, purgée** à l'échéance réglée ; l'audit chaîné ne
-reçoit qu'un événement sans identifiant de personne (type, niveau, empreinte non réversible de la
-ligne du journal) qui prouve qu'une consultation a eu lieu sans conserver qui a vu qui.
+reçoit qu'un événement **sans aucune donnée personnelle ni empreinte** : acteur technique non
+personnel (« bureau.team »), type, niveau et jour, sans identifiant de lecteur ni de poste ni
+empreinte recalculable ; il atteste qu'une consultation a eu lieu sans conserver qui a vu qui.
 
 **Écart avec la 023** : le niveau « 3 » de B.2 n'est plus un réglage de l'entreprise ; c'est
 toujours le choix du salarié, travail par travail, retirable (« Partager avec mon responsable »).
@@ -266,7 +288,7 @@ activée.
 > ne sert pas à évaluer, noter, classer ou sanctionner. Aucune IA ne produit cette vue ni ne
 > vous évalue : elle est calculée par un programme simple à partir de l'état de vos travaux. Les
 > IA de boby n'utilisent vos consignes et vos fichiers que pour réaliser les tâches que vous leur
-> confiez.
+> confiez ; leurs fournisseurs ({liste}) les reçoivent pour cela seulement.
 >
 > **Ce que voit votre responsable ({nom ou fonction})** : {niveau 1 : l'état présent de vos
 > travaux boby (en cours, en attente, bloqué, terminé) et leur nombre / niveau 2 : en plus, le
@@ -327,8 +349,8 @@ postérieure à l'avis du CSE.
 | Base légale | {intérêt légitime, art. 6.1.f — à confirmer} |
 | Personnes concernées | salariés titulaires d'un siège boby |
 | Données | nom affiché, avatar choisi, état présent des travaux, nombre par état, {titre et étape (N2)}, budget et quotas, validations soumises, détail des travaux partagés par le salarié, journal des consultations ; **projets partagés** : pour les travaux du projet, état, titre, plan et étapes, chemins de fichiers et outils utilisés, coût du run, {nom de qui a lancé le travail, si l'entreprise l'affiche} |
-| Destinataires | responsables rattachés (selon le niveau) ; membres des projets partagés (travaux du projet seulement) ; administrateurs (liste des sièges : nom affiché et avatar, rôles, rattachements ; aucun poste) |
-| Durées | état présent : non conservé ; journal des consultations : {n} mois ; attestations : {durée à fixer} |
+| Destinataires | fournisseurs d'IA choisis par le salarié, pour l'exécution de ses travaux seulement (hors vue d'équipe) ; responsables rattachés (selon le niveau) ; membres des projets partagés (travaux du projet seulement) ; administrateurs (liste des sièges : nom affiché et avatar, rôles, rattachements ; aucun poste) |
+| Durées | état présent : non conservé ; journal des consultations : {n} mois puis effacé ; travaux d'un projet partagé : tant que le projet existe, puis {n} mois après son archivage ou sa suppression (à fixer, spec 014) ; un membre retiré perd l'accès tout de suite ; attestations : {durée à fixer} |
 | Transferts hors UE | {selon hébergement et fournisseurs d'IA du salarié — à compléter} |
 | Sécurité | comptes nominatifs, rôles, droits relus à chaque envoi, audit chaîné, minimisation côté serveur |
 | AIPD | {réalisée le … / non requise, motif} — boby fournit description, matrice et garanties |
@@ -403,7 +425,7 @@ Les PR B0 à B6 de la 023 restent valables ; les lignes « S » sont ajoutées p
 | S2 | identité **centralisée** : plus aucune identité codée en dur (les 21 fichiers de la section 8 : moteur, politique MCP, démon d'autonomie, OAuth…), le siège de la session est propagé jusqu'aux runs et aux outils ; test de bout en bout depuis un second siège (une mission lancée par lui s'exécute avec son identité et ses droits, jamais ceux d'un autre) ; et : un seul point dérive `user_id` de la session pour toutes les routes (les 12 fichiers de la section 8 et toute route future) ; en-tête `x-boby-user` ignoré en mode Équipe ; test d'en-tête forgé sur chacune de ces routes (runs, approbations, projets, workflows…) et test qui échoue si un nouveau fichier lit cet en-tête | S1 |
 | S2b | **autorisation par objet** sur chaque liste, lecture et mutation (projets, runs agentiques et moteur, workflows, conversations, validations, fichiers…) : propriétaire, membre autorisé ou refus ; colonne propriétaire ajoutée où elle manque (`engine_runs`) ; **frontière de compte d'entreprise** : chaque siège, projet, adhésion et rattachement appartient à un seul compte d'entreprise, de façon immuable, et toute relation ou recherche entre deux comptes est refusée ; tests croisés entre deux sièges d'un même compte **et** entre deux comptes d'entreprise distincts | S2 |
 | S2c | **routes privilégiées fermées** : matrice exhaustive des routes réservées au propriétaire de la plateforme (terminal, secret maître, sessions, réglages globaux…), refus par défaut pour tout siège d'entreprise, rôle « propriétaire de la plateforme » distinct des rôles de la section 3.2 ; tests par siège | S1 |
-| S2d | **clés et comptes par siège** : chaque appel d'outil ou de connecteur résout les clés du siège authentifié, sans état secret global (`process.env`, adaptateur partagé) ; chaque siège a son propre dossier d'authentification de CLI **derrière une vraie frontière d'isolement** (identité système par siège, conteneur, ou courtier de secrets qui n'expose jamais les fichiers d'un autre siège ; changer `HOME` ne suffit pas, les sorties des IA et des outils n'étant pas fiables) ; tests concurrents (deux clés témoins, deux comptes de CLI) et test adversarial : un CLI d'un siège tente de lire les fichiers d'un autre et échoue | S2 |
+| S2d | **clés et comptes par siège** : chaque appel d'outil ou de connecteur résout les clés du siège authentifié, sans état secret global (`process.env`, adaptateur partagé) ; chaque siège a son propre dossier d'authentification de CLI, et **tout l'état d'un siège** (authentification, espaces de travail, fichiers, dépôts de projets) est derrière une vraie frontière d'isolement : identité système par siège ou conteneur, avec montages limités à ce siège, et sans accès à la base du serveur ; un courtier de secrets seul ou un changement de `HOME` ne suffisent pas (les sorties des IA et des outils ne sont pas fiables, `AGENTS.md`) ; tests concurrents (deux clés témoins, deux comptes de CLI) et test adversarial : un CLI d'un siège tente de lire l'authentification, l'espace de travail d'un autre siège et la base du serveur, et échoue | S2 |
 | S2e | **mémoire par siège** : mémoire et conversations appartiennent à un siège ; dans un projet partagé, seule une mémoire explicitement partagée avec le projet est injectée ; test de bout en bout : le contexte envoyé à une IA pour un membre ne contient aucune mémoire ni conversation privée d'un autre membre | S2b |
 | B1 (023) | routage WebSocket par destinataire (`sendTo`, abonnement vérifié) | S1 |
 | S3 | projets : propriétaire, projets partagés, membres, sélecteur « visible par … » ; livré gate OFF ; le partage ne s'active qu'après B5 et S5 (attestations, délai, mentions) | S2b, B0 |
@@ -468,7 +490,7 @@ manière constante ») ; (12) les quatre livrables de la section 7, mot pour mot
 avant entrée en vigueur et la plage horaire ; (14) les durées de conservation (journal,
 attestations). Aucune vente de l'offre Équipe avant cet avis écrit (décision D19 de la 023).
 
-## 13. Critères d'acceptation (de cette spec, pour la suite)
+## 13. Acceptance (critères d'acceptation, pour la suite)
 
 S'ajoutent à 023 B.8 :
 
