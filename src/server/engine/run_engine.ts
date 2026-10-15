@@ -1264,6 +1264,11 @@ async function runEngineInternal(
         const diffCollector = opts.diffCollector ?? (async (repoPath: string, baseRef: string) =>
           collectTrustedWorkspaceDiff(repoPath, baseRef));
         diff = await diffCollector(ws.repoPath, ws.baseRef);
+        // La collecte réelle est synchrone (spawnSync) : une demande d'arrêt reçue
+        // pendant ce temps n'est traitée qu'en rendant la main à la boucle (un tour
+        // pour lire le socket, un pour router la requête). Arrivée plus tard,
+        // l'arrêt trouve la mission finie et répond 409 avec son vrai statut.
+        for (let i = 0; i < 2; i++) await new Promise<void>((resolve) => setImmediate(resolve));
         assertEngineAdmissionsOpen();
       } catch (e) {
         diffFailed = true;

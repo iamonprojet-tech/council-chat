@@ -9,6 +9,7 @@ import assert from "node:assert/strict";
 import { mkdirSync, rmSync } from "node:fs";
 import { resolve } from "node:path";
 import Fastify from "fastify";
+import { Worker } from "node:worker_threads";
 
 // DB et racine de projets jetables AVANT tout import de db.ts ; aucun driver
 // agentique réel disponible (openrouter sans clé).
@@ -319,4 +320,61 @@ test("arrêt pendant la collecte du diff : ni patch ni livraison, statut aborted
   assert.equal(final.patch_proposal_id, null, "aucun patch créé après l'arrêt");
   assert.equal(events.some((e) => e.type === "engine.phase" && e.phase === "deliver"), false);
   assert.equal(events.some((e) => e.type === "message.done" && e.status === "done"), false);
+});
+
+test("arrêt reçu pendant une collecte de diff qui bloque la boucle : traité avant le patch", async () => {
+  const server = Fastify({ logger: false });
+  registerEngineRoutes(server, () => {});
+  await server.listen({ port: 0, host: "127.0.0.1" });
+  const port = (server.server.address() as { port: number }).port;
+  const flag = new Int32Array(new SharedArrayBuffer(4));
+  // Le client tourne dans un autre thread : il peut envoyer l'arrêt pendant que
+  // la boucle du serveur est bloquée, comme une requête réelle.
+  const worker = new Worker(`
+    const { parentPort, workerData } = require("node:worker_threads");
+    const net = require("node:net");
+    const socket = net.connect(workerData.port, "127.0.0.1", () => parentPort.postMessage("connecté"));
+    let response = "";
+    socket.on("data", (d) => { response += d; });
+    socket.on("end", () => parentPort.postMessage(response));
+    parentPort.on("message", (id) => {
+      socket.write("POST /api/engine/runs/" + id + "/stop HTTP/1.1\\r\\nHost: x\\r\\nContent-Length: 0\\r\\nConnection: close\\r\\n\\r\\n", () => {
+        Atomics.store(workerData.flag, 0, 1);
+        Atomics.notify(workerData.flag, 0);
+      });
+    });
+  `, { eval: true, workerData: { port, flag } });
+  const messages: string[] = [];
+  const next = () => new Promise<string>((r) => worker.once("message", (m: string) => { messages.push(m); r(m); }));
+  try {
+    assert.equal(await next(), "connecté");
+    const responded = next();
+    const conv = createConversation("arrêt collecte bloquante", "projet", null);
+    const final = await runEngine({
+      goal: "écris puis livre",
+      conversationId: conv.id,
+      emit: () => undefined,
+      participants: [],
+      driver: {
+        model: "mock-collect",
+        complete: async () => ({ content: "fait", thinking: "", tool_calls: [], finish_reason: "stop" }),
+      },
+      workspaceProvider: async () => ({
+        projectId: "stop-ws", slug: "stop-ws", repoPath: TMP, targetRepoPath: TMP, baseRef: "HEAD", created: false,
+      }),
+      diffCollector: (() => {
+        const runId = (db.prepare("SELECT id FROM engine_runs WHERE conversation_id=?").get(conv.id) as { id: string }).id;
+        worker.postMessage(runId);
+        Atomics.wait(flag, 0, 0, 5000);
+        Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 100);
+        return Promise.resolve("diff --git a/b.txt b/b.txt\nnew file mode 100644\n--- /dev/null\n+++ b/b.txt\n@@ -0,0 +1 @@\n+b\n");
+      }) as unknown as Opts["diffCollector"],
+    });
+    assert.equal(final.status, "aborted");
+    assert.equal(final.patch_proposal_id, null, "aucun patch créé après l'arrêt reçu");
+    assert.match(await responded, /^HTTP\/1\.1 200/);
+  } finally {
+    await worker.terminate();
+    await server.close();
+  }
 });
