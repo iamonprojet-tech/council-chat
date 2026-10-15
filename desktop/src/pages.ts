@@ -35,3 +35,14 @@ export function resolvePage(pagesDir: string, url: string): { file: string; type
 export function isPage(senderUrl: string, page: string): boolean {
   return senderUrl.split("?")[0] === pageUrl(page);
 }
+
+/** Fenêtre boby pas encore sur boby mais en route : vierge, ou page d'état du démarrage du serveur local. */
+export function isWaitingPage(url: string): boolean {
+  if (url === "" || url === "about:blank") return true;
+  try {
+    const u = new URL(url);
+    return `${u.protocol}//${u.host}${u.pathname}` === pageUrl("offline.html") && u.searchParams.get("etat") === "demarrage";
+  } catch {
+    return false;
+  }
+}

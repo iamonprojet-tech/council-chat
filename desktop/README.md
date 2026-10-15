@@ -8,13 +8,20 @@ fenêtre Réglages (⌘,).
 ## Ce que fait l'app
 
 - **Nouvelle demande** (⌃⌥Espace, depuis n'importe quelle app) : fenêtre créée au lancement et
-  seulement montrée, focus dans le champ ; Entrée envoie dans une nouvelle conversation (lien
-  direct `?nav=new` de l'interface web, fenêtre boby laissée derrière), Échap ferme. États : IA
-  prêtes (lues dans `GET /api/connectors`), envoi, « Envoyé · Ouvrir », erreur avec Réessayer (le
-  texte est gardé). Si boby garde la demande (aucune IA choisie, confirmation de coût), sa fenêtre
-  passe devant. Le coût estimé n'est pas affiché : l'équipe et le mode sont ceux choisis dans
-  boby, et l'API ne les expose pas.
+  seulement montrée, focus dans le champ ; Entrée envoie dans une nouvelle conversation, fenêtre
+  boby laissée derrière, Échap ferme. La demande passe par le point d'entrée de l'interface web
+  (événement `boby:demande`, même envoi que l'Accueil ; aucune saisie simulée). États : IA prêtes
+  (lues dans `GET /api/connectors`), envoi, « Envoyée · Ouvrir » seulement quand boby a enregistré
+  le message (relu dans `GET /api/conversations/:id`), « Pas encore reçue par boby » avec Vérifier
+  (WebSocket coupée : le message attend dans la page ; page rechargée ou fermée entre-temps :
+  « Non envoyée », Réessayer), erreur avec Réessayer ; le texte est gardé tant que boby ne l'a pas. Si boby garde la demande (aucune IA choisie, coût ou cible Projet à
+  confirmer, tour en cours), sa fenêtre passe devant. Le coût estimé n'est pas affiché : l'équipe
+  et le mode sont ceux choisis dans boby, et l'API ne les expose pas.
 - **À valider** (menu, barre des menus, clic sur une notification) : lien direct `?nav=inbox`.
+  Fenêtre fermée et serveur local qui démarre : la demande ou la navigation attend que boby soit
+  chargé, au lieu d'être perdue.
+- Scénario de bout en bout : `npm run e2e` (macOS) lance l'app contre un boby de labo jetable
+  (`tests/e2e/harness.mjs`, port 8787), jamais myboby.org ni la base de prod.
 - **Réglages** (⌘,) : boby en ligne ou sur ce Mac, espace isolé, raccourci (touche physique avec
   ⌃, ⌥ ou ⌘ ; un raccourci déjà pris est refusé avec un message clair et l'ancien reste actif),
   notifications, ouverture à la session (app empaquetée seulement).

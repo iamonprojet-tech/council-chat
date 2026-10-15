@@ -36,11 +36,11 @@ export function quickEntryBounds(workArea: { x: number; y: number; width: number
   return { x, y, width, height };
 }
 
-/** Texte envoyé : sans blancs autour ; vide ou démesuré (plus qu'une demande) = rien à envoyer. */
+/** Texte envoyé : sans blancs autour ; vide ou au-delà de la limite du serveur (MAX_TEXT) = rien à envoyer. */
 export function quickEntryText(raw: unknown): string | null {
   if (typeof raw !== "string") return null;
   const t = raw.trim();
-  return t && t.length <= 20_000 ? t : null;
+  return t && t.length <= 16_000 ? t : null;
 }
 
 const MODIFIERS = [["Control", "⌃"], ["Alt", "⌥"], ["Shift", "⇧"], ["Command", "⌘"]] as const;
@@ -94,4 +94,18 @@ export function parseSettings(raw: unknown): AppSettings {
     shortcut: isAccelerator(r.shortcut) ? r.shortcut : QUICK_ENTRY_SHORTCUT,
     notifications: r.notifications !== false,
   };
+}
+
+/** Réponse de la page boby à `boby:demande` : conversation créée, demande partie ou gardée ; `null` sinon. */
+export function askReply(raw: unknown): { conversationId: string; sent: boolean } | null {
+  const r = raw && typeof raw === "object" ? (raw as Record<string, unknown>) : null;
+  return r && typeof r.conversationId === "string" && r.conversationId && typeof r.sent === "boolean"
+    ? { conversationId: r.conversationId, sent: r.sent }
+    : null;
+}
+
+/** Corps de GET /api/conversations/:id : la demande y est enregistrée comme message de Bibi (reçue par boby). */
+export function requestReceived(body: unknown, text: string): boolean {
+  const messages = body && typeof body === "object" ? (body as { messages?: unknown }).messages : null;
+  return Array.isArray(messages) && messages.some((m) => m && typeof m === "object" && (m as { role?: unknown }).role === "user" && (m as { content?: unknown }).content === text);
 }

@@ -8,10 +8,10 @@ import { app, BrowserWindow, globalShortcut, ipcMain, Menu, nativeImage, nativeT
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { readFile } from "node:fs/promises";
 import { join } from "node:path";
-import { isPage, PAGE_ORIGIN, pageUrl, resolvePage } from "./pages.ts";
+import { isPage, isWaitingPage, PAGE_ORIGIN, pageUrl, resolvePage } from "./pages.ts";
 import { badgeText, freshItems, parseDay, type Inbox } from "./inbox.ts";
 import { navigationAllowed, permissionAllowed, windowOpenDecision } from "./policy.ts";
-import { acceleratorFromKey, parseSettings, QUICK_ENTRY_SHORTCUT, quickEntryBounds, quickEntryText, registerQuickEntry, shortcutLabel, type AppSettings } from "./quick-entry.ts";
+import { acceleratorFromKey, askReply, parseSettings, QUICK_ENTRY_SHORTCUT, quickEntryBounds, quickEntryText, registerQuickEntry, requestReceived, shortcutLabel, type AppSettings } from "./quick-entry.ts";
 import { ensureLocalServer, installLocalCageTool, localCageState, logFile, ownsServer, prepareLocalCage, stopLocalServer } from "./server-host.ts";
 import { parseTargetConfig, serializeTargetConfig, TARGETS, type Target } from "./target.ts";
 import { MIN_HEIGHT, MIN_WIDTH, sanitizeWindowState, windowOptions } from "./window-state.ts";
@@ -33,6 +33,8 @@ let inbox: Inbox | null = null;
 let seen: Set<string> | null = null;
 let shortcutOk = false;
 let settings: AppSettings = parseSettings(null);
+/** Pages boby chargées ou fermées depuis le lancement (voir checkRequest). */
+let bobyLoads = 0;
 
 protocol.registerSchemesAsPrivileged([{ scheme: "boby", privileges: { standard: true, secure: true } }]);
 
@@ -143,7 +145,10 @@ function createMainWindow(): BrowserWindow {
     writeUserFile("window-state.json", JSON.stringify({ ...b, isMaximized: win.isMaximized() }));
   };
   win.on("close", save);
+  // Toute page boby rechargée ou fermée emporte la file d'envoi de sa WebSocket.
+  win.webContents.on("did-navigate", () => bobyLoads++);
   win.on("closed", () => {
+    bobyLoads++;
     if (mainWindow === win) mainWindow = null;
   });
   return win;
@@ -186,11 +191,38 @@ function showMain(): BrowserWindow | null {
   return win;
 }
 
-/** Page chargée et sur l'origine boby (pas la page « injoignable »). */
+/** Prochaine fin de chargement de la page ; faux si la fenêtre disparaît ou après `ms`. */
+function nextStop(wc: WebContents, ms: number): Promise<boolean> {
+  return new Promise((resolve) => {
+    const done = (ok: boolean): void => {
+      clearTimeout(timer);
+      wc.off("did-stop-loading", stop);
+      wc.off("destroyed", gone);
+      resolve(ok);
+    };
+    const stop = (): void => done(true);
+    const gone = (): void => done(false);
+    const timer = setTimeout(() => done(false), ms);
+    wc.once("did-stop-loading", stop);
+    wc.once("destroyed", gone);
+  });
+}
+
+/**
+ * Page chargée et sur l'origine boby. Pendant le démarrage du serveur local (page d'état
+ * « demarrage »), l'action attend boby au lieu d'être abandonnée ; `null` sur la page de panne.
+ */
 async function bobyPage(win: BrowserWindow): Promise<WebContents | null> {
   const wc = win.webContents;
-  if (wc.isLoading()) await new Promise<void>((resolve) => wc.once("did-stop-loading", () => resolve()));
-  return target && navigationAllowed(target.origin, wc.getURL()) ? wc : null;
+  const deadline = Date.now() + 120_000;
+  while (!wc.isDestroyed() && target) {
+    if (!wc.isLoading()) {
+      if (navigationAllowed(target.origin, wc.getURL())) return wc;
+      if (!isWaitingPage(wc.getURL())) return null;
+    }
+    if (!(await nextStop(wc, deadline - Date.now()))) return null;
+  }
+  return null;
 }
 
 /**
@@ -208,29 +240,60 @@ async function openInbox(): Promise<void> {
   if (win) await goTo(win, "inbox");
 }
 
-/** La création de la conversation (POST /api/conversations) a abouti dans la page boby. */
-function conversationCreated(wc: WebContents, origin: string, timeoutMs: number): Promise<boolean> {
-  const ses = wc.session;
-  return new Promise((resolve) => {
-    const done = (ok: boolean): void => {
-      clearTimeout(timer);
-      ses.webRequest.onCompleted(null);
-      resolve(ok);
-    };
-    const timer = setTimeout(() => done(false), timeoutMs);
-    ses.webRequest.onCompleted({ urls: [`${origin}/api/conversations`] }, (d) => {
-      if (d.method === "POST" && d.webContentsId === wc.id) done(d.statusCode === 200);
-    });
-  });
+type SendResult = "envoyee" | "a-confirmer" | "en-attente" | "perdue" | "refusee" | "echec";
+/**
+ * Demandes parties mais pas encore vues par boby, par texte : « Vérifier » les recherche dans leur
+ * conversation. Un nouvel essai n'efface jamais le suivi d'une autre (elle peut encore partir).
+ */
+type Pending = { origin: string; conversationId: string; text: string; loads: number };
+const pendingRequests = new Map<string, Pending>();
+
+/** La page boby qui a pris la demande dit que le serveur l'a refusée (tour clos sans elle). */
+async function refusedByPage(p: Pending): Promise<boolean> {
+  const wc = mainWindow?.webContents;
+  if (!wc || wc.isDestroyed() || bobyLoads !== p.loads) return false;
+  const raw: unknown = await wc.executeJavaScript(`new Promise((resolve) => {
+    const ev = new CustomEvent("boby:demande-suivi", { cancelable: true, detail: { conversationId: ${JSON.stringify(p.conversationId)}, reply: resolve } });
+    if (dispatchEvent(ev)) resolve(false);
+  })`).catch(() => false);
+  return raw === true;
 }
 
 /**
- * Envoie la demande dans une nouvelle conversation, fenêtre boby laissée en arrière-plan :
- * « envoyée » si le composer s'est vidé, « a-confirmer » s'il la garde (aucune IA choisie,
- * confirmation de coût… : la fenêtre boby passe alors devant), « echec » si elle n'a pas pu
- * partir (le texte reste dans Nouvelle demande).
+ * La demande est-elle enregistrée par boby (GET /api/conversations/:id), relu jusqu'à `ms` :
+ * « oui », « refusee » (la page a vu le serveur clore le tour sans elle), « non » (constaté
+ * dans la dernière réponse) ou « inconnu » (boby n'a pas répondu).
  */
-async function sendRequest(text: string): Promise<"envoyee" | "a-confirmer" | "echec"> {
+async function received(p: Pending, ms: number): Promise<"oui" | "refusee" | "non" | "inconnu"> {
+  const end = Date.now() + ms;
+  let last: "non" | "inconnu" = "inconnu";
+  do {
+    try {
+      const r = await session.defaultSession.fetch(`${p.origin}/api/conversations/${encodeURIComponent(p.conversationId)}`, { credentials: "include", signal: AbortSignal.timeout(5000) });
+      last = "inconnu";
+      if (r.ok) {
+        if (requestReceived(await r.json(), p.text)) return "oui";
+        last = "non";
+      }
+    } catch {
+      last = "inconnu"; // boby injoignable un instant : on relit
+    }
+    if (await refusedByPage(p)) return "refusee";
+    // Une relecture par seconde : boby limite chaque session à 240 requêtes par minute.
+    await new Promise((r) => setTimeout(r, 1000));
+  } while (Date.now() < end);
+  return last;
+}
+
+/**
+ * Envoie la demande par le point d'entrée de la page boby (événement `boby:demande`), fenêtre
+ * laissée derrière. « envoyee » seulement quand boby a enregistré le message ; « en-attente »
+ * s'il ne l'a pas encore (WebSocket coupée…) ; « a-confirmer » s'il la garde dans le composer
+ * (coût à confirmer, aucune IA…) ; « refusee » si rien n'a été créé ou si le serveur a refusé
+ * l'envoi ; ces cas font passer la fenêtre boby devant. « echec » : rien n'est parti. Le texte
+ * n'est perdu dans aucun cas.
+ */
+async function sendRequest(text: string): Promise<SendResult> {
   if (!target) return "echec";
   if (!mainWindow || mainWindow.isDestroyed()) openTarget();
   const win = mainWindow;
@@ -238,49 +301,45 @@ async function sendRequest(text: string): Promise<"envoyee" | "a-confirmer" | "e
   if (!win.isVisible()) win.showInactive();
   const page = await bobyPage(win);
   if (!page) return "echec";
-  const created = conversationCreated(page, target.origin, 8000);
-  // Le composer courant perd le focus d'abord : seul celui de la nouvelle conversation peut le reprendre.
-  await page.executeJavaScript("document.activeElement?.blur()");
-  const wc = await goTo(win, "new");
-  if (!wc || !(await created)) return "echec";
-  const ready = await wc.executeJavaScript(`new Promise((resolve) => {
+  // Interface pas encore montée : on redemande ; prise en charge mais sans réponse : la fenêtre boby dira pourquoi.
+  const raw: unknown = await page.executeJavaScript(`new Promise((resolve) => {
     const t0 = Date.now();
-    const poll = () => {
-      const el = document.activeElement;
-      if (el instanceof HTMLTextAreaElement && el.value === "") {
-        el.dataset.bobyDemande = "1";
-        return resolve(true);
-      }
-      if (Date.now() - t0 > 4000) return resolve(false);
-      setTimeout(poll, 50);
+    const ask = () => {
+      // Sans réponse à temps, la page renonce à la demande (expired) : « refusee » est alors sûr.
+      let expired = false;
+      const ev = new CustomEvent("boby:demande", { cancelable: true, detail: { text: ${JSON.stringify(text)}, reply: resolve, expired: () => expired } });
+      if (!dispatchEvent(ev)) return setTimeout(() => { expired = true; resolve("sans-reponse"); }, 20000);
+      if (Date.now() - t0 > 10000) return resolve("pas-pris");
+      setTimeout(ask, 100);
     };
-    poll();
-  })`);
-  if (!ready) return "echec";
-  // Saisie et Entrée envoyées dans la page elle-même : la fenêtre boby reste derrière, sans focus
-  // (sendInputEvent exigerait une fenêtre au premier plan).
-  await wc.executeJavaScript(`(() => {
-    const el = document.querySelector("textarea[data-boby-demande]");
-    if (!el) return;
-    Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value").set.call(el, ${JSON.stringify(text)});
-    el.dispatchEvent(new Event("input", { bubbles: true }));
-    el.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", code: "Enter", bubbles: true, cancelable: true }));
-  })()`);
-  // Envoyée = le composer où la demande a été tapée s'est vidé (ou a disparu avec l'envoi) ; un
-  // dialogue de confirmation qui prend le focus laisse le texte en place.
-  const emptied = await wc.executeJavaScript(`new Promise((resolve) => {
-    const el = document.querySelector("textarea[data-boby-demande]");
-    const t0 = Date.now();
-    const poll = () => {
-      if (!el || !el.isConnected || el.value === "") return resolve(true);
-      if (Date.now() - t0 > 1500) return resolve(false);
-      setTimeout(poll, 50);
-    };
-    poll();
-  }).finally(() => document.querySelector("textarea[data-boby-demande]")?.removeAttribute("data-boby-demande"))`);
-  if (emptied) return "envoyee";
-  showMain();
-  return "a-confirmer";
+    ask();
+  })`).catch(() => "pas-pris");
+  if (raw === "pas-pris") return "echec";
+  const reply = askReply(raw);
+  if (!reply?.sent) {
+    showMain();
+    return reply ? "a-confirmer" : "refusee";
+  }
+  pendingRequests.set(text, { origin: target.origin, conversationId: reply.conversationId, text, loads: bobyLoads });
+  return checkRequest(text, 8000);
+}
+
+/**
+ * Relit la demande en attente ; « envoyee » dès que boby l'a. Page boby rechargée ou fermée
+ * entre-temps (sa file WebSocket perdue) et boby qui répond sans elle : « perdue », le texte
+ * peut repartir sans doublon. Sans réponse de boby, rien n'est tranché : « en-attente ».
+ */
+async function checkRequest(text: string, ms: number): Promise<SendResult> {
+  const p = pendingRequests.get(text);
+  if (!p) return "echec";
+  const lost = bobyLoads !== p.loads;
+  // shortcut: 5 s laissés au serveur pour enregistrer une commande reçue juste avant la perte (il
+  // résout les participants avant d'écrire) ; au-delà, un doublon reste possible.
+  const r = await received(p, lost ? 5000 : ms);
+  if (r === "inconnu" || (r === "non" && !lost)) return "en-attente";
+  if (pendingRequests.get(text) === p) pendingRequests.delete(text);
+  if (r === "refusee") showMain();
+  return r === "oui" ? "envoyee" : r === "refusee" ? "refusee" : "perdue";
 }
 
 // --- Pages locales (choix de la cible, saisie rapide) ---------------------
@@ -475,6 +534,11 @@ function wireIpc(): void {
     if (!text) return "echec";
     // Échec : la saisie garde son texte, rien n'est perdu.
     return sendRequest(text);
+  });
+  ipcMain.handle("boby:quick-check", (e, raw: unknown) => {
+    if (!fromLocalPage(e, "quick.html")) return "echec";
+    const text = quickEntryText(raw);
+    return text ? checkRequest(text, 3000) : "echec";
   });
   ipcMain.handle("boby:quick-info", (e) => (fromLocalPage(e, "quick.html") ? readyTeam() : null));
   ipcMain.on("boby:quick-open", (e) => {

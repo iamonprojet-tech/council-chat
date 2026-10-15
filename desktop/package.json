@@ -11,6 +11,7 @@
     "start": "node build.mjs && electron .",
     "check": "tsc --noEmit -p .",
     "test": "node --test src/*.test.ts",
+    "e2e": "node build.mjs && cd .. && NODE_ENV=test node --test --test-force-exit --test-concurrency=1 --test-timeout=300000 desktop/e2e/*.e2e.test.mjs",
     "stage": "node scripts/stage-server.mjs",
     "dist": "node build.mjs && node scripts/stage-server.mjs && electron-builder --config electron-builder.config.cjs --mac"
   },

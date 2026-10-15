@@ -7,6 +7,7 @@ contextBridge.exposeInMainWorld("bobyDesktop", {
   targets: (): Promise<unknown> => ipcRenderer.invoke("boby:targets"),
   choose: (id: string): void => ipcRenderer.send("boby:choose", id),
   quickSubmit: (text: string): Promise<string> => ipcRenderer.invoke("boby:quick-submit", text),
+  quickCheck: (text: string): Promise<string> => ipcRenderer.invoke("boby:quick-check", text),
   quickClose: (): void => ipcRenderer.send("boby:quick-close"),
   quickInfo: (): Promise<unknown> => ipcRenderer.invoke("boby:quick-info"),
   quickOpen: (): void => ipcRenderer.send("boby:quick-open"),
