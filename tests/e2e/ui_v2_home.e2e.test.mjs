@@ -2,7 +2,7 @@
 // arrivée par défaut, tâches semées en base (run agentique qui attend, mission,
 // workflows), filtres, panneau de détail et arrêt confirmé, projets dépliés,
 // jauges et courbe lisibles au clavier, compteur « À valider » de /api/day,
-// demande saisie posée dans le composer, sombre, 390 px sans débordement.
+// demande saisie envoyée directement (détails : ui_v2_home_demande), sombre, 390 px sans débordement.
 // Les relevés de quotas et les dépenses par jour n'existent pas en labo (ni
 // fournisseur ni historique) : ces deux lectures sont servies par le test.
 
@@ -152,7 +152,7 @@ const row = (page, title) => page.locator(".v2h-run", { hasText: title });
 const tbar = (page) => page.locator(".v2-tbar");
 
 describe("interface v2 : accueil en tableau de bord", () => {
-  it("arrivée par défaut : tâches, compteur À valider, filtres, demande posée dans le composer", async () => {
+  it("arrivée par défaut : tâches, compteur À valider, filtres, demande envoyée directement", async () => {
     const { ctx, page } = await openHome();
     try {
       assert.equal(await tbar(page).locator(".v2-tbar__h").textContent(), "Accueil");
@@ -187,10 +187,8 @@ describe("interface v2 : accueil en tableau de bord", () => {
       const ask = page.getByRole("textbox", { name: "Nouvelle demande" });
       await ask.fill("Comparer trois devis de carrelage");
       await ask.press("Enter");
-      const composer = page.locator(".bclaude__dock textarea").first();
-      await composer.waitFor();
-      await page.waitForFunction(() => document.querySelector(".bclaude__dock textarea")?.value === "Comparer trois devis de carrelage");
-      await page.waitForFunction(() => document.activeElement === document.querySelector(".bclaude__dock textarea"), null, { timeout: 5_000 });
+      await page.getByText("Réponse locale du fournisseur simulé.", { exact: true }).waitFor();
+      assert.equal(await page.locator(".bclaude__dock textarea").first().inputValue(), "", "envoyée, pas laissée en brouillon");
     } finally {
       await ctx.close();
     }

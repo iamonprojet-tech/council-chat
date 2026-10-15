@@ -10,6 +10,7 @@ import { ArrowRight, ChevronDown, ChevronRight, CircleAlert, CirclePause, Hourgl
 import type { NavId } from "./NavDock.tsx";
 import { AIAvatar, PixelAvatarsContext } from "./PixelAvatar.tsx";
 import { WorkflowApprovalBanner } from "./WorkflowApprovalBanner.tsx";
+import { AppDialog } from "./AppDialog.tsx";
 import { api } from "../lib/api.ts";
 import type { DayTarget } from "../lib/my_day.ts";
 import type { ServerEvent } from "../lib/types.ts";
@@ -19,6 +20,7 @@ import {
   type CreditRow, type DashboardData, type DashProject, type DashTask, type FastReads, type SlowReads, type SpendWeek, type TaskFilter, type TaskSourceId,
 } from "../lib/dashboard.ts";
 import { canStop, loadTaskDetail, type TaskDetail } from "../lib/dashboard_detail.ts";
+import { previewAsk, type AskSettings } from "../lib/home_ask.ts";
 
 export type HomeEvent = Extract<ServerEvent, { type: "engine.phase" } | { type: "quota.update" }>;
 
@@ -114,8 +116,10 @@ function useDashboard(event: HomeEvent | null): Loaded {
 
 export interface HomeDashboardProps {
   event: HomeEvent | null;
-  /** Ouvre une nouvelle conversation, le texte saisi prêt à envoyer. */
-  onAsk: (text: string) => Promise<boolean>;
+  /** Crée une conversation et y envoie le texte ; `cancelled` vrai = l'utilisateur a annulé avant le départ. */
+  onAsk: (text: string, cancelled: () => boolean) => Promise<boolean>;
+  /** Réglages qu'utilisera l'envoi, pour l'estimation affichée avant. */
+  askSettings: AskSettings;
   onNav: (nav: NavId) => void;
   onOpenTask: (nav: NavId, conversationId: string | undefined) => void;
   onOpenDay: (target: DayTarget) => void;
@@ -147,7 +151,7 @@ export function HomeDashboard(props: HomeDashboardProps): React.ReactElement {
       <div className="v2h">
         <h1 className="sr-only">Tableau de bord</h1>
         <div className="v2h__top">
-          <AskBar onAsk={props.onAsk} />
+          <AskBar onAsk={props.onAsk} settings={props.askSettings} />
           <WaitButton count={data ? data.to_validate : null} onClick={() => props.onNav("inbox")} />
         </div>
         {!data ? (
@@ -191,33 +195,68 @@ export function HomeDashboard(props: HomeDashboardProps): React.ReactElement {
 
 // --- Haut : nouvelle demande, demandes en attente ---------------------------------
 
-function AskBar({ onAsk }: { onAsk: (text: string) => Promise<boolean> }): React.ReactElement {
+function AskBar({ onAsk, settings }: { onAsk: HomeDashboardProps["onAsk"]; settings: AskSettings }): React.ReactElement {
   const [text, setText] = useState("");
-  const sending = useRef(false);
-  const submit = (e: FormEvent): void => {
-    e.preventDefault();
-    // Une seule création à la fois : un second Entrée pendant la première ne double pas la conversation.
-    if (!text.trim() || sending.current) return;
-    sending.current = true;
-    // Création refusée : la demande reste dans la barre pour être relancée.
-    void onAsk(text.trim()).then((ok) => {
-      sending.current = false;
+  const [confirm, setConfirm] = useState<string | null>(null);
+  // null : rien en cours ; false : création en cours ; true : annulée, la création se termine sans rien ouvrir.
+  const [sending, setSending] = useState<boolean | null>(null);
+  const busy = useRef(false);
+  const cancelled = useRef(false);
+  const go = (t: string): void => {
+    busy.current = true;
+    cancelled.current = false;
+    setSending(false);
+    // Création refusée ou annulée : la demande reste dans la barre pour être relancée.
+    void onAsk(t, () => cancelled.current).then((ok) => {
+      busy.current = false;
+      setSending(null);
       if (ok) setText("");
     });
   };
+  const submit = (e: FormEvent): void => {
+    e.preventDefault();
+    const t = text.trim();
+    // Une seule création à la fois : un second Entrée pendant la première ne double pas la conversation.
+    if (!t || busy.current) return;
+    const { confirm: question } = previewAsk(t, settings);
+    if (question) setConfirm(question);
+    else go(t);
+  };
   return (
-    <form className="v2h-ask" onSubmit={submit} role="search" aria-label="Nouvelle demande">
-      <SquarePen aria-hidden="true" />
-      <input
-        value={text}
-        onChange={(e) => setText(e.target.value)}
-        aria-label="Nouvelle demande"
-        placeholder="Nouvelle demande : décrivez le résultat voulu"
+    <>
+      <form className="v2h-ask" onSubmit={submit} role="search" aria-label="Nouvelle demande">
+        <SquarePen aria-hidden="true" />
+        <input
+          value={text}
+          onChange={(e) => setText(e.target.value)}
+          readOnly={sending !== null}
+          aria-label="Nouvelle demande"
+          placeholder="Nouvelle demande : décrivez le résultat voulu"
+        />
+        {text.trim() && (
+          <span className="v2h-ask__cost v2h-muted">
+            {sending === null ? previewAsk(text, settings).cost : sending ? "Annulation…" : "Envoi…"}
+          </span>
+        )}
+        {sending === null ? (
+          <button type="submit" className="v2h-ask__go" aria-label="Envoyer cette demande" disabled={!text.trim()}>
+            <ArrowRight aria-hidden="true" />
+          </button>
+        ) : (
+          <button type="button" className="v2h-ask__cancel" disabled={sending} onClick={() => { cancelled.current = true; setSending(true); }}>
+            Annuler
+          </button>
+        )}
+      </form>
+      <AppDialog
+        open={confirm !== null}
+        title="Confirmer le coût estimé"
+        description={confirm ?? undefined}
+        confirmLabel="Envoyer"
+        onCancel={() => setConfirm(null)}
+        onConfirm={() => { setConfirm(null); go(text.trim()); }}
       />
-      <button type="submit" className="v2h-ask__go" aria-label="Ouvrir une conversation avec cette demande" disabled={!text.trim()}>
-        <ArrowRight aria-hidden="true" />
-      </button>
-    </form>
+    </>
   );
 }
 

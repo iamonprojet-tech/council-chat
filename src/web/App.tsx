@@ -208,14 +208,17 @@ export function App(): React.ReactElement {
     if (conversationId) void handleSelectConversation(conversationId);
     setActiveNav(nav);
   };
-  // Accueil v2 : la demande saisie attend dans le composer de la nouvelle conversation.
+  // Accueil v2 : la demande part directement dans une nouvelle conversation, par le même
+  // envoi que le composer (mêmes réglages, aucun champ en plus). Sans IA connue ou si
+  // l'ouverture n'a pas abouti, elle attend dans le composer au lieu de partir.
   const [composerDraft, setComposerDraft] = useState<string | null>(null);
-  const askFromHome = async (text: string): Promise<boolean> => {
-    setComposerDraft(text);
-    const ok = await handleCreateConversation();
-    // Création refusée : le brouillon ne doit pas resurgir dans la prochaine conversation.
-    if (!ok) setComposerDraft(null);
-    return ok;
+  const askFromHome = async (text: string, cancelled: () => boolean): Promise<boolean> => {
+    const expectedProjectId = currentProject?.id ?? null;
+    const created = await handleCreateConversation(cancelled);
+    if (!created) return false;
+    if (!created.ready || selected.length === 0) setComposerDraft(text);
+    else sendTo(created.id, text, mode === "projet" ? { conversationId: created.id, expectedProjectId } : undefined);
+    return true;
   };
   const [homeEvent, setHomeEvent] = useState<HomeEvent | null>(null);
   // Incrémenté pour redonner le focus au composer (création de conversation).
@@ -401,7 +404,8 @@ export function App(): React.ReactElement {
     }
   };
 
-  const handleCreateConversation = async (): Promise<boolean> => {
+  // `cancelled` (Accueil) : vrai si l'utilisateur a annulé pendant la création ; rien n'est ouvert.
+  const handleCreateConversation = async (cancelled?: () => boolean): Promise<{ id: string; ready: boolean } | null> => {
     landedRef.current = true;
     // Heure EN TÊTE : le titre est ellipsé dans la sidebar, un suffixe (HH:MM)
     // rendait toutes les nouvelles conversations visuellement identiques.
@@ -409,12 +413,13 @@ export function App(): React.ReactElement {
     const title = currentProject
       ? `Conseil ${hhmm} — ${currentProject.name}`
       : `Conseil ${hhmm}`;
-    // Vrai dès que la conversation existe et s'affiche, même si une étape suivante échoue.
-    let opened = false;
+    // Renseigné dès que la conversation existe et s'affiche, même si une étape suivante échoue.
+    let opened: string | null = null;
     try {
       const conv = await api.createConversation(title, mode, currentProject?.id ?? null);
       // Une erreur HTTP revient en JSON sans id : rien n'est ouvert.
       if (typeof conv.id !== "string") throw new Error("création de conversation refusée");
+      if (cancelled?.()) return null;
       setConversationId(conv.id);
       setMessages([]);
       // La conversation était bien créée (200) mais la vue restait sur l'écran
@@ -422,7 +427,7 @@ export function App(): React.ReactElement {
       // « dossier autorisé » (audit UI 2026-08-10, P0 #3). On bascule sur
       // Discussions et on redonne le focus au composer.
       setActiveNav("chats");
-      opened = true;
+      opened = conv.id;
       setDrawer(null);
       if (currentProject?.root_path) {
         await api.setContext(conv.id, currentProject.root_path);
@@ -432,11 +437,11 @@ export function App(): React.ReactElement {
       }
       await reloadConversations();
       setComposerFocusSignal((n) => n + 1);
-      return true;
+      return { id: conv.id, ready: true };
     } catch (e) {
       console.error(e);
       pushAlert("Impossible de créer une nouvelle conversation.");
-      return opened;
+      return opened ? { id: opened, ready: false } : null;
     }
   };
 
@@ -787,10 +792,14 @@ export function App(): React.ReactElement {
 
   // --- Actions ---
   const send = (text: string, binding?: ComposerSendBinding): void => {
-    if (!conversationId || !wsRef.current) return;
+    if (conversationId) sendTo(conversationId, text, binding);
+  };
+  // La conversation est passée explicitement : l'Accueil envoie dans celle qu'il vient de créer.
+  const sendTo = (target: string, text: string, binding?: ComposerSendBinding): void => {
+    if (!wsRef.current) return;
     if (mode === "projet") {
       const currentProjectId = currentProject?.id ?? null;
-      if (!matchesConfirmedProjectBinding(binding, conversationId, currentProjectId)) {
+      if (!matchesConfirmedProjectBinding(binding, target, currentProjectId)) {
         pushAlert("La conversation ou la cible Projet a changé. Aucun appel IA lancé ; confirme de nouveau.");
         return;
       }
@@ -800,7 +809,7 @@ export function App(): React.ReactElement {
     }
     const payload: Record<string, unknown> = {
       type: "send",
-      conversationId,
+      conversationId: target,
       mode,
       text,
       participantIds: selected,
@@ -1445,7 +1454,7 @@ export function App(): React.ReactElement {
       : activeNav === "day" && (dayEnabled || uiV2) ? <Suspense fallback={<LazyFallback />}><MyDay onOpen={openDayTarget} /></Suspense>
       : activeNav === "home" && uiV2 ? (
           <Suspense fallback={<LazyFallback />}>
-            <HomeDashboard event={homeEvent} onAsk={askFromHome} onNav={setActiveNav} onOpenTask={openTask} onOpenDay={openDayTarget} />
+            <HomeDashboard event={homeEvent} onAsk={askFromHome} askSettings={{ mode, participantIds: selected, maxRounds, projectName: currentProject?.name ?? null }} onNav={setActiveNav} onOpenTask={openTask} onOpenDay={openDayTarget} />
           </Suspense>
         )
       : activeNav === "inbox" && uiV2 ? <Suspense key="inbox" fallback={<LazyFallback />}><AValiderV2 onOpen={openDayTarget} /></Suspense>
