@@ -11,7 +11,7 @@ import { useVirtualizer } from "@tanstack/react-virtual";
 import { AlertTriangle, Check, CheckCheck, ChevronDown, Copy, GitBranch, Pencil, RotateCcw, Split, CircleHelp } from "lucide-react";
 import type { Message, Mode } from "../../lib/types.ts";
 import { consensusCardFromMessage, type ConsensusCard } from "../../lib/consensus_card.ts";
-import { councilView, consensusView, errorCause, groupTurns, judgeName, messageTime, progressText, relaunchCost, roundBreak, type CouncilView, type RoundProgress, type Turn } from "../../lib/discuter_v2.ts";
+import { councilView, consensusView, errorCause, failedReply, groupTurns, judgeName, messageTime, progressText, relaunchCost, roundBreak, type CouncilView, type RoundProgress, type Turn } from "../../lib/discuter_v2.ts";
 import { useUIStore } from "../../store/uiStore.ts";
 import { AIAvatar } from "../PixelAvatar.tsx";
 import { QuestionBanner } from "../QuestionBanner.tsx";
@@ -177,8 +177,8 @@ function TurnV2({ turn, last, showThinking, acts }: TurnProps): React.ReactEleme
         turn.replies.map((m, i) => (
           <Fragment key={m.id}>
             {roundBreak(turn.replies, i) && <div className="round-sep">{roundLabel(m.round)}</div>}
-            {failed(m) ? <ErrorCard m={m} ask={turn.user} acts={acts} /> : <Reply m={m} showThinking={showThinking} />}
-            {m.role !== "system" && !failed(m) && <MessageActions m={m} ask={turn.user} acts={acts} />}
+            {failedReply(m) ? <ErrorCard m={m} ask={turn.user} acts={acts} /> : <Reply m={m} showThinking={showThinking} />}
+            {m.role !== "system" && !failedReply(m) && <MessageActions m={m} ask={turn.user} acts={acts} />}
           </Fragment>
         ))
       )}
@@ -317,8 +317,6 @@ function RelaunchMenu({ choices, cost, empty = "Aucune IA disponible.", onPick, 
 }
 
 const interrupted = (m: Message): boolean => m.status === "error" && m.meta?.user_aborted === true;
-/** Échec réel ou IA en pause ; une réponse interrompue par vous (même statut) reste une réponse. */
-const failed = (m: Message): boolean => (m.status === "error" && !interrupted(m)) || m.status === "cooldown";
 
 /**
  * Réponse en erreur : distincte d'une réponse, la cause en une phrase (le
@@ -424,7 +422,7 @@ function CouncilAnswer({ view, ask, showThinking, acts }: CouncilProps): React.R
             </span>
           </div>
           <div className="v2-answer__lead">
-            {failed(synthesis) ? <ErrorCard m={synthesis} ask={ask} acts={acts} /> : <SafeMessageBubble m={synthesis} showThinking={showThinking} />}
+            {failedReply(synthesis) ? <ErrorCard m={synthesis} ask={ask} acts={acts} /> : <SafeMessageBubble m={synthesis} showThinking={showThinking} />}
           </div>
         </>
       )}
@@ -458,7 +456,7 @@ function CouncilAnswer({ view, ask, showThinking, acts }: CouncilProps): React.R
             {current.messages.map((m) => (
               <Fragment key={m.id}>
                 {current.messages.length > 1 && <p className="v2-opinion__round">{roundLabel(m.round)}</p>}
-                {failed(m) ? <ErrorCard m={m} ask={ask} acts={acts} /> : <SafeMessageBubble m={m} showThinking={showThinking} />}
+                {failedReply(m) ? <ErrorCard m={m} ask={ask} acts={acts} /> : <SafeMessageBubble m={m} showThinking={showThinking} />}
               </Fragment>
             ))}
             {/* Sans synthèse (débat arrêté avant le juge), la barre suit l'avis affiché. */}

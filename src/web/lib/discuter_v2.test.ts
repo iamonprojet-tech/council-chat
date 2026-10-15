@@ -2,7 +2,7 @@ import { strict as assert } from "node:assert";
 import { test } from "node:test";
 
 import type { ConsensusCard } from "./consensus_card.ts";
-import { councilView, consensusView, errorCause, formatElapsed, groupTurns, recordedCast, spokenElapsed, judgeName, messageTime, progressText, relaunchCost, roundBreak, routeCost, routeLabel } from "./discuter_v2.ts";
+import { councilView, consensusView, errorCause, failedReply, formatElapsed, groupTurns, recordedCast, spokenElapsed, judgeName, messageTime, progressText, relaunchCost, roundBreak, routeCost, routeLabel } from "./discuter_v2.ts";
 import type { Message } from "./types.ts";
 
 let seq = 0;
@@ -194,4 +194,14 @@ test("errorCause : la cause en clair, le détail technique à part, sans pictogr
   assert.deepEqual(errorCause("⏸️ Kimi est en pause après 3 échecs consécutifs : nouvel essai possible dans 30 s."),
     { cause: "Kimi est en pause après 3 échecs consécutifs : nouvel essai possible dans 30 s.", detail: null });
   assert.deepEqual(errorCause(""), { cause: "La réponse n’a pas abouti.", detail: null });
+});
+
+test("failedReply : échec d'une IA ou pause ; ni un arrêt demandé, ni le compte rendu du moteur ou de l'agent", () => {
+  assert.equal(failedReply(msg({ status: "error" })), true);
+  assert.equal(failedReply(msg({ status: "cooldown" })), true);
+  assert.equal(failedReply(msg({ status: "done" })), false);
+  assert.equal(failedReply(msg({ status: "error", meta: { user_aborted: true } })), false);
+  // Le moteur Projet finit aussi un arrêt en `error`, avec son journal : ce n'est pas une IA à relancer.
+  assert.equal(failedReply(msg({ status: "error", author_id: "engine" })), false);
+  assert.equal(failedReply(msg({ status: "error", author_id: "agent" })), false);
 });

@@ -211,6 +211,15 @@ export function spokenElapsed(seconds: number): string {
   return `${unit(Math.floor(seconds / 3600), "heure")}${m ? ` ${unit(m, "minute")}` : ""}`;
 }
 
+/** Auteurs dont un message en erreur est un compte rendu (journal du moteur Projet, de l'agent), pas une IA à relancer. */
+const REPORTERS = new Set(["engine", "agent"]);
+
+/** Échec réel ou IA en pause ; une réponse interrompue par vous (même statut) reste une réponse. */
+export function failedReply(m: Message): boolean {
+  if (REPORTERS.has(m.author_id)) return false;
+  return (m.status === "error" && m.meta?.user_aborted !== true) || m.status === "cooldown";
+}
+
 /**
  * Cause d'une réponse en erreur, telle que le serveur l'a écrite
  * (connectors/user_messages.ts) : sans le pictogramme de tête, et le
