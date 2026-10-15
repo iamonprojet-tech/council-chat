@@ -215,6 +215,29 @@ describe("POST /api/agentic/runs/:id/stop", () => {
     assert.equal((await loop).status, "aborted");
   });
 
+  it("un outil qui revient en échec terminal après l'arrêt : le run finit « aborted »", async () => {
+    const id = newRun();
+    let release!: () => void;
+    let markStarted!: () => void;
+    const started = new Promise<void>((r) => { markStarted = r; });
+    const gate = new Promise<void>((r) => { release = r; });
+    const driver = { model: "mock-driver", complete: async (): Promise<Resp> => searchCall };
+    const loop = runAgenticLoop({
+      goal: "veille", user_id: "bibi", conversation_id: store.getRun(id)!.conversation_id, driver,
+      toolSpecs: bundle, recorder: dbRecorder(id),
+      dispatch: async () => { markStarted(); await gate; return { ok: false, terminal: true, error: "refus de frontière" }; },
+    });
+    await started;
+    await withApp(async (app) => {
+      const pending = stopReq(app, id);
+      setTimeout(release, 20);
+      const res = await pending;
+      assert.equal(res.statusCode, 200);
+      assert.equal(res.json().status, "aborted");
+    });
+    assert.equal((await loop).status, "aborted");
+  });
+
   it("run `running` orphelin : arrêté avec une erreur explicite", async () => {
     const id = newRun();
     await withApp(async (app) => {

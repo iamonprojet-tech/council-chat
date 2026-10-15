@@ -820,6 +820,10 @@ async function driveLoop(state: LoopState, deps: DriveDeps): Promise<AgenticResu
     }
     // Traite la tête de queue.
     const head = await processQueueHead(state, deps);
+    // Arrêt demandé pendant l'outil : l'arrêt prime sur un échec qui suivrait.
+    if (deps.signal?.aborted && head.kind !== "pause") {
+      return terminal(deps, state, "aborted", null, { error: "aborted by user" });
+    }
 
     if (head.kind === "terminal") {
       return terminal(deps, state, "error", null, { error: head.error });
@@ -1104,6 +1108,7 @@ async function continueLoop(opts: ResumeOptions): Promise<AgenticResult> {
       }
       // Déjà décompté à la pause → dispatch direct (avec re-check ASI01).
       const terminalError = await executeApprovedCall(head, state, deps, consumed.receipt);
+      if (deps.signal?.aborted) return terminal(deps, state, "aborted", null, { error: "aborted by user" });
       if (terminalError !== null) {
         return terminal(deps, state, "error", null, { error: terminalError });
       }
