@@ -19,9 +19,9 @@ import { ChatThread } from "../ChatThread.tsx";
 import { PixelAvatarsContext } from "../PixelAvatar.tsx";
 import { ThreadV2, type RelaunchChoice } from "./ThreadV2.tsx";
 import { V2Me, V2SettingsButton, V2SideNav, V2StatusBar, V2Toolbar, useNewRequestShortcut, useShellStatus } from "./ShellV2.tsx";
-import { chatMeta, conversationTitle, groupRecents, projectLine, formatUsd } from "../../lib/shell_v2.ts";
+import { chatMeta, conversationTitle, groupRecents, projectLine } from "../../lib/shell_v2.ts";
 import { V3ConvSearch, V3ModeSwitch, V3SideNav, V3SpaceTabs, HALT_ALL, V3FootMenu, V3HaltBanner, haltAll, useHaltShortcut } from "./ShellV3.tsx";
-import { filterByTitle, v3Heading } from "../../lib/shell_v3.ts";
+import { filterByTitle, v3Heading, simpleCost } from "../../lib/shell_v3.ts";
 import { EmptyState } from "../ui/empty-state.tsx";
 import { Button } from "../ui/button.tsx";
 import { Tip } from "../ui/tooltip.tsx";
@@ -555,7 +555,7 @@ export function ClaudeShell(props: ClaudeShellProps): React.ReactElement {
             nav={props.activeNav}
             heading={{ conversationTitle: conversationTitle(props.conversations, props.conversationId), modeLabel: MODE_LABEL[props.mode], inboxTotal: shellStatus.inboxTotal, inboxOldestAt: shellStatus.inboxOldestAt, now: new Date() }}
             // v3 Simple : le coût seulement ; jetons et contexte en mode Expert.
-            meta={!isChat ? null : v3 && !expert ? (props.sessionCost > 0 ? formatUsd(props.sessionCost) : null) : chatMeta(props.tokenCount, budget, historyChars, props.sessionCost)}
+            meta={!isChat ? null : v3 && !expert ? simpleCost(props.sessionCost) : chatMeta(props.tokenCount, budget, historyChars, props.sessionCost)}
             metaWarn={contexteTendu}
             sideOpen={sideOpen}
             sysOpen={sysOpen}

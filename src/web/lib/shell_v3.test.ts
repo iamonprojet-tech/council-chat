@@ -2,7 +2,7 @@ import { strict as assert } from "node:assert";
 import { test } from "node:test";
 
 import { SPACES } from "./shell_v2.ts";
-import { filterByTitle, spaceLabel, spaceTabs, v3Entries, v3Heading } from "./shell_v3.ts";
+import { filterByTitle, simpleCost, spaceLabel, spaceTabs, v3Entries, v3Heading } from "./shell_v3.ts";
 
 const travaux = SPACES.find((s) => s.id === "travaux")!;
 
@@ -41,4 +41,11 @@ test("v3Heading : la barre d'outils dit les mêmes noms que la navigation", () =
   assert.deepEqual(v3Heading("agentic-runs", { title: "Travaux", sub: "Runs agentiques" }), { title: "Travaux", sub: "Tâches autonomes" });
   assert.deepEqual(v3Heading("chats", { title: "Discuter", sub: "Direct" }), { title: "Discussions", sub: "Direct" });
   assert.deepEqual(v3Heading("projects", { title: "Travaux", sub: "Projets" }), { title: "Travaux", sub: "Projets" });
+});
+
+test("simpleCost : rien à zéro, une fraction de centime n'est jamais « 0,00 $ »", () => {
+  assert.equal(simpleCost(0), null);
+  assert.equal(simpleCost(Number.NaN), null);
+  assert.equal(simpleCost(0.004), "moins de 0,01 $");
+  assert.match(simpleCost(0.084) ?? "", /^0,08\s\$$/u);
 });

@@ -93,8 +93,10 @@ export function roundBreak(replies: Message[], index: number): boolean {
 export function councilNote(content: string): string {
   const unanimous = /UNANIME \((\d+)\/\d+\) : (\S+)/u.exec(content);
   if (unanimous) return unanimous[2] === "autre" ? `Les ${unanimous[1]} IA ont répondu, sans position nette.` : `Les ${unanimous[1]} IA sont d’accord.`;
-  const majority = /MAJORITAIRE \((\d+)\/(\d+)\)/u.exec(content);
-  if (majority) return `Un point les divise : ${majority[1]} IA sur ${majority[2]} sont d’accord.`;
+  const majority = /MAJORITAIRE \((\d+)\/(\d+)\) : (\S+?)\.?(?:\s|$)/u.exec(content);
+  if (majority) {
+    return majority[3] === "autre" ? "Les IA ont répondu, sans position nette." : `Un point les divise : ${majority[1]} IA sur ${majority[2]} sont d’accord.`;
+  }
   if (/Pas de consensus/u.test(content)) return "Les IA ne sont pas d’accord.";
   return content.replace(/^[^\p{L}\p{N}]+/u, "").trim();
 }

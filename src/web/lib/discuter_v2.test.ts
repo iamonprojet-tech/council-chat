@@ -216,6 +216,7 @@ test("councilNote : la lecture du 1er tour en langage clair, sans pastille ni «
   assert.equal(councilNote("🟢 Consensus du council — Consensus UNANIME (3/3) : pour"), "Les 3 IA sont d’accord.");
   assert.equal(councilNote("🟢 Consensus du council — Consensus UNANIME (2/2) : autre"), "Les 2 IA ont répondu, sans position nette.");
   assert.equal(councilNote("🟡 Consensus du council — Consensus MAJORITAIRE (2/3) : contre. Dissensus : gemini"), "Un point les divise : 2 IA sur 3 sont d’accord.");
+  assert.equal(councilNote("🟡 Consensus du council — Consensus MAJORITAIRE (2/3) : autre. Dissensus : kimi"), "Les IA ont répondu, sans position nette.");
   assert.equal(councilNote("🔴 Consensus du council — Pas de consensus (3 opinions individuelles) : pour(1), contre(1), mitige(1)"), "Les IA ne sont pas d’accord.");
   // Forme inconnue : le texte du serveur, sans pictogramme ni jargon ajouté.
   assert.equal(councilNote("🟣 Autre chose"), "Autre chose");

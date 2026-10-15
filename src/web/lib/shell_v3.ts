@@ -3,7 +3,7 @@
 // liste des discussions (SYSTEME v3 §1.1, §4).
 
 import type { NavId } from "../components/NavDock.tsx";
-import { SPACES, spaceEntries, type Space, type SpaceEntry } from "./shell_v2.ts";
+import { SPACES, formatUsd, spaceEntries, type Space, type SpaceEntry } from "./shell_v2.ts";
 
 /** Écrans de machinerie, montrés en mode Expert seulement (§1.1) ; les ordres de travail n'ont pas de nom métier. */
 const EXPERT_ONLY = new Set<NavId>(["editor", "classroom", "engine-runs", "workorders"]);
@@ -51,4 +51,10 @@ export function filterByTitle<T extends { title: string }>(items: T[], query: st
     const title = fold(it.title);
     return words.every((w) => title.includes(w));
   });
+}
+
+/** Coût de la discussion en mode Simple : rien à zéro, jamais « 0,00 $ » pour une fraction de centime. */
+export function simpleCost(usd: number): string | null {
+  if (!(usd > 0)) return null;
+  return usd < 0.01 ? "moins de 0,01 $" : formatUsd(usd);
 }
