@@ -149,3 +149,10 @@ test("une panne de persistance reste visible, termine le tour et permet la repri
   assert.equal(resumed.messages.filter(m => m.role === "assistant" && m.status === "done").length, 1);
   assert.equal(resumed.events.filter(e => e.type === "turn.complete").length, 1);
 });
+
+test("la demande garde le mode du tour, pour que Relancer le rejoue", async () => {
+  const result = await turn();
+  const user = result.messages.find((m) => m.role === "user")!;
+  assert.equal(user.meta.mode, "direct");
+  assert.equal(user.meta.max_rounds, undefined);
+});

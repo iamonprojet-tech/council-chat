@@ -905,7 +905,7 @@ export function App(): React.ReactElement {
   };
   // La conversation est passée explicitement : l'Accueil envoie dans celle qu'il vient de créer.
   // `over` : « Relancer avec… » une autre IA ou le débat, sans attendre que l'état suive.
-  const sendTo = (target: string, text: string, binding?: ComposerSendBinding, over?: { mode: Mode; participantIds: string[]; judgeId?: string }): void => {
+  const sendTo = (target: string, text: string, binding?: ComposerSendBinding, over?: { mode: Mode; participantIds: string[]; judgeId?: string; maxRounds?: number }): void => {
     if (!wsRef.current) return;
     const turnMode = over?.mode ?? mode;
     const ids = over?.participantIds ?? selected;
@@ -929,7 +929,7 @@ export function App(): React.ReactElement {
       judgeId: (!over || ids.includes(judge) ? judge : "") || ids[0],
     };
     if (turnMode === "discussion") {
-      payload.maxRounds = maxRounds;
+      payload.maxRounds = over?.maxRounds ?? maxRounds;
     }
     if (turnMode === "projet") {
       payload.expectedProjectId = binding!.expectedProjectId;
@@ -1178,8 +1178,9 @@ export function App(): React.ReactElement {
       pushAlert(`${names} ne peut plus répondre : choisissez « Relancer avec… ».`);
       return;
     }
-    const turn: { mode: Mode; participantIds: string[]; judgeId?: string } =
-      over ?? { mode, participantIds: cast?.participantIds ?? selected, judgeId: cast?.judgeId };
+    const turn: { mode: Mode; participantIds: string[]; judgeId?: string; maxRounds?: number } = over ?? {
+      mode: cast?.mode ?? mode, participantIds: cast?.participantIds ?? selected, judgeId: cast?.judgeId, maxRounds: cast?.maxRounds,
+    };
     if (!edit && turn.participantIds.length === 0) {
       pushAlert("Choisissez au moins une IA avant de relancer.");
       return;
@@ -1200,9 +1201,11 @@ export function App(): React.ReactElement {
       // L'ouverture reprend le mode enregistré de la variante : on rétablit celui de la relance.
       setMode(turn.mode);
       setSelected(turn.participantIds);
-      if (turn.judgeId) setJudgeId(turn.judgeId);
+      // Juge du tour, sinon la première IA : comme l'envoi immédiat, la relance confirmée garde le même juge.
+      setJudgeId(turn.judgeId ?? turn.participantIds[0] ?? "");
+      if (turn.maxRounds !== undefined) setMaxRounds(turn.maxRounds);
       const confirm = turn.mode === "projet" || needsCostConfirmation(estimateTurnCost({
-        mode: turn.mode, participantIds: turn.participantIds, maxRounds, promptChars: text.length, historyChars,
+        mode: turn.mode, participantIds: turn.participantIds, maxRounds: turn.maxRounds ?? maxRounds, promptChars: text.length, historyChars,
       }));
       if (edit || confirm) {
         setComposerDraft(text);

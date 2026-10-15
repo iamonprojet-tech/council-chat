@@ -678,6 +678,9 @@ async function runTurnInner(input: SendCommand, emit: Emit, signal?: AbortSignal
       participant_ids: normalizeParticipantIds(input.participantIds),
     };
     if (input.judgeId) userMeta.judge_id = input.judgeId;
+    // Relancer rejoue le tour tel qu'il a été demandé, même si le mode a changé depuis.
+    userMeta.mode = mode;
+    if (mode === "discussion" && input.maxRounds !== undefined) userMeta.max_rounds = input.maxRounds;
     const userMsg = insertMessage({
       conversation_id: conversationId,
       role: "user",

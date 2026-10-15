@@ -117,24 +117,29 @@ export function messageTime(iso: string): string {
 }
 
 /**
- * Équipe et juge enregistrés sur une demande (`meta.participant_ids`,
- * `meta.judge_id`), pour que Relancer rejoue le même tour ; `unavailable` liste
+ * Équipe, juge, mode et plafond enregistrés sur une demande (`meta.participant_ids`,
+ * `judge_id`, `mode`, `max_rounds`), pour que Relancer rejoue le même tour ; `unavailable` liste
  * les IA qui ne peuvent plus répondre. `null` : aucune équipe enregistrée.
  */
 export function recordedCast(
   user: Message | undefined,
   selectable: (id: string) => boolean,
-): { participantIds: string[]; judgeId: string | undefined; unavailable: string[] } | null {
+): { participantIds: string[]; judgeId: string | undefined; unavailable: string[]; mode: Mode | undefined; maxRounds: number | undefined } | null {
   const ids = user?.meta?.participant_ids;
   if (!Array.isArray(ids)) return null;
   const recorded = ids.filter((id): id is string => typeof id === "string");
   if (recorded.length === 0) return null;
   const participantIds = recorded.filter(selectable);
   const judge = user?.meta?.judge_id;
+  const mode = user?.meta?.mode;
+  const rounds = user?.meta?.max_rounds;
   return {
     participantIds,
     judgeId: typeof judge === "string" && participantIds.includes(judge) ? judge : undefined,
     unavailable: recorded.filter((id) => !selectable(id)),
+    // Demandes antérieures à l'enregistrement du mode : la relance prend le mode courant.
+    mode: typeof mode === "string" && mode in MODE_LABEL ? mode as Mode : undefined,
+    maxRounds: typeof rounds === "number" ? rounds : undefined,
   };
 }
 

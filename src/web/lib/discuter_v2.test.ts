@@ -157,10 +157,17 @@ test("recordedCast : rejoue l'équipe et le juge enregistrés, refuse une IA dev
   assert.equal(recordedCast(msg({ role: "user", meta: {} }), up), null);
   assert.equal(recordedCast(msg({ role: "user", meta: { participant_ids: [] } }), up), null);
   assert.deepEqual(recordedCast(msg({ role: "user", meta: { participant_ids: ["claude", "codex"], judge_id: "codex" } }), up),
-    { participantIds: ["claude", "codex"], judgeId: "codex", unavailable: [] });
+    { participantIds: ["claude", "codex"], judgeId: "codex", unavailable: [], mode: undefined, maxRounds: undefined });
   // Un juge hors de l'équipe n'est pas repris : l'envoi prend la première IA.
   assert.deepEqual(recordedCast(msg({ role: "user", meta: { participant_ids: ["claude"], judge_id: "codex" } }), up),
-    { participantIds: ["claude"], judgeId: undefined, unavailable: [] });
+    { participantIds: ["claude"], judgeId: undefined, unavailable: [], mode: undefined, maxRounds: undefined });
   assert.deepEqual(recordedCast(msg({ role: "user", meta: { participant_ids: ["claude", "gemini", 3] } }), up),
-    { participantIds: ["claude"], judgeId: undefined, unavailable: ["gemini"] });
+    { participantIds: ["claude"], judgeId: undefined, unavailable: ["gemini"], mode: undefined, maxRounds: undefined });
+  // Le mode et le plafond d'une discussion enregistrés sont repris ; un mode inconnu est ignoré.
+  const cast = recordedCast(msg({ role: "user", meta: { participant_ids: ["claude"], mode: "discussion", max_rounds: 6 } }), up);
+  assert.equal(cast?.mode, "discussion");
+  assert.equal(cast?.maxRounds, 6);
+  const odd = recordedCast(msg({ role: "user", meta: { participant_ids: ["claude"], mode: "inconnu", max_rounds: "6" } }), up);
+  assert.equal(odd?.mode, undefined);
+  assert.equal(odd?.maxRounds, undefined);
 });
