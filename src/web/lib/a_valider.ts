@@ -149,7 +149,8 @@ export interface WorkflowStep {
 /** Étape en attente d'accord d'un workflow en pause (point de contrôle). */
 export interface WorkflowCheckpoint {
   confirm_id: string;
-  index: number;
+  /** Rang de l'étape dans le DAG (1, 2…) ; `null` si elle n'y figure pas. */
+  position: number | null;
   tool_id: string;
   description: string | null;
   args: string;
@@ -207,11 +208,13 @@ export function parseWorkflow(j: unknown): Workflow | null {
   // En pause sur un point de contrôle : l'étape courante, lue dans les étapes exécutées ; sans elle, rien à montrer donc rien à approuver.
   let checkpoint: WorkflowCheckpoint | null = null;
   const rows = isObj(j) && Array.isArray(j.steps) ? j.steps.filter(isObj) : [];
+  // `current_step` est l'index du DAG (`dag[].index`, à partir de 1 pour un workflow issu du chat), jamais un rang de tableau.
   const row = rows.find((r) => r.step_index === w.current_step);
   if (w.status === "paused" && str(w.confirm_id) && row && str(row.tool_id)) {
-    const i = w.current_step as number;
-    checkpoint = { confirm_id: w.confirm_id as string, index: i, tool_id: row.tool_id as string,
-      description: i < steps.length ? steps[i].description : null, args: JSON.stringify(row.args ?? {}) };
+    const at = dag.findIndex((s) => isObj(s) && s.index === w.current_step);
+    const spec = at >= 0 ? (dag[at] as Record<string, unknown>) : null;
+    checkpoint = { confirm_id: w.confirm_id as string, position: at >= 0 ? at + 1 : null, tool_id: row.tool_id as string,
+      description: spec ? str(spec.description) || null : null, args: JSON.stringify(row.args ?? {}) };
   }
   return {
     id: w.id as string, title: w.title, goal: str(w.goal) ?? "", status: str(w.status) ?? "", checkpoint, created_at: w.created_at as string,
@@ -247,7 +250,10 @@ export function workflowFacts(wf: Workflow): Fact[] {
   const n = wf.steps.length;
   const facts: Fact[] = [];
   const c = wf.checkpoint;
-  if (c) facts.push({ label: "Ce qui va se passer", value: `Exécuter l’étape ${c.index + 1} : ${c.description ?? c.tool_id}`, detail: "Puis le workflow reprend" });
+  if (c) {
+    const what = c.description ?? c.tool_id;
+    facts.push({ label: "Ce qui va se passer", value: c.position ? `Exécuter l’étape ${c.position} : ${what}` : `Exécuter : ${what}`, detail: "Puis le workflow reprend" });
+  }
   else if (wf.goal) facts.push({ label: "Ce qui va se passer", value: wf.goal, detail: `${n} étape${n > 1 ? "s" : ""}` });
   facts.push({ label: "Coût", value: `${usd(wf.cost_usd)} dépensés jusqu’ici`, detail: "Aucune estimation de la suite n’est fournie" });
   return facts;

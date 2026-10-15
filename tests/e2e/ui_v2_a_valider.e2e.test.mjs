@@ -125,10 +125,10 @@ async function mockSources(page, sent, opts = {}) {
     if (path === "/api/workflows/va-wf-pause") {
       const paused = sent.workflow.length > 0;
       return json(route, { ok: true,
-        steps: paused ? [{ step_index: 0, tool_id: "fs.write", args: { path: "factures/octobre.csv" }, status: "pending" }] : [],
+        steps: paused ? [{ step_index: 1, tool_id: "fs.write", args: { path: "factures/octobre.csv" }, status: "pending" }] : [],
         workflow: { id: "va-wf-pause", title: "Classer les factures d’octobre", goal: "Ranger 9 factures", status: paused ? "paused" : "pending_approval",
-          confirm_id: paused ? "wf-cf" : null, current_step: 0, cost_usd: 0, created_at: ago(20 * MIN), expires_at: null, payload_sha256: "h",
-          dag: [{ tool_id: "fs.write", description: "Écrire le classement" }] } });
+          confirm_id: paused ? "wf-cf" : null, current_step: 1, cost_usd: 0, created_at: ago(20 * MIN), expires_at: null, payload_sha256: "h",
+          dag: [{ index: 1, tool_id: "fs.write", description: "Écrire le classement" }] } });
     }
     if (path === "/api/workflows/va-wf-pause/approve") {
       sent.workflow.push(body);
@@ -385,6 +385,7 @@ describe("interface v2, À valider", () => {
       // Accord pris, arrêt sur une étape : elle s'affiche ici, exacte, et le workflow reste listé.
       await page.locator(".v2av-sec h3", { hasText: "L’étape à confirmer" }).waitFor();
       assert.match(await page.locator(".v2av-code").textContent(), /"path": "factures\/octobre\.csv"/);
+      assert.equal(await page.locator(".v2av-facts dd").first().innerText(), "Exécuter l’étape 1 : Écrire le classement\nPuis le workflow reprend");
       assert.equal(await primary(page).textContent(), "Approuver cette étape");
       await page.locator(".v2av-row", { hasText: "Workflow, étape à confirmer" }).waitFor();
       // Durable : après rechargement, l'étape est toujours là.
