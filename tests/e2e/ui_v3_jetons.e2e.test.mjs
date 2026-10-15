@@ -41,6 +41,9 @@ describe("interface v3 : jetons", () => {
       assert.equal(await cssVar(page, "html", "--on-accent"), "#FFFFFF");
       assert.equal(await cssVar(page, ".bclaude", "--primary"), "#B5512F", "ancien nom v2 → accent v3");
       assert.equal(await cssVar(page, ".bclaude", "--fg-muted"), "#6E6B64", "ancien nom v2 → encre 3");
+      // Hors de l'application (dialogues Budget, Déconnexion) : les anciens noms suivent aussi.
+      assert.equal(await cssVar(page, "html", "--fg"), "#1A1A18");
+      assert.equal(await cssVar(page, "html", "--text"), "#1A1A18");
 
       await page.locator(".v2-sbar").getByRole("button", { name: "Passer en thème sombre" }).click();
       await page.waitForFunction(() => document.documentElement.dataset.theme === "dark");
