@@ -415,11 +415,13 @@ function spawnCapture(
     }, timeoutMs);
     // Arrêt de la mission (moteur) : tout le groupe du CLI de revue est tué
     // (SIGKILL), et l'arrêt n'est rendu qu'une fois le processus fermé.
+    // Appelé seulement avant la fermeture : un CLI déjà en timeout (promesse réglée) est tué aussi.
     const onAbort = (): void => {
-      if (resolved) return;
-      resolved = true;
-      clearTimeout(timer);
-      child.once("close", () => reject(new Error("arrêt demandé")));
+      if (!resolved) {
+        resolved = true;
+        clearTimeout(timer);
+        child.once("close", () => reject(new Error("arrêt demandé")));
+      }
       killTree(child.pid);
     };
     signal?.addEventListener("abort", onAbort, { once: true });

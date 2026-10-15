@@ -268,6 +268,28 @@ describe("runCouncilOnDiff — arrêt de la mission", () => {
     const again = await runCouncilOnDiff(`test-job-abort-${Math.random()}`, "x", ["codex"], controller.signal);
     assert.equal(again.votes[0]!.error, "arrêt demandé");
   });
+
+  it("un CLI déjà en timeout qui ignore SIGTERM est tué, groupe compris, par l'arrêt qui suit (constat Codex P2)", async () => {
+    const bin = join(TMP, "revue-sourde.sh");
+    const pidFile = join(TMP, "sourd.pid");
+    writeFileSync(bin, `#!/bin/sh\ntrap '' TERM\nsleep 30 &\necho "$$ $!" > ${pidFile}\nwait\n`);
+    chmodSync(bin, 0o755);
+    process.env.BOBY_CODEX_BIN = bin;
+    process.env.BOBY_COUNCIL_TIMEOUT_MS = "300";
+    const controller = new AbortController();
+    try {
+      const session = await runCouncilOnDiff(`test-job-timeout-${Math.random()}`, "x", ["codex"], controller.signal);
+      assert.match(session.votes[0]!.error ?? "", /timeout/);
+    } finally {
+      delete process.env.BOBY_COUNCIL_TIMEOUT_MS;
+    }
+    const pids = readFileSync(pidFile, "utf8").trim().split(" ").map(Number);
+    assert.doesNotThrow(() => process.kill(pids[0]!, 0), "le CLI sourd survit au SIGTERM du timeout");
+    controller.abort();
+    const alive = (pid: number): boolean => { try { process.kill(pid, 0); return true; } catch { return false; } };
+    for (let i = 0; i < 100 && pids.some(alive); i++) await new Promise((r) => setTimeout(r, 20));
+    assert.deepEqual(pids.filter(alive), [], "CLI et descendant tués");
+  });
 });
 
 describe("formatCouncilForTelegram", () => {
