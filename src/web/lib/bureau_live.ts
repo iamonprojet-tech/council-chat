@@ -26,8 +26,8 @@ export const VERBS = {
 
 export type Verb = keyof typeof VERBS;
 type Source = "tool" | "state" | "thinking";
-/** `run` : run (ou réponse) qui l'a émise ; `at` : dernière confirmation (ms). */
-export interface LiveAction { verb: Verb; object?: string; source: Source; run: string; at: number }
+/** `run` : run (ou réponse) qui l'a émise ; `parent` : run agentique piloté ; `at` : dernière confirmation (ms). */
+export interface LiveAction { verb: Verb; object?: string; source: Source; run: string; parent?: string; at: number }
 
 /** Une bulle par IA au plus toutes les 1,5 s ; la plus récente attend son tour. */
 export const BUBBLE_GAP_MS = 1_500;
@@ -110,7 +110,7 @@ export function reduceBureauLive(s: BureauLive, e: ServerEvent | { type: "bureau
     case "cli.hook":
       if (!e.agent) return s;
       if (e.decision === "deny") return set(s, keyOf(e.agent), act("refus", "tool", e.runId, now), now);
-      return e.event === "PreToolUse" ? set(s, keyOf(e.agent), act(cliVerb(e.toolName), "tool", e.runId, now, e.object), now) : s;
+      return e.event === "PreToolUse" ? set(s, keyOf(e.agent), { ...act(cliVerb(e.toolName), "tool", e.runId, now, e.object), ...(e.parentRunId ? { parent: e.parentRunId } : {}) }, now) : s;
     case "agentic.tool":
       return [...new Set(e.agentIds.map(keyOf))].reduce((acc, k) => (e.phase === "start"
         ? set(acc, k, act(agenticVerb(e.fnName), "tool", e.runId, now, e.object), now) : end(acc, k, e.runId, ["tool"], now)), s);
@@ -158,12 +158,13 @@ export function nextChange(s: BureauLive, now: number): number | null {
 }
 
 /**
- * Priorité de la spec 023 (§A.3) : une IA en pause montre sa pause ; une IA qui attend votre accord
- * le montre, sauf si l'action est elle-même une attente. Une action plus récente que la dernière
- * relecture (`polledAt`) l'emporte : l'état relu est alors périmé (run repris après votre accord).
+ * Priorité de la spec 023 (§A.3). Une IA en pause montre sa pause, sauf action plus récente que la
+ * dernière relecture (`polledAt`). Une IA qui attend votre accord le montre, sauf action d'attente ou
+ * action du run qui attendait (`waitingRuns` : repris après votre accord, l'état relu est périmé).
  */
-export function shownAction(a: LiveAction | null, status: string, polledAt: number): LiveAction | null {
-  if (!a || a.at > polledAt) return a;
-  if (status === "cooldown") return null;
-  return status === "waiting" && !isWait(a) ? null : a;
+export function shownAction(a: LiveAction | null, agent: { status: string; waitingRuns: string[] }, polledAt: number): LiveAction | null {
+  if (!a) return null;
+  if (agent.status === "cooldown") return a.at > polledAt ? a : null;
+  if (agent.status !== "waiting" || isWait(a)) return a;
+  return agent.waitingRuns.includes(a.run) || (a.parent !== undefined && agent.waitingRuns.includes(a.parent)) ? a : null;
 }

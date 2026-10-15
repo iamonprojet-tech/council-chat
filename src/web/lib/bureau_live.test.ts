@@ -53,9 +53,14 @@ test("fins : outil, état, run ; une fin d'outil n'efface pas une attente", () =
   assert.equal(text(play([[T, state("waiting_human")], [T + 2_000, { ...hook("Bash"), runId: "B" }]]), "claude", T + 2_000), "a une question pour vous");
   // Priorité (spec 023 §A.3) : la pause l'emporte sur l'action ; l'attente aussi, sauf une action d'attente.
   // … sauf si l'action est plus récente que la dernière relecture (run repris juste après votre accord).
+  // Attente : seule une action du run qui attendait (repris après votre accord) passe devant.
   const a = currentAction(play([[T, hook("Read")]]), "claude", T)!, w = currentAction(play([[T, state("waiting_human")]]), "claude", T)!;
-  assert.deepEqual([shownAction(a, "working", T + 1), shownAction(a, "cooldown", T + 1), shownAction(a, "waiting", T + 1), shownAction(w, "waiting", T + 1)], [a, null, null, w]);
-  assert.deepEqual([shownAction(a, "waiting", T - 1), shownAction(a, "cooldown", T - 1)], [a, a]);
+  const ag = currentAction(play([[T, tool("x__y", "start", ["claude"])]]), "claude", T)!;
+  const view = (status: string, waiting: string[] = []) => ({ status, waitingRuns: waiting });
+  assert.deepEqual([shownAction(a, view("working"), T + 1), shownAction(a, view("cooldown"), T + 1), shownAction(a, view("waiting"), T + 1), shownAction(w, view("waiting"), T + 1)], [a, null, null, w]);
+  assert.deepEqual([shownAction(a, view("waiting"), T - 1), shownAction(ag, view("waiting", ["a"]), T - 1), shownAction(a, view("cooldown"), T - 1)], [null, ag, a]);
+  const resumed = currentAction(play([[T, { ...hook("Read"), runId: "agentic-cli", parentRunId: "a" }]]), "claude", T)!;
+  assert.equal(shownAction(resumed, view("waiting", ["a"]), T - 1), resumed);
   // Pause en direct : l'action s'efface tout de suite.
   assert.equal(after(hook("Read"), { type: "cooldown", connectorId: "claude", connectorName: "Claude", reason: "quota", until: T + 60_000 }), null);
   const soon = play([[T, hook("Read")], [T + 100, { type: "cooldown", connectorId: "claude", connectorName: "Claude", reason: "quota", until: T + 60_000 }]]);

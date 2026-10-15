@@ -177,7 +177,8 @@ function useBureauData(connectorList: ConnectorInfo[]): { view: BureauView; relo
   }, [acts, now]);
   const view = useMemo(() => deriveBureau({ ...snap, connectors, live, now }), [snap, connectors, live, now]);
   const actions = useMemo(() => new Map(view.agents.flatMap((a) => {
-    const act = shownAction(currentAction(acts, a.key, now), a.status, polledAt);
+    const waitingRuns = a.tasks.filter((t) => t.surface === "agentic" && t.status === "attend votre accord").map((t) => t.id.slice("agentic:".length));
+    const act = shownAction(currentAction(acts, a.key, now), { status: a.status, waitingRuns }, polledAt);
     return act ? [[a.key, act] as const] : [];
   })), [view, acts, now, polledAt]);
   return { view, reload: () => setTick((n) => n + 1), actions };
