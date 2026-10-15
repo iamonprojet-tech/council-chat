@@ -569,6 +569,11 @@ async function runEngineInternal(
     patch: Partial<{ status: EngineRunStatus; phase: EnginePhase; project_id: string | null; agentic_run_id: string | null; patch_proposal_id: string | null; confirm_id: string | null; error: string | null; finished_at: string | null; guard_level: string | null; guard_reason: string | null }>,
   ): void => {
     try {
+      // Arrêt écrit par un autre processus (writer Continuity d'ici, fencing tombé) : `aborted` n'est jamais écrasé.
+      if (patch.status !== undefined && patch.status !== "aborted" && getEngineRun(run.id)?.status === "aborted") {
+        const { status: _dropped, ...rest } = patch;
+        patch = rest;
+      }
       updateEngineRun(run.id, patch);
     } catch (e) {
       log("engine", { run_id: run.id, persist_error: e instanceof Error ? e.message : String(e) });

@@ -22,7 +22,7 @@ import { waitAtMost, type DoneAction, type StopReport } from "../stop_report.ts"
 import { abortEngineRunIfStatus, getEngineRun, type EngineRunRow, type EngineRunStatus } from "./store.ts";
 import { findEngineExecution } from "./runtime.ts";
 import { missionCost } from "../billing/task_cost.ts";
-import { appendLeaseEvent, getMissionLease } from "../continuity/lease.ts";
+import { appendLeaseEvent, captureWorkerProcessIdentity, getMissionLease, getMissionRun } from "../continuity/lease.ts";
 import { appendRunLifecycleTransition, getRunLifecycle } from "../continuity/run-lifecycle.ts";
 import { canonicalJson } from "../continuity/canonical.ts";
 import { abandonPendingRecoveryForTerminalLocked, getRecovery } from "../continuity/recovery.ts";
@@ -174,7 +174,7 @@ type ContinuityStop = {
  * un refus ne suit jamais un arrêt déjà envoyé.
  *   - reprise en attente du Gate abandonnée comme Continuity le fait pour une
  *     mission devenue terminale (run FAILED, recovery ABANDONED, tête QUARANTINED).
- * null = finalisation Continuity engagée, ou gagnée avant le verrou : rien n'est touché.
+ * null = finalisation Continuity engagée (moteur encore complétable), ou gagnée avant le verrou : rien n'est touché.
  */
 function stopUnderContinuity(id: string): ContinuityStop | null {
   const now = new Date().toISOString();
@@ -184,7 +184,8 @@ function stopUnderContinuity(id: string): ContinuityStop | null {
     const writers = (db.prepare(
       "SELECT run_id FROM continuity_mission_runs WHERE mission_id=? AND state IN ('ACTIVE','CREATED')",
     ).all(id) as { run_id: string }[]).map((r) => r.run_id);
-    if (writers.some((w) => getRunLifecycle(w)?.to_state === "FINALIZING")
+    // FINALIZING préservé tant que le moteur peut encore être complété (sinon bloqué à jamais).
+    if ((!CONTINUITY_TERMINAL.has(current.status) && writers.some((w) => getRunLifecycle(w)?.to_state === "FINALIZING"))
         || (current.status === "done" && writers.length === 0)) {
       db.exec("ROLLBACK");
       return null;
@@ -250,6 +251,19 @@ function stopUnderContinuity(id: string): ContinuityStop | null {
     db.exec("ROLLBACK");
     throw e;
   }
+}
+
+/** Writer stoppé mais détenu par un autre processus encore vivant : son fencing est tombé, son CLI peut tourner encore. */
+function writerAliveElsewhere(runIds: string[]): boolean {
+  return runIds.some((runId) => {
+    const writer = getMissionRun(runId);
+    if (!writer || writer.worker_pid === process.pid) return false;
+    try {
+      return captureWorkerProcessIdentity(writer.worker_pid).start_token === writer.worker_start_token;
+    } catch {
+      return false;
+    }
+  });
 }
 
 /** stopUnderContinuity a refusé : finalisation engagée, ou mission finie avant le verrou. */
@@ -323,7 +337,8 @@ export async function stopEngineRun(id: string): Promise<StopResponse> {
   // Relu après l'attente des runs agentiques : le moteur a pu finir entre-temps.
   const after = getEngineRun(id) ?? ended;
   // Confirmé seulement si plus rien ne tourne ici (le nettoyage final peut traîner).
-  const confirmed = TERMINAL.has(after.status) && findEngineExecution(id) === null && !childActive;
+  const confirmed = TERMINAL.has(after.status) && findEngineExecution(id) === null && !childActive
+    && !writerAliveElsewhere(continuity?.stopped_runs ?? []);
   insertAuditEvent("engine.stop", "engine", {
     run_id: id, previous_status: run.status, path, status: after.status, confirmed,
     ...(planConfirmId !== null ? { confirm_id: planConfirmId } : {}),

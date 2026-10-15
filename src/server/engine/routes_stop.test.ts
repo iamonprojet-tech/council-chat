@@ -548,7 +548,7 @@ test("arrêt pendant le nettoyage après la pause d'approbation : plan annulé, 
   }
 });
 
-test("finalisation Continuity engagée par un autre processus pendant un arrêt ordinaire : 409, writer intact (constat Codex P1)", async () => {
+test("finalisation Continuity engagée par un autre processus pendant un arrêt ordinaire (constats Codex P1)", async () => {
   const { appendRunLifecycleTransition } = await import("../continuity/run-lifecycle.ts");
   const finalizingWriter = (id: string) => {
     const now = new Date().toISOString();
@@ -564,6 +564,7 @@ test("finalisation Continuity engagée par un autre processus pendant un arrêt 
   const writerState = (id: string) =>
     (db.prepare("SELECT state FROM continuity_mission_runs WHERE run_id=?").get(`cr-${id}`) as { state: string }).state;
   // Exécution d'ici : le claim FINALIZING arrive pendant l'attente, runEngine écrit aborted.
+  // Mission terminale : la finalisation ne peut plus aboutir, le writer est clos (sinon bloqué à jamais).
   const conv = createConversation("finalisation tardive", "projet", null);
   const run = createEngineRun({ conversation_id: conv.id, goal: "finalisation tardive" });
   updateEngineRun(run.id, { status: "executing" });
@@ -575,9 +576,8 @@ test("finalisation Continuity engagée par un autre processus pendant un arrêt 
     execution.release();
   }, { once: true });
   const r = await stopEngineRun(run.id);
-  assert.equal(r.code, 409);
-  assert.match((r.body as { error: string }).error, /finalisation Continuity/);
-  assert.equal(writerState(run.id), "ACTIVE");
+  assert.equal(r.code, 200);
+  assert.equal(writerState(run.id), "FAILED");
   // Plan en pause : le claim arrive avant l'annulation, qui ne doit plus terminaliser.
   const run2 = createEngineRun({ conversation_id: conv.id, goal: "plan puis finalisation", test_mode: true });
   const execution2 = beginEngineExecution();
@@ -592,6 +592,46 @@ test("finalisation Continuity engagée par un autre processus pendant un arrêt 
   assert.equal(getEngineRun(run2.id)!.status, "awaiting_plan_approval");
   assert.equal(getPendingConfirm(confirmId)!.status, "pending");
   assert.equal(writerState(run2.id), "ACTIVE");
+});
+
+test("writer Continuity d'un autre processus vivant : arrêt non confirmé (202), son aborted jamais écrasé (constat Codex P1)", async () => {
+  const { captureWorkerProcessIdentity } = await import("../continuity/lease.ts");
+  const other = captureWorkerProcessIdentity(process.ppid);
+  const conv = createConversation("writer ailleurs", "projet", null);
+  const run = createEngineRun({ conversation_id: conv.id, goal: "writer ailleurs" });
+  updateEngineRun(run.id, { status: "executing" });
+  const now = new Date().toISOString();
+  db.prepare(
+    `INSERT INTO continuity_mission_runs (run_id, mission_id, provider, cli, state, access_mode,
+       worker_instance_id, worker_pid, worker_start_token, started_at, last_heartbeat_at)
+     VALUES (?,?,?,?,?,?,?,?,?,?,?)`,
+  ).run(`cr-${run.id}`, run.id, "p", "c", "ACTIVE", "READ_ONLY", "w", other.pid, other.start_token, now, now);
+  const res = await stop(run.id);
+  assert.equal(res.statusCode, 202, "son CLI peut encore tourner là-bas");
+  assert.equal(res.json().status, "aborted");
+  assert.equal(res.json().confirmed, false);
+
+  // L'exécution distante tombe ensuite sur son fencing invalidé : son écriture finale n'écrase pas l'arrêt.
+  const conv2 = createConversation("arrêt écrit ailleurs", "projet", null);
+  const pending = runEngine({
+    goal: "arrêtée ailleurs",
+    conversationId: conv2.id,
+    emit: () => undefined,
+    testMode: true,
+    driver: {
+      model: "mock-stop",
+      complete: async () => {
+        const id = (db.prepare("SELECT id FROM engine_runs WHERE conversation_id=?").get(conv2.id) as { id: string }).id;
+        updateEngineRun(id, { status: "aborted" });
+        throw new Error("lease fencing: lease absent, expiré ou obsolète");
+      },
+    },
+    workspaceProvider: async () => ({
+      projectId: "stop-ws", slug: "stop-ws", repoPath: TMP, targetRepoPath: TMP, baseRef: "HEAD", created: true,
+    }),
+  });
+  const final = await pending;
+  assert.equal(getEngineRun(final.id)!.status, "aborted");
 });
 
 test("runs agentiques de la mission : pause close et accord révoqué, run encore en vol arrêté (constat Codex P1)", async () => {
