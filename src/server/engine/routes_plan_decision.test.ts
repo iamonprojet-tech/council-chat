@@ -1046,3 +1046,15 @@ test("la reprise après approbation transmet participants à runEngine", async (
   const moteur = readFileSync(new URL("./run_engine.ts", import.meta.url), "utf8");
   assert.match(moteur, /engine\.review_skipped/);
 });
+
+// DOIT rester le dernier test du fichier : la fermeture des admissions est définitive pour le processus.
+test("extinction pendant l'approbation : la mission reprise est aborted, pas en échec", async () => {
+  setSetting("engine.enabled", "true");
+  const { closeEngineAdmissions } = await import("./runtime.ts");
+  const { id } = seedAwaitingRun();
+  closeEngineAdmissions();
+  assert.equal((await post(id, "approved")).statusCode, 202);
+  for (let i = 0; i < 50 && getEngineRun(id)!.status !== "aborted"; i++) await new Promise((r) => setTimeout(r, 20));
+  assert.equal(getEngineRun(id)!.status, "aborted");
+  assert.match(getEngineRun(id)!.error ?? "", /admissions fermées/);
+});
