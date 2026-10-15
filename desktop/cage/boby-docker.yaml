@@ -1,0 +1,116 @@
+# Cage de boby sur Mac : une VM Linux (Lima, Virtualization.framework) qui fait tourner un daemon
+# Docker **rootless dédié**, comme sur le VPS (deploy/systemd/user/boby-docker.service).
+# L'app la crée sous le nom « boby-docker » : le socket arrive alors sur le Mac en
+# ~/.lima/boby-docker/sock/docker.sock, un socket propre à boby (jamais celui de Docker Desktop).
+#
+# Rien de l'hôte n'est monté par défaut : l'app ajoute à la création les seuls dossiers de
+# données dont les cages ont besoin (`--set .mounts=…`) et les paramètres de l'époque.
+
+minimumLimaVersion: 2.0.0
+vmType: vz
+cpus: 2
+memory: 4GiB
+disk: 30GiB
+
+base:
+- template:_images/ubuntu-24.04
+
+# Aucun dossier du Mac dans la VM, sauf ceux posés par l'app.
+mounts: []
+mountType: virtiofs
+
+containerd:
+  system: false
+  user: false
+
+provision:
+- mode: system
+  script: |
+    #!/bin/bash
+    # Docker CE depuis le dépôt APT signé de Docker (jamais de script distant exécuté).
+    set -eux -o pipefail
+    command -v dockerd-rootless-setuptool.sh >/dev/null 2>&1 && exit 0
+    export DEBIAN_FRONTEND=noninteractive
+    apt-get update
+    apt-get install -y ca-certificates curl uidmap dbus-user-session
+    install -m 0755 -d /etc/apt/keyrings
+    curl -fsSL https://download.docker.com/linux/ubuntu/gpg -o /etc/apt/keyrings/docker.asc
+    chmod a+r /etc/apt/keyrings/docker.asc
+    . /etc/os-release
+    echo "deb [arch=$(dpkg --print-architecture) signed-by=/etc/apt/keyrings/docker.asc] https://download.docker.com/linux/ubuntu ${VERSION_CODENAME} stable" > /etc/apt/sources.list.d/docker.list
+    apt-get update
+    apt-get install -y docker-ce docker-ce-cli containerd.io docker-ce-rootless-extras
+    # Aucun daemon root : seul le daemon rootless de l'utilisateur existe.
+    systemctl disable --now docker.service docker.socket containerd.service || true
+    systemctl mask docker.service docker.socket containerd.service
+- mode: system
+  script: |
+    #!/bin/bash
+    # Publie l'époque du daemon (même format que deploy/sandbox/publish-docker-epoch.mjs) dans le
+    # dossier du Mac monté par l'app : le serveur boby la relit avant chaque commande Docker.
+    set -eu -o pipefail
+    mkdir -p /usr/local/libexec
+    cat > /usr/local/libexec/boby-publish-epoch <<'SCRIPT'
+    #!/bin/bash
+    set -euo pipefail
+    epoch="$1"; endpoint_sha256="$2"
+    [[ "${INVOCATION_ID:-}" =~ ^[a-f0-9]{32}$ ]] || { echo "INVOCATION_ID absent" >&2; exit 1; }
+    [[ "$endpoint_sha256" =~ ^[a-f0-9]{64}$ ]] || { echo "empreinte du socket invalide" >&2; exit 1; }
+    export DOCKER_HOST="unix:///run/user/$(id -u)/docker.sock"
+    for _ in $(seq 1 120); do docker info >/dev/null 2>&1 && break; sleep 0.5; done
+    L='{'
+    info="$(docker info --format "${L}{json .ID}}|${L}{json .DockerRootDir}}|${L}{json .SecurityOptions}}")"
+    IFS='|' read -r id root security <<<"$info"
+    [[ "$id" =~ ^\"[a-zA-Z0-9:_.-]{8,128}\"$ ]] || { echo "identité du daemon invalide" >&2; exit 1; }
+    [[ "$root" =~ ^\"/[^\"]+\"$ ]] || { echo "data-root invalide" >&2; exit 1; }
+    [[ "$security" == *'"name=rootless"'* ]] || { echo "daemon non rootless" >&2; exit 1; }
+    dir="$(dirname "$epoch")"
+    [[ -d "$dir" && ! -L "$dir" ]] || { echo "dossier d'époque absent" >&2; exit 1; }
+    tmp="$epoch.$$.tmp"
+    umask 077
+    printf '{"version":1,"invocation_id":"%s","engine_id":%s,"docker_root_dir":%s,"endpoint_sha256":"%s"}\n' \
+      "$INVOCATION_ID" "$id" "$root" "$endpoint_sha256" > "$tmp"
+    sync "$tmp"
+    mv -f "$tmp" "$epoch"
+    chmod 600 "$epoch"
+    echo "boby-docker epoch ready $INVOCATION_ID"
+    SCRIPT
+    chmod 0755 /usr/local/libexec/boby-publish-epoch
+- mode: yq
+  path: "{{.Home}}/.config/docker/daemon.json"
+  expression: |
+    .["data-root"] = "{{.Home}}/.local/share/boby-docker" |
+    .["live-restore"] = false
+  owner: "{{.User}}"
+- mode: user
+  script: |
+    #!/bin/bash
+    set -eux -o pipefail
+    systemctl --user start dbus
+    [ -f "$HOME/.config/systemd/user/docker.service" ] || dockerd-rootless-setuptool.sh install
+    mkdir -p "$HOME/.config/systemd/user/docker.service.d"
+    cat > "$HOME/.config/systemd/user/docker.service.d/10-boby-epoch.conf" <<EOF
+    [Service]
+    ExecStartPre=/bin/rm -f "{{.Param.epochFile}}"
+    ExecStartPost=/usr/local/libexec/boby-publish-epoch "{{.Param.epochFile}}" {{.Param.endpointSha256}}
+    ExecStopPost=/bin/rm -f "{{.Param.epochFile}}"
+    EOF
+    systemctl --user daemon-reload
+    systemctl --user restart docker.service
+
+probes:
+- script: |
+    #!/bin/bash
+    set -eux -o pipefail
+    timeout 60s bash -c "until test -S /run/user/$(id -u)/docker.sock; do sleep 2; done"
+  hint: Voir /var/log/cloud-init-output.log dans la VM
+
+portForwards:
+- guestSocket: "/run/user/{{.UID}}/docker.sock"
+  hostSocket: "{{.Dir}}/sock/docker.sock"
+
+param:
+  # Posés par l'app à la création : fichier d'époque (dans un dossier monté) et
+  # sha256 de « unix://<socket sur le Mac> ».
+  epochFile: ""
+  endpointSha256: ""

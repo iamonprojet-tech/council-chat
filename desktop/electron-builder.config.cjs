@@ -14,6 +14,8 @@ module.exports = {
   // racine d'une ressource, dont le serveur a besoin.
   extraResources: [
     { from: "build", to: ".", filter: ["server/**/*", "node/**/*"] },
+    // Gabarit de la VM de l'espace isolé (Lima), lu à sa préparation.
+    { from: "cage", to: "cage" },
     // Avis et licences du code tiers embarqué (Hermes Desktop, skills…), exigés avec chaque copie.
     { from: "../THIRD_PARTY_NOTICES.md", to: "THIRD_PARTY_NOTICES.md" },
   ],

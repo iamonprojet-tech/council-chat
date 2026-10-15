@@ -18,8 +18,8 @@ test("PATH fusionné : shell d'abord, sans doublon", () => {
   assert.equal(mergePath("/opt/homebrew/bin:/usr/bin", "/usr/bin:/bin", null), "/opt/homebrew/bin:/usr/bin:/bin");
 });
 
-test("environnement du serveur : sans variables Electron, données dans l'app", () => {
-  const env = serverEnv({ HOME: "/Users/x", ELECTRON_RUN_AS_NODE: "1", NODE_OPTIONS: "--inspect", COUNCIL_PORT: "1", A: undefined }, { dataRoot: "/data", path: "/bin" });
+test("environnement du serveur : sans variables Electron ni NODE_ENV, données dans l'app", () => {
+  const env = serverEnv({ HOME: "/Users/x", ELECTRON_RUN_AS_NODE: "1", NODE_OPTIONS: "--inspect", NODE_ENV: "development", COUNCIL_PORT: "1", A: undefined }, { dataRoot: "/data", path: "/bin" });
   assert.deepEqual(env, { HOME: "/Users/x", PATH: "/bin", BOBY_DATA_ROOT: "/data", BOBY_PROJECTS_ROOT: "/data/projects", COUNCIL_PORT: "8787" });
   assert.equal(serverEnv({ BOBY_PROJECTS_ROOT: "/p" }, { dataRoot: "/data", path: "/bin" }).BOBY_PROJECTS_ROOT, "/p");
 });

@@ -82,6 +82,7 @@ Si rien ne répond sur `127.0.0.1:8787`, l'app démarre elle-même le serveur bo
 - environnement de l'utilisateur, plus le `PATH` de son shell de connexion (une app lancée du Finder
   n'a que `/usr/bin:/bin:…` : sans lui, ni `claude` ni `codex` ne seraient trouvés) ;
   données dans `~/Library/Application Support/boby/data` (`BOBY_DATA_ROOT`), jamais `<dépôt>/data` ;
+  ni `NODE_ENV` ni les variables d'Electron ; cage ou poste sans cage selon l'espace isolé ;
 - santé par `GET /api/health`, relance après un arrêt inattendu (1, 2, 4, 8, 16 s ; au-delà de
   5 échecs rapprochés, page « boby ne répond pas ») ;
 - arrêt propre à la fermeture de l'app (SIGTERM, le serveur vide ses travaux ; forcé après 40 s) ;
@@ -99,22 +100,10 @@ Si rien ne répond sur `127.0.0.1:8787`, l'app démarre elle-même le serveur bo
 | Le serveur lancé par `utilityProcess` lance les CLI et Docker | **Les CLI oui, le serveur entier non.** Depuis un `utilityProcess`, `claude --version` (2.1.300), `codex --version` (0.162.1), `node-pty` et le client `docker` s'exécutent (démon Docker non démarré sur ce Mac). Mais le serveur se relance lui-même par `process.execPath` (serveur MCP fichiers, `agentic/cli_driver.ts`, hooks Claude) : dans un `utilityProcess` c'est l'exécutable Electron, inutilisable comme Node sans RunAsNode, fusible que l'on coupe. **Repli retenu : un vrai Node en processus enfant**, embarqué dans l'app. |
 | Fusibles Electron | **OK** : posés à l'empaquetage (voir plus haut), relus dans l'app construite (`npx @electron/fuses read`). |
 
-### Point bloquant : le serveur actuel ne démarre pas sur un Mac
+### L'espace isolé (la cage) sur ce Mac
 
-Depuis le confinement des missions (`src/server/jobs/sandbox_lifecycle.ts`, appelé par
-`src/server/index.ts` au démarrage), le serveur **refuse de démarrer** sans un démon Docker
-**dédié** décrit par l'environnement (`BOBY_DOCKER_REQUIRE_DEDICATED=1`, `DOCKER_HOST`, socket
-contenant `/boby-docker/`, fichier d'époque publié et moteur en marche). C'est la configuration du
-VPS (`deploy/systemd/boby.service`). Sur un Mac sans ce démon, le serveur s'arrête aussitôt
-(« sandbox lifecycle: daemon Docker dédié non exigé ») : vrai aussi avec `npm start`, l'app n'y est
-pour rien. L'app relance 5 fois puis affiche « boby ne répond pas » et le journal dit pourquoi.
-
-Toute la mécanique de l'app (démarrage, santé, PATH, relance après `kill -9`, arrêt propre, port
-libéré, aucun processus restant) a été prouvée avec le serveur laboratoire e2e de boby à la place
-de `index.ts`. Replis possibles, à décider par Bibi (code de sécurité, hors de ce dossier) :
-
-1. **Mode « poste Mac »** côté serveur : sans démon dédié, démarrer avec la cage marquée
-   indisponible (les missions qui l'exigent sont refusées), comme le fait déjà `lifecycleProbe`
-   quand la réconciliation n'est pas prouvée, au lieu d'un arrêt fatal. Recommandé.
-2. Fournir sur Mac un démon dédié (Docker Desktop ou Colima avec un contexte à part) et le script
-   qui publie son époque, comme sur le VPS. Lourd pour un utilisateur non technicien.
+Le serveur exige une cage pour exécuter du code (daemon Docker rootless dédié, comme sur le VPS).
+Sur Mac, elle tourne dans une VM Lima « boby-docker » préparée par l'app (`cage/boby-docker.yaml`) ;
+l'app la démarre avec boby et passe au serveur la frontière du daemon dédié. Sans cage prête, le
+serveur démarre en poste sans cage : il sert l'interface et refuse ce qui exige la cage. Étude,
+preuve et risques : [CAGE_MAC.md](CAGE_MAC.md).

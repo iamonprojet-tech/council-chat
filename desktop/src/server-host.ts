@@ -10,6 +10,8 @@ import { app } from "electron";
 import { execFile, spawn } from "node:child_process";
 import { createWriteStream, existsSync, mkdirSync, renameSync, rmSync, statSync, type WriteStream } from "node:fs";
 import { join } from "node:path";
+import { cageEnv } from "./cage.ts";
+import { cageState, ensureCage, prepareCage, type CagePaths, type CageState } from "./cage-host.ts";
 import { extractLoginPath, findOnPath, LOCAL_PORT, LOG_MAX_BYTES, mergePath, PATH_PROBE, planLogRotation, serverEnv } from "./local-server.ts";
 import { createSupervisor, type ChildLike } from "./supervisor.ts";
 
@@ -112,6 +114,11 @@ async function spawnServer(): Promise<ChildLike | null> {
     return null;
   }
   const env = serverEnv(process.env, { dataRoot: join(app.getPath("userData"), "data"), path });
+  // Espace isolé prêt : la cage du VPS ; sinon poste sans cage (actions confinées refusées).
+  for (const [k, v] of Object.entries(cageEnv(await ensureCage(await cagePaths(), (line) => write(`${line}\n`))))) {
+    if (v === undefined) delete env[k];
+    else env[k] = v;
+  }
   write(`[boby] démarrage du serveur avec ${node} (${new Date().toISOString()})\n`);
   const c = spawn(node, [entry], { cwd: root, env, stdio: ["ignore", "pipe", "pipe"] });
   c.stdout?.on("data", write);
@@ -130,6 +137,25 @@ const supervisor = createSupervisor({
   pollMs: 500,
   stableMs: STABLE_MS,
 });
+
+async function cagePaths(): Promise<CagePaths> {
+  const dataRoot = join(app.getPath("userData"), "data");
+  return {
+    path: await shellPath(),
+    home: app.getPath("home"),
+    dataRoot,
+    projectsRoot: serverEnv(process.env, { dataRoot, path: "" }).BOBY_PROJECTS_ROOT,
+    template: app.isPackaged ? join(process.resourcesPath, "cage", "boby-docker.yaml") : join(__dirname, "..", "cage", "boby-docker.yaml"),
+    sandboxDir: join(serverRoot(), "deploy", "sandbox"),
+  };
+}
+
+export const localCageState = async (): Promise<CageState> => cageState(await cagePaths());
+/** Prépare l'espace isolé (plusieurs minutes, journalisé) ; le serveur l'utilise à son prochain démarrage. */
+export const prepareLocalCage = async (): Promise<boolean> => {
+  if (!log) openLog();
+  return prepareCage(await cagePaths(), (line) => write(`${line}\n`));
+};
 
 /** Vrai quand boby répond sur ce Mac (déjà lancé, ou démarré par l'app). */
 export const ensureLocalServer = (onGiveUp: () => void): Promise<boolean> => supervisor.ensure(onGiveUp);
