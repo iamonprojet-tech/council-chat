@@ -288,6 +288,12 @@ export async function stopEngineRun(id: string): Promise<StopResponse> {
     path = "orphan";
     abortEngineRunIfStatus(id, run.status, "arrêt demandé : aucune exécution en cours trouvée");
   }
+  // Claim Continuity commité par un autre processus entre la lecture et l'arrêt : la mission
+  // étant terminale, plus aucun claim ne peut suivre ; celui-là est clos à son tour.
+  if (!continuity && path !== "children"
+      && db.prepare("SELECT 1 FROM continuity_mission_runs WHERE mission_id=? LIMIT 1").get(id)) {
+    continuity = stopUnderContinuity(id);
+  }
   const ended = getEngineRun(id) ?? run;
   // Chemin Continuity : déjà agi (writer stoppé, bail rendu), jamais de 409 après coup.
   if (path !== "children" && path !== "continuity" && ended.status !== "aborted" && TERMINAL.has(ended.status) && openChildRunIds(id).length === 0) {
