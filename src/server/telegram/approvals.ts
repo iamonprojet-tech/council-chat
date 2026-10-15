@@ -17,6 +17,10 @@
 import { randomBytes } from "node:crypto";
 import { db, insertAuditEvent } from "../db.ts";
 import { pushTrigger } from "../push/triggers.ts";
+import { emitLive } from "../live.ts";
+
+/** Temps réel : une approval en attente apparaît dans « À valider », ou en sort. */
+const toValidateChanged = (): void => emitLive({ type: "to_validate.changed" });
 
 export type ApprovalStatus =
   | "pending"
@@ -143,6 +147,7 @@ export function createApproval(input: CreateApprovalInput): Approval {
   // Spec 003 — le téléphone vibre quand boby attend une décision.
   const push = input.push ?? { title: "Approbation en attente", tag: `approval-${row.id}` };
   pushTrigger({ title: push.title, body: row.subject, tag: push.tag });
+  toValidateChanged();
   return row;
 }
 
@@ -243,6 +248,7 @@ export function decideApproval(
       approval_id: id,
       decision,
     });
+    toValidateChanged();
   }
   return ok;
 }
@@ -265,7 +271,9 @@ export function answerApproval(
         "WHERE id = ? AND status = 'pending'",
     )
     .run(ctx.actor, now(), answer, id);
-  return (r.changes ?? 0) === 1;
+  if ((r.changes ?? 0) !== 1) return false;
+  toValidateChanged();
+  return true;
 }
 
 /**
@@ -299,7 +307,9 @@ export function expireOldApprovals(maxAgeMs: number): number {
         "WHERE status = 'pending' AND created_at < ?",
     )
     .run(now(), threshold);
-  return Number(r.changes ?? 0);
+  const n = Number(r.changes ?? 0);
+  if (n > 0) toValidateChanged();
+  return n;
 }
 
 /**
@@ -315,6 +325,7 @@ export function expireOldApprovalsOfKind(kind: string, maxAgeMs: number, nowMs: 
         "WHERE kind = ? AND status = 'pending' AND created_at < ? RETURNING id",
     )
     .all(new Date(nowMs).toISOString(), kind, threshold) as Array<{ id: string }>;
+  if (rows.length > 0) toValidateChanged();
   return rows.map((r) => r.id);
 }
 
@@ -363,6 +374,7 @@ export function expireOpenApprovalsForRef(refId: string, reason: string): string
       reason,
       approval_ids: expired,
     });
+    toValidateChanged();
   }
   return expired;
 }

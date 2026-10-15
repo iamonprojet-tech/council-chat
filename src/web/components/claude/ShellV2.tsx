@@ -7,6 +7,8 @@ import { BarChart3, Briefcase, CircleAlert, CircleCheck, Command, House, Inbox, 
 import type { NavId } from "../NavDock.tsx";
 import { AutonomyHaltButton } from "../AutonomyHaltButton.tsx";
 import { api } from "../../lib/api.ts";
+import { coalesce, liveTopic } from "../../lib/live_refresh.ts";
+import { onServerEvent, onServerReconnect } from "../../lib/ws.ts";
 import { SPACES, aiAvailability, dayStatus, formatUsd, inboxBadge, keepKnown, screenHeading, settingsButton, spaceEntries, spaceOf, statusLine, type HeadingContext, type ShellHealth, type SpaceId } from "../../lib/shell_v2.ts";
 
 const SPACE_ICON: Record<SpaceId, ComponentType<LucideProps>> = {
@@ -62,10 +64,18 @@ export function useShellStatus(enabled: boolean, activeNav: NavId): ShellStatus 
   useEffect(() => {
     if (!enabled) return;
     void loadDay();
-    // Une demande tranchée dans « À valider » : le compteur suit sans attendre.
-    const onChanged = (): void => void loadDay();
+    // Une demande tranchée dans « À valider », ou arrivée / sortie côté serveur : le compteur suit sans attendre.
+    const onChanged = coalesce(loadDay);
     window.addEventListener(DAY_CHANGED, onChanged);
-    return () => window.removeEventListener(DAY_CHANGED, onChanged);
+    const offEvent = onServerEvent((e) => {
+      if (liveTopic(e) === "to_validate") onChanged();
+    });
+    const offReconnect = onServerReconnect(onChanged);
+    return () => {
+      window.removeEventListener(DAY_CHANGED, onChanged);
+      offEvent();
+      offReconnect();
+    };
   }, [enabled, activeNav]);
   const setHalted = (halted: boolean): void => setS((prev) => ({ ...prev, halted }));
   return { ...s, setHalted };

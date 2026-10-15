@@ -6,6 +6,8 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { Check, ChevronLeft, CircleHelp, Hand, Inbox, ListChecks, Pencil, Send, TriangleAlert, Undo2, X } from "lucide-react";
 import { api } from "../../lib/api.ts";
+import { coalesce, liveTopic } from "../../lib/live_refresh.ts";
+import { onServerEvent, onServerReconnect } from "../../lib/ws.ts";
 import { ANSWER_MAX_CHARS, answerDraftError, type HumanQuestion } from "../../lib/ask_human.ts";
 import { emptyMessage, formatAge, type DayTarget } from "../../lib/my_day.ts";
 import {
@@ -495,13 +497,20 @@ export function AValiderV2({ onOpen }: AValiderV2Props): React.ReactElement {
   useEffect(() => {
     void load();
     setSlot(document.getElementById(TOOLBAR_SLOT));
-    // Une demande arrivée écran ouvert apparaît, au rythme du compteur du shell (30 s, retour sur l'onglet).
-    const refresh = (): void => void load();
-    const timer = setInterval(refresh, 30_000);
+    // Une demande arrivée ou tranchée côté serveur apparaît tout de suite (relecture regroupée) ;
+    // en filet, toutes les 60 s, au retour sur l'onglet et après une coupure de la WebSocket.
+    const refresh = coalesce(load);
+    const timer = setInterval(refresh, 60_000);
     window.addEventListener("focus", refresh);
+    const offEvent = onServerEvent((e) => {
+      if (liveTopic(e) === "to_validate") refresh();
+    });
+    const offReconnect = onServerReconnect(refresh);
     return () => {
       clearInterval(timer);
       window.removeEventListener("focus", refresh);
+      offEvent();
+      offReconnect();
     };
   }, [load]);
 

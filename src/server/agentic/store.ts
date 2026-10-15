@@ -11,6 +11,7 @@ import { randomUUID } from "node:crypto";
 import { db } from "../db.ts";
 import type { CostKind } from "../billing/task_cost.ts";
 import { agentIdForDriver, mergeAgentIds, parseAgentIds } from "../connectors/attribution.ts";
+import { emitIfToValidate, emitLive, statusOf } from "../live.ts";
 
 export type AgenticRunStatus =
   | "running"
@@ -280,6 +281,7 @@ export function createRun(input: CreateRunInput): AgenticRunRow {
     input.driver_identity ? JSON.stringify(input.driver_identity) : null,
     JSON.stringify(mergeAgentIds([], [agentIdForDriver(input.driver_identity)])),
   );
+  emitLive({ type: "agentic.run", runId: id, status: "running" });
   return getRun(id)!;
 }
 
@@ -371,7 +373,13 @@ export function updateRun(
   sets.push("updated_at=?");
   vals.push(new Date().toISOString());
   vals.push(id);
+  const before = patch.status ? statusOf("agentic_runs", id) : null;
   db.prepare(`UPDATE agentic_runs SET ${sets.join(", ")} WHERE id=?`).run(...vals);
+  // Temps réel : seul un changement de statut est diffusé (pause needs_confirm = « À valider »).
+  if (patch.status && patch.status !== before) {
+    emitLive({ type: "agentic.run", runId: id, status: patch.status });
+    emitIfToValidate(["needs_confirm"], before, patch.status);
+  }
 }
 
 /**

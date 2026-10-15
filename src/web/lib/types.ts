@@ -249,7 +249,12 @@ export type ServerEvent =
       notificationType?: string;
     }
   // Jauges de crédits : nouvel état d'une IA quand son relevé change.
-  | { type: "quota.update"; provider: ProviderQuota };
+  | { type: "quota.update"; provider: ProviderQuota }
+  /** Temps réel (serveur live.ts) : transitions, identifiants et statut seulement ; le client relit l'API. */
+  | { type: "agentic.run"; runId: string; status: string }
+  | { type: "workflow.update"; workflowId: string; status: string }
+  | { type: "routine.run"; routineId: string; runId: string; status: string }
+  | { type: "to_validate.changed" };
 
 export type { ProviderQuota, QuotaWindow, UsageQuotas } from "../../server/usage/quotas.ts";
 

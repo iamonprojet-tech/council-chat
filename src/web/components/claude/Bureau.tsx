@@ -9,6 +9,7 @@ import { createPortal } from "react-dom";
 import { CircleCheck, CircleDot, Circle, ExternalLink, Ghost, Info, LayoutGrid, List, Pause, Play, Square, TreePine } from "lucide-react";
 import { api } from "../../lib/api.ts";
 import { onServerEvent, onServerReconnect } from "../../lib/ws.ts";
+import { coalesce, liveTopic } from "../../lib/live_refresh.ts";
 import { AIAvatar } from "../PixelAvatar.tsx";
 import { LOOKS, person, portrait, runs, type Grid, type LookKey } from "../../lib/pixel_avatars.ts";
 import { avatarFigure, avatarPortrait, loadAvatar, randomAvatar, saveAvatar, HAIRS, SKINS, STYLES, TOPS, YOU_COLOR, type UserAvatar } from "../../lib/user_avatar.ts";
@@ -23,7 +24,7 @@ import type { ConnectorInfo } from "../../lib/types.ts";
 import { useDrawerFocus } from "../../lib/useDrawerFocus.ts";
 import { formatUsd } from "../../lib/shell_v2.ts";
 
-const REFRESH_MS = 8_000;
+const REFRESH_MS = 30_000;
 const QUOTAS_MS = 60_000;
 const PAUSE_KEY = "boby.bureau.paused";
 const EVENTS_KEY = "boby.bureau.events";
@@ -66,7 +67,7 @@ function useDarkShell(ref: React.RefObject<HTMLElement | null>): boolean {
 
 const settle = <T,>(p: Promise<unknown>, parse: (r: unknown) => T | null): Promise<T | null> => p.then(parse, () => null);
 
-/** Vraies données : relues toutes les 8 s (quotas : 60 s), plus les événements WebSocket. */
+/** Vraies données : relues à chaque événement qui les touche, en filet toutes les 30 s (quotas : 60 s). */
 function useBureauData(connectorList: ConnectorInfo[]): { view: BureauView; reload: () => void } {
   const [live, dispatch] = useReducer((s: typeof EMPTY_LIVE, e: Parameters<typeof reduceLive>[1]) => reduceLive(s, e, Date.now()), EMPTY_LIVE);
   const [snap, setSnap] = useState<Omit<Sources, "live" | "now" | "connectors">>({ agentic: null, engine: null, workflows: null, day: null, quotas: null });
@@ -133,20 +134,20 @@ function useBureauData(connectorList: ConnectorInfo[]): { view: BureauView; relo
       // Un relevé frais remplace les mises à jour reçues avant lui.
       dispatch({ type: "bureau.quotas" });
     };
-    void load();
-    void loadQuotas();
-    // Une lecture lente ne se superpose pas à la suivante : on saute ce tour.
-    const once = (fn: () => Promise<void>): (() => void) => {
-      let busy = false;
-      return () => {
-        if (busy) return;
-        busy = true;
-        void fn().finally(() => { busy = false; });
-      };
-    };
-    const t1 = setInterval(once(load), REFRESH_MS);
-    const t2 = setInterval(once(loadQuotas), QUOTAS_MS);
-    return () => { alive = false; clearInterval(t1); clearInterval(t2); };
+    // Une lecture lente ne se superpose pas à la suivante : les demandes arrivées pendant sont fondues en une.
+    const refresh = coalesce(load);
+    const refreshQuotas = coalesce(loadQuotas);
+    refresh();
+    refreshQuotas();
+    const t1 = setInterval(refresh, REFRESH_MS);
+    const t2 = setInterval(refreshQuotas, QUOTAS_MS);
+    // Run, mission, workflow ou demande à valider changé côté serveur : relu sans attendre.
+    const offEvent = onServerEvent((e) => {
+      const topic = liveTopic(e);
+      if (topic === "tasks" || topic === "to_validate") refresh();
+    });
+    const offReconnect = onServerReconnect(refresh);
+    return () => { alive = false; clearInterval(t1); clearInterval(t2); offEvent(); offReconnect(); };
   }, [tick]);
   const view = useMemo(() => deriveBureau({ ...snap, connectors, live, now }), [snap, connectors, live, now]);
   return { view, reload: () => setTick((n) => n + 1) };
