@@ -203,10 +203,15 @@ export function registerTakeoverRoutes(app: FastifyInstance): void {
     if (!row) return reply.code(404).send({ ok: false, error: "prise en charge introuvable" });
     const user = userIdFromReq(req);
     if (row.user_id !== user) return reply.code(403).send({ ok: false, error: "prise en charge d'un autre utilisateur" });
-    const res = db.prepare("UPDATE human_takeovers SET status = 'done', done_at = ? WHERE id = ? AND status = 'taken'")
-      .run(new Date().toISOString(), id);
-    if (Number(res.changes) !== 1) return reply.code(409).send({ ok: false, error: "déjà fait" });
-    insertAuditEvent("takeover.done", "takeovers", { takeover_id: id, item_key: row.item_key, user_id: user });
+    // Passage à `done` et son audit validés ensemble.
+    const changed = inTransaction(() => {
+      const res = db.prepare("UPDATE human_takeovers SET status = 'done', done_at = ? WHERE id = ? AND status = 'taken'")
+        .run(new Date().toISOString(), id);
+      if (Number(res.changes) !== 1) return false;
+      insertAuditEvent("takeover.done", "takeovers", { takeover_id: id, item_key: row.item_key, user_id: user });
+      return true;
+    });
+    if (!changed) return reply.code(409).send({ ok: false, error: "déjà fait" });
     const { user_id: _u, ...takeover } = getTakeover(id)!;
     return { ok: true, takeover };
   });
