@@ -162,7 +162,7 @@ describe("rejeu d'un callback_data valide depuis un autre chat", () => {
     await handleUpdate(click(`approval:${a.id}:approve`, GROUP, PRIVATE, 301), client);
     assert.equal(getApproval(a.id)?.status, "pending");
     assert.deepEqual(answers, ["Non autorisé"]);
-    assert.equal(unauthorizedAudits()[0]?.context, "callback_chat_mismatch");
+    assert.equal(unauthorizedAudits()[0]?.context, "callback_origin_mismatch");
   });
 
   it("/approvals déplace l'origine des boutons vers le chat qui le demande", async () => {
