@@ -275,11 +275,11 @@ describe("interface v2, À valider", () => {
 
       // Run agentique : l'outil et ses arguments, le coût estimé, l'IA qui demande.
       await row(page, "Lefèvre").click();
-      await page.locator(".v2av-code").waitFor();
+      await page.locator(".v2av-box > .v2av-code").waitFor();
       assert.deepEqual(await factLabels(page), ["Ce qui va se passer", "Coût"]);
       assert.match(await page.locator(".v2av-crumb").textContent(), /demandé par claude il y a 1[23] min/);
       assert.equal(await page.locator(".v2av-crumb .v2-av").getAttribute("title"), "Claude");
-      assert.match(await page.locator(".v2av-code").textContent(), /"to": "b\.lefevre@orange\.fr"/);
+      assert.match(await page.locator(".v2av-box > .v2av-code").textContent(), /"to": "b\.lefevre@orange\.fr"/);
       // Lecture seule : la route d'accord ne peut pas être liée à la confirmation affichée.
       assert.equal(await page.locator(".v2av-go, .v2av-deny").count(), 0);
       assert.equal(await page.locator(".v2av-decide__note").textContent(), "Se décide dans Runs agentiques");
@@ -385,7 +385,7 @@ describe("interface v2, À valider", () => {
       await primary(page).click();
       // Accord pris, arrêt sur une étape : elle s'affiche ici, exacte, et le workflow reste listé.
       await page.locator(".v2av-sec h3", { hasText: "L’étape à confirmer" }).waitFor();
-      assert.match(await page.locator(".v2av-code").textContent(), /"path": "factures\/octobre\.csv"/);
+      assert.match(await page.locator(".v2av-box > .v2av-code").textContent(), /"path": "factures\/octobre\.csv"/);
       assert.equal(await page.locator(".v2av-facts dd").first().innerText(), "Exécuter l’étape 1 : Écrire le classement\nPuis le workflow reprend");
       assert.equal(await primary(page).textContent(), "Approuver cette étape");
       await page.locator(".v2av-row", { hasText: "Workflow, étape à confirmer" }).waitFor();
