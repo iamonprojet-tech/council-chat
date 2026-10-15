@@ -61,7 +61,7 @@ describe("interface v2 — Le bureau, moteur", () => {
       await ctx.close();
     }
   });
-  it("au repos (aucune IA au travail ni en pause café) : une image, puis plus rien", async () => {
+  it("au repos (aucune IA au travail ni en pause café) : une image, puis plus rien ; DPR 2 suivi aussitôt", async () => {
     const healthy = { ok: true, detail: "", available: true, authenticated: true, inference_tested: true, failed: false };
     const c = (id, displayName) => ({ id, displayName, tier: 1, kind: "cli", experimental: false, requiresManualLogin: false, supportsGroupDebate: true, supportsStreaming: true, enabled: true, request_ready: true, health: healthy });
     const { ctx, page, errors } = await openBureau({ before: async (p) => {
@@ -77,6 +77,11 @@ describe("interface v2 — Le bureau, moteur", () => {
       const a = await canvasShot(page);
       assert.equal(await framesDuring(page, 2_000), 0, "rien ne bouge : aucune image");
       assert.equal(await canvasShot(page), a);
+      // Fenêtre passée sur un écran dense alors que la boucle est arrêtée : l'échelle suit aussitôt. Largeur
+      // changée aussi : sans cela, l'émulation sans affichage ne relance pas l'évaluation des requêtes média.
+      const cdp = await ctx.newCDPSession(page);
+      await cdp.send("Emulation.setDeviceMetricsOverride", { width: 1439, height: 900, deviceScaleFactor: 2, mobile: false });
+      await page.waitForFunction(() => document.querySelector(".v2-office canvas").width === 1056, null, { timeout: 2_000 });
       assert.deepEqual(errors, []);
     } finally {
       await ctx.close();

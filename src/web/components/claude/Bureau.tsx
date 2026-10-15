@@ -267,9 +267,18 @@ function OfficeScene(props: SceneProps): React.ReactElement {
     };
     const onVisible = (): void => { if (!document.hidden) kick.current(); };
     kick.current = () => { dirty = true; if (!raf) frame(performance.now()); };
+    // Changement de densité (autre écran, zoom) même boucle arrêtée : l'échelle suit aussitôt.
+    let dpr: MediaQueryList | null = null;
+    const onDpr = (): void => { watchDpr(); kick.current(); };
+    const watchDpr = (): void => {
+      dpr?.removeEventListener("change", onDpr);
+      dpr = window.matchMedia(`(resolution: ${window.devicePixelRatio}dppx)`);
+      dpr.addEventListener("change", onDpr);
+    };
+    watchDpr();
     document.addEventListener("visibilitychange", onVisible);
     kick.current();
-    return () => { cancelAnimationFrame(raf); kick.current = () => {}; document.removeEventListener("visibilitychange", onVisible); };
+    return () => { cancelAnimationFrame(raf); kick.current = () => {}; document.removeEventListener("visibilitychange", onVisible); dpr?.removeEventListener("change", onDpr); };
   }, []);
 
   const render = (ctx: CanvasRenderingContext2D, p: SceneProps, t: number | null): void => {
