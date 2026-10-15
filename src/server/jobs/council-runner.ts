@@ -108,6 +108,7 @@ export async function runCouncilOnDiff(
   jobId: string,
   diff: string,
   agents: CouncilAgent[] = ["claude", "codex"],
+  signal?: AbortSignal,
 ): Promise<CouncilSession> {
   const sessionId = randomUUID();
   const startedAt = new Date().toISOString();
@@ -141,7 +142,7 @@ export async function runCouncilOnDiff(
   }
 
   const prompt = buildCouncilDiffPrompt(jobId, diff);
-  const votes = await Promise.all(agents.map((a) => runAgentVote(a, prompt)));
+  const votes = await Promise.all(agents.map((a) => runAgentVote(a, prompt, signal)));
 
   // Persist votes + close session dans une transaction (P2.4 fix).
   // Si un crash arrive entre les inserts et l'update finished_at, la
@@ -283,7 +284,7 @@ function buildCouncilDiffPrompt(jobId: string, diff: string): string {
   ].join("\n");
 }
 
-async function runAgentVote(agent: CouncilAgent, prompt: string): Promise<CouncilVote> {
+async function runAgentVote(agent: CouncilAgent, prompt: string, signal?: AbortSignal): Promise<CouncilVote> {
   const start = Date.now();
   const estimatedUsd = estimateCallCostUsd(agent, "council");
   try {
@@ -291,7 +292,7 @@ async function runAgentVote(agent: CouncilAgent, prompt: string): Promise<Counci
     // Le vote est marqué ERROR avec un message explicite, le council
     // global continue (l'autre agent peut quand même répondre).
     assertWithinBudget(estimatedUsd);
-    const raw = await spawnAgent(agent, prompt);
+    const raw = await spawnAgent(agent, prompt, signal);
     recordAgentCall(agent, "council", estimatedUsd);
     const durationMs = Date.now() - start;
     const parsed = parseVerdictJSON(raw);
@@ -327,7 +328,7 @@ async function runAgentVote(agent: CouncilAgent, prompt: string): Promise<Counci
   }
 }
 
-function spawnAgent(agent: CouncilAgent, prompt: string): Promise<string> {
+function spawnAgent(agent: CouncilAgent, prompt: string, signal?: AbortSignal): Promise<string> {
   const timeoutMs = Number(process.env.BOBY_COUNCIL_TIMEOUT_MS) || DEFAULT_TIMEOUT_MS;
   if (agent === "claude") {
     const bin = process.env.BOBY_CLAUDE_BIN ?? DEFAULT_CLAUDE_BIN;
@@ -335,12 +336,12 @@ function spawnAgent(agent: CouncilAgent, prompt: string): Promise<string> {
     // juste un verdict JSON, pas d'écriture de fichier.
     // Spec 008 — pont hooks (kind council = lecture seule) ; null tant que cli_hooks.enabled est OFF.
     const hooks = registerCliRun({ runId: `council-${randomUUID()}`, kind: "council" });
-    return spawnCapture(bin, ["--print", prompt, ...(hooks?.host.args ?? [])], timeoutMs, hooks?.host.env)
+    return spawnCapture(bin, ["--print", prompt, ...(hooks?.host.args ?? [])], timeoutMs, hooks?.host.env, signal)
       .finally(() => hooks?.finish(null));
   }
   if (agent === "codex") {
     const bin = process.env.BOBY_CODEX_BIN ?? DEFAULT_CODEX_BIN;
-    return spawnCapture(bin, ["exec", prompt], timeoutMs);
+    return spawnCapture(bin, ["exec", prompt], timeoutMs, undefined, signal);
   }
   if (agent === "gemini") {
     // gemini -p = mode non-interactif (headless), stdout = texte propre.
@@ -349,14 +350,14 @@ function spawnAgent(agent: CouncilAgent, prompt: string): Promise<string> {
     // 2.5 (le test manuel passait avec l'env complet, pas l'env minimal council).
     // Sans risque ici : la revue lit le diff DU PROMPT, pas le workspace.
     const bin = process.env.BOBY_GEMINI_BIN ?? DEFAULT_GEMINI_BIN;
-    return spawnCapture(bin, ["-p", prompt, "--skip-trust"], timeoutMs);
+    return spawnCapture(bin, ["-p", prompt, "--skip-trust"], timeoutMs, undefined, signal);
   }
   if (agent === "kimi") {
     // kimi -p --print --quiet = non-interactif, sortie texte propre (sinon
     // --print seul renvoie un transcript d'agent). Lignée Moonshot = la plus
     // décorrélée. On retire la ligne de fin "To resume this session: kimi -r …".
     const bin = process.env.BOBY_KIMI_BIN ?? DEFAULT_KIMI_BIN;
-    return spawnCapture(bin, ["-m", KIMI_MODEL, "-p", prompt, "--print", "--quiet"], timeoutMs).then(
+    return spawnCapture(bin, ["-m", KIMI_MODEL, "-p", prompt, "--print", "--quiet"], timeoutMs, undefined, signal).then(
       stripKimiTrailer,
     );
   }
@@ -377,8 +378,13 @@ function spawnCapture(
   args: readonly string[],
   timeoutMs: number,
   extraEnv?: Record<string, string>,
+  signal?: AbortSignal,
 ): Promise<string> {
   return new Promise<string>((resolve, reject) => {
+    if (signal?.aborted) {
+      reject(new Error("arrêt demandé"));
+      return;
+    }
     // Fix P1.1 (audit codex aprem) : env minimal pour limiter les secrets
     // accessibles à l'agent. claude/codex ont besoin de HOME (creds dans
     // ~/.claude / ~/.codex) et PATH (pour appeler git, etc.). On NE PASSE
@@ -404,6 +410,17 @@ function spawnCapture(
         reject(new Error(`timeout ${timeoutMs}ms sur ${bin}`));
       }
     }, timeoutMs);
+    // Arrêt de la mission (moteur) : le CLI de revue est tué comme au délai.
+    const onAbort = (): void => {
+      try { child.kill("SIGTERM"); } catch { /* ignore */ }
+      if (!resolved) {
+        resolved = true;
+        clearTimeout(timer);
+        reject(new Error("arrêt demandé"));
+      }
+    };
+    signal?.addEventListener("abort", onAbort, { once: true });
+    child.on("close", () => signal?.removeEventListener("abort", onAbort));
 
     child.stdout.on("data", (c: Buffer) => {
       stdout += c.toString("utf8");

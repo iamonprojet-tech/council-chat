@@ -8,7 +8,8 @@
 //   - formatCouncilForTelegram : formatage final pour Telegram.
 
 import { strict as assert } from "node:assert";
-import { mkdtempSync, rmSync } from "node:fs";
+import { chmodSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { execFileSync } from "node:child_process";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, describe, it } from "node:test";
@@ -229,6 +230,28 @@ describe("runCouncilOnDiff — fix P1.2 lock concurrent", () => {
     assert.equal(result.jobId, jobId);
     assert.equal(result.votes.length, 2);
     assert.ok(result.votes.every((v) => v.verdict === "ERROR"));
+  });
+});
+
+describe("runCouncilOnDiff — arrêt de la mission", () => {
+  it("l'abort tue le CLI de revue en cours et termine la session sans attendre le délai", async () => {
+    const bin = join(TMP, "revue-lente.sh");
+    writeFileSync(bin, "#!/bin/sh\nexec sleep 30\n");
+    chmodSync(bin, 0o755);
+    process.env.BOBY_CODEX_BIN = bin;
+    const controller = new AbortController();
+    const started = Date.now();
+    setTimeout(() => controller.abort(), 200);
+    const session = await runCouncilOnDiff(`test-job-abort-${Math.random()}`, "x", ["codex"], controller.signal);
+    assert.ok(Date.now() - started < 5000, "pas d'attente du délai de 180 s");
+    assert.equal(session.votes[0]!.verdict, "ERROR");
+    assert.equal(session.votes[0]!.error, "arrêt demandé");
+    assert.ok(session.finishedAt);
+    await new Promise((r) => setTimeout(r, 200));
+    assert.throws(() => execFileSync("pgrep", ["-f", bin]), "le CLI de revue n'est plus en vie");
+    // Déjà arrêtée : aucun CLI lancé.
+    const again = await runCouncilOnDiff(`test-job-abort-${Math.random()}`, "x", ["codex"], controller.signal);
+    assert.equal(again.votes[0]!.error, "arrêt demandé");
   });
 });
 

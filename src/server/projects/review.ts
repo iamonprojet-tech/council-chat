@@ -29,6 +29,8 @@ export interface ReviewInput {
   projectId: string;
   agents?: CouncilAgent[];
   actor?: string;
+  /** Arrêt de la mission : tue les CLI de revue en cours. */
+  signal?: AbortSignal;
 }
 
 export interface ReviewSummary {
@@ -54,6 +56,7 @@ export async function reviewPatchWithCouncil(input: ReviewInput): Promise<Review
       input.patch.id,
       input.patch.diff_text,
       input.agents ?? ["claude", "codex"],
+      input.signal,
     );
   } catch (err) {
     if (err instanceof CouncilAlreadyInFlightError) {

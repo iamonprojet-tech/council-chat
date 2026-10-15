@@ -1355,7 +1355,7 @@ async function runEngineInternal(
               push(`\n   ⚠️ Revue non décorrélée (aucune lignée disjointe dispo) — verdict à prendre avec recul.`);
             }
             safeAgents(reviewers);
-            const review = await reviewPatchWithCouncil({ patch, projectId: ws.projectId, agents: reviewers });
+            const review = await reviewPatchWithCouncil({ patch, projectId: ws.projectId, agents: reviewers, signal: opts.signal });
             const votes = review.session.votes.map((v) => `${v.agent}:${v.verdict}`).join(", ");
             push(`\n   Verdict : **${review.verdict}** (${votes}) · lignées : ${lineages.join("+")}`);
             insertAuditEvent("engine.review", "engine", { run_id: run.id, patch_id: patch.id, verdict: review.verdict, reviewers, lineages });
