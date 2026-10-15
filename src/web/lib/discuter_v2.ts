@@ -116,6 +116,28 @@ export function messageTime(iso: string): string {
   return `à ${d.getHours()} h ${String(d.getMinutes()).padStart(2, "0")}`;
 }
 
+/**
+ * Équipe et juge enregistrés sur une demande (`meta.participant_ids`,
+ * `meta.judge_id`), pour que Relancer rejoue le même tour ; `unavailable` liste
+ * les IA qui ne peuvent plus répondre. `null` : aucune équipe enregistrée.
+ */
+export function recordedCast(
+  user: Message | undefined,
+  selectable: (id: string) => boolean,
+): { participantIds: string[]; judgeId: string | undefined; unavailable: string[] } | null {
+  const ids = user?.meta?.participant_ids;
+  if (!Array.isArray(ids)) return null;
+  const recorded = ids.filter((id): id is string => typeof id === "string");
+  if (recorded.length === 0) return null;
+  const participantIds = recorded.filter(selectable);
+  const judge = user?.meta?.judge_id;
+  return {
+    participantIds,
+    judgeId: typeof judge === "string" && participantIds.includes(judge) ? judge : undefined,
+    unavailable: recorded.filter((id) => !selectable(id)),
+  };
+}
+
 /** Libellé du bouton d'aiguillage : le mode, et combien d'IA il fait parler. */
 export function routeLabel(mode: Mode, participants: number): string {
   return `${mode === "boby" ? "boby aiguille" : MODE_LABEL[mode]}, ${participants} IA`;

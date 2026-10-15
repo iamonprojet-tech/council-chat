@@ -2,7 +2,7 @@ import { strict as assert } from "node:assert";
 import { test } from "node:test";
 
 import type { ConsensusCard } from "./consensus_card.ts";
-import { councilView, consensusView, formatElapsed, groupTurns, spokenElapsed, judgeName, messageTime, progressText, roundBreak, routeCost, routeLabel } from "./discuter_v2.ts";
+import { councilView, consensusView, formatElapsed, groupTurns, recordedCast, spokenElapsed, judgeName, messageTime, progressText, roundBreak, routeCost, routeLabel } from "./discuter_v2.ts";
 import type { Message } from "./types.ts";
 
 let seq = 0;
@@ -150,4 +150,17 @@ test("spokenElapsed : la même durée en toutes lettres, accordée, pour les lec
   assert.equal(spokenElapsed(65), "1 minute 5 secondes");
   assert.equal(spokenElapsed(125), "2 minutes 5 secondes");
   assert.equal(spokenElapsed(3600 + 120), "1 heure 2 minutes");
+});
+
+test("recordedCast : rejoue l'équipe et le juge enregistrés, refuse une IA devenue indisponible", () => {
+  const up = (id: string): boolean => id !== "gemini";
+  assert.equal(recordedCast(msg({ role: "user", meta: {} }), up), null);
+  assert.equal(recordedCast(msg({ role: "user", meta: { participant_ids: [] } }), up), null);
+  assert.deepEqual(recordedCast(msg({ role: "user", meta: { participant_ids: ["claude", "codex"], judge_id: "codex" } }), up),
+    { participantIds: ["claude", "codex"], judgeId: "codex", unavailable: [] });
+  // Un juge hors de l'équipe n'est pas repris : l'envoi prend la première IA.
+  assert.deepEqual(recordedCast(msg({ role: "user", meta: { participant_ids: ["claude"], judge_id: "codex" } }), up),
+    { participantIds: ["claude"], judgeId: undefined, unavailable: [] });
+  assert.deepEqual(recordedCast(msg({ role: "user", meta: { participant_ids: ["claude", "gemini", 3] } }), up),
+    { participantIds: ["claude"], judgeId: undefined, unavailable: ["gemini"] });
 });

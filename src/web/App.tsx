@@ -10,6 +10,7 @@ import type { ConnectorInfo, Conversation, Message, Mode, Project, ServerEvent }
 import { MODE_LABEL, MODES } from "./lib/modes.ts";
 import { resolveCoreCouncilIds } from "./lib/council_preset.ts";
 import { estimateTurnCost, needsCostConfirmation } from "./lib/turn_estimate.ts";
+import { recordedCast } from "./lib/discuter_v2.ts";
 import {
   costsByAuthor,
   formatEstimatedUsd,
@@ -904,7 +905,7 @@ export function App(): React.ReactElement {
   };
   // La conversation est passée explicitement : l'Accueil envoie dans celle qu'il vient de créer.
   // `over` : « Relancer avec… » une autre IA ou le débat, sans attendre que l'état suive.
-  const sendTo = (target: string, text: string, binding?: ComposerSendBinding, over?: { mode: Mode; participantIds: string[] }): void => {
+  const sendTo = (target: string, text: string, binding?: ComposerSendBinding, over?: { mode: Mode; participantIds: string[]; judgeId?: string }): void => {
     if (!wsRef.current) return;
     const turnMode = over?.mode ?? mode;
     const ids = over?.participantIds ?? selected;
@@ -918,13 +919,14 @@ export function App(): React.ReactElement {
       pushAlert("Le mode a changé depuis la confirmation. Message non envoyé.");
       return;
     }
+    const judge = over?.judgeId ?? judgeId;
     const payload: Record<string, unknown> = {
       type: "send",
       conversationId: target,
       mode: turnMode,
       text,
       participantIds: ids,
-      judgeId: (!over || ids.includes(judgeId) ? judgeId : "") || ids[0],
+      judgeId: (!over || ids.includes(judge) ? judge : "") || ids[0],
     };
     if (turnMode === "discussion") {
       payload.maxRounds = maxRounds;
@@ -1166,10 +1168,18 @@ export function App(): React.ReactElement {
       pushAlert("Un tour est en cours : attendez sa fin ou arrêtez-le.");
       return;
     }
-    // Relancer reprend l'équipe enregistrée sur la demande ; « Relancer avec… » la remplace.
-    const recorded = messages.find((m) => m.id === userMessageId)?.meta?.participant_ids;
-    const team = Array.isArray(recorded) && recorded.length > 0 && recorded.every((id) => typeof id === "string") ? recorded as string[] : selected;
-    const turn = over ?? { mode, participantIds: team };
+    // Relancer reprend l'équipe et le juge enregistrés sur la demande ; « Relancer avec… » les remplace.
+    const cast = recordedCast(messages.find((m) => m.id === userMessageId), (id) => {
+      const c = connectors.find((x) => x.id === id);
+      return c !== undefined && isConnectorSelectable(c);
+    });
+    if (!edit && !over && cast && cast.unavailable.length > 0) {
+      const names = cast.unavailable.map((id) => connectors.find((c) => c.id === id)?.displayName ?? id).join(", ");
+      pushAlert(`${names} ne peut plus répondre : choisissez « Relancer avec… ».`);
+      return;
+    }
+    const turn: { mode: Mode; participantIds: string[]; judgeId?: string } =
+      over ?? { mode, participantIds: cast?.participantIds ?? selected, judgeId: cast?.judgeId };
     if (!edit && turn.participantIds.length === 0) {
       pushAlert("Choisissez au moins une IA avant de relancer.");
       return;
@@ -1190,6 +1200,7 @@ export function App(): React.ReactElement {
       // L'ouverture reprend le mode enregistré de la variante : on rétablit celui de la relance.
       setMode(turn.mode);
       setSelected(turn.participantIds);
+      if (turn.judgeId) setJudgeId(turn.judgeId);
       const confirm = turn.mode === "projet" || needsCostConfirmation(estimateTurnCost({
         mode: turn.mode, participantIds: turn.participantIds, maxRounds, promptChars: text.length, historyChars,
       }));
