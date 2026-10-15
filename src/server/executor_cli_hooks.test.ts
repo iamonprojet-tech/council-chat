@@ -3,12 +3,13 @@
 // persisté depuis `result`, coût réel compté. Aucun vrai `claude` lancé.
 import { strict as assert } from "node:assert";
 import { spawnSync } from "node:child_process";
-import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { after, before, test } from "node:test";
 
-const TMP = mkdtempSync(join(tmpdir(), "boby-exec-hooks-"));
+// Chemin canonique : sous macOS, /var/folders est un lien vers /private/var et la racine des cages exige le chemin réel.
+const TMP = realpathSync(mkdtempSync(join(tmpdir(), "boby-exec-hooks-")));
 const PROJECT = join(TMP, "project");
 mkdirSync(PROJECT, { mode: 0o700 });
 const FAKE = join(TMP, "fake-claude.sh");
