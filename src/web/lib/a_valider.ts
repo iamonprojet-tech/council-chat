@@ -330,14 +330,12 @@ export function parseQuestions(j: unknown): HumanQuestion[] {
 }
 
 /**
- * Confirmations encore décidables (`GET /api/tools/pending`) : en attente et non expirées
- * (15 min). Une étape dont la confirmation a expiré ne peut plus être décidée.
+ * Confirmations encore décidables (`GET /api/tools/pending`) : statut « pending » tel que
+ * le serveur le donne, lui qui applique l'expiration (15 min) ; l'horloge locale n'en juge pas.
  */
-export function liveConfirmIds(j: unknown, now: Date): Set<string> {
+export function liveConfirmIds(j: unknown): Set<string> {
   const list = isObj(j) && j.ok === true && Array.isArray(j.pending) ? j.pending : [];
-  return new Set(list.filter(isObj)
-    .filter((p) => str(p.id) && p.status === "pending" && Date.parse(str(p.expires_at) ?? "") > now.getTime())
-    .map((p) => p.id as string));
+  return new Set(list.filter(isObj).filter((p) => str(p.id) && p.status === "pending").map((p) => p.id as string));
 }
 
 /**

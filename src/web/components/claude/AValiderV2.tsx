@@ -421,8 +421,8 @@ export function AValiderV2({ onOpen }: AValiderV2Props): React.ReactElement {
       if (!qs.ok) down.push("le détail des questions");
       setMissing(down);
       const fromDay = itemsFromDay(tv.items, qList);
-      // Étape en pause listée seulement si sa confirmation est encore décidable (non expirée).
-      const live = liveConfirmIds(pending ? pending.body : null, new Date());
+      // Étape en pause listée seulement si le serveur dit sa confirmation encore en attente.
+      const live = liveConfirmIds(pending ? pending.body : null);
       const paused = pausedWorkflowItems(workflows ? workflows.body : null, live).filter((p) => !fromDay.some((i) => i.key === p.key));
       setItems(mergeItems([...fromDay, ...paused], broker && broker.status === 200 ? brokerItems(broker.body) : []));
       setMore(Math.max(0, tv.total - tv.items.length));

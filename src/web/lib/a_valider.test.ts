@@ -182,11 +182,11 @@ describe("a_valider", () => {
       { key: "workflow:w4", kind: "workflow", ref: "w4", title: "Workflow", summary: "Workflow, étape à confirmer", at: "x", target: null },
     ]);
     assert.deepEqual(pausedWorkflowItems({ ok: false }, new Set()), []);
+    // Le statut du serveur fait foi (il applique l'expiration), pas l'horloge du navigateur.
     const live = liveConfirmIds({ ok: true, pending: [
-      { id: "a", status: "pending", expires_at: "2026-10-14T10:05:00Z" }, { id: "b", status: "expired", expires_at: "2026-10-14T10:05:00Z" },
-      { id: "c", status: "pending", expires_at: "2026-10-14T09:55:00Z" }, { id: "d", status: "pending" }, null,
-    ] }, NOW);
+      { id: "a", status: "pending", expires_at: "2026-10-14T09:55:00Z" }, { id: "b", status: "expired" }, { status: "pending" }, null,
+    ] });
     assert.deepEqual([...live], ["a"]);
-    assert.deepEqual([...liveConfirmIds(null, NOW)], []);
+    assert.deepEqual([...liveConfirmIds(null)], []);
   });
 });
