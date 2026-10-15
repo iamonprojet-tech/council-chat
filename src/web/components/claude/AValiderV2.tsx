@@ -129,7 +129,9 @@ async function sendDecision(item: InboxItem, d: Detail, decision: "approved" | "
     // 202 : accord pris, puis arrêt sur une étape à confirmer. Le workflow reste listé (source
     // GET /api/workflows), relu avec l'étape exacte à confirmer.
     if (r.status === 202 || (b && b.needs_human)) return { done: false, error: null, detail: await loadDetail(item, []) };
-    return r.status < 300 ? ok : { done: false, error: errorOf(r), detail: null };
+    // Refus après accord consommé (exécution en échec : workflow « failed ») : le détail relu
+    // n'offre plus de bouton, aucun second clic sur une confirmation déjà utilisée.
+    return r.status < 300 ? ok : { done: false, error: errorOf(r), detail: await loadDetail(item, []).catch(() => null) };
   }
   const r = await postJson(`/api/agentic/runs/${id}/approve`, { decision });
   // 2xx : la décision est prise, même si le run s'arrête sur un nouvel outil

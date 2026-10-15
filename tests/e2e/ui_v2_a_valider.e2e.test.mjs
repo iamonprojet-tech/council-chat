@@ -101,7 +101,7 @@ const brokerEffect = (version = 3) => ({
  */
 async function mockSources(page, sent, opts = {}) {
   let missionConfirm = "k1";
-  await page.route(/\/api\/(day$|workflows\?|workflows\/va-wf-pause|engine\/runs\/va-mission|agentic\/runs\/va-run|tools\/pending|broker\/effects)/, async (route) => {
+  await page.route(/\/api\/(day$|workflows\?|workflows\/va-wf-(pause|fail)|engine\/runs\/va-mission|agentic\/runs\/va-run|tools\/pending|broker\/effects)/, async (route) => {
     const req = route.request();
     const path = new URL(req.url()).pathname;
     const body = req.method() === "POST" ? req.postDataJSON() : null;
@@ -129,6 +129,14 @@ async function mockSources(page, sent, opts = {}) {
         workflow: { id: "va-wf-pause", title: "Classer les factures d’octobre", goal: "Ranger 9 factures", status: paused ? "paused" : "pending_approval",
           confirm_id: paused ? "wf-cf" : null, current_step: 1, cost_usd: 0, created_at: ago(20 * MIN), expires_at: null, payload_sha256: "h",
           dag: [{ index: 1, tool_id: "fs.write", description: "Écrire le classement" }] } });
+    }
+    if (path === "/api/workflows/va-wf-fail") {
+      return json(route, { ok: true, steps: [], workflow: { id: "va-wf-fail", title: "Envoyer le relevé", goal: "Relevé de septembre", status: sent.failed ? "failed" : "pending_approval",
+        confirm_id: null, current_step: 0, cost_usd: 0, created_at: ago(25 * MIN), expires_at: null, payload_sha256: "h2", dag: [{ index: 1, tool_id: "mail.send", description: "Envoyer" }] } });
+    }
+    if (path === "/api/workflows/va-wf-fail/approve") {
+      sent.failed = true;
+      return json(route, { ok: false, error: "outil mail.send introuvable", workflow: { id: "va-wf-fail", status: "failed" } }, 400);
     }
     if (path === "/api/workflows/va-wf-pause/approve") {
       sent.workflow.push(body);
@@ -375,10 +383,19 @@ describe("interface v2, À valider", () => {
   });
 
   it("« Je le fais moi-même » ouvre la source sans décider ; courtier éteint, rien de lui ; workflow arrêté sur une étape", async () => {
-    const extraDay = [{ id: "workflow:va-wf-pause", title: "Classer les factures d’octobre", status: "pending_approval", at: ago(20 * MIN), target: { nav: "proposals" } }];
+    const extraDay = [{ id: "workflow:va-wf-pause", title: "Classer les factures d’octobre", status: "pending_approval", at: ago(20 * MIN), target: { nav: "proposals" } },
+      { id: "workflow:va-wf-fail", title: "Envoyer le relevé", status: "pending_approval", at: ago(25 * MIN), target: { nav: "proposals" } }];
     const { ctx, page, sent } = await openInbox({ brokerOff: true, extraDay });
     try {
       assert.equal(await row(page, "PR #412").count(), 0);
+      // Accord consommé puis exécution en échec (400) : plus aucun bouton sur ce workflow.
+      await row(page, "Envoyer le relevé").click();
+      await page.locator(".v2av-steps").waitFor();
+      await primary(page).click();
+      await page.locator(".v2av-decide__err", { hasText: "outil mail.send introuvable" }).waitFor();
+      await page.locator(".v2av-decide__note", { hasText: "Ce workflow ne se décide plus ici" }).waitFor();
+      assert.equal(await page.locator(".v2av-go, .v2av-deny").count(), 0);
+      delete sent.failed;
       await row(page, "factures d’octobre").click();
       await page.locator(".v2av-steps").waitFor();
       await primary(page).click();
