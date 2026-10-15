@@ -364,6 +364,37 @@ describe("interface v2, écran Discuter", () => {
     }
   });
 
+  it("débat arrêté avant le juge : la barre suit l'avis affiché, « Copié » ne passe pas à l'avis suivant", async () => {
+    const db = new DatabaseSync(harness.dbPath, { timeout: 5_000 });
+    try {
+      db.prepare("INSERT INTO conversations(id,title,mode,created_at,updated_at) VALUES(?,?,?,?,?)").run("d1-sansjuge", "Débat interrompu", "debate", at(400_000), new Date().toISOString());
+      const msg = db.prepare(`INSERT INTO messages
+        (id,conversation_id,role,author_id,author_name,tier,round,content,status,meta,created_at,thinking)
+        VALUES(?,?,?,?,?,?,?,?,?,?,?,?)`);
+      msg.run("n-u", "d1-sansjuge", "user", "user", "Vous", 1, 0, "Quel vernis ?", "done", "{}", at(390_000), null);
+      msg.run("n-1", "d1-sansjuge", "assistant", "claude", "Claude", 1, 1, "Un vernis mat.", "done", "{}", at(380_000), null);
+      msg.run("n-2", "d1-sansjuge", "assistant", "gemini", "Gemini", 1, 1, "Une huile dure.", "done", "{}", at(379_000), null);
+      msg.run("n-n", "d1-sansjuge", "assistant", "council", "Council", 1, 1, "Consensus du council — Désaccord (1/2)", "done", "{}", at(378_000), null);
+    } finally {
+      db.close();
+    }
+    const { ctx, page } = await openV2();
+    try {
+      await ctx.grantPermissions(["clipboard-read", "clipboard-write"]);
+      const tabs = page.getByRole("tablist", { name: "Avis par IA" }).getByRole("tab");
+      await tabs.nth(0).click();
+      await page.getByRole("group", { name: "Actions sur la réponse de Claude" }).getByRole("button", { name: "Copier" }).click();
+      await page.getByRole("button", { name: "Copié" }).waitFor();
+      await tabs.nth(1).click();
+      const bar = page.getByRole("group", { name: "Actions sur la réponse de Gemini" });
+      await bar.waitFor();
+      assert.equal(await bar.getByRole("button", { name: "Copié" }).count(), 0);
+      await bar.getByRole("button", { name: "Copier" }).waitFor();
+    } finally {
+      await ctx.close();
+    }
+  });
+
   it("fil en discussion : réponses à la suite, repère de round, verdict de la porte de consensus", async () => {
     touch("d1-discussion");
     const { ctx, page } = await openV2();
