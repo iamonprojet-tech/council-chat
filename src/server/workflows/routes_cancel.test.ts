@@ -1,0 +1,204 @@
+// Arrêt effectif d'un workflow : POST /api/workflows/:id/cancel arrête vraiment
+// l'exécution (plus aucune vague après l'arrêt), ne se fait pas écraser par
+// l'écriture finale, refuse la validation pendante et rend le compte rendu commun.
+
+import "../test_helpers/force_test_db.ts";
+
+import { strict as assert } from "node:assert";
+import { afterEach, beforeEach, describe, it } from "node:test";
+import Fastify from "fastify";
+
+process.env.BOBY_GATEWAY_KEY = process.env.BOBY_GATEWAY_KEY ??
+  "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
+delete process.env.BOBY_WORKFLOWS_MOCK;
+
+const { registerWorkflowsRoutes } = await import("./routes.ts");
+const store = await import("./store.ts");
+const exec = await import("./executor.ts");
+const reg = await import("../mcp/gateway/tools_registry.ts");
+const hc = await import("../mcp/gateway/human_confirm.ts");
+type WorkflowStepSpec = import("./types.ts").WorkflowStepSpec;
+
+async function withApp<T>(fn: (app: ReturnType<typeof Fastify>) => Promise<T>): Promise<T> {
+  const app = Fastify({ logger: false });
+  registerWorkflowsRoutes(app);
+  await app.ready();
+  try {
+    return await fn(app);
+  } finally {
+    await app.close();
+  }
+}
+
+function cancelReq(app: ReturnType<typeof Fastify>, id: string, user = "bibi") {
+  return app.inject({ method: "POST", url: `/api/workflows/${id}/cancel`, headers: { "x-boby-user": user } });
+}
+
+/** Deux vagues : recherche (0) puis recherche dépendante (1). */
+function seedTwoWaves(id: string): void {
+  reg.upsertEntry({
+    tool_id: "tavily.search", server_id: "tavily", description: "Web search",
+    category: "search", tags: ["search"], risk_level: "low",
+  });
+  const dag: WorkflowStepSpec[] = [
+    { index: 0, tool_id: "tavily.search", args: { query: "a" }, depends_on: [], description: "Chercher les prix", requires_confirm: false },
+    { index: 1, tool_id: "tavily.search", args: { query: "b" }, depends_on: [0], description: "Chercher les avis", requires_confirm: false },
+  ];
+  store.createWorkflow({ id, user_id: "bibi", title: "veille", goal: "veille", dag, test_mode: false });
+}
+
+/** Dispatch simulé qui reste en vol jusqu'à `release()`. */
+function slowDispatch(): { calls: string[]; started: Promise<void>; release: () => void } {
+  const calls: string[] = [];
+  let release!: () => void;
+  let markStarted!: () => void;
+  const started = new Promise<void>((r) => { markStarted = r; });
+  const gate = new Promise<void>((r) => { release = r; });
+  exec._setDispatchForTest(async (_tool, _server, args) => {
+    calls.push(String(args.query));
+    markStarted();
+    await gate;
+    return { ok: true, data: { found: args.query } };
+  });
+  return { calls, started, release };
+}
+
+beforeEach(() => {
+  store._resetForTest();
+  reg._resetForTest();
+  hc._resetForTest();
+});
+afterEach(() => exec._setDispatchForTest(null));
+
+describe("POST /api/workflows/:id/cancel — workflow en cours", () => {
+  it("arrête à la fin de la vague en cours : la vague suivante ne part jamais", async () => {
+    seedTwoWaves("wf-stop-wave");
+    const d = slowDispatch();
+    const run = exec.execute("wf-stop-wave");
+    await d.started;
+    await withApp(async (app) => {
+      const pending = cancelReq(app, "wf-stop-wave");
+      setTimeout(d.release, 50);
+      const res = await pending;
+      assert.equal(res.statusCode, 200);
+      const body = res.json();
+      assert.equal(body.ok, true);
+      assert.equal(body.kind, "workflow");
+      assert.equal(body.id, "wf-stop-wave");
+      assert.equal(body.status, "cancelled");
+      assert.equal(body.confirmed, true);
+      assert.equal(body.cost_usd, null);
+      assert.equal(body.done_actions.length, 1);
+      assert.equal(body.done_actions[0].label, "Chercher les prix");
+      assert.equal(body.done_actions[0].ok, true);
+      assert.equal(typeof body.done_actions[0].at, "string");
+    });
+    const r = await run;
+    assert.equal(r.ok, false);
+    assert.equal(r.workflow.status, "cancelled");
+    assert.deepEqual(d.calls, ["a"], "l'étape 1 n'est jamais partie");
+    const steps = store.listSteps("wf-stop-wave");
+    assert.equal(steps[0]!.status, "done");
+    assert.equal(steps[1]!.status, "pending");
+  });
+
+  it("202 si la vague en cours dépasse le délai d'attente, puis arrêt effectif", async () => {
+    seedTwoWaves("wf-stop-slow");
+    const d = slowDispatch();
+    const run = exec.execute("wf-stop-slow");
+    await d.started;
+    await withApp(async (app) => {
+      const res = await cancelReq(app, "wf-stop-slow");
+      assert.equal(res.statusCode, 202);
+      const body = res.json();
+      assert.equal(body.confirmed, false);
+      assert.equal(body.status, "cancelled", "statut relu en base");
+      assert.deepEqual(body.done_actions, [], "rien n'est encore terminé");
+    });
+    d.release();
+    const r = await run;
+    assert.equal(r.workflow.status, "cancelled");
+    assert.deepEqual(d.calls, ["a"]);
+  });
+
+  it("aucune nouvelle tentative après l'arrêt (étape tentée = échec réel)", async () => {
+    seedTwoWaves("wf-stop-retry");
+    let calls = 0;
+    let markStarted!: () => void;
+    const started = new Promise<void>((r) => { markStarted = r; });
+    exec._setDispatchForTest(async () => {
+      calls++;
+      markStarted();
+      return { ok: false, error: "HTTP 503" };
+    });
+    const run = exec.execute("wf-stop-retry");
+    await started;
+    await withApp(async (app) => {
+      const res = await cancelReq(app, "wf-stop-retry");
+      assert.equal(res.statusCode, 200);
+      const body = res.json();
+      assert.deepEqual(body.done_actions.map((a: { label: string; ok: boolean }) => [a.label, a.ok]), [["Chercher les prix", false]]);
+    });
+    await run;
+    assert.equal(calls, 1);
+    assert.equal(store.getWorkflow("wf-stop-retry")?.status, "cancelled");
+  });
+
+  it("un workflow `running` sans exécution dans ce processus s'arrête immédiatement", async () => {
+    seedTwoWaves("wf-stale");
+    store.updateWorkflow("wf-stale", { status: "running" });
+    await withApp(async (app) => {
+      const res = await cancelReq(app, "wf-stale");
+      assert.equal(res.statusCode, 200);
+      const body = res.json();
+      assert.equal(body.status, "cancelled");
+      assert.equal(body.confirmed, true);
+      assert.deepEqual(body.done_actions, []);
+    });
+  });
+});
+
+describe("POST /api/workflows/:id/cancel — pause, garde et erreurs", () => {
+  it("refuse la validation pendante : elle ne peut plus être approuvée", async () => {
+    seedTwoWaves("wf-stop-paused");
+    const pending = hc.createPendingConfirm({
+      user_id: "bibi", tool_id: "tavily.search", args: {}, risk_level: "high", reason: "checkpoint",
+    });
+    store.updateWorkflow("wf-stop-paused", { status: "paused", confirm_id: pending.id });
+    await withApp(async (app) => {
+      const res = await cancelReq(app, "wf-stop-paused");
+      assert.equal(res.statusCode, 200);
+      assert.equal(res.json().confirmed, true);
+      assert.equal(hc.getPendingConfirm(pending.id)?.status, "denied");
+      const approve = await app.inject({
+        method: "POST", url: "/api/workflows/wf-stop-paused/approve",
+        headers: { "x-boby-user": "bibi" }, payload: { decision: "approved", confirm_id: pending.id },
+      });
+      assert.equal(approve.statusCode, 400);
+      assert.equal(store.getWorkflow("wf-stop-paused")?.status, "cancelled");
+    });
+  });
+
+  it("l'écriture finale n'écrase jamais `cancelled`", () => {
+    seedTwoWaves("wf-guard");
+    store.updateWorkflow("wf-guard", { status: "cancelled" });
+    store.updateWorkflow("wf-guard", { status: "done", finished_at: new Date().toISOString() });
+    store.updateWorkflow("wf-guard", { status: "failed", error: "x" });
+    store.updateWorkflow("wf-guard", { status: "paused", confirm_id: "c" });
+    const wf = store.getWorkflow("wf-guard");
+    assert.equal(wf?.status, "cancelled");
+    assert.equal(wf?.confirm_id, null);
+  });
+
+  it("409 si déjà terminé, 403 autre utilisateur, 404 inconnu", async () => {
+    seedTwoWaves("wf-done");
+    store.updateWorkflow("wf-done", { status: "done" });
+    await withApp(async (app) => {
+      const done = await cancelReq(app, "wf-done");
+      assert.equal(done.statusCode, 409);
+      assert.deepEqual(done.json(), { ok: false, error: "workflow déjà terminé", status: "done" });
+      assert.equal((await cancelReq(app, "wf-done", "intrus")).statusCode, 403);
+      assert.equal((await cancelReq(app, "wf-absent")).statusCode, 404);
+    });
+  });
+});

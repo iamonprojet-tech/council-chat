@@ -51,6 +51,7 @@ import { redactText } from "../redact.ts";
 import type { RunToolResults } from "./tool_result_store.ts";
 import { RunGuard, runCostLedger, type GuardLevel } from "../guard/run_guard.ts";
 import { getGuardSettings } from "../guard/config.ts";
+import { trackActiveRun } from "./active_runs.ts";
 import { agentNameForModel, getDailyBudgetUsd, getDailyCostUsd, recordAgentCall } from "../billing/budget.ts";
 
 export type AgenticStatus =
@@ -996,6 +997,18 @@ function buildDeps(opts: RunAgenticLoopOptions | ResumeOptions): DriveDeps {
  * d'outil (self-healing) ; ne lève que sur erreur driver irrécupérable.
  */
 export async function runAgenticLoop(opts: RunAgenticLoopOptions): Promise<AgenticResult> {
+  // Inscrit le run dès que son id est connu : la route d'arrêt l'interrompt
+  // via ce signal, quel que soit le lanceur (route, chat, moteur).
+  const tracked = trackActiveRun(opts.recorder?.run_id, opts.signal);
+  const seen: { state?: LoopState } = {};
+  try {
+    return await startLoop({ ...opts, signal: tracked.signal }, seen);
+  } finally {
+    tracked.release(seen.state?.costUsd ?? 0);
+  }
+}
+
+async function startLoop(opts: RunAgenticLoopOptions, seen: { state?: LoopState }): Promise<AgenticResult> {
   const deps = buildDeps(opts);
   insertAuditEvent("agentic.start", "agentic", {
     user_id: opts.user_id,
@@ -1018,6 +1031,7 @@ export async function runAgenticLoop(opts: RunAgenticLoopOptions): Promise<Agent
     queue: [],
     costUsd: 0,
   };
+  seen.state = state;
   // Kill-switch global : refuse de démarrer un run si halt posé.
   if (isAutonomyHalted()) {
     insertAuditEvent("agentic.halted", "agentic", { phase: "start", ...goalFingerprint(opts.goal) });
@@ -1034,6 +1048,16 @@ export async function runAgenticLoop(opts: RunAgenticLoopOptions): Promise<Agent
  * puis CONTINUE la boucle (queue restante + tours modèle suivants).
  */
 export async function resumeAgenticLoop(opts: ResumeOptions): Promise<AgenticResult> {
+  const tracked = trackActiveRun(opts.recorder?.run_id, opts.signal);
+  const seen: { state?: LoopState } = {};
+  try {
+    return await continueLoop({ ...opts, signal: tracked.signal }, seen);
+  } finally {
+    tracked.release(seen.state?.costUsd ?? 0);
+  }
+}
+
+async function continueLoop(opts: ResumeOptions, seen: { state?: LoopState }): Promise<AgenticResult> {
   const deps = buildDeps(opts);
   const state: LoopState = {
     messages: opts.messages.slice(),
@@ -1047,6 +1071,7 @@ export async function resumeAgenticLoop(opts: ResumeOptions): Promise<AgenticRes
         ? (opts.pending.cost_usd as number)
         : 0,
   };
+  seen.state = state;
   // Spec 007 — le run reprend avec sa dépense passée (blâme exact du plus
   // dépensier) ; sans mission_id : la mission l'a déjà comptée avant la pause.
   runCostLedger.note(deps.runKey, state.costUsd);

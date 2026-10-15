@@ -270,9 +270,12 @@ export function updateWorkflow(
   }
   if (sets.length === 0) return;
   vals.push(id);
-  db.prepare(`UPDATE workflows SET ${sets.join(", ")} WHERE id=?`).run(...vals);
+  // Un workflow arrêté le reste : aucune écriture de statut (done/failed/
+  // paused…) d'une exécution encore en vol ne peut écraser `cancelled`.
+  const guard = patch.status !== undefined && patch.status !== "cancelled" ? " AND status != 'cancelled'" : "";
+  const res = db.prepare(`UPDATE workflows SET ${sets.join(", ")} WHERE id=?${guard}`).run(...vals);
   // Spec 003 — fin de workflow : une notification, titre lu en base.
-  if (patch.status === "done" || patch.status === "failed") {
+  if (Number(res.changes ?? 0) > 0 && (patch.status === "done" || patch.status === "failed")) {
     const wf = getWorkflow(id);
     pushTrigger({
       title: patch.status === "done" ? "Workflow terminé" : "Workflow en échec",

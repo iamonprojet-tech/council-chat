@@ -6,6 +6,8 @@
 //   GET  /api/agentic/runs/:id         → un run + sa trace d'events.
 //   POST /api/agentic/runs/:id/approve → L1.2 : approuve/refuse une pause
 //                                         needs_confirm et REPREND la boucle.
+//   POST /api/agentic/runs/:id/stop    → arrête un run (en vol, en pause ou
+//                                         orphelin) ; compte rendu commun.
 //
 // Gated par le setting `agentic.loop.enabled` (défaut OFF) pour le lancement
 // live. Tant qu'OFF, seul `test_mode=true` est accepté (dry-run, zéro side-effect).
@@ -22,6 +24,7 @@ import { resolveDriver, resolvePersistedDriver, SimulationToolDriver } from "./d
 import { enableAgenticToolServers } from "./enable_servers.ts";
 import { isAgenticLoopEnabled } from "./config.ts";
 import {
+  abortRunIfStatus,
   appendApprovalReceipt,
   claimPausedRun,
   countRuns,
@@ -29,6 +32,7 @@ import {
   getLatestApprovalReceipt,
   getRun,
   listRuns,
+  listDoneActions,
   listEvents,
   updateRun,
   type AgenticRunRow,
@@ -38,6 +42,13 @@ import { getGuardSettings } from "../guard/config.ts";
 import { confirmActionSha256, decideConfirm, getPendingConfirm } from "../mcp/gateway/human_confirm.ts";
 import { normalizeApprovalDecision } from "../approval_decision.ts";
 import { bindRunToolResults } from "./tool_result_store.ts";
+import { abortActiveRun, isRunActive } from "./active_runs.ts";
+import { insertAuditEvent } from "../db.ts";
+import { waitAtMost, type StopReport } from "../stop_report.ts";
+
+const TERMINAL_RUN_STATUSES: ReadonlySet<string> = new Set([
+  "done", "max_iterations", "aborted", "error", "cost_exceeded", "guard_stopped",
+]);
 
 // Définitions déplacées dans ./enable_servers.ts — le tour agentique lancé
 // depuis le chat en a besoin sans importer ce module de routes. Ré-exporté ici
@@ -206,6 +217,49 @@ export function registerAgenticRoutes(app: FastifyInstance): void {
       return reply.code(403).send({ ok: false, error: "run appartient à un autre utilisateur" });
     }
     return reply.send({ ok: true, run: toSummary(run), events: listEvents(id) });
+  });
+
+  // Arrêt d'un run. En vol dans ce processus : abort de son signal, puis
+  // attente bornée de la frontière (un appel d'outil déjà parti n'est pas
+  // interrompu, la boucle s'arrête juste après). En pause : rien ne tourne,
+  // arrêt atomique + validation pendante refusée (plus aucune reprise).
+  // `running` sans exécution ici (orphelin) : clos avec une erreur explicite.
+  app.post("/api/agentic/runs/:id/stop", async (req: FastifyRequest, reply: FastifyReply) => {
+    const id = (req.params as { id?: string }).id ?? "";
+    const run = getRun(id);
+    if (!run) return reply.code(404).send({ ok: false, error: "run introuvable" });
+    if (run.user_id !== userIdFromReq(req)) {
+      return reply.code(403).send({ ok: false, error: "run appartient à un autre utilisateur" });
+    }
+    if (!isRunActive(id) && TERMINAL_RUN_STATUSES.has(run.status)) {
+      return reply.code(409).send({ ok: false, error: "run déjà terminé", status: run.status });
+    }
+
+    let cost_usd: number | null = null;
+    const inFlight = abortActiveRun(id);
+    if (inFlight) cost_usd = (await waitAtMost(inFlight)) ?? null;
+
+    // Relu APRÈS l'attente : la boucle a pu se mettre en pause entre-temps.
+    const current = getRun(id) ?? run;
+    if (!isRunActive(id)) {
+      if (current.status === "needs_confirm") {
+        if (current.pending) cost_usd = current.pending.cost_usd ?? null;
+        const stopped = abortRunIfStatus(id, "needs_confirm", "arrêté par l'utilisateur pendant l'attente de validation");
+        if (stopped && current.confirm_id) decideConfirm(current.confirm_id, current.user_id, "denied");
+      } else if (current.status === "running") {
+        abortRunIfStatus(id, "running", "aucune exécution en cours trouvée : run arrêté sans reprise possible");
+      }
+    }
+
+    const status = getRun(id)?.status ?? current.status;
+    const confirmed = TERMINAL_RUN_STATUSES.has(status) && !isRunActive(id);
+    insertAuditEvent("agentic.stop", "agentic", {
+      run_id: id, previous_status: run.status, in_flight: inFlight !== null, status, confirmed, cost_usd,
+    });
+    const body: StopReport = {
+      ok: true, kind: "agentic_run", id, status, confirmed, done_actions: listDoneActions(id), cost_usd,
+    };
+    return reply.code(confirmed ? 200 : 202).send(body);
   });
 
   // L1.2 — approuve/refuse une pause needs_confirm et REPREND la boucle.

@@ -10,7 +10,7 @@ import {
   updateWorkflow,
   expireOldProposals,
 } from "./store.ts";
-import { execute, cancel } from "./executor.ts";
+import { execute, cancel, workflowInFlight } from "./executor.ts";
 import { auditPath, appendAudit } from "./audit_log.ts";
 import { readFileSync, existsSync } from "node:fs";
 // Brief 2 v0.91.0 — endpoint /approve consomme le confirm_id existant via
@@ -19,6 +19,21 @@ import { decideConfirm } from "../mcp/gateway/human_confirm.ts";
 import { hashSteps, type ProposedStep } from "./proposal.ts";
 import { normalizeApprovalDecision } from "../approval_decision.ts";
 import { syncLinkedProjectsForWorkflow } from "../projects/lifecycle.ts";
+import { waitAtMost, type DoneAction, type StopReport } from "../stop_report.ts";
+import type { WorkflowRow } from "./types.ts";
+
+const TERMINAL_WORKFLOW_STATUSES: ReadonlySet<string> = new Set(["done", "failed", "cancelled", "expired"]);
+
+/** Étapes réellement exécutées : terminées, ou en échec après avoir démarré. */
+function doneActions(wf: WorkflowRow): DoneAction[] {
+  return listSteps(wf.id)
+    .filter((s) => s.status === "done" || (s.status === "failed" && s.started_at !== null))
+    .map((s) => ({
+      label: wf.dag.find((d) => d.index === s.step_index)?.description || s.tool_id,
+      at: s.finished_at,
+      ok: s.status === "done",
+    }));
+}
 
 function userIdFromReq(req: FastifyRequest): string {
   const h = req.headers["x-boby-user"];
@@ -79,10 +94,24 @@ export function registerWorkflowsRoutes(app: FastifyInstance): void {
     if (wf.user_id !== userIdFromReq(req)) {
       return reply.code(403).send({ ok: false, error: "workflow appartient à un autre user" });
     }
-    const ok = cancel(id);
-    const cancelled = getWorkflow(id);
-    if (cancelled) syncLinkedProjectsForWorkflow(cancelled);
-    return reply.send({ ok });
+    if (TERMINAL_WORKFLOW_STATUSES.has(wf.status)) {
+      return reply.code(409).send({ ok: false, error: "workflow déjà terminé", status: wf.status });
+    }
+    // Une étape déjà partie n'est pas interrompue : on attend (borné) la fin de
+    // la vague en cours. Sans exécution ici (`running` périmé), l'arrêt est immédiat.
+    const running = workflowInFlight(id);
+    cancel(id);
+    if (running) await waitAtMost(running);
+    const after = getWorkflow(id) ?? wf;
+    syncLinkedProjectsForWorkflow(after);
+    const confirmed = TERMINAL_WORKFLOW_STATUSES.has(after.status) && workflowInFlight(id) === null;
+    const body: StopReport = {
+      ok: true, kind: "workflow", id, status: after.status, confirmed,
+      done_actions: doneActions(after),
+      // Le coût d'un workflow n'est pas mesuré (workflows.cost_usd jamais écrit).
+      cost_usd: null,
+    };
+    return reply.code(confirmed ? 200 : 202).send(body);
   });
 
   // Brief 2 v0.91.0 — Approve workflow paused. Consomme le confirm_id puis
