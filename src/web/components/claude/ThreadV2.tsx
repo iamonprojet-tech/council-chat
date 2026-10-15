@@ -2,11 +2,13 @@
 // la demande à droite dans une bulle ; en mode conseil, la synthèse du juge en
 // tête, la lecture de consensus, puis l'avis de chaque IA en onglets ; sinon
 // les réponses à la suite. Chaque message garde sa bulle actuelle (Markdown,
-// pensées, bannières, « Repartir d'ici »), seule la mise en page change.
+// pensées, bannières), seule la mise en page change ; les actions (Copier,
+// Repartir d'ici) sont dans une barre sous chaque réponse, une seule par
+// réponse du conseil.
 
 import { Fragment, memo, useCallback, useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent } from "react";
 import { useVirtualizer } from "@tanstack/react-virtual";
-import { CheckCheck, Split, CircleHelp } from "lucide-react";
+import { Check, CheckCheck, Copy, GitBranch, Split, CircleHelp } from "lucide-react";
 import type { Message } from "../../lib/types.ts";
 import { consensusCardFromMessage, type ConsensusCard } from "../../lib/consensus_card.ts";
 import { councilView, consensusView, groupTurns, judgeName, messageTime, progressText, roundBreak, type CouncilView, type RoundProgress, type Turn } from "../../lib/discuter_v2.ts";
@@ -108,12 +110,12 @@ export function ThreadV2({ messages, onFork, busy, progress }: ThreadV2Props): R
               className="v2-thread__item"
               style={{ transform: `translateY(${v.start - margin}px)`, paddingTop: v.index > 0 ? TURN_GAP : 0 }}
             >
-              <MemoTurn turn={turns[v.index]} showThinking={showThinking} onFork={fork} />
+              <MemoTurn turn={turns[v.index]} last={v.index === turns.length - 1} showThinking={showThinking} onFork={fork} />
             </div>
           ))}
         </div>
       ) : (
-        turns.map((turn) => <MemoTurn key={turn.key} turn={turn} showThinking={showThinking} onFork={fork} />)
+        turns.map((turn, i) => <MemoTurn key={turn.key} turn={turn} last={i === turns.length - 1} showThinking={showThinking} onFork={fork} />)
       )}
       {busy && (
         // Seul le texte s'annonce ; le décompte, chaque seconde, se tait.
@@ -131,21 +133,20 @@ export function ThreadV2({ messages, onFork, busy, progress }: ThreadV2Props): R
 
 interface TurnProps {
   turn: Turn;
+  /** Dernier tour : ses actions restent visibles sans survol. */
+  last: boolean;
   showThinking: boolean;
   onFork: Fork;
 }
 
-function TurnV2({ turn, showThinking, onFork }: TurnProps): React.ReactElement {
+function TurnV2({ turn, last, showThinking, onFork }: TurnProps): React.ReactElement {
   const council = councilView(turn.replies);
   return (
-    <div className="v2-turn">
+    <div className="v2-turn" data-last={last || undefined}>
       {turn.user && (
         <div className="v2-umsg" data-author="user">
           <div className="v2-umsg__bubble">{turn.user.content}</div>
-          <p className="v2-umsg__meta">
-            Vous, {messageTime(turn.user.created_at)}
-            {onFork && turn.user.status === "done" && <ForkButton id={turn.user.id} onFork={onFork} />}
-          </p>
+          <p className="v2-umsg__meta">Vous, {messageTime(turn.user.created_at)}</p>
         </div>
       )}
       {council ? (
@@ -154,7 +155,8 @@ function TurnV2({ turn, showThinking, onFork }: TurnProps): React.ReactElement {
         turn.replies.map((m, i) => (
           <Fragment key={m.id}>
             {roundBreak(turn.replies, i) && <div className="round-sep">{roundLabel(m.round)}</div>}
-            <Reply m={m} showThinking={showThinking} onFork={onFork} />
+            <Reply m={m} showThinking={showThinking} />
+            {m.role !== "system" && <MessageActions m={m} onFork={onFork} />}
           </Fragment>
         ))
       )}
@@ -165,33 +167,57 @@ function TurnV2({ turn, showThinking, onFork }: TurnProps): React.ReactElement {
 /** Un tour ne se redessine que si l'un de ses messages a changé (le streaming
  * ne touche que le dernier). */
 const MemoTurn = memo(TurnV2, (a, b) =>
-  a.showThinking === b.showThinking && a.onFork === b.onFork && a.turn.user === b.turn.user &&
+  a.last === b.last && a.showThinking === b.showThinking && a.onFork === b.onFork && a.turn.user === b.turn.user &&
   a.turn.replies.length === b.turn.replies.length && a.turn.replies.every((m, i) => m === b.turn.replies[i]));
 
-interface ForkButtonProps {
-  id: string;
-  onFork: (messageId: string) => void;
+interface MessageActionsProps {
+  /** Le message copié, et le point de départ de « Repartir d'ici ». */
+  m: Message;
+  onFork: Fork;
 }
 
-function ForkButton({ id, onFork }: ForkButtonProps): React.ReactElement {
+/**
+ * Barre d'actions d'une réponse : révélée au survol et au focus, toujours
+ * visible sur la dernière réponse et au tactile (v2.css). Pendant l'écriture,
+ * sa hauteur est déjà réservée : le fil ne saute pas quand elle apparaît.
+ * Idée reprise de LibreChat (client/src/components/Chat/Messages/styles.ts).
+ */
+function MessageActions({ m, onFork }: MessageActionsProps): React.ReactElement {
+  const [copied, setCopied] = useState(false);
+  useEffect(() => {
+    if (!copied) return;
+    const t = setTimeout(() => setCopied(false), 2000);
+    return () => clearTimeout(t);
+  }, [copied]);
+  if (m.status !== "done") return <div className="v2-actions" aria-hidden="true" />;
+  const copy = (): void => {
+    void navigator.clipboard.writeText(m.content).then(() => setCopied(true));
+  };
   return (
-    <button type="button" className="v2-link" onClick={() => onFork(id)} title="Nouvelle conversation reprenant le fil jusqu'à ce message">
-      Repartir d’ici
-    </button>
+    <div className="v2-actions" role="group" aria-label={`Actions sur la réponse de ${m.author_name}`}>
+      <button type="button" className="v2-quiet" onClick={copy}>
+        {copied ? <Check aria-hidden="true" /> : <Copy aria-hidden="true" />}
+        <span>{copied ? "Copié" : "Copier"}</span>
+      </button>
+      {onFork && (
+        <button type="button" className="v2-quiet" onClick={() => onFork(m.id)}>
+          <GitBranch aria-hidden="true" /><span>Repartir d’ici</span>
+        </button>
+      )}
+    </div>
   );
 }
 
 interface ReplyProps {
   m: Message;
   showThinking: boolean;
-  onFork: Fork;
 }
 
 /** Réponse d'une IA, message système, ou verdict de la porte de consensus. */
-function Reply({ m, showThinking, onFork }: ReplyProps): React.ReactElement {
+function Reply({ m, showThinking }: ReplyProps): React.ReactElement {
   const card = consensusCardFromMessage(m);
   if (card) return <ConsensusV2 card={card} />;
-  return <SafeMessageBubble m={m} showThinking={showThinking} onFork={onFork} />;
+  return <SafeMessageBubble m={m} showThinking={showThinking} />;
 }
 
 interface ConsensusV2Props {
@@ -244,16 +270,12 @@ function CouncilAnswer({ view, showThinking, onFork }: CouncilProps): React.Reac
             </span>
           </div>
           <div className="v2-answer__lead">
-            <SafeMessageBubble m={synthesis} showThinking={showThinking} onFork={onFork} />
+            <SafeMessageBubble m={synthesis} showThinking={showThinking} />
           </div>
+          <MessageActions m={synthesis} onFork={onFork} />
         </>
       )}
-      {note && (
-        <p className="v2-consensus__note">
-          {note.content}
-          {onFork && note.status === "done" && <ForkButton id={note.id} onFork={onFork} />}
-        </p>
-      )}
+      {note && <p className="v2-consensus__note">{note.content}</p>}
       {current && (
         <div className="v2-opinions">
           <h3 className="v2-h2">L’avis de chaque IA</h3>
@@ -281,13 +303,15 @@ function CouncilAnswer({ view, showThinking, onFork }: CouncilProps): React.Reac
             {current.messages.map((m) => (
               <Fragment key={m.id}>
                 {current.messages.length > 1 && <p className="v2-opinion__round">{roundLabel(m.round)}</p>}
-                <SafeMessageBubble m={m} showThinking={showThinking} onFork={onFork} />
+                <SafeMessageBubble m={m} showThinking={showThinking} />
               </Fragment>
             ))}
+            {/* Sans synthèse (débat arrêté avant le juge), la barre suit l'avis affiché. */}
+            {!synthesis && <MessageActions m={current.messages[current.messages.length - 1]} onFork={onFork} />}
           </div>
         </div>
       )}
-      {view.rest.map((m) => <Reply key={m.id} m={m} showThinking={showThinking} onFork={onFork} />)}
+      {view.rest.map((m) => <Reply key={m.id} m={m} showThinking={showThinking} />)}
     </article>
   );
 }

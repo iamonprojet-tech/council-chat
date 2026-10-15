@@ -183,11 +183,13 @@
 .bclaude--v2 .v2-thread .msg__body ul { list-style: disc; }
 .bclaude--v2 .v2-thread .msg__body ol { list-style: decimal; }
 .bclaude--v2 .v2-thread .msg__thinking { margin: 10px 0 0; }
-.bclaude--v2 .v2-thread .msg .btn--xs {
-  justify-self: start; height: 28px; margin: 10px 0 0 -8px !important; padding: 0 8px;
-  border-color: transparent; background: none; color: var(--fg-muted); font: 500 12px/1 var(--sans);
-}
-.bclaude--v2 .v2-thread .msg .btn--xs:hover { background: var(--row-hover); color: var(--fg); }
+/* Barre d'actions d'une réponse : au survol et au focus ; toujours visible sur
+   le dernier tour et au tactile. Sa hauteur est réservée pendant l'écriture. */
+.v2-actions { display: flex; gap: 2px; min-height: 28px; margin: 8px 0 0 -8px; opacity: 0; transition: opacity 100ms ease; }
+.v2-turn:hover .v2-actions, .v2-actions:focus-within, .v2-turn[data-last] .v2-actions { opacity: 1; }
+@media (hover: none) { .v2-actions { opacity: 1; } }
+.bclaude--v2 .v2-actions .v2-quiet { height: 28px; gap: 6px; font-size: 12px; }
+.v2-actions .v2-quiet svg { width: 14px; height: 14px; }
 /* Tableaux des réponses (.tbl) : filets, chiffres tabulaires. */
 .bclaude--v2 .v2-thread .msg__body table { width: 100%; border-collapse: collapse; font: 400 13.5px/1.45 var(--sans); font-variant-numeric: tabular-nums; }
 .bclaude--v2 .v2-thread .msg__body th { text-align: left; font-weight: 500; font-size: 12.5px; color: var(--fg-muted); padding: 0 12px 8px 0; border-bottom: 1px solid var(--border-strong); }
@@ -215,7 +217,6 @@
 .v2-consensus__who > span { display: inline-flex; align-items: center; gap: 6px; }
 .v2-consensus__note { margin: 4px 0 0; font-size: 13.5px; line-height: 1.5; color: var(--fg-2); }
 .v2-answer__lead + .v2-consensus__note { margin-top: 0; }
-.v2-consensus__note .v2-link { margin-left: 12px; vertical-align: baseline; }
 .v2-opinions { margin-top: 30px; padding-top: 18px; border-top: 1px solid var(--border); }
 .v2-tabs { display: flex; gap: 2px; margin: 10px 0 14px; overflow-x: auto; box-shadow: inset 0 -1px 0 var(--border); }
 .bclaude--v2 .v2-tab {
@@ -253,7 +254,7 @@
 @media (max-width: 900px) {
   .bclaude--v2 .v2-quiet, .bclaude--v2 .v2-route, .bclaude--v2 .v2-aipick, .bclaude--v2 .v2-tab,
   .bclaude--v2 .v2-btn, .bclaude--v2 .v2-link, .bclaude--v2 .v2-adv__mode, .bclaude--v2 .v2-adv__ai,
-  .bclaude--v2 .v2-thread .msg .btn--xs { min-height: 44px; }
+  .bclaude--v2 .v2-actions .v2-quiet { min-height: 44px; }
   .bclaude--v2 .v2-adv__fields .cc-share-thinking, .bclaude--v2 .v2-adv__fields select { height: 44px; }
   .bclaude--v2 .v2-send, .bclaude--v2 .v2-ibtn, .bclaude--v2 .v2-composer--reply .v2-quiet, .v2-toend__btn { width: 44px; height: 44px; }
   .bclaude--v2 .v2-composer--reply { padding: 4px 4px 4px 12px; }
@@ -270,6 +271,6 @@
   .v2-aipick .v2-avs { display: none; }
 }
 @media (prefers-reduced-motion: reduce) {
-  .v2-toend__btn, .v2-toend[data-shown="true"] .v2-toend__btn { transition: none; }
+  .v2-toend__btn, .v2-toend[data-shown="true"] .v2-toend__btn, .v2-actions { transition: none; }
   .v2-live { animation: none; }
 }

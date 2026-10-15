@@ -296,7 +296,15 @@ describe("interface v2, écran Discuter", () => {
       await answer.locator(".v2-answer__lead table td", { hasText: "4 260 €" }).waitFor();
       const note = answer.locator(".v2-consensus__note");
       assert.match(await note.textContent(), /^Consensus du council — Consensus UNANIME \(3\/3\) : Bois Rhône Négoce/);
-      await note.getByRole("button", { name: "Repartir d’ici" }).waitFor();
+      // Une barre d'actions sous la synthèse ; « Repartir d'ici » une seule fois (six avant).
+      const bar = answer.getByRole("group", { name: "Actions sur la réponse de Claude (juge)" });
+      await bar.waitFor();
+      assert.equal(await page.getByRole("button", { name: "Repartir d’ici" }).count(), 1);
+      assert.equal(await bar.evaluate((el) => getComputedStyle(el).opacity), "1", "dernier tour : visible sans survol");
+      await ctx.grantPermissions(["clipboard-read", "clipboard-write"]);
+      await bar.getByRole("button", { name: "Copier" }).click();
+      await bar.getByRole("button", { name: "Copié" }).waitFor();
+      assert.match(await page.evaluate(() => navigator.clipboard.readText()), /^Synthèse : Bois Rhône Négoce\.\n\n\| Fournisseur \| Prix HT \|/);
       assert.equal(await page.locator(".v2-umsg__bubble").textContent(), "Lequel des trois devis choisir pour la cuisine Garnier ?");
 
       const tabs = answer.getByRole("tablist", { name: "Avis par IA" }).getByRole("tab");
@@ -305,7 +313,7 @@ describe("interface v2, écran Discuter", () => {
       const panel = answer.getByRole("tabpanel");
       await panel.getByText("Avis de Claude : Bois Rhône Négoce.").waitFor();
       await panel.getByText("Round 2 — critiques croisées").waitFor();
-      // Les pensées et « Repartir d'ici » restent dans chaque avis.
+      // Les pensées restent dans chaque avis.
       await panel.getByRole("button", { name: /Réflexion/ }).click();
       await panel.getByText("Je compare les délais.").waitFor();
       await tabs.nth(1).click();
@@ -320,7 +328,7 @@ describe("interface v2, écran Discuter", () => {
       assert.equal(await tabs.nth(2).locator(".v2-av").getAttribute("title"), "DeepSeek");
 
       const before = (await api(page, "GET", "/api/conversations")).conversations.length;
-      await page.locator(".v2-umsg").getByRole("button", { name: "Repartir d’ici" }).click();
+      await bar.getByRole("button", { name: "Repartir d’ici" }).click();
       await page.waitForFunction(async (n) => {
         const r = await fetch("/api/conversations", { credentials: "same-origin" });
         return (await r.json()).conversations.length === n + 1;
@@ -341,6 +349,9 @@ describe("interface v2, écran Discuter", () => {
       assert.deepEqual(await page.locator(".v2-thread .round-sep").allTextContents(), ["Round 2 — critiques croisées"]);
       await page.locator('.v2-thread .msg[data-author="codex"] .msg__author', { hasText: "Codex" }).waitFor();
       assert.equal(await page.locator(".v2-tabs").count(), 0);
+      // Une barre par réponse d'IA, aucune sous le verdict de la porte.
+      assert.deepEqual(await page.locator(".v2-actions[role=group]").evaluateAll((els) => els.map((e) => e.getAttribute("aria-label"))),
+        ["Actions sur la réponse de Claude", "Actions sur la réponse de Codex"]);
     } finally {
       await ctx.close();
     }
@@ -358,6 +369,11 @@ describe("interface v2, écran Discuter", () => {
         const r = q.getBoundingClientRect();
         return r.top >= b.top && r.bottom <= b.bottom;
       });
+      // Hors du dernier tour, la barre attend le survol ou le focus.
+      const older = page.locator(".v2-turn:not([data-last]) .v2-actions[role=group]").last();
+      assert.equal(await older.evaluate((el) => getComputedStyle(el).opacity), "0");
+      await older.locator("xpath=ancestor::div[contains(@class,'v2-turn')]").hover();
+      await page.waitForFunction((el) => getComputedStyle(el).opacity === "1", await older.elementHandle());
       const mounted = await page.locator(".v2-turn").count();
       assert.ok(mounted < 30, `tours montés : ${mounted}`);
       await page.locator(".bclaude__scroll").evaluate((el) => { el.scrollTop = 0; });
