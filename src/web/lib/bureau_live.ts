@@ -5,7 +5,7 @@
 // suivi au plus d'un objet court déjà filtré par le serveur (D5). Jamais de texte du
 // modèle ni d'argument brut. Un événement sans IA identifiée ne fait parler personne.
 
-import { parseQuota } from "./bureau_state.ts";
+import { parseQuota, type EngineLite, type Task } from "./bureau_state.ts";
 import { lookFor } from "./pixel_avatars.ts";
 import type { ServerEvent } from "./types.ts";
 
@@ -168,3 +168,7 @@ export function shownAction(a: LiveAction | null, agent: { status: string; waiti
   if (agent.status !== "waiting" || isWait(a)) return a;
   return agent.waitingRuns.includes(a.run) || (a.parent !== undefined && agent.waitingRuns.includes(a.parent)) ? a : null;
 }
+
+/** Runs qui attendent votre accord : tâche autonome, ou run piloté par une mission. */
+export const waitingRuns = (tasks: Task[], engine: EngineLite[] | null): string[] => tasks.filter((t) => t.status === "attend votre accord").map((t) =>
+  (t.surface === "agentic" ? t.id.slice("agentic:".length) : engine?.find((r) => `engine:${r.id}` === t.id)?.agenticRunId ?? ""));

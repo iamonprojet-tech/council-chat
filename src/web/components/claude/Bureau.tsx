@@ -19,7 +19,7 @@ import {
   EMPTY_LIVE, deriveBureau, liveMessages, missingRuns, parseAgentic, parseAgenticOne, parseConnectors, parseDay, parseEngine, parseQuotas, parseWorkflows, recentConversations, reduceLive,
   type AgentView, type BureauView, type Sources, type Task,
 } from "../../lib/bureau_state.ts";
-import { EMPTY_BUREAU_LIVE, actionIcon, actionText, currentAction, nextChange, reduceBureauLive, shownAction, type BureauLive, type LiveAction } from "../../lib/bureau_live.ts";
+import { EMPTY_BUREAU_LIVE, actionIcon, actionText, currentAction, nextChange, reduceBureauLive, shownAction, waitingRuns, type BureauLive, type LiveAction } from "../../lib/bureau_live.ts";
 import { HIDDEN_BUBBLE, bubbleBusy, bubbleText, bubbleTo, clampRect, resolveBubbleOverlaps, stepBubble, type BubbleContent, type Rect } from "../../lib/bureau_bubbles.ts";
 import { ICONS } from "../../lib/bureau_icons.ts";
 import type { DayTarget } from "../../lib/my_day.ts";
@@ -177,10 +177,9 @@ function useBureauData(connectorList: ConnectorInfo[]): { view: BureauView; relo
   }, [acts, now]);
   const view = useMemo(() => deriveBureau({ ...snap, connectors, live, now }), [snap, connectors, live, now]);
   const actions = useMemo(() => new Map(view.agents.flatMap((a) => {
-    const waitingRuns = a.tasks.filter((t) => t.surface === "agentic" && t.status === "attend votre accord").map((t) => t.id.slice("agentic:".length));
-    const act = shownAction(currentAction(acts, a.key, now), { status: a.status, waitingRuns }, polledAt);
+    const act = shownAction(currentAction(acts, a.key, now), { status: a.status, waitingRuns: waitingRuns(a.tasks, snap.engine) }, polledAt);
     return act ? [[a.key, act] as const] : [];
-  })), [view, acts, now, polledAt]);
+  })), [view, acts, now, polledAt, snap.engine]);
   return { view, reload: () => setTick((n) => n + 1), actions };
 }
 

@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { ACTION_STALE_MS, BUBBLE_GAP_MS, EMPTY_BUREAU_LIVE, VERBS, actionIcon, actionText, currentAction, nextChange, reduceBureauLive, shownAction, type BureauLive } from "./bureau_live.ts";
+import { ACTION_STALE_MS, BUBBLE_GAP_MS, EMPTY_BUREAU_LIVE, VERBS, actionIcon, actionText, currentAction, nextChange, reduceBureauLive, shownAction, waitingRuns, type BureauLive } from "./bureau_live.ts";
+import type { EngineLite, Task } from "./bureau_state.ts";
 import { ICONS } from "./bureau_icons.ts";
 import type { ServerEvent } from "./types.ts";
 
@@ -61,6 +62,9 @@ test("fins : outil, état, run ; une fin d'outil n'efface pas une attente", () =
   assert.deepEqual([shownAction(a, view("waiting"), T - 1), shownAction(ag, view("waiting", ["a"]), T - 1), shownAction(a, view("cooldown"), T - 1)], [null, ag, a]);
   const resumed = currentAction(play([[T, { ...hook("Read"), runId: "agentic-cli", parentRunId: "a" }]]), "claude", T)!;
   assert.equal(shownAction(resumed, view("waiting", ["a"]), T - 1), resumed);
+  const task = (id: string, surface: string, status = "attend votre accord") => ({ id, surface, status }) as Task;
+  const engine = [{ id: "m1", agenticRunId: "child" }] as EngineLite[];
+  assert.deepEqual(waitingRuns([task("agentic:r1", "agentic"), task("engine:m1", "engine"), task("agentic:r2", "agentic", "en cours")], engine), ["r1", "child"]);
   // Pause en direct : l'action s'efface tout de suite.
   assert.equal(after(hook("Read"), { type: "cooldown", connectorId: "claude", connectorName: "Claude", reason: "quota", until: T + 60_000 }), null);
   const soon = play([[T, hook("Read")], [T + 100, { type: "cooldown", connectorId: "claude", connectorName: "Claude", reason: "quota", until: T + 60_000 }]]);
