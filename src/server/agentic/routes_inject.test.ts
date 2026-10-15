@@ -242,9 +242,10 @@ describe("accord lié à l'action vue (POST /api/agentic/runs/:id/approve)", () 
       [{ decision: "denied", strict: true }, "CONFIRM_STALE"],
       [{ decision: "denied", strict: true, action_sha256: shown.action_sha256 }, "CONFIRM_STALE"],
       [{ decision: "denied", strict: true, confirm_id: confirmation.id }, "ACTION_CHANGED"],
+      [{ decision: "denied", strict: "true" }, "INVALID_STRICT"],
     ] as const) {
       const res = await approve(run.id, payload);
-      assert.equal(res.statusCode, 409, res.body);
+      assert.equal(res.statusCode, code === "INVALID_STRICT" ? 400 : 409, res.body);
       assert.equal(res.json().code, code);
     }
     assert.equal(getPendingConfirm(confirmation.id)?.status, "pending");

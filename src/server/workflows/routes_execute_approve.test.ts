@@ -21,6 +21,7 @@ import {
   getPendingConfirm,
 } from "../mcp/gateway/human_confirm.ts";
 import { hashSteps } from "./proposal.ts";
+import { db } from "../db.ts";
 import type { WorkflowStepSpec } from "./types.ts";
 
 process.env.BOBY_GATEWAY_KEY = process.env.BOBY_GATEWAY_KEY ??
@@ -197,14 +198,28 @@ describe("POST /api/workflows/:id/approve — refus strict", () => {
         ["wf-s2-missing", { decision: "denied", strict: true, confirm_id: a.id }, "ACTION_CHANGED"],
         ["wf-s2-missing", { decision: "approved", strict: true, confirm_id: a.id, action_sha256: "0".repeat(64) }, "ACTION_CHANGED"],
         ["wf-s2-prop", { decision: "denied", strict: true }, "PAYLOAD_CHANGED"],
+        ["wf-s2-prop", { decision: "denied", strict: "true" }, "INVALID_STRICT"],
       ] as const) {
         const res = await decide(app, id, payload);
-        assert.equal(res.statusCode, 409, res.body);
+        assert.equal(res.statusCode, code === "INVALID_STRICT" ? 400 : 409, res.body);
         assert.equal(res.json().code, code);
       }
     });
     assert.equal(getPendingConfirm(a.id)?.status, "pending");
     assert.equal(getWorkflow("wf-s2-prop")?.status, "pending_approval");
+  });
+
+  it("refus strict sur une étape expirée → 409 CONFIRM_CLOSED", async () => {
+    resetStore();
+    seedWorkflow("wf-s2-closed");
+    const a = checkpoint("wf-s2-closed", "a");
+    db.prepare("UPDATE tools_pending_confirm SET expires_at=? WHERE id=?").run("2000-01-01T00:00:00.000Z", a.id);
+    await withApp(async (app) => {
+      const res = await decide(app, "wf-s2-closed", { decision: "denied", strict: true, confirm_id: a.id, action_sha256: a.action_sha256 });
+      assert.equal(res.statusCode, 409, res.body);
+      assert.equal(res.json().code, "CONFIRM_CLOSED");
+    });
+    assert.equal(getWorkflow("wf-s2-closed")?.status, "paused");
   });
 
   it("refus strict d'un autre utilisateur → 403, rien consommé", async () => {
