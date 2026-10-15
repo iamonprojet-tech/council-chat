@@ -163,7 +163,8 @@ export function buildDay(o: BuildDayOpts): Day {
         id: `workflow:${r.id}`, title: title(r.title, "Proposition"), status: "pending_approval", at: r.at,
         target: { nav: "proposals" }, agent_ids: parseAgentIds(r.agent_ids_json),
       }));
-    take(toValidate, "w.id AS id, w.title AS title, w.created_at AS at, w.agent_ids_json AS agent_ids_json",
+    // Date de la demande d'étape (la confirmation), pas celle du workflow.
+    take(toValidate, "w.id AS id, w.title AS title, c.created_at AS at, w.agent_ids_json AS agent_ids_json",
       `FROM workflows w JOIN tools_pending_confirm c ON c.id = w.confirm_id WHERE w.user_id = ? AND w.status = 'paused' AND ${live}`,
       [o.userId, now],
       (r) => ({

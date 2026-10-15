@@ -23,7 +23,8 @@ const { createJob } = await import("../jobs/store.ts");
 const { recordAgentCall } = await import("../billing/budget.ts");
 const { buildDay } = await import("./routes.ts");
 const { createPendingConfirm } = await import("../mcp/gateway/human_confirm.ts");
-const { updateWorkflow } = await import("../workflows/store.ts");
+const { updateWorkflow, getWorkflow } = await import("../workflows/store.ts");
+const getWorkflowConfirm = (id: string): string => getWorkflow(id)!.confirm_id!;
 const { db, setSetting } = await import("../db.ts");
 
 /** Confirmation réelle (`tools_pending_confirm`), vivante 15 min ; `expiresInMs` la fait échoir. */
@@ -250,6 +251,9 @@ describe("À valider : seulement les décisions humaines, une fois chacune", () 
     const item = day.to_validate.items.find((i) => i.id === `workflow:${live.id}`);
     assert.deepEqual(item && { status: item.status, title: item.title, target: item.target },
       { status: "paused", title: "Classer les factures", target: { nav: "inbox" } });
+    // Date de la demande d'étape, pas celle du workflow.
+    db.prepare("UPDATE tools_pending_confirm SET created_at = '2026-01-02T00:00:00.000Z' WHERE id = ?").run(getWorkflowConfirm(live.id));
+    assert.equal(buildDay({ userId: "wfp", now: new Date() }).to_validate.items.find((i) => i.id === `workflow:${live.id}`)!.at, "2026-01-02T00:00:00.000Z");
     assert.ok(!mine("wfp").includes(`workflow:${stale.id}`));
     assert.ok(!mine("wfp").includes(`workflow:${bare.id}`));
     assert.ok(!mine("autre").includes(`workflow:${live.id}`), "filtre utilisateur");

@@ -70,10 +70,14 @@ export function itemsFromDay(items: DayItem[], questions: HumanQuestion[]): Inbo
 
 /**
  * Les demandes sont celles de `/api/day` (même total que le badge) ; une source détaillée
- * (workflow en pause, courtier) ne fait que compléter l'élément de même identifiant.
+ * (workflow en pause, courtier) ne fait que compléter l'élément de même identifiant, sa
+ * date restant celle du serveur (ordre de la liste).
  */
 export function withDetails(fromDay: InboxItem[], detailed: InboxItem[]): InboxItem[] {
-  return fromDay.map((i) => detailed.find((d) => d.key === i.key) ?? i);
+  return fromDay.map((i) => {
+    const d = detailed.find((x) => x.key === i.key);
+    return d ? { ...d, at: i.at } : i;
+  });
 }
 
 /** Plus récentes d'abord, comme `/api/day`. */

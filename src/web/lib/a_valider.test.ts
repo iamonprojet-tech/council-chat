@@ -50,8 +50,10 @@ describe("a_valider", () => {
 
   it("withDetails : la liste du serveur fait foi, une source détaillée ne complète que son élément", () => {
     const mk = (key: string, summary: string): InboxItem => ({ key, kind: "workflow", ref: key, title: key, summary, at: "2026-10-14T08:00:00Z", target: null });
-    const merged = withDetails([mk("workflow:a", "serveur"), mk("broker:b", "serveur")], [mk("broker:b", "détail"), mk("broker:absent", "détail")]);
-    assert.deepEqual(merged.map((i) => [i.key, i.summary]), [["workflow:a", "serveur"], ["broker:b", "détail"]]);
+    const merged = withDetails([mk("workflow:a", "serveur"), mk("broker:b", "serveur")],
+      [{ ...mk("broker:b", "détail"), at: "2026-10-01T00:00:00Z" }, mk("broker:absent", "détail")]);
+    assert.deepEqual(merged.map((i) => [i.key, i.summary, i.at]),
+      [["workflow:a", "serveur", "2026-10-14T08:00:00Z"], ["broker:b", "détail", "2026-10-14T08:00:00Z"]]);
   });
 
   it("onglets, fusion par date, élément suivant après une décision", () => {
