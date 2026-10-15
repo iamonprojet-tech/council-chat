@@ -547,7 +547,8 @@ describe("interface v2, À valider", () => {
       await p.route(/\/api\/broker\/effects$/, (route) => json(route, { ok: true }));
       // Réponse JSON valide mais informe (`null`) : seule la source des questions manque.
       await p.route(/\/api\/questions\?/, (route) => route.fulfill({ status: 200, contentType: "application/json", body: "null" }));
-      await p.route(/\/api\/tools\/pending$/, (route) => json(route, { ok: false, error: "boom" }, 500));
+      // Confirmations : 200 mais corps informe, une panne de lecture aussi.
+      await p.route(/\/api\/tools\/pending$/, (route) => json(route, { ok: false, error: "boom" }));
     } });
     try {
       await partial.page.locator(".v2-side").getByRole("button", { name: /^À valider/ }).click();
@@ -556,7 +557,7 @@ describe("interface v2, À valider", () => {
       await partial.page.locator(".v2av-decide__note", { hasText: "Question illisible pour l’instant" }).waitFor();
       assert.equal(await partial.page.locator(".v2av-go").count(), 0);
       await row(partial.page, "Lefèvre").click();
-      await partial.page.locator(".v2av-alert", { hasText: "Confirmations d’outils illisibles (HTTP 500)" }).waitFor();
+      await partial.page.locator(".v2av-alert", { hasText: "Confirmations d’outils illisibles (HTTP 200)" }).waitFor();
       assert.equal(await partial.page.getByText("expirée ou déjà traitée").count(), 0);
     } finally {
       await partial.ctx.close();

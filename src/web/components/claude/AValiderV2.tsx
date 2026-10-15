@@ -63,7 +63,7 @@ async function loadDetail(item: InboxItem, questions: HumanQuestion[]): Promise<
     if (!run) throw unreadable("Run");
     // Une panne de lecture n'est pas une confirmation expirée : elle se dit comme telle.
     const list = await getJson("/api/tools/pending");
-    if (list.status !== 200) throw new Error(`Confirmations d’outils illisibles (HTTP ${list.status})`);
+    if (list.status !== 200 || !listReply(list.body, "pending")) throw new Error(`Confirmations d’outils illisibles (HTTP ${list.status})`);
     const pending = findPendingTool(list.body, run.confirm_id);
     return { kind: "agentic_run", run, pending };
   }
