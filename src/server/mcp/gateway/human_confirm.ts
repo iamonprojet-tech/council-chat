@@ -148,7 +148,7 @@ export interface CreateConfirmInput {
   conversationId?: string;
 }
 
-export function createPendingConfirm(input: CreateConfirmInput): PendingConfirm {
+export function createPendingConfirm(input: CreateConfirmInput, notify = true): PendingConfirm {
   const id = randomUUID();
   const now = new Date();
   const expires = new Date(now.getTime() + TTL_MS);
@@ -192,7 +192,7 @@ export function createPendingConfirm(input: CreateConfirmInput): PendingConfirm 
     ...reasonFingerprint(input.reason),
   });
   // Spec 003 — confirmation humaine demandée (checkpoint workflow, plan moteur, outil à risque).
-  pushTrigger({ title: "Confirmation demandée", body: input.reason, tag: `confirm-${id}` });
+  if (notify) pushTrigger({ title: "Confirmation demandée", body: input.reason, tag: `confirm-${id}` });
   return {
     id,
     user_id: input.user_id,
@@ -395,7 +395,9 @@ export function reissueExpiredConfirm(
     if (previous.status === "pending") {
       return fail("CONFIRM_NOT_EXPIRED", "Cette confirmation est encore valable : décidez-la directement.");
     }
-    // Seule l'expiration se rattrape : une décision humaine (approved/denied/used) ne s'efface pas.
+    // Seule l'expiration se rattrape : un refus ou un usage ne s'efface pas. Un
+    // accord échu sans avoir été consommé n'a rien fait partir : il est reposé,
+    // et un nouvel accord explicite reste exigé.
     if (previous.status !== "expired") {
       return fail("CONFIRM_CLOSED", `Cette action a déjà été traitée (${previous.status}).`);
     }
@@ -408,7 +410,7 @@ export function reissueExpiredConfirm(
     const fresh = createPendingConfirm({
       user_id, tool_id: previous.tool_id, ...context, risk_level: previous.risk_level,
       reason: previous.reason, estimated_cost: previous.estimated_cost ?? undefined,
-    });
+    }, false);
     if (!bind(fresh)) return fail("CONFIRM_STALE", "La tâche n'attend plus cette confirmation : relisez-la.");
     insertAuditEvent("mcp.tool.confirm.reissue", "mcp.gateway", {
       previous_confirm_id: id, confirm_id: fresh.id, user_id, tool_id: fresh.tool_id,
@@ -417,6 +419,8 @@ export function reissueExpiredConfirm(
     db.exec("COMMIT");
     committed = true;
     flushAuditJsonlBuffer();
+    // Notifiée seulement une fois rattachée : une transaction annulée ne sonne pas.
+    pushTrigger({ title: "Confirmation demandée", body: fresh.reason, tag: `confirm-${fresh.id}` });
     return { ok: true, confirm: fresh };
   } catch (error) {
     try { db.exec("ROLLBACK"); } catch { /* transaction déjà fermée */ }

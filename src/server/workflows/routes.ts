@@ -218,7 +218,10 @@ export function registerWorkflowsRoutes(app: FastifyInstance): void {
           error: `workflow status=${wf.status} sans confirm_id pendant — rien à approuver`,
         });
       }
-      if (typeof b.confirm_id === "string" && b.confirm_id !== wf.confirm_id) {
+      // Approuver exige le checkpoint affiché (une confirmation réémise, S.1, n'est
+      // approuvée que par son propre identifiant) ; un refus sans lui reste accepté.
+      const bound = decisionNorm === "approved" || typeof b.confirm_id === "string";
+      if (bound && b.confirm_id !== wf.confirm_id) {
         return reply.code(409).send({
           ok: false,
           error: "confirm_id ne correspond pas au checkpoint actif de ce workflow",

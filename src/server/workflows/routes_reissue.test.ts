@@ -91,6 +91,11 @@ describe("POST /api/workflows/:id/reissue-confirm", () => {
       assert.equal(hc.getPendingConfirm(fresh)?.status, "pending");
       assert.deepEqual(calls, []);
 
+      const unbound = await post(app, "/api/workflows/wf-reissue/approve", { decision: "approved" });
+      assert.equal(unbound.statusCode, 409, unbound.body);
+      assert.equal(hc.getPendingConfirm(fresh)?.status, "pending");
+      assert.deepEqual(calls, []);
+
       const ok = await post(app, "/api/workflows/wf-reissue/approve", { decision: "approved", confirm_id: fresh });
       assert.equal(ok.statusCode, 200, ok.body);
       assert.deepEqual(calls, [{ amount: 100 }]);
@@ -134,9 +139,16 @@ describe("POST /api/workflows/:id/reissue-confirm", () => {
     });
   });
 
-  it("tâche qui n'attend plus l'ancienne : rien n'est écrit (transaction annulée)", async () => {
+  it("tâche qui n'attend plus l'ancienne : rien n'est écrit ni notifié (transaction annulée)", async () => {
+    const triggers = await import("../push/triggers.ts");
+    const { insertPushSubscription } = await import("../db.ts");
     const old = await paused("wf-reissue-race");
     expire(old);
+    const sent: string[] = [];
+    triggers._resetTriggersForTest();
+    triggers._setSenderForTest((p) => { sent.push(p.title); });
+    triggers.setPushTriggersEnabled(true);
+    insertPushSubscription({ endpoint: "https://push.example.test/s1", p256dh: "p", auth: "a", label: "t", user_agent: "node:test" });
     const count = (): number => (db.prepare("SELECT COUNT(*) AS n FROM tools_pending_confirm").get() as { n: number }).n;
     const before = count();
     const r = hc.reissueExpiredConfirm(old, "bibi", "stripe.charge", () => false);
@@ -144,5 +156,10 @@ describe("POST /api/workflows/:id/reissue-confirm", () => {
     assert.equal(!r.ok && r.code, "CONFIRM_STALE");
     assert.equal(count(), before);
     assert.equal(store.getWorkflow("wf-reissue-race")?.confirm_id, old);
+    assert.deepEqual(sent, []);
+    // Rattachée : notifiée une fois, après validation.
+    const ok = hc.reissueExpiredConfirm(old, "bibi", "stripe.charge", (fresh) => store.rebindPausedWorkflowConfirm("wf-reissue-race", old, fresh.id));
+    assert.equal(ok.ok, true);
+    assert.deepEqual(sent, ["Confirmation demandée"]);
   });
 });
