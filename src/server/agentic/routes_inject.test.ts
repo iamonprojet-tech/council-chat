@@ -322,5 +322,15 @@ describe("accord lié à l'action vue (POST /api/agentic/runs/:id/approve)", () 
     const res = await reissue(run.id, { confirm_id: confirmation.id });
     assert.equal(res.statusCode, 409, res.body);
     assert.equal(res.json().code, "CONFIRM_INVALID");
+
+    // Outil substitué dans la confirmation ET dans le run : l'outil est signé, refusé aussi.
+    const { updateRun } = await import("./store.ts");
+    const swapped = await paused();
+    await expire(swapped.confirmation.id);
+    db.prepare("UPDATE tools_pending_confirm SET tool_id=? WHERE id=?").run("fixture.delete", swapped.confirmation.id);
+    updateRun(swapped.run.id, { pending_tool_id: "fixture.delete" });
+    const sub = await reissue(swapped.run.id, { confirm_id: swapped.confirmation.id });
+    assert.equal(sub.statusCode, 409, sub.body);
+    assert.equal(sub.json().code, "CONFIRM_INVALID");
   });
 });
