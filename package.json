@@ -13,6 +13,7 @@
     "dev:web": "vite",
     "start": "node src/server/index.ts",
     "build": "node scripts/build-web-release.mjs --repo .",
+    "desktop:dist": "node node_modules/vite/bin/vite.js build && npm --prefix desktop ci && npm --prefix desktop run dist",
     "check": "tsc --noEmit",
     "rotate-token": "node scripts/rotate-token.ts",
     "test": "node scripts/test-all.mjs",

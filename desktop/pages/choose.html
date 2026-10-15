@@ -3,16 +3,20 @@
 <head>
 <meta charset="utf-8">
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; font-src 'self'">
-<title>Choisir mon boby</title>
+<title>Bienvenue dans boby</title>
 <link rel="stylesheet" href="style.css">
+<link rel="stylesheet" href="choose.css">
 </head>
 <body>
-<div class="drag"></div>
+<div class="titlebar"></div>
 <main>
-  <h1 class="wordmark">boby</h1>
-  <p class="muted">Quel boby cette app doit-elle ouvrir ?</p>
-  <div id="choices"></div>
-  <p class="foot muted">Modifiable à tout moment : menu boby &gt; Changer de boby…</p>
+  <p class="wordmark">boby</p>
+  <h1 class="title" id="q">Où se trouve votre boby ?</h1>
+  <div id="choices" class="choices" role="radiogroup" aria-labelledby="q"></div>
+  <footer>
+    <span class="meta">Modifiable ensuite dans Réglages <kbd>⌘,</kbd></span>
+    <button id="go" class="btn btn--primary" type="button">Continuer <kbd>↵</kbd></button>
+  </footer>
 </main>
 <script src="choose.js"></script>
 </body>

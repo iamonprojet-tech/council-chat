@@ -81,8 +81,9 @@ SOFTWARE.
 - Révision : `d923a5eb48` (copie locale `~/.hermes/hermes-agent`)
 - Auteur : Nous Research
 - Contenu repris : idées et code adaptés de `apps/desktop/electron/` dans `desktop/src/` :
-  `window-open-policy.ts` et `external-open.ts` (→ `policy.ts`). Chaque fichier repris le dit
-  en première ligne.
+  `window-open-policy.ts` et `external-open.ts` (→ `policy.ts`), `window-state.ts`,
+  `quick-entry.ts`, `shell-path.ts`, `log-rotation.ts` et `backend-child.ts` (→ `local-server.ts`),
+  `entitlements.mac.plist`. Chaque fichier repris le dit en première ligne.
 - Modifications : réécrits et simplifiés pour boby (macOS seul, sans SSH distant, HUD, greffons
   ni Python) ; textes en français. Ni le nom, ni le logo, ni les icônes, ni l'apparence de
   Hermes ne sont repris.

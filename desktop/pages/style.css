@@ -1,35 +1,93 @@
-/* Pages locales de l'app : mêmes jetons que l'interface boby (claude.css, login.css). */
-@font-face { font-family: "Newsreader"; font-weight: 600; src: url("fonts/newsreader-v26-latin_latin-ext-600.woff2") format("woff2"); }
+/* Pages de l'app (choix, état, réglages, nouvelle demande) : jetons du système de design v3
+   (boby-wip-plan-v3/design-v3/SYSTEME_DESIGN_BOBY_V3.md §2-§6). Aucune couleur hors de ce bloc. */
+@font-face { font-family: "Hanken Grotesk"; font-weight: 400; src: url("fonts/hanken-grotesk-v12-latin_latin-ext-regular.woff2") format("woff2"); }
+@font-face { font-family: "Hanken Grotesk"; font-weight: 500; src: url("fonts/hanken-grotesk-v12-latin_latin-ext-500.woff2") format("woff2"); }
+@font-face { font-family: "Hanken Grotesk"; font-weight: 600; src: url("fonts/hanken-grotesk-v12-latin_latin-ext-600.woff2") format("woff2"); }
+@font-face { font-family: "Newsreader"; font-weight: 500; src: url("fonts/newsreader-v26-latin_latin-ext-500.woff2") format("woff2"); }
+
 :root {
-  --bg: #FAF8F4; --surface: #FFFFFF; --fg: #1A1A18; --muted: #6E6B64; --border: #E8E4DC;
-  --primary: #B5512F; --primary-hover: #9F4528; --tint: #F4E4DA;
+  --bg: #FAF8F4; --side: #F2EFE8; --surface: #FFFFFF; --surface-sunk: #F5F2EC;
+  --text-1: #1A1A18; --text-2: #3D3B36; --text-3: #6E6B64; --text-4: #9A968F;
+  --line: #E8E4DC; --line-strong: #D9D3C8; --fill-hover: rgba(26,26,24,.045); --fill-active: #EAE6DD;
+  --accent: #B5512F; --accent-hover: #9F4528; --accent-tint: #F4E4DA; --accent-line: #E9CDBC; --on-accent: #FFFFFF; --knob: #FFFFFF;
+  --ok: #3F6E50; --ok-tint: #E3EDE5; --warn: #8A5A12; --danger: #B04A3F; --danger-tint: #F6E3DF;
+  --focus: 0 0 0 2px var(--bg), 0 0 0 4px var(--accent);
+  --sans: "Hanken Grotesk", -apple-system, system-ui, sans-serif;
+  --serif: "Newsreader", ui-serif, Georgia, serif;
+  --dur-1: 100ms; --dur-2: 150ms; --dur-3: 200ms; --ease-out: cubic-bezier(.22, 1, .36, 1); --ease-std: cubic-bezier(.4, 0, .2, 1);
   color-scheme: light dark;
 }
 @media (prefers-color-scheme: dark) {
-  :root { --bg: #1C1B19; --surface: #262522; --fg: #F2EFE8; --muted: #A8A39A; --border: #3A3833; --tint: #3A2A22; }
+  :root {
+    --bg: #191714; --side: #1E1C19; --surface: #221F1C; --surface-sunk: #211E1B;
+    --text-1: #F2ECE3; --text-2: #D9D2C8; --text-3: #B3ADA5; --text-4: #7D7973;
+    --line: #322E29; --line-strong: #46413B; --fill-hover: rgba(242,236,227,.05); --fill-active: #2E2A26;
+    --accent: #E3825A; --accent-hover: #EC9470; --accent-tint: #3A2920; --accent-line: #5A3A2A; --on-accent: #1A120C; --knob: #F2ECE3;
+    --ok: #86B795; --ok-tint: #22302A; --warn: #D9A55A; --danger: #E08476; --danger-tint: #3A2420;
+  }
 }
+@media (prefers-reduced-motion: reduce) { * { transition: none !important; animation: none !important; } }
+
 * { box-sizing: border-box; }
 html, body { margin: 0; height: 100%; }
 body {
-  background: var(--bg); color: var(--fg);
-  font: 14px/1.55 -apple-system, system-ui, sans-serif; -webkit-font-smoothing: antialiased;
-  -webkit-user-select: none; user-select: none;
+  background: var(--bg); color: var(--text-1);
+  font: 400 13px/18px var(--sans); -webkit-font-smoothing: antialiased;
+  -webkit-user-select: none; user-select: none; cursor: default;
 }
-.drag { -webkit-app-region: drag; height: 28px; }
-.wordmark { font-family: "Newsreader", ui-serif, Georgia, serif; font-weight: 600; font-size: 30px; letter-spacing: -0.3px; color: var(--primary); margin: 0; }
-.muted { color: var(--muted); }
-main { padding: 8px 32px 28px; }
-h1 + p { margin: 6px 0 20px; }
-.choice {
-  display: block; width: 100%; text-align: left; margin: 0 0 10px; padding: 14px 16px;
-  background: var(--surface); color: var(--fg); border: 1px solid var(--border); border-radius: 12px;
-  font: inherit; cursor: pointer;
+/* Barre de titre intégrée : 52 px, les feux macOS y sont posés à (16, 18). */
+.titlebar { height: 52px; -webkit-app-region: drag; display: flex; align-items: center; padding-left: 84px; }
+.titlebar :is(button, a, input) { -webkit-app-region: no-drag; }
+.wordmark { font: 500 18px/18px var(--serif); color: var(--text-1); letter-spacing: -0.2px; margin: 0; }
+h1, h2 { margin: 0; }
+.title { font: 600 15px/20px var(--sans); }
+.meta { font: 400 12px/16px var(--sans); color: var(--text-3); }
+.muted { color: var(--text-3); }
+.group-label { font: 500 12px/16px var(--sans); color: var(--text-3); margin: 0 0 8px; }
+kbd {
+  display: inline-flex; align-items: center; height: 18px; padding: 0 5px; border: 1px solid var(--line-strong); border-radius: 4px;
+  font: 500 11px/16px var(--sans); color: var(--text-3); font-variant-numeric: tabular-nums;
 }
-.choice b { display: block; font-weight: 600; }
-.choice span { color: var(--muted); font-size: 13px; }
-.choice:hover { border-color: var(--primary); }
-.choice:focus-visible { outline: 2px solid var(--primary); outline-offset: 2px; }
-.choice[aria-current="true"] { border-color: var(--primary); background: var(--tint); }
-.foot { font-size: 12px; margin-top: 14px; }
-.btn { display: inline-block; padding: 9px 16px; border-radius: 10px; background: var(--primary); color: #fff; text-decoration: none; font-weight: 600; }
-.btn:hover { background: var(--primary-hover); }
+:focus { outline: none; }
+:focus-visible { box-shadow: var(--focus); }
+
+/* Boutons (§5.1) : un seul plein par écran. */
+.btn {
+  display: inline-flex; align-items: center; justify-content: center; gap: 6px; height: 32px; padding: 0 12px;
+  border-radius: 6px; border: 1px solid transparent; font: 500 13px/18px var(--sans); cursor: pointer;
+  transition: background-color var(--dur-1) var(--ease-std), border-color var(--dur-1) var(--ease-std);
+  background: none; color: var(--text-2); text-decoration: none; white-space: nowrap;
+}
+.btn--primary { background: var(--accent); color: var(--on-accent); }
+.btn--primary:hover { background: var(--accent-hover); }
+.btn--secondary { background: var(--surface); border-color: var(--line-strong); color: var(--text-1); }
+.btn--secondary:hover, .btn--quiet:hover { background: var(--fill-hover); }
+.btn--sm { height: 28px; padding: 0 10px; font-size: 12px; }
+.btn[disabled] { opacity: .5; cursor: default; }
+.btn--primary kbd { border-color: currentColor; color: inherit; opacity: .7; }
+.spinner { width: 14px; height: 14px; border-radius: 50%; border: 1.5px solid currentColor; border-right-color: transparent; animation: spin .8s linear infinite; }
+@keyframes spin { to { transform: rotate(360deg); } }
+
+/* Interrupteur (§5.7) : 28 × 16. */
+.switch { appearance: none; width: 28px; height: 16px; border-radius: 8px; background: var(--text-3); position: relative; cursor: pointer; flex: none; margin: 0;
+  transition: background-color var(--dur-2) var(--ease-std); }
+.switch::after { content: ""; position: absolute; top: 2px; left: 2px; width: 12px; height: 12px; border-radius: 50%; background: var(--knob);
+  transition: transform var(--dur-2) var(--ease-std); }
+.switch:checked { background: var(--accent); }
+.switch:checked::after { transform: translateX(12px); }
+
+/* Contrôle segmenté (§5.5). */
+.segmented { display: inline-flex; padding: 2px; gap: 2px; background: var(--surface-sunk); border-radius: 8px; }
+.segmented button { height: 26px; padding: 0 12px; border: 0; border-radius: 6px; background: none; color: var(--text-2); font: 500 13px/18px var(--sans); cursor: pointer; }
+.segmented button[aria-checked="true"] { background: var(--surface); color: var(--text-1); box-shadow: 0 0 0 1px var(--line-strong); }
+
+/* Bandeau d'erreur dans son contexte (§1.5). */
+.banner { display: flex; gap: 10px; align-items: flex-start; padding: 10px 12px; border-radius: 8px; background: var(--danger-tint); color: var(--text-1); }
+.banner .ico { color: var(--danger); flex: none; margin-top: 1px; }
+.ico { width: 16px; height: 16px; flex: none; }
+
+/* Squelettes (§5.23) : apparition après 150 ms, pulsation 1,2 s. */
+.skel { background: var(--fill-active); border-radius: 4px; animation: pulse 1.2s ease-in-out infinite, appear 0s 150ms both; }
+@keyframes pulse { 50% { opacity: .55; } }
+@keyframes appear { from { visibility: hidden; } }
+[hidden] { display: none !important; }
