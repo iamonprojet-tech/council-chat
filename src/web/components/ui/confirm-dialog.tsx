@@ -15,6 +15,8 @@ import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogTitle } f
 export function ConfirmHost(): React.ReactElement | null {
   const { request, phase, error } = useStore(confirmStore);
   const primary = useRef<HTMLButtonElement>(null);
+  // Sans `DialogTrigger`, Radix ne sait pas où rendre le focus : on retient l'élément d'origine.
+  const opener = useRef<HTMLElement | null>(null);
   useEffect(() => {
     if (phase !== "done" || !request) return;
     const t = setTimeout(() => settleConfirm(true, request), 600);
@@ -25,7 +27,10 @@ export function ConfirmHost(): React.ReactElement | null {
   if (!request) return null;
   return (
     <Dialog open onOpenChange={(open) => { if (!open) settleConfirm(false, request); }}>
-      <DialogContent onOpenAutoFocus={(e) => { e.preventDefault(); primary.current?.focus(); }}>
+      <DialogContent
+        onOpenAutoFocus={(e) => { opener.current = document.activeElement as HTMLElement | null; e.preventDefault(); primary.current?.focus(); }}
+        onCloseAutoFocus={(e) => { e.preventDefault(); opener.current?.focus(); }}
+      >
         <DialogTitle>{request.title}</DialogTitle>
         {request.description && <DialogDescription>{request.description}</DialogDescription>}
         {error && <p role="alert" className="mt-3! mb-0! text-ui text-danger">{error}</p>}

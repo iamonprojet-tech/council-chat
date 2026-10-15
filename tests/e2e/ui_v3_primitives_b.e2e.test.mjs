@@ -16,6 +16,8 @@ const box = (locator) => locator.evaluate((e) => {
   return { top: r.top, bottom: r.bottom, left: r.left, right: r.right, radius: getComputedStyle(e).borderTopLeftRadius, padding: getComputedStyle(e).paddingTop };
 });
 const activeName = (page) => page.evaluate(() => document.activeElement?.textContent ?? "");
+// Entrées des surcouches (fondu + échelle 98 %) : on mesure une fois finies.
+const settle = (page) => page.waitForFunction(() => !document.getAnimations().some((a) => a.animationName?.startsWith("v3-")));
 describe("interface v3 : primitives, partie B", () => {
   it("menu, infobulle et confirm() au clavier", async () => {
     const { ctx, page } = await harness.newPage({ path: "/?echantillons", readySelector: "[data-echantillons]" });
@@ -26,6 +28,7 @@ describe("interface v3 : primitives, partie B", () => {
       await page.keyboard.press("Enter");
       const menu = page.getByRole("menu");
       await menu.waitFor();
+      await settle(page);
       const surface = await box(menu);
       assert.deepEqual([surface.radius, surface.padding], ["8px", "4px"]);
       const items = await menu.getByRole("menuitem").evaluateAll((els) => els.map((e) => e.getBoundingClientRect().height));
@@ -44,6 +47,7 @@ describe("interface v3 : primitives, partie B", () => {
       assert.equal(await tip.count(), 0, "pas d'infobulle sans clavier");
       await page.keyboard.press("Tab");
       await tip.waitFor();
+      await settle(page);
       assert.match(await tip.textContent(), /^Nouvelle discussion/);
       assert.equal((await box(tip)).radius, "4px");
 
@@ -51,6 +55,7 @@ describe("interface v3 : primitives, partie B", () => {
       const dialog = page.getByRole("dialog");
       await page.getByRole("button", { name: "Archiver", exact: true }).click();
       await dialog.waitFor();
+      await settle(page);
       assert.equal((await box(dialog)).radius, "12px");
       assert.equal(await activeName(page), "Archiver");
       await page.keyboard.press("Enter");
