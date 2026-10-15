@@ -386,6 +386,15 @@ export function revokeConfirm(id: string, user_id: string): boolean {
   return true;
 }
 
+/** S.1 — expirée ET signée outil compris (signature vérifiée) : la réémission peut aboutir. */
+export function isConfirmReissuable(c: PendingConfirm | null): boolean {
+  if (!c || c.status !== "expired") return false;
+  let args: Record<string, unknown>;
+  try { args = JSON.parse(c.args_json) as Record<string, unknown>; } catch { return false; }
+  const expected = signToolBinding(c.tool_id, { args, server: c.server, conversationId: c.conversationId });
+  return signaturesEqual(expected, c.tool_signature ?? "");
+}
+
 export type ReissueResult =
   | { ok: true; confirm: PendingConfirm }
   | { ok: false; code: "CONFIRM_NOT_EXPIRED" | "CONFIRM_CLOSED" | "CONFIRM_INVALID" | "CONFIRM_STALE"; error: string };
@@ -424,12 +433,14 @@ export function reissueExpiredConfirm(
     if (previous.status !== "expired") {
       return fail("CONFIRM_CLOSED", `Cette action a déjà été traitée (${previous.status}).`);
     }
-    const args = JSON.parse(previous.args_json) as Record<string, unknown>;
     // Une ligne réécrite en base (outil compris) ne doit pas devenir approuvable par la réémission.
-    const context = { args, server: previous.server, conversationId: previous.conversationId };
-    if (!signaturesEqual(signToolBinding(previous.tool_id, context), previous.tool_signature ?? "")) {
+    if (!isConfirmReissuable(previous)) {
       return fail("CONFIRM_INVALID", "Signature invalide sur l'action : réémission refusée.");
     }
+    const context = {
+      args: JSON.parse(previous.args_json) as Record<string, unknown>,
+      server: previous.server, conversationId: previous.conversationId,
+    };
     const fresh = createPendingConfirm({
       user_id, tool_id: previous.tool_id, ...context, risk_level: previous.risk_level,
       reason: previous.reason, estimated_cost: previous.estimated_cost ?? undefined,

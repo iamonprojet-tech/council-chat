@@ -16,7 +16,7 @@ import { auditPath, appendAudit } from "./audit_log.ts";
 import { readFileSync, existsSync } from "node:fs";
 // Brief 2 v0.91.0 — endpoint /approve consomme le confirm_id existant via
 // la même API que /api/tools/confirm (decideConfirm).
-import { confirmActionSha256, decideConfirm, getPendingConfirm, reissueExpiredConfirm } from "../mcp/gateway/human_confirm.ts";
+import { confirmActionSha256, decideConfirm, getPendingConfirm, isConfirmReissuable, reissueExpiredConfirm } from "../mcp/gateway/human_confirm.ts";
 import { hashSteps, type ProposedStep } from "./proposal.ts";
 import { normalizeApprovalDecision } from "../approval_decision.ts";
 import { syncLinkedProjectsForWorkflow } from "../projects/lifecycle.ts";
@@ -309,8 +309,8 @@ export function registerWorkflowsRoutes(app: FastifyInstance): void {
     const steps = listSteps(id);
     // S.1 : étape en pause dont la confirmation a expiré = à renouveler (…/reissue-confirm).
     const c = wf.status === "paused" && wf.confirm_id ? getPendingConfirm(wf.confirm_id) : null;
-    // Sans signature outil comprise (confirmation antérieure), la réémission est refusée : pas annoncée.
-    const confirm_reissue_available = c?.status === "expired" && !!c.tool_signature;
+    // Réémission vouée à l'échec (confirmation antérieure ou altérée) : pas annoncée.
+    const confirm_reissue_available = isConfirmReissuable(c);
     return reply.send({ ok: true, workflow: wf, steps, confirm_reissue_available });
   });
 
