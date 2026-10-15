@@ -209,6 +209,11 @@ export function ClaudeShell(props: ClaudeShellProps): React.ReactElement {
     root.classList.toggle("v3", v3);
     if (v3) root.dataset.theme = dark ? "dark" : "light";
     else delete root.dataset.theme;
+    // Démonté (déconnexion), le shell ne laisse pas la v3 à l'écran suivant.
+    return () => {
+      root.classList.remove("v3");
+      delete root.dataset.theme;
+    };
   }, [v3, dark]);
   useEffect(() => {
     try { localStorage.setItem("boby.claudeSys", sysOpenLegacy ? "1" : "0"); } catch { /* quota */ }
