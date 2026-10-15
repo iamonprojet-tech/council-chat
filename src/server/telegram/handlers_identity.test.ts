@@ -101,6 +101,15 @@ describe("expéditeur non autorisé dans un chat autorisé", () => {
     await handleUpdate(text("mon secret", GROUP, STRANGER), client);
     assert.equal(sent.length, 0);
     assert.ok(unauthorizedAudits().every((p) => !JSON.stringify(p).includes("secret")));
+    assert.equal(unauthorizedAudits()[0]?.context, "message");
+  });
+
+  it("update sans expéditeur : refusé et audité", async () => {
+    const update = text("/status", GROUP, STRANGER);
+    delete update.message!.from;
+    await handleUpdate(update, client);
+    assert.equal(sent.length, 0);
+    assert.equal(unauthorizedAudits()[0]?.context, "no_sender");
   });
 
   it("réponse à une question : rien n'est enregistré", async () => {
