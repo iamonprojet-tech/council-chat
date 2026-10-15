@@ -288,7 +288,7 @@ export function readUiPrefs(): UiPrefs {
   }
 }
 
-const CURRENCY_CODE = /^[A-Z]{3}$/;
+const CURRENCIES = new Set(Intl.supportedValuesOf("currency")); // ISO 4217 de l'ICU : « ABC », « XXX » refusés
 
 /** Utilisateur de la devise d'affichage : en-tête x-boby-user (comme workflows/day/engine), "bibi" par défaut, null si invalide. */
 function currencyUser(req: FastifyRequest): string | null {
@@ -300,7 +300,7 @@ function currencyUser(req: FastifyRequest): string | null {
 /** Devise d'affichage choisie (code ISO à trois lettres) ; null : devise du fournisseur, sans conversion. */
 function readCurrencyPref(user: string | null): string | null {
   const v = user ? getSetting(`ui.currency.${user}`) : null;
-  return v && CURRENCY_CODE.test(v) ? v : null;
+  return v && CURRENCIES.has(v) ? v : null;
 }
 
 /** Exécutants acceptés pour un ordre de travail (borne le brouillon persisté). */
@@ -2619,13 +2619,13 @@ export async function buildApp(opts: BuildAppOptions = {}): Promise<BuiltApp> {
   app.post("/api/settings/ui-prefs", async (req, reply) => {
     const b = (req.body ?? {}) as { showThinking?: unknown; shareThinking?: unknown; currency?: unknown };
     const user = currencyUser(req);
-    if (!user) return reply.code(400).send({ ok: false, error: "utilisateur invalide" });
+    if (!user && b.currency !== undefined) return reply.code(400).send({ ok: false, error: "utilisateur invalide" });
     const next = { ...readUiPrefs() };
     if (typeof b.showThinking === "boolean") next.showThinking = b.showThinking;
     if (typeof b.shareThinking === "boolean") next.shareThinking = b.shareThinking;
     setSetting("ui.prefs", JSON.stringify(next));
     // Devise d'affichage, par utilisateur ; "" : retour à la devise du fournisseur.
-    if (b.currency === null || (typeof b.currency === "string" && CURRENCY_CODE.test(b.currency))) {
+    if (user && (b.currency === null || (typeof b.currency === "string" && CURRENCIES.has(b.currency)))) {
       setSetting(`ui.currency.${user}`, b.currency ?? "");
     }
     return reply.send({ ok: true, uiPrefs: { ...next, currency: readCurrencyPref(user) } });

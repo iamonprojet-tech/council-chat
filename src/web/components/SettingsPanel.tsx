@@ -42,7 +42,6 @@ export function SettingsPanel(props: Props): React.ReactElement {
   // PR-UX-V2 — préférence d'affichage des thinking tokens.
   const showThinking = useUIStore((s) => s.showThinking);
   const setShowThinking = useUIStore((s) => s.setShowThinking);
-  // Devise d'affichage (décision n° 8) : choix par utilisateur, taux BCE lus ici pour la liste et la date.
   const currency = useUIStore((s) => s.currency);
   const setCurrency = useUIStore((s) => s.setCurrency);
   const [fx, setFx] = useState<FxRates | null>(null);

@@ -1,5 +1,4 @@
-// Devise d'affichage, par utilisateur (en-tête x-boby-user, "bibi" par défaut, comme
-// les routes workflows/day/engine) : code à trois lettres ou null (devise du fournisseur, sans conversion),
+// Devise d'affichage par utilisateur (x-boby-user, "bibi" par défaut) : code ISO ou null (devise du fournisseur),
 // lue par GET /api/settings, écrite par POST /api/settings/ui-prefs sans toucher aux autres préférences.
 import "./test_helpers/force_test_db.ts";
 import { strict as assert } from "node:assert";
@@ -31,7 +30,7 @@ test("défaut null ; choix, valeurs refusées, retour à la devise du fournisseu
   assert.deepEqual(await prefs(), { showThinking: true, shareThinking: true, currency: null });
   await post({ showThinking: false });
   assert.equal((await post({ currency: "EUR" })).json().uiPrefs.currency, "EUR");
-  for (const bad of ["eur", "EURO", 12, "", true]) await post({ currency: bad });
+  for (const bad of ["eur", "EURO", "ABC", "XXX", 12, "", true]) await post({ currency: bad });
   assert.deepEqual(await prefs(), { showThinking: false, shareThinking: true, currency: "EUR" });
   await post({ showThinking: true });
   assert.equal((await prefs()).currency, "EUR");
@@ -49,6 +48,7 @@ test("par utilisateur : le choix de l'un ne change pas celui de l'autre ; identi
   assert.equal((await prefs("alice")).currency, "CHF");
   const bad = "x".repeat(65);
   assert.equal((await post({ currency: "JPY" }, bad)).statusCode, 400);
+  assert.equal((await post({ showThinking: true }, bad)).statusCode, 200, "sans devise, l'identifiant n'est pas lu");
   assert.equal((await prefs(bad)).currency, null);
   assert.equal((await prefs()).currency, "GBP");
 });

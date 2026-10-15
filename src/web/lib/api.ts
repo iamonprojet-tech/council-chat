@@ -184,7 +184,7 @@ export interface Settings {
   /** Brouillon de cible des ordres de travail, persisté serveur (P0 #10a). */
   workOrderDraft?: WorkOrderDraft;
   /** Préférences d'affichage persistées serveur (P1 #23). */
-  uiPrefs?: { showThinking: boolean; shareThinking: boolean };
+  uiPrefs?: { showThinking: boolean; shareThinking: boolean; currency?: string | null };
   autoVerify: boolean;
   port: number;
   /** Plafond de contexte par mode, en caractères (#48). */

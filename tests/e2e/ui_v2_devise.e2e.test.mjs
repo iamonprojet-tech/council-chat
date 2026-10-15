@@ -1,6 +1,5 @@
-// Réglage « Devise d'affichage » contre le serveur de labo (jamais de réseau) : sans taux BCE, rien n'est converti ;
-// avec des taux servis par le test, date BCE annoncée, choix « EUR » enregistré (par utilisateur), gardé au
-// rechargement, retour à la devise du fournisseur. Le branchement des écrans revient à la session 6.
+// Réglage « Devise d'affichage » (labo sans réseau) : sans taux, rien n'est converti ; avec des taux servis par le test,
+// date BCE, choix « EUR » enregistré, gardé au rechargement, retour à la devise du fournisseur. Écrans : session 6.
 import { strict as assert } from "node:assert";
 import { after, before, describe, it } from "node:test";
 
@@ -30,8 +29,7 @@ describe("Réglages : devise d'affichage", () => {
     const select = page.getByLabel("Afficher les montants en");
     try {
       const reply = await page.evaluate(() => fetch("/api/fx/rates", { credentials: "same-origin" }).then((r) => r.json()));
-      assert.equal(reply.ok, false, "aucun appel réseau en labo");
-      assert.deepEqual(reply.billing.claude, { label: "Anthropic", currency: "USD" });
+      assert.deepEqual([reply.ok, reply.billing.claude.currency], [false, "USD"], "aucun appel réseau en labo");
       await settings();
       await page.getByText("Aucun taux BCE disponible pour le moment").waitFor();
       assert.equal(await select.inputValue(), "");

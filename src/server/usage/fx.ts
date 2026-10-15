@@ -1,7 +1,5 @@
-// Taux de change du jour de la Banque centrale européenne, seule source admise :
-// taux pour 1 EUR, relus au plus une fois par 24 h. La dernière lecture valide
-// est gardée en base : après un échec ou un redémarrage, elle sert de repli,
-// signalée comme « dernier taux connu » avec sa date BCE. BILLING : devise de facturation par fournisseur.
+// Taux du jour de la BCE, seule source admise : taux pour 1 EUR, relus au plus une fois par 24 h. La dernière lecture
+// valide est gardée en base : après un échec ou un redémarrage, elle sert de repli, « dernier taux connu » avec sa date.
 import { getSetting, setSetting } from "../db.ts";
 
 export const ECB_DAILY_URL = "https://www.ecb.europa.eu/stats/eurofxref/eurofxref-daily.xml";
@@ -123,7 +121,7 @@ export async function getFxRates(now = Date.now()): Promise<FxRatesReply> {
     inflight ??= readEcb()
       .then((r) => {
         cache = { ...r, read_at: new Date(now).toISOString() };
-        setSetting(KEY, JSON.stringify(cache));
+        try { setSetting(KEY, JSON.stringify(cache)); } catch { /* base indisponible : taux gardés en mémoire */ }
       }, () => { /* repli sur le dernier taux connu */ })
       .finally(() => { inflight = null; });
   }

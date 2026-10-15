@@ -44,7 +44,6 @@ test("parseEcbDaily : date et taux du flux officiel ; tout écart rend le flux i
     XML.replace("2026-10-14", "14/10/2026"), XML.replace("2026-10-14", "2026-13-45"), XML.replace("2026-10-14", "2026-02-31"),
     XML.replace("'1.1195'", "'-1'"), XML.replace("'1.1195'", "'0'"), XML.replace("'USD'", "'usd'"), XML.replace("'USD'", "'EUR'"),
     XML.replace(/<Cube currency[^>]*>/g, ""), XML + " ".repeat(16_384), "<html>maintenance</html>",
-    // Flux tronqué ou sans le dollar : refusé, le dernier relevé complet reste.
     XML.slice(0, XML.indexOf("<Cube currency='GBP'")), XML.replace("<Cube currency='USD' rate='1.1195'/>", ""),
   ];
   for (const xml of broken) assert.equal(parseEcbDaily(xml), null, xml.slice(-80));
