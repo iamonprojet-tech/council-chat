@@ -257,10 +257,15 @@ async function sendRequest(text: string): Promise<"envoyee" | "a-confirmer" | "e
     poll();
   })`);
   if (!ready) return "echec";
-  await wc.insertText(text);
-  wc.sendInputEvent({ type: "keyDown", keyCode: "Return" });
-  wc.sendInputEvent({ type: "char", keyCode: "\r" });
-  wc.sendInputEvent({ type: "keyUp", keyCode: "Return" });
+  // Saisie et Entrée envoyées dans la page elle-même : la fenêtre boby reste derrière, sans focus
+  // (sendInputEvent exigerait une fenêtre au premier plan).
+  await wc.executeJavaScript(`(() => {
+    const el = document.querySelector("textarea[data-boby-demande]");
+    if (!el) return;
+    Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value").set.call(el, ${JSON.stringify(text)});
+    el.dispatchEvent(new Event("input", { bubbles: true }));
+    el.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", code: "Enter", bubbles: true, cancelable: true }));
+  })()`);
   // Envoyée = le composer où la demande a été tapée s'est vidé (ou a disparu avec l'envoi) ; un
   // dialogue de confirmation qui prend le focus laisse le texte en place.
   const emptied = await wc.executeJavaScript(`new Promise((resolve) => {

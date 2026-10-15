@@ -33,9 +33,12 @@ $("f").addEventListener("submit", async (e) => {
   sending = false;
   if (result === "echec") return show("err");
   // À confirmer : la fenêtre boby est passée devant, la demande y attend.
-  if (result === "a-confirmer") { q.value = ""; return show("idle"); }
-  sent = true;
-  q.value = "";
+  // Le champ n'est vidé que s'il contient encore la demande partie (rien de tapé entre-temps).
+  const same = q.value.trim() === text;
+  if (result === "a-confirmer") { if (same) q.value = ""; return show("idle"); }
+  // Entrée vaut « Ouvrir » tant que rien d'autre n'est tapé.
+  sent = same;
+  if (same) q.value = "";
   q.placeholder = "Une autre demande ?";
   show("ok");
 });
