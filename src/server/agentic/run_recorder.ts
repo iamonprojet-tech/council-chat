@@ -38,6 +38,9 @@ export function dbRecorder(runId: string): RunRecorder {
         result_preview: e.result_preview,
       });
     },
+    onCost(usd) {
+      updateRun(runId, runCost(usd));
+    },
     onPause(p) {
       updateRun(runId, {
         status: "needs_confirm",

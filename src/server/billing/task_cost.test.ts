@@ -9,12 +9,12 @@ import Fastify from "fastify";
 
 process.env.BOBY_DB_PATH = join(mkdtempSync(join(tmpdir(), "boby-task-cost-")), "test.sqlite");
 
-const { db, createProject, linkProjectWorkflow } = await import("../db.ts");
+const { createProject, linkProjectWorkflow } = await import("../db.ts");
 const agentic = await import("../agentic/store.ts");
 const { runAgenticLoop } = await import("../agentic/loop.ts");
 const { dbRecorder } = await import("../agentic/run_recorder.ts");
 const { createEngineRun } = await import("../engine/store.ts");
-const { createWorkflow, getWorkflow } = await import("../workflows/store.ts");
+const { createWorkflow, getWorkflow, updateWorkflow } = await import("../workflows/store.ts");
 const { getProjectStatus } = await import("../projects/lifecycle.ts");
 const { registerEngineRoutes } = await import("../engine/routes.ts");
 const { registerAgenticRoutes } = await import("../agentic/routes.ts");
@@ -54,6 +54,29 @@ test("run agentique : le coût estimé de la boucle est écrit en fin de run et 
   assert.deepEqual([res.json().run.cost_usd, res.json().run.cost_kind], [run.cost_usd, "estimated"]);
 });
 
+test("run en cours : le cumul estimé est persisté après chaque tour chiffré", async () => {
+  const run = agentic.createRun({ user_id: "bibi", conversation_id: "c", goal: "g", model: "claude-opus" });
+  let during: [string, number | null] | null = null;
+  let calls = 0;
+  const driver: Driver = {
+    model: "claude-opus",
+    complete: async () => {
+      if (calls++ === 0) return { content: "", thinking: "", tool_calls: [{ id: "t1", name: "t__x", arguments: "{}" }], finish_reason: "tool_calls" };
+      during = [agentic.getRun(run.id)!.status, agentic.getRun(run.id)!.cost_usd];
+      return { content: "fini", thinking: "", tool_calls: [], finish_reason: "stop" };
+    },
+  };
+  await runAgenticLoop({
+    goal: "g", user_id: "bibi", conversation_id: "c", driver, recorder: dbRecorder(run.id), test_mode: true,
+    toolSpecs: { specs: [{ type: "function", function: { name: "t__x", description: "", parameters: {} } }], reverseMap: new Map([["t__x", "t.x"]]) },
+    dispatch: async () => ({ ok: true, data: "ok" }),
+  });
+  assert.ok(during, "second tour atteint");
+  assert.equal(during![0], "running");
+  assert.ok(during![1] !== null && during![1] > 0, "coût du premier tour déjà en base pendant le run");
+  assert.ok(agentic.getRun(run.id)!.cost_usd! > during![1]!, "cumul final supérieur");
+});
+
 test("run agentique simulé, ou dont l'appel modèle échoue : rien de chiffré, donc non mesuré (null)", async () => {
   const id = await loopRun(finalDriver({ version: 1, provider: "simulation", model: "simulation:local" }));
   assert.deepEqual([agentic.getRun(id)!.cost_usd, agentic.getRun(id)!.cost_kind], [null, null]);
@@ -83,7 +106,7 @@ test("mission : somme de ses runs mesurés (auto-fix compris), estimée ; rien d
   linkProjectWorkflow(project.id, wf.id);
   assert.deepEqual([getWorkflow(wf.id)!.cost_usd, getWorkflow(wf.id)!.cost_kind], [0, null]);
   near(getProjectStatus(project.id)!.spent_usd, 0.03);
-  db.prepare("UPDATE workflows SET cost_usd = 0.5, cost_kind = 'real' WHERE id = ?").run(wf.id);
+  updateWorkflow(wf.id, { cost_usd: 0.5, cost_kind: "real" });
   near(projectCost(project.id).cost_usd, 0.53);
   assert.equal(getProjectStatus(project.id)!.spent_kind, "estimated");
 });

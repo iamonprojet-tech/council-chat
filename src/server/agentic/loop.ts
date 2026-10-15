@@ -109,6 +109,8 @@ export interface RunRecorder {
   onEvent(e: AgenticToolEvent): void;
   /** Spec 007 — changement de palier du garde-fou (montée ou descente). */
   onGuard?(g: { level: GuardLevel; reason: string | null }): void;
+  /** Cumul estimé après chaque tour chiffré, pour qu'un run en cours montre sa dépense. */
+  onCost?(usd: number): void;
   onPause(p: {
     messages: Messages;
     pending: PendingState;
@@ -762,6 +764,8 @@ async function driveLoop(state: LoopState, deps: DriveDeps): Promise<AgenticResu
           // et dépense enfin visible du budget quotidien (`kind: "agentic"`).
           runCostLedger.note(deps.runKey, callUsd, deps.mission_id);
           if (callUsd > 0) recordAgentCall(agentNameForModel(deps.driverModel), "agentic", callUsd);
+          const cost = measuredCost(state);
+          if (cost !== null) deps.recorder?.onCost?.(cost);
           insertAuditEvent("agentic.cost", "agentic", {
             iteration: state.iteration,
             call_usd: Number(callUsd.toFixed(5)),

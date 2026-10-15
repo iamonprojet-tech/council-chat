@@ -231,7 +231,7 @@ export function listSteps(workflow_id: string): WorkflowStepRow[] {
 // payload à runtime → injection SQL via key (ex: "1; DROP TABLE"). Cette
 // allowlist garantit que seuls les champs typés sont écrits, et throw sinon.
 const ALLOWED_WORKFLOW_FIELDS: ReadonlySet<string> = new Set([
-  "status", "current_step", "confirm_id", "cost_usd", "error",
+  "status", "current_step", "confirm_id", "cost_usd", "cost_kind", "error",
   "started_at", "finished_at", "payload_sha256", "proposal_message_id", "expires_at",
 ]);
 const ALLOWED_STEP_FIELDS: ReadonlySet<string> = new Set([
@@ -245,6 +245,7 @@ export function updateWorkflow(
     current_step: number;
     confirm_id: string | null;
     cost_usd: number;
+    cost_kind: CostKind | null;
     error: string | null;
     started_at: string | null;
     finished_at: string | null;
