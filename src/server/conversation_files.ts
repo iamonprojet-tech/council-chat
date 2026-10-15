@@ -70,7 +70,7 @@ const tooMany = () => new Refused(409, "TOO_MANY_FILES", `${MAX_PENDING_FILES} f
 
 /** Nom affichable sûr : ni séparateur, ni `..`, ni contrôle, ni bidi, ni balise, longueur bornée. */
 export function cleanFileName(raw: string): string {
-  let name = raw.normalize("NFC").replace(/[\u0000-\u001f\u007f-\u009f\u200e\u200f\u2028-\u202e\u2066-\u2069/\\<>"]/g, "_");
+  let name = raw.normalize("NFC").replace(/[\p{Cc}\p{Bidi_Control}\u2028\u2029/\\<>"]/gu, "_");
   while (name.includes("..")) name = name.replace(/\.\.+/g, ".");
   name = name.replace(/^[.\s]+/, "").trim();
   if (name.length > MAX_NAME_CHARS) {

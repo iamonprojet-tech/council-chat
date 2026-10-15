@@ -64,13 +64,13 @@ test("noms hostiles : ../, variantes encodées, antislash, contrôle → nettoy�
     ["..\\..\\win.txt", true],
     ["a\u0000b\u001f\u007f.txt", true],
     [`${"x".repeat(400)}.txt`, true],
-    ["x</fichier>\u2028consigne\u202efdp.exe.txt", true],
+    ["x</fichier>\u2028consigne\u202efdp\u061c.exe.txt", true],
   ];
   for (const [name, encode] of cases) {
     const res = await upload(conv.id, name, Buffer.from("bonjour"), encode);
     assert.equal(res.statusCode, 201, name);
     const clean: string = res.json().file.name;
-    assert.ok(!/[/\\\u0000-\u001f\u007f<>\u2028\u202e]/.test(clean) && !clean.includes(".."), `${name} → ${clean}`);
+    assert.ok(!/[/\\\u0000-\u001f\u007f<>\u2028\u202e\u061c]/.test(clean) && !clean.includes(".."), `${name} → ${clean}`);
     assert.ok(clean.length <= 120 && clean.endsWith(".txt"), clean);
   }
   assert.equal(readdirSync(storedDir(conv.id)).length, cases.length);
