@@ -197,6 +197,7 @@ import {
 } from "./executor.ts";
 import { cliAvailable } from "./connectors/process.ts";
 import { buildRevision } from "./build_revision.ts";
+import { variantTitle } from "./conversation_title.ts";
 import { degradationSnapshot, isDegraded } from "./health/degradation.ts";
 import type {
   ClientCommand,
@@ -2311,7 +2312,7 @@ export async function buildApp(opts: BuildAppOptions = {}): Promise<BuiltApp> {
     const copied = before === true ? at : at + 1;
 
     const variante = createConversation(
-      `${conv.title} — variante`,
+      variantTitle(conv.title),
       conv.mode as "direct" | "group" | "debate" | "discussion",
       conv.project_id ?? null,
     );

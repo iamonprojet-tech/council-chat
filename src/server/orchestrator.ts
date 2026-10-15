@@ -11,7 +11,7 @@ import {
   updateMessage,
   type Message,
 } from "./db.ts";
-import { deriveConversationTitle } from "./conversation_title.ts";
+import { VARIANT_SUFFIX, deriveConversationTitle } from "./conversation_title.ts";
 import { log } from "./logger.ts";
 import type { Emit, SendCommand } from "./protocol.ts";
 import { canCall, getBreakerState, recordFailure, recordSuccess, releaseProbeInFlight } from "./health/circuit_breaker.ts";
@@ -693,7 +693,7 @@ async function runTurnInner(input: SendCommand, emit: Emit, signal?: AbortSignal
     // Titre dérivé du premier message : sans ça, toutes les conversations
     // héritaient du gabarit `Conseil HH:MM — <projet>` et étaient
     // indiscernables dans la sidebar (audit UI 2026-08-10, P1 #10).
-    if (isFirstUserTurn) {
+    if (isFirstUserTurn && !conv.title.endsWith(VARIANT_SUFFIX)) {
       const derived = deriveConversationTitle(text);
       if (derived && derived !== conv.title) {
         updateConversation(conversationId, { title: derived });

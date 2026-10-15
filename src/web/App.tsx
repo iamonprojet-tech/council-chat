@@ -377,13 +377,14 @@ export function App(): React.ReactElement {
   // les messages affichés (audit A #16). On ne valide que le résultat
   // du dernier appel émis.
   const convSelectSeqRef = useRef(0);
-  const handleSelectConversation = async (id: string): Promise<void> => {
+  /** Vrai quand la discussion est bien celle affichée (ni échec ni réponse périmée). */
+  const handleSelectConversation = async (id: string): Promise<boolean> => {
     landedRef.current = true;
     const seq = ++convSelectSeqRef.current;
     try {
       setBusy(true);
       const res = await api.conversation(id);
-      if (seq !== convSelectSeqRef.current) return; // stale
+      if (seq !== convSelectSeqRef.current) return false; // stale
       setConversationId(id);
       setMessages(res.messages ?? []);
       const matchingConv = res.conversation;
@@ -404,7 +405,7 @@ export function App(): React.ReactElement {
           let p = projects.find((x) => x.id === matchingConv.project_id);
           if (!p) {
             const projectResult = await api.listProjects();
-            if (seq !== convSelectSeqRef.current) return;
+            if (seq !== convSelectSeqRef.current) return false;
             const latestProjects = projectResult.projects ?? [];
             setProjects(latestProjects);
             p = latestProjects.find((x) => x.id === matchingConv.project_id);
@@ -418,10 +419,12 @@ export function App(): React.ReactElement {
           localStorage.removeItem("boby.currentProjectId");
         }
       }
+      return true;
     } catch (e) {
-      if (seq !== convSelectSeqRef.current) return; // stale
+      if (seq !== convSelectSeqRef.current) return false; // stale
       console.error(e);
       pushAlert("Impossible de charger la conversation.");
+      return false;
     } finally {
       if (seq === convSelectSeqRef.current) setBusy(false);
     }
@@ -1157,7 +1160,8 @@ export function App(): React.ReactElement {
   const relaunching = useRef(false);
   const relaunchFrom = async (userMessageId: string, text: string, edit: boolean, over?: { mode: Mode; participantIds: string[] }): Promise<void> => {
     if (!conversationId || relaunching.current) return;
-    if (!edit && busy) {
+    // Même pour corriger : ouvrir la variante pendant un tour mêlerait ses événements à la variante.
+    if (busy) {
       pushAlert("Un tour est en cours : attendez sa fin ou arrêtez-le.");
       return;
     }
@@ -1176,12 +1180,12 @@ export function App(): React.ReactElement {
         return;
       }
       await reloadConversations();
-      await handleSelectConversation(r.conversation.id);
+      // Variante créée mais pas affichée : rien n'est envoyé ni posé ailleurs.
+      if (!(await handleSelectConversation(r.conversation.id))) return;
       setActiveNav("chats");
-      if (over) {
-        setMode(over.mode);
-        setSelected(over.participantIds);
-      }
+      // L'ouverture reprend le mode enregistré de la variante : on rétablit celui de la relance.
+      setMode(turn.mode);
+      if (over) setSelected(over.participantIds);
       const confirm = turn.mode === "projet" || needsCostConfirmation(estimateTurnCost({
         mode: turn.mode, participantIds: turn.participantIds, maxRounds, promptChars: text.length, historyChars,
       }));
@@ -1712,7 +1716,7 @@ export function App(): React.ReactElement {
               currentProject={currentProject}
               mode={mode}
               onSwitchProject={switchProject}
-              onSelectConversation={handleSelectConversation}
+              onSelectConversation={(id) => void handleSelectConversation(id)}
               onSwitchMode={(m: Mode) => setMode(m)}
               onExecuteCommand={handleCommand}
               onToggleRightPanel={toggleRightPanel}
@@ -2108,7 +2112,7 @@ export function App(): React.ReactElement {
         currentProject={currentProject}
         mode={mode}
         onSwitchProject={switchProject}
-        onSelectConversation={handleSelectConversation}
+        onSelectConversation={(id) => void handleSelectConversation(id)}
         onSwitchMode={(m: Mode) => setMode(m)}
         onExecuteCommand={handleCommand}
         onToggleRightPanel={toggleRightPanel}

@@ -118,6 +118,27 @@ describe("interface v2 : relancer et corriger la demande", () => {
     }
   });
 
+  it("pendant un tour, ni Relancer ni Corriger n'ouvrent de variante", async () => {
+    const commands = [];
+    const { ctx, page } = await open("rl-4", commands);
+    try {
+      let forks = 0;
+      page.on("request", (r) => { if (r.method() === "POST" && r.url().endsWith("/fork")) forks += 1; });
+      const box = page.getByRole("textbox", { name: "Message au conseil" });
+      await box.fill("E2E_STOP_PROBE suite");
+      await box.press("Enter");
+      await page.getByText("Génération simulée en cours.").waitFor();
+      const first = page.locator(".v2-turn").first();
+      await first.hover();
+      await first.getByRole("button", { name: "Corriger la demande" }).click();
+      await page.getByText("Un tour est en cours : attendez sa fin ou arrêtez-le.").first().waitFor();
+      assert.equal(forks, 0);
+      await page.getByRole("button", { name: "Arrêter", exact: true }).click();
+    } finally {
+      await ctx.close();
+    }
+  });
+
   it("sans IA choisie, Relancer prévient et ne crée rien", async () => {
     const commands = [];
     const { ctx, page } = await open("rl-3", commands);
