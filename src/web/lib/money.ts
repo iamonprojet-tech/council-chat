@@ -53,10 +53,11 @@ export function currencyOptions(fx: FxRates | null, chosen: string | null): stri
   return [...codes].sort();
 }
 
-/** « taux BCE du 14/10/2026 », suivi de « (dernier taux connu) » en repli. */
+const DAY = new Intl.DateTimeFormat("fr-FR", { day: "numeric", month: "short", year: "numeric", timeZone: "UTC" });
+
+/** « taux BCE du 14 oct. 2026 », suivi de « (dernier taux connu) » en repli. */
 export function fxNote(fx: FxRates): string {
-  const [, y, m, d] = DATE.exec(fx.date)!;
-  return `taux BCE du ${d}/${m}/${y}${fx.last_known ? " (dernier taux connu)" : ""}`;
+  return `taux BCE du ${DAY.format(new Date(`${fx.date}T00:00:00Z`))}${fx.last_known ? " (dernier taux connu)" : ""}`;
 }
 
 /** Conversion par l'euro (montant / taux source × taux cible) ; null si même devise ou taux absent. */
@@ -71,7 +72,7 @@ export function convert(amount: number, from: string, to: string, fx: FxRates | 
 /**
  * text : dans la devise choisie si converti ; estimate : converti, à marquer « estimation » ;
  * origin : « facturé 2,84 $ par Anthropic » (ou « montant d'origine 2,84 $ » si le fournisseur ne
- * facture pas sûrement dans cette devise) ; rate : « taux BCE du 14/10/2026 » ; unconverted : aucun taux.
+ * facture pas sûrement dans cette devise) ; rate : « taux BCE du 14 oct. 2026 » ; unconverted : aucun taux.
  */
 export interface Shown { text: string; estimate: boolean; origin: string | null; rate: string | null; unconverted: boolean }
 
@@ -84,7 +85,7 @@ export function showMoney(amount: number, from: string, to: string, fx: FxRates 
   return { text: formatMoney(value, to), estimate: true, origin: billed ?? `montant d'origine ${plain}`, rate: fxNote(fx!), unconverted: false };
 }
 
-/** Info-bulle ou ligne de détail : « estimation · facturé 2,84 $ par Anthropic · taux BCE du 14/10/2026 ». */
+/** Info-bulle ou ligne de détail : « estimation · facturé 2,84 $ par Anthropic · taux BCE du 14 oct. 2026 ». */
 export function moneyDetail(s: Shown): string {
   return [s.estimate ? "estimation" : null, s.origin, s.rate, s.unconverted ? "devise d'origine, aucun taux BCE" : null]
     .filter(Boolean).join(" · ");

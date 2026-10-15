@@ -39,7 +39,7 @@ describe("Réglages : devise d'affichage", () => {
       fx = FX;
       await page.reload({ waitUntil: "networkidle" });
       await settings();
-      await page.getByText("Conversion au taux BCE du 14/10/2026").waitFor();
+      await page.getByText("Taux disponibles (taux BCE du 14 oct. 2026)").waitFor();
       assert.deepEqual(await values(page), ["", "CNY", "EUR", "USD"]);
       await select.focus();
       assert.equal(await page.evaluate(() => document.activeElement?.id), "boby-currency");
@@ -49,7 +49,7 @@ describe("Réglages : devise d'affichage", () => {
 
       await page.reload({ waitUntil: "networkidle" });
       await settings();
-      await page.getByText("Conversion au taux BCE du 14/10/2026").waitFor();
+      await page.getByText("Taux disponibles (taux BCE du 14 oct. 2026)").waitFor();
       assert.equal(await select.inputValue(), "EUR");
       const back = page.waitForResponse((r) => r.url().endsWith("/api/settings/ui-prefs"));
       await select.selectOption("");

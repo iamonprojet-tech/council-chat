@@ -42,9 +42,9 @@ test("convert : USD→EUR = montant / taux USD ; autre→autre par l'euro ; sino
 
 test("showMoney : converti = estimation, origine facturée, date du taux", () => {
   const s = showMoney(2.84, "USD", "EUR", FX, ANTHROPIC);
-  assert.deepEqual(s, { text: `2,54${N}€`, estimate: true, origin: `facturé 2,84${N}$ par Anthropic`, rate: "taux BCE du 14/10/2026", unconverted: false });
-  assert.equal(moneyDetail(s), `estimation · facturé 2,84${N}$ par Anthropic · taux BCE du 14/10/2026`);
-  assert.equal(fxNote({ ...FX, last_known: true }), "taux BCE du 14/10/2026 (dernier taux connu)");
+  assert.deepEqual(s, { text: `2,54${N}€`, estimate: true, origin: `facturé 2,84${N}$ par Anthropic`, rate: "taux BCE du 14 oct. 2026", unconverted: false });
+  assert.equal(moneyDetail(s), `estimation · facturé 2,84${N}$ par Anthropic · taux BCE du 14 oct. 2026`);
+  assert.equal(fxNote({ ...FX, last_known: true }), "taux BCE du 14 oct. 2026 (dernier taux connu)");
   // Fournisseur qui ne facture pas (ou pas sûrement) dans la devise du montant : pas de « facturé par ».
   assert.equal(showMoney(2.84, "USD", "EUR", FX, DEEPSEEK).origin, `montant d'origine 2,84${N}$`);
   assert.equal(showMoney(2.84, "USD", "EUR", FX).origin, `montant d'origine 2,84${N}$`);
