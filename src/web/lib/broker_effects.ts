@@ -29,7 +29,11 @@ export interface BrokerEffect {
   quoi: string | null;
   depot: string | null;
   visibilite: string | null;
+  /** Dépôt public : lisible par tous (alerte rouge, spec 025 §7.1). */
+  public: boolean;
   notifies: string[];
+  /** Relance de CI : branche, PR liée, workflow qualifié (version), événement, jobs relancés et dépendants. */
+  scope: string[];
   combien: string | null;
   reversible: string | null;
   cout: string | null;
@@ -61,7 +65,7 @@ export function parseBrokerEffect(j: unknown): BrokerEffect | null {
   return {
     id: e.id as string, status: e.status as string, simulation: e.simulation === true, created_at: e.created_at as string, expires_at: str(e.expires_at),
     render_version: e.render_version, envelope_hash: e.envelope_hash as string, compte: str(e.compte), empreinte: str(e.empreinte),
-    quoi: str(a.quoi), depot: str(a.depot), visibilite: str(a.visibilite),
+    quoi: str(a.quoi), depot: str(a.depot), visibilite: str(a.visibilite), public: a.public === true, scope: ciScope(a),
     notifies: Array.isArray(a.notifies) ? a.notifies.filter((n): n is string => typeof n === "string") : [],
     combien: str(a.combien), reversible: str(a.reversible), cout: str(a.cout), texte: typeof a.texte === "string" ? a.texte : null,
     alertes: alerts.filter(isObj).filter((x) => str(x.code) !== null).map((x) => ({ code: x.code as string, detail: str(x.detail) })),
@@ -69,18 +73,33 @@ export function parseBrokerEffect(j: unknown): BrokerEffect | null {
   };
 }
 
-/** Faits du courtier : une ligne par information présente, aucune autre. */
+/** Périmètre d'une relance de CI, tel que l'aperçu le donne ; vide pour un autre type. */
+function ciScope(a: Record<string, unknown>): string[] {
+  const jobs = Array.isArray(a.jobs_relances) ? a.jobs_relances.filter((j): j is string => typeof j === "string") : [];
+  const pr = typeof a.pr === "number" || str(a.pr) ? `PR #${String(a.pr)}` : "";
+  return [
+    str(a.branche) ? `Branche : ${a.branche as string}` : "", pr, str(a.workflow) ? `Workflow : ${a.workflow as string}` : "",
+    str(a.evenement) ? `Événement : ${a.evenement as string}` : "", jobs.length ? `Jobs relancés : ${jobs.join(", ")}` : "",
+    str(a.jobs_dependants) ? `Jobs dépendants : ${a.jobs_dependants as string}` : "",
+  ].filter(Boolean);
+}
+
+/** Faits du courtier : une ligne par information présente, aucune autre (spec 025 §7.1). */
 export function brokerFacts(e: BrokerEffect): Fact[] {
   const facts: Fact[] = [];
   if (e.quoi) facts.push({ label: "Ce qui va se passer", value: e.quoi });
   if (e.depot) {
-    const detail = [e.visibilite ? `Visibilité : ${e.visibilite}` : "", e.notifies.length ? `Notifie : ${e.notifies.join(", ")}` : ""]
-      .filter(Boolean).join(". ");
-    facts.push(detail ? { label: "Destinataire", value: e.depot, detail } : { label: "Destinataire", value: e.depot });
+    const visibility = e.public ? "PUBLIC : lisible par tous" : e.visibilite ? `Visibilité : ${e.visibilite}` : "";
+    const detail = [visibility, ...e.scope, e.notifies.length ? `Notifie : ${e.notifies.join(", ")}` : ""].filter(Boolean).join(". ");
+    const where: Fact = detail ? { label: "Destinataire", value: e.depot, detail } : { label: "Destinataire", value: e.depot };
+    if (e.public) where.tone = "irrev";
+    facts.push(where);
   }
   if (e.combien) facts.push({ label: "Concerné", value: e.combien });
   if (e.reversible) facts.push(reversibleFact(e.reversible));
   if (e.cout) facts.push({ label: "Coût", value: e.cout });
+  if (e.compte) facts.push({ label: "Compte", value: `Agira en tant que @${e.compte}` });
+  if (e.empreinte) facts.push({ label: "Empreinte", value: e.empreinte });
   return facts;
 }
 
@@ -107,6 +126,13 @@ export function brokerDecisionBody(e: BrokerEffect, decision: "approved" | "deni
 /** « Modifier » : seul le texte d'un commentaire se modifie. */
 export function brokerEditable(e: BrokerEffect): boolean {
   return brokerDecidable(e) && e.texte !== null;
+}
+
+const ALERTE: Record<string, string> = { relance_deja_tentee: "Relance déjà tentée", depot_public: "PUBLIC : lisible par tous" };
+
+/** Libellé d'une alerte : son détail, sinon un libellé connu, sinon son code. */
+export function alertLabel(a: BrokerAlert): string {
+  return a.detail ?? ALERTE[a.code] ?? a.code;
 }
 
 const REFUS: Record<string, string> = {

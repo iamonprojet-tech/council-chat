@@ -293,10 +293,10 @@ describe("interface v2, À valider", () => {
       await page.locator(".v2av-decide__note", { hasText: "Se décide sur Telegram" }).waitFor();
       assert.equal(await page.locator(".v2av-facts, .v2av-go, .v2av-deny, .v2av-self").count(), 0);
 
-      // Courtier : cinq lignes, jamais « Préparé par ».
+      // Courtier : les rubriques de son aperçu (spec 025 §7.1), jamais « Préparé par ».
       await row(page, "PR #412").click();
       await page.locator(".v2av-box__body", { hasText: "Le cache n’expire jamais" }).waitFor();
-      assert.deepEqual(await factLabels(page), ["Ce qui va se passer", "Destinataire", "Concerné", "Réversible", "Coût"]);
+      assert.deepEqual(await factLabels(page), ["Ce qui va se passer", "Destinataire", "Concerné", "Réversible", "Coût", "Compte", "Empreinte"]);
       assert.equal(await page.locator(".v2av-rev").textContent(), "Oui, supprimable");
       assert.equal(await page.locator(".v2av-alerts li").textContent(), "@mbertin");
       assert.equal(await page.locator(".v2av-self").count(), 0, "aucune source à ouvrir");

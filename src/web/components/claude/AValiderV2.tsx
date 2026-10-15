@@ -15,7 +15,7 @@ import {
   type AgenticRun, type EngineRun, type Fact, type InboxItem, type InboxTab, type PendingTool, type Workflow,
 } from "../../lib/a_valider.ts";
 import {
-  brokerApprovable, brokerDecidable, brokerDecisionBody, brokerEditable, brokerError, brokerFacts, brokerItems, brokerRetryable, parseBrokerEffect,
+  alertLabel, brokerApprovable, brokerDecidable, brokerDecisionBody, brokerEditable, brokerError, brokerFacts, brokerItems, brokerRetryable, parseBrokerEffect,
   type BrokerEffect,
 } from "../../lib/broker_effects.ts";
 import { lookFor } from "../../lib/pixel_avatars.ts";
@@ -363,7 +363,7 @@ function Preview({ d, draft, editing, onDraft, onEdit }: PreviewProps): React.Re
     <div className="v2av-preview">
       {e.alertes.length > 0 && (
         <ul className="v2av-alerts">
-          {e.alertes.map((a, i) => <li key={i}><TriangleAlert aria-hidden="true" />{a.detail ?? a.code}</li>)}
+          {e.alertes.map((a, i) => <li key={i}><TriangleAlert aria-hidden="true" />{alertLabel(a)}</li>)}
         </ul>
       )}
       {e.texte !== null && (
@@ -375,8 +375,6 @@ function Preview({ d, draft, editing, onDraft, onEdit }: PreviewProps): React.Re
           <div className="v2av-box">
             <div className="v2av-box__head">
               {e.depot && <><span>Dépôt</span><span>{e.depot}</span></>}
-              {e.compte && <><span>Compte</span><span>{e.compte}</span></>}
-              {e.empreinte && <><span>Empreinte</span><span className="v2av-mono">{e.empreinte}</span></>}
             </div>
             {editing === null ? (
               <div className="v2av-box__body">{e.texte}</div>

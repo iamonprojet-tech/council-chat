@@ -1,7 +1,7 @@
 import { strict as assert } from "node:assert";
 import { describe, it } from "node:test";
 import {
-  brokerApprovable, brokerDecidable, brokerDecisionBody, brokerEditable, brokerError, brokerFacts, brokerItems, brokerRetryable, parseBrokerEffect,
+  alertLabel, brokerApprovable, brokerDecidable, brokerDecisionBody, brokerEditable, brokerError, brokerFacts, brokerItems, brokerRetryable, parseBrokerEffect,
   type BrokerEffect,
 } from "./broker_effects.ts";
 
@@ -50,6 +50,8 @@ describe("broker_effects (adaptateur du courtier)", () => {
       { label: "Concerné", value: "1 commentaire, 230 caractères" },
       { label: "Réversible", value: "Oui, supprimable", detail: "Les notifications déjà envoyées restent", tone: "rev" },
       { label: "Coût", value: "0 €" },
+      { label: "Compte", value: "Agira en tant que @nadia" },
+      { label: "Empreinte", value: "ABCD-1234" },
     ]);
     assert.deepEqual(brokerDecisionBody(e, "denied"), { decision: "denied", shown_envelope_hash: "abcd1234", render_version: 1, csrf: "c".repeat(64) });
     assert.equal(brokerDecidable(e), true);
@@ -72,12 +74,26 @@ describe("broker_effects (adaptateur du courtier)", () => {
     assert.equal(brokerEditable(rerun), false);
     assert.equal(brokerEditable({ ...rerun, status: "proposee" }), false);
     assert.deepEqual(brokerFacts(rerun)[1], { label: "Destinataire", value: "d" });
-    assert.deepEqual(brokerFacts(parseBrokerEffect({ ...EFFECT, effect: { ...EFFECT.effect, apercu: "x" } }) as BrokerEffect), []);
+    assert.deepEqual(brokerFacts(parseBrokerEffect({ ...EFFECT, effect: { ...EFFECT.effect, apercu: "x" } }) as BrokerEffect).map((f) => f.label), ["Compte", "Empreinte"]);
   });
 
   it("refus du serveur en clair", () => {
     assert.equal(brokerError({ ok: false, error: "conflit" }, 409), "La proposition a changé, relisez-la.");
     assert.equal(brokerError({ ok: false, error: "halt" }, 409), "Refusé : halt");
     assert.equal(brokerError(null, 502), "Refusé (HTTP 502)");
+  });
+
+  it("relance de CI : tout le périmètre affiché, dépôt public signalé, alertes lisibles", () => {
+    const ci = parseBrokerEffect({ ...EFFECT, effect: { ...EFFECT.effect, apercu: {
+      quoi: "Relancer", depot: "vallaud/api", public: true, visibilite: "public", branche: "feat/x", pr: 418,
+      workflow: "ci.yml (version 1a2b, qualifiée)", evenement: "pull_request", jobs_relances: ["tests", 3, "lint"], jobs_dependants: "aucun",
+      combien: "2 jobs", reversible: "Non : ne se défait pas", cout: "inconnu", alertes: [{ code: "relance_deja_tentee" }],
+    } } }) as BrokerEffect;
+    assert.deepEqual(brokerFacts(ci)[1], { label: "Destinataire", value: "vallaud/api", tone: "irrev",
+      detail: "PUBLIC : lisible par tous. Branche : feat/x. PR #418. Workflow : ci.yml (version 1a2b, qualifiée). Événement : pull_request. Jobs relancés : tests, lint. Jobs dépendants : aucun" });
+    assert.equal(alertLabel(ci.alertes[0]), "Relance déjà tentée");
+    assert.equal(alertLabel({ code: "inconnu", detail: null }), "inconnu");
+    assert.equal(alertLabel({ code: "mention", detail: "@x" }), "@x");
+    assert.deepEqual(parseBrokerEffect({ ...EFFECT, effect: { ...EFFECT.effect, apercu: { pr: "12" } } })!.scope, ["PR #12"]);
   });
 });
