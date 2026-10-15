@@ -11,11 +11,12 @@ import Fastify from "fastify";
 import { parseSendCommand } from "./app.ts";
 import { getConnector } from "./connectors/registry.ts";
 import { PerplexityChatConnector } from "./connectors/perplexity-chat.ts";
-import { FILES_BLOCK_HEADER, type AskRequest, type ReplyChunk, type ReplyHandle } from "./connectors/types.ts";
+import { FILES_BLOCK_HEADER, type AskRequest, type Connector, type ReplyChunk, type ReplyHandle } from "./connectors/types.ts";
 import { registerConversationFileRoutes } from "./conversation_files.ts";
-import { createConversation, listMessages, setContextPath } from "./db.ts";
+import { createConversation, listMessages, setContextPath, setSetting } from "./db.ts";
 import { upsertEntry } from "./mcp/gateway/tools_registry.ts";
-import { attachmentRequest, runTurn } from "./orchestrator.ts";
+import { applyFastPool } from "./council/fast_pool.ts";
+import { attachmentParticipants, attachmentRequest, runTurn } from "./orchestrator.ts";
 
 const app = Fastify();
 registerConversationFileRoutes(app);
@@ -98,6 +99,20 @@ test("une IA en ligne de commande qui ne coupe pas ses outils est retirée du to
     assert.equal(listMessages(conv.id).filter((m) => m.role === "assistant").length, 0);
   } finally {
     Object.defineProperty(mock, "kind", { value: originalKind, configurable: true });
+  }
+});
+
+test("sous-pool rapide : une IA sûre de la sélection répond quand le pool ne garde que des IA à outils", () => {
+  const cli = (id: string): Connector => ({ ...getConnector("mock")!, id, displayName: id, kind: "cli" });
+  const selected = [cli("claude"), cli("codex")];
+  setSetting("council.fast_pool.enabled", "true");
+  try {
+    const pool = applyFastPool(selected, "lis", "group").participants;
+    assert.deepEqual(pool.map((p) => p.id), ["codex"]);
+    const out = attachmentParticipants(pool, selected);
+    assert.deepEqual([out.participants.map((p) => p.id), out.removed.map((p) => p.id)], [["claude"], ["codex"]]);
+  } finally {
+    setSetting("council.fast_pool.enabled", "false");
   }
 });
 

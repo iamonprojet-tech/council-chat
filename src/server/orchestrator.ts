@@ -175,6 +175,16 @@ async function computeGroundingSystem(
 /** IA en ligne de commande qui savent tourner sans aucun outil (Claude : `--tools ""` ; Kimi : agent sans outil). */
 const NO_TOOLS_CLI = new Set(["claude", "kimi"]);
 
+/**
+ * IA d'un tour avec pièce jointe : celles en ligne de commande qui ne savent pas couper leurs
+ * outils sont retirées ; si le sous-pool rapide n'en laisse aucune, on reprend les IA sûres de la sélection.
+ */
+export function attachmentParticipants(pool: Connector[], selected: Connector[]): { participants: Connector[]; removed: Connector[] } {
+  const unsafe = (p: Connector) => p.kind === "cli" && !NO_TOOLS_CLI.has(p.id);
+  const safe = pool.filter((p) => !unsafe(p));
+  return { participants: safe.length > 0 ? safe : selected.filter((p) => !unsafe(p)), removed: pool.filter(unsafe) };
+}
+
 /** Plan v3 2.5 — le tour en cours porte-t-il une pièce jointe ? Posé par runTurnInner, lu par runConnector. */
 const attachmentTurn = new AsyncLocalStorage<{ files: boolean }>();
 
@@ -684,6 +694,7 @@ async function runTurnInner(input: SendCommand, emit: Emit, signal?: AbortSignal
     // Council rapide (gated `council.fast_pool.enabled`) : sous-pool de modèles
     // vifs par défaut → latence réduite. Council 8-IA complet "sur demande"
     // (« council complet »). Filet anti-pool-vide à l'intérieur. OFF ⇒ inchangé.
+    const selected = participants;
     participants = applyFastPool(participants, text, mode).participants;
 
     // Contexte antérieur (avant le message courant), borné selon le mode.
@@ -808,10 +819,10 @@ async function runTurnInner(input: SendCommand, emit: Emit, signal?: AbortSignal
       // Les IA en ligne de commande qui ne savent pas couper leurs outils sont
       // retirées de tout le tour (juge et chef compris) : elles verraient le
       // fichier, ou les réponses qui le reprennent, avec leurs outils ouverts.
-      const unsafe = participants.filter((p) => p.kind === "cli" && !NO_TOOLS_CLI.has(p.id));
-      if (unsafe.length > 0) {
-        participants = participants.filter((p) => !unsafe.includes(p));
-        emit({ type: "error", message: `${unsafe.map((p) => p.displayName).join(", ")} : pièces jointes non lues sans outils, retiré(s) de ce tour.` });
+      const { participants: safe, removed } = attachmentParticipants(participants, selected);
+      participants = safe;
+      if (removed.length > 0) {
+        emit({ type: "error", message: `${removed.map((p) => p.displayName).join(", ")} : pièces jointes non lues sans outils, retiré(s) de ce tour.` });
       }
       if (participants.length === 0) {
         emit({ type: "turn.complete", conversationId });
