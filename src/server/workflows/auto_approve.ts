@@ -23,6 +23,7 @@
 
 import { getEntry, type ToolRegistryEntry } from "../mcp/gateway/tools_registry.ts";
 import type { WorkflowStepSpec } from "./types.ts";
+import { hasOutboundChannel } from "./outbound.ts";
 
 /** Capabilities qui interdisent l'auto-approve (any → blocks). */
 const BLOCKING_CAPABILITIES = new Set([
@@ -87,14 +88,10 @@ export function canAutoApprove(dag: WorkflowStepSpec[]): AutoApproveDecision {
     // sortie d'un step amont (depends_on non vide), une donnée amont
     // potentiellement sensible (ex: contenu d'un fichier lu) peut fuir dans ce
     // paramètre sortant. On REFUSE l'auto-approve d'une telle chaîne (le clic Bibi
-    // reste). Marqueurs d'« appel externe » selon le chemin de registre :
-    //   - `credential_required` : gateway bootstrap (tavily/perplexity/brave,
-    //     gmail/github reads) — ces outils n'ont PAS `external_read` (cf.
-    //     bootstrap.ts), keyer dessus seul raterait les vrais outils d'exfil ;
-    //   - `external_read` : catalogue integrations (intégrations marketplace).
+    // reste). Marqueurs d'« appel externe » : voir `outbound.ts`.
     // Des lectures INDÉPENDANTES (depends_on vide) restent auto-approuvables ; une
     // chaîne 100% locale (filesystem→filesystem, sans credential) aussi.
-    const isOutbound = caps.includes("external_read") || caps.includes("credential_required");
+    const isOutbound = hasOutboundChannel(caps);
     if (isOutbound && step.depends_on.length > 0) {
       blockers.push({
         tool_id: step.tool_id,
