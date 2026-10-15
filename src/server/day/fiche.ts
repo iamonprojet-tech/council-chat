@@ -5,8 +5,6 @@
 // déduit d'un nom d'outil, seulement des capacités déclarées au registre et
 // des arguments signés lus selon un schéma connu.
 
-import { hasOutboundChannel } from "../workflows/outbound.ts";
-
 export interface Champ {
   valeur: string | null;
 }
@@ -28,13 +26,18 @@ export interface Fiche {
 
 const champ = (valeur: string | null): Champ => ({ valeur });
 
+export const EXTERNAL_READ = "Non ; l’outil interroge un service extérieur, ce qui lui est envoyé ne se reprend pas";
+
 /** Capacités déclarées au registre ; `null` : outil absent du registre. */
 export function reversibleFromCapabilities(capabilities: readonly string[] | null): string | null {
   if (!capabilities) return null;
   if (capabilities.includes("irreversible")) return "Non ; outil déclaré irréversible";
   if (capabilities.includes("monetary")) return "Non ; outil déclaré avec dépense d’argent";
-  // Même une lecture : ses arguments partent à l'extérieur (règle de `workflows/auto_approve.ts`).
-  if (hasOutboundChannel(capabilities)) return "Non ; l’outil appelle un service extérieur, ce qui lui est envoyé ne se reprend pas";
+  // Même une lecture : ses arguments partent vers un service extérieur, canal
+  // sortant que `workflows/auto_approve.ts` refuse d'auto-approuver en chaîne.
+  // `credential_required` seul ne le prouve pas (posé aussi sur des outils
+  // locaux à scope) : inconnu.
+  if (capabilities.includes("external_read")) return EXTERNAL_READ;
   return null;
 }
 
