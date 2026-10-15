@@ -110,6 +110,10 @@ describe("interface v3 : carte de décision", () => {
       await wait.getByRole("heading", { name: "Vous attendent" }).waitFor();
       assert.equal(await wait.locator("[data-slot=card-stack]").getAttribute("data-stack-count"), "2");
       await card(page).getByRole("heading", { name: RUNS["dc-a"] }).waitFor();
+      for (const t of ["dc-b", "dc-a"]) {
+        await card(page).getByRole("button", { name: "Suivante" }).click(); // « Suivante » fait tourner la pile
+        await card(page).getByRole("heading", { name: RUNS[t] }).waitFor();
+      }
       await card(page).focus();
       await page.keyboard.press("Enter");
       await card(page).getByRole("heading", { name: RUNS["dc-b"] }).waitFor();

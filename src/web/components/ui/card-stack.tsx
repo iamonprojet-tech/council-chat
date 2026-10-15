@@ -1,7 +1,7 @@
 // Adapté de Hermes Desktop (Nous Research), apps/desktop/src/components/ui/card-stack.tsx,
 // révision d923a5eb, licence MIT. Copyright (c) 2025 Nous Research.
 // Voir THIRD_PARTY_NOTICES.md.
-// Repris : une silhouette, carte de devant gardée, départ et promotion. Retiré : le glissé au doigt.
+// Repris : une silhouette, départ et promotion. Retirés : le glissé au doigt, la carte de devant retenue ici.
 import { AnimatePresence, motion, useReducedMotion } from "motion/react";
 import { type ReactNode, useLayoutEffect, useRef, useState } from "react";
 
@@ -22,11 +22,8 @@ const DEPARTURE = { duration: 0.18, ease: EASE };
 
 export function CardStack<T>({ items, getKey, children, surfaceClassName }: CardStackProps<T>) {
   const [height, setHeight] = useState(0);
-  const [frontKey, setFrontKey] = useState<string | undefined>(() => (items[0] ? getKey(items[0]) : undefined));
-  // La carte lue reste devant quand une demande plus récente arrive.
-  const front = items.find((item) => getKey(item) === frontKey) ?? items[0];
+  const front = items[0]; // l'appelant le garde stable (la demande lue) quand d'autres arrivent
   const currentKey = front ? getKey(front) : undefined;
-  useLayoutEffect(() => setFrontKey(currentKey), [currentKey]);
   const reduced = useReducedMotion();
   const content = useRef<HTMLDivElement>(null);
 
