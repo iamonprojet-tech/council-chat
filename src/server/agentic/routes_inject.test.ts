@@ -218,6 +218,57 @@ describe("accord lié à l'action vue (POST /api/agentic/runs/:id/approve)", () 
     assert.equal(await attempts(run.id), 1);
   });
 
+  // S.2 — refus lié (nouveaux écrans) : `strict: true` exige la confirmation et l'empreinte vues.
+  it("refus strict depuis un vieil onglet : A vue, remplacée par B, refus portant A → 409, B intacte", async () => {
+    const { createPendingConfirm, getPendingConfirm } = await import("../mcp/gateway/human_confirm.ts");
+    const { getRun, updateRun } = await import("./store.ts");
+    const { run, confirmation: a, shown } = await paused();
+    const b = createPendingConfirm({ user_id: "bibi", tool_id: "fixture.write", args: { path: "b.txt" }, risk_level: "high", reason: "fixture", server: "fixture", conversationId: run.conversation_id });
+    updateRun(run.id, { confirm_id: b.id });
+    const res = await approve(run.id, { decision: "denied", strict: true, confirm_id: a.id, action_sha256: shown.action_sha256 });
+    assert.equal(res.statusCode, 409, res.body);
+    assert.equal(res.json().code, "CONFIRM_STALE");
+    assert.equal(getPendingConfirm(b.id)?.status, "pending");
+    assert.equal(getRun(run.id)?.confirm_id, b.id);
+    assert.equal(getRun(run.id)?.status, "needs_confirm");
+    assert.equal(await attempts(run.id), 0);
+  });
+
+  it("refus strict sans la confirmation ou sans l'empreinte → 409, rien consommé", async () => {
+    const { getPendingConfirm } = await import("../mcp/gateway/human_confirm.ts");
+    const { getRun } = await import("./store.ts");
+    const { run, confirmation, shown } = await paused();
+    for (const [payload, code] of [
+      [{ decision: "denied", strict: true }, "CONFIRM_STALE"],
+      [{ decision: "denied", strict: true, action_sha256: shown.action_sha256 }, "CONFIRM_STALE"],
+      [{ decision: "denied", strict: true, confirm_id: confirmation.id }, "ACTION_CHANGED"],
+      [{ decision: "denied", strict: "true" }, "INVALID_STRICT"],
+    ] as const) {
+      const res = await approve(run.id, payload);
+      assert.equal(res.statusCode, code === "INVALID_STRICT" ? 400 : 409, res.body);
+      assert.equal(res.json().code, code);
+    }
+    assert.equal(getPendingConfirm(confirmation.id)?.status, "pending");
+    assert.equal(getRun(run.id)?.status, "needs_confirm");
+  });
+
+  it("refus strict d'un autre utilisateur → 403, rien consommé", async () => {
+    const { getPendingConfirm } = await import("../mcp/gateway/human_confirm.ts");
+    const { run, confirmation, shown } = await paused();
+    const res = await app.inject({ method: "POST", url: `/api/agentic/runs/${run.id}/approve`, headers: { cookie, "x-boby-user": "intrus" }, payload: { decision: "denied", strict: true, confirm_id: confirmation.id, action_sha256: shown.action_sha256 } });
+    assert.equal(res.statusCode, 403, res.body);
+    assert.equal(getPendingConfirm(confirmation.id)?.status, "pending");
+  });
+
+  it("refus strict correct → appliqué", async () => {
+    const { getPendingConfirm } = await import("../mcp/gateway/human_confirm.ts");
+    const { run, confirmation, shown } = await paused();
+    const res = await approve(run.id, { decision: "denied", strict: true, confirm_id: confirmation.id, action_sha256: shown.action_sha256 });
+    assert.equal(res.statusCode, 200, res.body);
+    assert.equal(res.json().decision, "denied");
+    assert.equal(getPendingConfirm(confirmation.id)?.status, "denied");
+  });
+
   it("POST /api/tools/confirm ne décide pas la confirmation d'un run agentique", async () => {
     const { getPendingConfirm } = await import("../mcp/gateway/human_confirm.ts");
     const { run, confirmation } = await paused();

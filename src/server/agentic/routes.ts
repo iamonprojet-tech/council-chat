@@ -270,6 +270,7 @@ export function registerAgenticRoutes(app: FastifyInstance): void {
       decision?: "approved" | "denied" | "approve" | "reject";
       confirm_id?: unknown;
       action_sha256?: unknown;
+      strict?: unknown;
     };
     const user_id = userIdFromReq(req);
 
@@ -277,6 +278,9 @@ export function registerAgenticRoutes(app: FastifyInstance): void {
     if (!run) return reply.code(404).send({ ok: false, error: "run introuvable" });
     if (run.user_id !== user_id) {
       return reply.code(403).send({ ok: false, error: "run appartient à un autre utilisateur" });
+    }
+    if (b.strict !== undefined && typeof b.strict !== "boolean") {
+      return reply.code(400).send({ ok: false, code: "INVALID_STRICT", error: "strict : booléen attendu" });
     }
     if (run.status !== "needs_confirm" || !run.confirm_id || !run.pending || !run.pending_tool_id) {
       return reply.code(400).send({
@@ -307,7 +311,8 @@ export function registerAgenticRoutes(app: FastifyInstance): void {
     // Accord lié à l'action vue : approuver exige la confirmation affichée et
     // l'empreinte de son action (outil, arguments, serveur). Un refus n'exécute
     // rien : accepté sans elles (anciens clients), vérifié si elles sont fournies.
-    if (decision === "approved" || b.confirm_id !== undefined || b.action_sha256 !== undefined) {
+    // S.2 — `strict: true` (nouveaux écrans) les exige aussi pour le refus.
+    if (b.strict === true || decision === "approved" || b.confirm_id !== undefined || b.action_sha256 !== undefined) {
       if (b.confirm_id !== run.confirm_id) {
         return reply.code(409).send({ ok: false, code: "CONFIRM_STALE", error: "La confirmation affichée n'est plus celle du run : relisez l'action avant de décider." });
       }
