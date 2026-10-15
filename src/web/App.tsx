@@ -62,6 +62,7 @@ import { playSuccessSound, playErrorSound, playCooldownSound } from "./lib/sound
 import { useUIStore } from "./store/uiStore.ts";
 import { ClaudeShell } from "./components/claude/ClaudeShell.tsx";
 import { classifyWhoami, resolveClassroomAuthGate, resolveV3AuthGate } from "./lib/v3_auth_gate.ts";
+import { takeNavLink } from "./lib/nav_link.ts";
 import {
   isConnectorSelectable,
   keepSelectableSelection,
@@ -458,10 +459,29 @@ export function App(): React.ReactElement {
     }
   };
 
+  // Lien direct (app Mac) : ?nav=inbox ou ?nav=new, lu après le chargement de la conversation
+  // de départ (sinon elle remplacerait la nouvelle demande), puis à chaque popstate.
+  const startupDone = useRef(false);
+  const applyNavLink = useRef<() => void>(() => {});
+  applyNavLink.current = () => {
+    const taken = startupDone.current ? takeNavLink(window.location.href) : null;
+    if (!taken) return;
+    window.history.replaceState(window.history.state, "", taken.rest);
+    landedRef.current = true;
+    if (taken.link === "inbox") setActiveNav("inbox");
+    else void handleCreateConversation();
+  };
+  useEffect(() => {
+    const onPop = (): void => applyNavLink.current();
+    window.addEventListener("popstate", onPop);
+    return () => window.removeEventListener("popstate", onPop);
+  }, []);
+
   // --- Montage applicatif : connecteurs, settings, conversation, WebSocket ---
   // Ne se déclenche QUE quand l'utilisateur est authentifié.
   useEffect(() => {
     if (authState !== "authed") return;
+    startupDone.current = false;
     void (async () => {
       const list = await reloadConnectors();
       const ok = selectableConnectorIds(list);
@@ -535,6 +555,8 @@ export function App(): React.ReactElement {
         }
         await reloadConversations();
       }
+      startupDone.current = true;
+      applyNavLink.current();
     })();
 
     // Assign le ref AVANT connectWs : sinon il y aurait une fenêtre

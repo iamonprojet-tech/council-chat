@@ -1,0 +1,51 @@
+// Lien direct (app Mac) contre le vrai serveur de labo : `?nav=inbox` ouvre « À valider »
+// au chargement, `?nav=new` posé par history.pushState + popstate ouvre une nouvelle
+// demande sans recharger la page ; le paramètre disparaît de l'adresse dans les deux cas.
+
+import { strict as assert } from "node:assert";
+import { after, before, describe, it } from "node:test";
+
+import { startHarness } from "./harness.mjs";
+
+let harness;
+
+before(async () => {
+  harness = await startHarness({ port: 8951 });
+}, { timeout: 120_000 });
+
+after(async () => {
+  if (harness) await harness.close();
+});
+
+describe("lien direct ?nav=", () => {
+  it("inbox au chargement, new par popstate, adresse nettoyée", async () => {
+    const { ctx, page } = await harness.newPage();
+    const errors = [];
+    page.on("pageerror", (e) => errors.push(String(e)));
+    try {
+      const on = await page.evaluate(async () => (await fetch("/api/settings/features", {
+        method: "POST", credentials: "same-origin", headers: { "content-type": "application/json" },
+        body: JSON.stringify({ key: "ui.v2.enabled", value: true }),
+      })).json());
+      assert.equal(on.ok, true, JSON.stringify(on));
+
+      await page.goto(`${harness.baseUrl}/?nav=inbox`, { waitUntil: "networkidle" });
+      const inbox = page.locator("nav[aria-label=\"Espaces\"] button.v2-nrow--here", { hasText: "À valider" });
+      await inbox.waitFor();
+      assert.equal(new URL(page.url()).search, "");
+
+      const created = page.waitForResponse((r) => r.url().endsWith("/api/conversations") && r.request().method() === "POST");
+      const before = await page.evaluate(() => performance.getEntriesByType("navigation").length);
+      await page.evaluate(() => {
+        history.pushState(null, "", "/?nav=new");
+        window.dispatchEvent(new PopStateEvent("popstate"));
+      });
+      assert.equal((await created).status(), 200);
+      assert.equal(new URL(page.url()).search, "");
+      assert.equal(await page.evaluate(() => performance.getEntriesByType("navigation").length), before, "aucun rechargement");
+      assert.deepEqual(errors, []);
+    } finally {
+      await ctx.close();
+    }
+  });
+});
