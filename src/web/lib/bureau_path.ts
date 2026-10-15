@@ -2,7 +2,7 @@
 // lui-même repris tel quel de shahar061/the-office (ISC), office/engine/pathfinding.ts @ 9a11be7 —
 // voir THIRD_PARTY_NOTICES.md. Repris sans changement de logique : chemin en largeur sur une grille
 // de cases praticables, 4 directions, sans diagonale. Dans boby, la grille est celle du bureau
-// (office_scene.ts, `GRID`).
+// (office_scene.ts, `GRID`). Modifications : cases numérotées dans des tableaux typés et file à curseur (bien plus rapide).
 
 export interface Walkable {
   width: number;
@@ -26,26 +26,27 @@ export function findPath(map: Walkable, start: Point, goal: Point): Point[] | nu
   if (start.x === goal.x && start.y === goal.y) return [];
   if (!map.isWalkable(goal.x, goal.y)) return null;
 
-  const key = (p: Point) => `${p.x},${p.y}`;
-  const visited = new Set<string>();
-  const parent = new Map<string, Point>();
+  const key = (p: Point) => p.y * map.width + p.x;
+  const visited = new Uint8Array(map.width * map.height);
+  const parent = new Int32Array(map.width * map.height);
   const queue: Point[] = [start];
-  visited.add(key(start));
+  visited[key(start)] = 1;
 
-  while (queue.length > 0) {
-    const current = queue.shift()!;
+  for (let head = 0; head < queue.length; head++) {
+    const current = queue[head];
 
     for (const dir of DIRECTIONS) {
       const next: Point = { x: current.x + dir.x, y: current.y + dir.y };
+      // Hors grille d'abord : une clé numérique hors grille désignerait une autre case.
+      if (!map.isWalkable(next.x, next.y)) continue;
       const nextKey = key(next);
+      if (visited[nextKey]) continue;
 
-      if (visited.has(nextKey) || !map.isWalkable(next.x, next.y)) continue;
-
-      visited.add(nextKey);
-      parent.set(nextKey, current);
+      visited[nextKey] = 1;
+      parent[nextKey] = key(current);
 
       if (next.x === goal.x && next.y === goal.y) {
-        return reconstructPath(parent, start, goal);
+        return reconstructPath(parent, key(start), key(goal), map.width);
       }
 
       queue.push(next);
@@ -55,15 +56,10 @@ export function findPath(map: Walkable, start: Point, goal: Point): Point[] | nu
   return null;
 }
 
-function reconstructPath(parent: Map<string, Point>, start: Point, goal: Point): Point[] {
+function reconstructPath(parent: Int32Array, start: number, goal: number, width: number): Point[] {
   const path: Point[] = [];
-  let current = goal;
-  const key = (p: Point) => `${p.x},${p.y}`;
-
-  while (!(current.x === start.x && current.y === start.y)) {
-    path.unshift(current);
-    current = parent.get(key(current))!;
+  for (let current = goal; current !== start; current = parent[current]) {
+    path.unshift({ x: current % width, y: Math.floor(current / width) });
   }
-
   return path;
 }

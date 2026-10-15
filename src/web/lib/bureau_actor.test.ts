@@ -26,14 +26,12 @@ test("aucun chemin ne traverse un meuble ni un mur : toutes les paires de places
     if (a === b || (a.x === b.x && a.y === b.y)) continue;
     const m = walk(a, b);
     assert.ok(m.path && m.path.length >= 2, `chemin de ${a.x},${a.y} à ${b.x},${b.y}`);
-    for (let i = 1; i < m.path.length; i++) {
-      const [x0, y0] = m.path[i - 1], [x1, y1] = m.path[i];
-      assert.ok(x0 === x1 || y0 === y1, "de case en case, sans diagonale");
-      const n = Math.max(Math.abs(x1 - x0), Math.abs(y1 - y0));
-      for (let k = 0; k <= n; k++) {
-        const x = x0 + ((x1 - x0) * k) / n, y = y0 + ((y1 - y0) * k) / n;
-        assert.ok(!blocked(x, y), `${a.x},${a.y} → ${b.x},${b.y} traverse un meuble en ${x},${y}`);
-      }
+    // D'une case libre à une case voisine libre : les pieds ne quittent jamais l'union des deux cases.
+    const path = m.path;
+    for (let i = 0; i < path.length; i++) {
+      const [x, y]: readonly [number, number] = path[i];
+      assert.ok(!blocked(x, y), `${a.x},${a.y} → ${b.x},${b.y} traverse un meuble en ${x},${y}`);
+      if (i > 0) assert.equal(Math.abs(x - path[i - 1][0]) + Math.abs(y - path[i - 1][1]), CELL, "de case en case, sans diagonale");
     }
   }
 });
@@ -86,6 +84,21 @@ test("pose assise à l'arrivée : la place et ses jambes coupées ; rien en chem
   // Départ : debout sur la case de sa chaise, sans glisser depuis le siège.
   const [cx, cy] = seatCell(from);
   assert.deepEqual(m.path?.[0], [cx * CELL + CELL / 2 - 8, (cy + 1) * CELL - 24]);
+});
+
+test("contourne un collègue immobile s'il le peut ; sinon passe quand même", () => {
+  const from = deskSpot("kimi");
+  const to = assignSpots([{ key: "kimi", place: "meeting" }]).get("kimi") as Spot;
+  const cells = (m: Motion) => new Set((m.path ?? []).map(([x, y]) => `${(x + 8 - CELL / 2) / CELL},${(y + 24) / CELL - 1}`));
+  const free = walk(from, to);
+  // Un collègue posé sur le chemin libre (hors départ et arrivée) : le trajet l'évite.
+  const on = (free.path ?? [])[Math.floor((free.path ?? []).length / 2)];
+  const other: Spot = { x: on[0], y: on[1], room: "open", pose: "front", seated: false };
+  assert.ok(cells(free).has(seatCell(other).join()));
+  const round = moveTo(moveTo(undefined, from, 0, true), to, 0, true, [other]);
+  assert.ok(round.path && !cells(round).has(seatCell(other).join()));
+  // Seul passage bloqué (la chaise d'arrivée elle-même) : on garde le chemin.
+  assert.ok(moveTo(moveTo(undefined, from, 0, true), to, 0, true, [to]).path);
 });
 
 test("mouvement réduit : placement immédiat ; même place : rien ; demi-tour sans saut", () => {

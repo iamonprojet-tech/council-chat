@@ -2,10 +2,11 @@
 // lui-même adapté de shahar061/the-office (ISC), office/characters/Character.ts @ 9a11be7 —
 // voir THIRD_PARTY_NOTICES.md. Repris : la marche à 48 px/s de case en case, en visant le centre bas
 // de chaque case, direction donnée par l'axe dominant (`updateWalk`, l. 768-816) ; la pose assise :
-// arrivée sur la case de la chaise, puis le personnage glisse vers le siège et ses jambes sont coupées
+// arrivée sur la case de la chaise, puis le personnage est posé sur le siège et ses jambes sont coupées
 // (`applySitPose`, l. 233-251 ; décalages et coupes propres à nos places, `Spot` et `spriteBox`).
 // Modifications : sans Pixi ni état mutable (la pose se calcule à l'instant t) ; trajet plafonné à 6 s
-// (décision D6) ; nouvel état en pleine marche : on repart d'où l'on est ; pas toutes les 8 px.
+// (décision D6) ; nouvel état en pleine marche : on repart d'où l'on est ; pas toutes les 8 px ; le
+// chemin contourne les collègues immobiles quand c'est possible.
 // Seule la position est animée : la place (`spot`) est la destination dès le départ, et la liste
 // « Qui fait quoi », les bulles et les panneaux suivent l'état sans attendre la fin de la marche.
 
@@ -73,10 +74,10 @@ export function isWalking(m: Motion, now: number): boolean {
 
 /**
  * Nouvelle place : trajet par la grille depuis la chaise de l'ancienne place (ou depuis le point
- * atteint, si l'IA marchait encore) ; placement immédiat sans animation (mouvement réduit, pause)
- * ou s'il n'existe aucun chemin.
+ * atteint, si l'IA marchait encore), en contournant les cases des collègues immobiles (`avoid`) s'il
+ * existe un tel chemin ; placement immédiat sans animation (mouvement réduit, pause) ou sans chemin.
  */
-export function moveTo(m: Motion | undefined, spot: Spot, now: number, animate: boolean): Motion {
+export function moveTo(m: Motion | undefined, spot: Spot, now: number, animate: boolean, avoid: ReadonlyArray<Spot> = []): Motion {
   if (!m) return { spot, path: null, start: now, ms: 0 };
   if (m.spot.x === spot.x && m.spot.y === spot.y) return m;
   const placed: Motion = { spot, path: null, start: now, ms: 0 };
@@ -91,7 +92,9 @@ export function moveTo(m: Motion | undefined, spot: Spot, now: number, animate: 
     from = [];
   }
   const [gx, gy] = seatCell(spot);
-  const cells = findPath(GRID, { x: cell[0], y: cell[1] }, { x: gx, y: gy });
+  const taken = new Set(avoid.map((s) => seatCell(s).join()));
+  const around = { ...GRID, isWalkable: (x: number, y: number) => GRID.isWalkable(x, y) && !taken.has(`${x},${y}`) };
+  const cells = findPath(around, { x: cell[0], y: cell[1] }, { x: gx, y: gy }) ?? findPath(GRID, { x: cell[0], y: cell[1] }, { x: gx, y: gy });
   if (!cells) return placed;
   const path = [...from, anchor(cell), ...cells.map((c) => anchor([c.x, c.y]))];
   const len = pathLength(path);

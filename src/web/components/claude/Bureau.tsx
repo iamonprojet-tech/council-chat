@@ -327,9 +327,15 @@ function OfficeScene(props: SceneProps): React.ReactElement {
     const t = performance.now();
     const next = new Map<LookKey, Motion>();
     const places = new Map<LookKey, { place: Place; spot: Spot }>();
+    // Collègues immobiles (même place, arrivés) : les trajets les contournent quand c'est possible.
+    const idle = list.flatMap(({ key }) => {
+      const m = motions.current.get(key);
+      const spot = spots.get(key) as Spot;
+      return m && m.spot.x === spot.x && m.spot.y === spot.y && !isWalking(m, t) ? [spot] : [];
+    });
     for (const { key, place } of list) {
       const spot = spots.get(key) as Spot;
-      next.set(key, moveTo(motions.current.get(key), spot, t, animate));
+      next.set(key, moveTo(motions.current.get(key), spot, t, animate, idle));
       places.set(key, { place, spot });
     }
     motions.current = next;

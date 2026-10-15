@@ -44,6 +44,8 @@ describe("interface v2 — Le bureau, marche", () => {
     const healthy = { ok: true, detail: "", available: true, authenticated: true, inference_tested: true, failed: false };
     const c = (id, displayName) => ({ id, displayName, tier: 1, kind: "cli", experimental: false, requiresManualLogin: false, supportsGroupDebate: true, supportsStreaming: true, enabled: true, request_ready: true, health: healthy });
     const { ctx, page, errors, box } = await openBureau({ before: async (p) => {
+      // Hors décembre : la guirlande de Noël anime la scène même au repos (12 images/s).
+      await p.clock.setFixedTime(new Date("2026-11-16T10:00:00+01:00"));
       await p.addInitScript(instrument);
       await p.route(/\/api\/connectors(?:\?|$)/, (r) => json(r, { connectors: [c("claude", "Claude"), c("codex", "Codex"), c("kimi", "Kimi")] }));
       await p.route(/\/api\/agentic\/runs\?/, (r) => json(r, { runs: [] }));
