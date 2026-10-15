@@ -164,6 +164,14 @@ Réglages (écran Équipe, administrateur seulement, 023 B.4) :
 | Projets partagés | membres par projet ; nom de qui a lancé un travail affiché ou non | aucun ; nom non affiché |
 | Conservation du journal des consultations | en mois | 12 mois (023 B.5, à valider) |
 
+**Écart avec la 023 (journal des consultations)** : 023 B.5 range chaque consultation dans
+l'audit chaîné. Or cet audit refuse toute suppression et toute modification (déclencheurs
+`audit_events_no_update` et `audit_events_no_delete`, `src/server/db.ts:116-121`) : une durée de
+conservation y serait impossible à tenir (RGPD art. 5.1.e). Le journal nominatif des
+consultations va donc dans une **table dédiée, purgée** à l'échéance réglée ; l'audit chaîné ne
+reçoit qu'un événement sans identifiant de personne (type, niveau, empreinte non réversible de la
+ligne du journal) qui prouve qu'une consultation a eu lieu sans conserver qui a vu qui.
+
 **Écart avec la 023** : le niveau « 3 » de B.2 n'est plus un réglage de l'entreprise ; c'est
 toujours le choix du salarié, travail par travail, retirable (« Partager avec mon responsable »).
 
@@ -276,16 +284,21 @@ activée.
 > leur sont pas visibles. boby vous l'indique avant chaque envoi dans un projet partagé.
 >
 > {Si la vue d'équipe n'est pas activée : supprimer les paragraphes « Ce que voit votre
-> responsable », « Ce qu'il ne voit jamais » et « Quand ».}
+> responsable », « Ce qu'il ne voit jamais » et « Quand », et ne garder que les variantes
+> « projets partagés » des paragraphes suivants.}
 >
 > **Quand** : de {heure} à {heure} les jours ouvrés ; en dehors, votre poste apparaît « hors
 > service ».
 >
-> **Conservation** : la vue montre l'état présent, sans historique. Le journal des consultations
-> de votre poste est conservé {n} mois.
+> **Conservation** {si vue d'équipe} : la vue montre l'état présent, sans historique. Le journal
+> des consultations de votre poste est conservé {n} mois, puis effacé.
+> {si projets partagés seuls} : les travaux d'un projet partagé restent visibles des membres tant
+> qu'ils font partie du projet ; un membre retiré n'y a plus accès.
 >
-> **Vos droits** : vous voyez à tout moment, dans boby, exactement ce que voit votre responsable
-> et qui a consulté votre poste. Vous pouvez exercer vos droits d'accès, de rectification et
+> **Vos droits** : {si vue d'équipe : vous voyez à tout moment, dans boby, exactement ce que voit
+> votre responsable et qui a consulté votre poste. | si projets partagés : vous voyez dans boby
+> la liste des projets partagés dont vous êtes membre et qui peut y voir vos travaux.} Vous
+> pouvez exercer vos droits d'accès, de rectification et
 > d'opposition (articles 15, 16 et 21 du RGPD) auprès de {contact / DPO}, et saisir la CNIL.
 >
 > **Base légale** : {intérêt légitime de l'entreprise : suivi des travaux et maîtrise des coûts —
@@ -400,7 +413,7 @@ Les PR B0 à B6 de la 023 restent valables ; les lignes « S » sont ajoutées p
 | B5 (023) | réglages, attestations, délai (section 5), plage horaire ; gate serveur fermé jusqu'à S5 | B2, B0 |
 | B6 (023) | validations du responsable, budgets et quotas par personne | B3, specs 011 et 017 (023, Ordre de livraison) |
 | S5 | textes de la section 7.1 dans l'écran, notice de l'entreprise consultable | B5 |
-| **Porte** | **mise en service du mode Équipe** (plusieurs sièges sur une instance, vue d'équipe, projets partagés) : gate serveur fermé tant que **toutes** ces PR ne sont pas livrées : S1, S2, S2b, S2c, S2d, S2e, B1, S5, B0 ; et tant que la spec 014 n'a pas fait l'inventaire complet des surfaces mono-utilisateur restantes (toute surface non inventoriée reste fermée aux sièges) | toutes |
+| **Porte** | **mise en service du mode Équipe** (plusieurs sièges sur une instance, vue d'équipe, projets partagés) : gate serveur fermé tant que **toutes** ces PR ne sont pas livrées : socle S0, S1, S2, S2b, S2c, S2d, S2e, B1, B0, S5 ; **vue d'équipe** : en plus B2, B3, B4, B5 ; **projets partagés** : en plus S3, S4, B5 ; **validations et budgets du responsable** : B6 (sinon ces lignes restent masquées, jamais approximées) ; et tant que la spec 014 n'a pas fait l'inventaire complet des surfaces mono-utilisateur restantes (toute surface non inventoriée reste fermée aux sièges) | toutes |
 
 ## 10. Risques
 
