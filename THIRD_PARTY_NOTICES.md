@@ -162,13 +162,16 @@ SOFTWARE.
   - `components/ui/menu.ts`, `dropdown-menu.tsx`, `popover.tsx`, `tooltip.tsx`, `dialog.tsx` →
     `src/web/components/ui/` (mêmes noms ; `Tip` dans `tooltip.tsx`) ;
   - `components/ui/confirm-dialog.tsx`, `action-status.tsx`, `components/confirm-host.tsx` →
-    `src/web/components/ui/confirm-dialog.tsx` (ConfirmHost) ; `store/confirm.ts` → `src/web/lib/confirm.ts`.
+    `src/web/components/ui/confirm-dialog.tsx` (ConfirmHost) ; `store/confirm.ts` → `src/web/lib/confirm.ts` ;
+  - logique de placement et de durée de `store/notifications.ts` → `src/web/lib/toasts.ts` ;
+  - `components/ui/skeleton.tsx`, `empty-state.tsx`, `error-state.tsx` → `src/web/components/ui/` (mêmes noms).
 - Modifications : jetons, tailles et rayons de boby (§5 du système de design v3) ; variantes et tons
   réduits ; icônes lucide à la place des Codicons ; textes en français ; contrôle segmenté en groupe
   radio navigable aux flèches ; pastille d'état à cinq états avec anneau « en cours » ; message
   d'erreur sous les champs ; `cn` qui connaît les tailles de texte de boby ;
   Kbd sans registre de raccourcis ; zustand à la place de nanostores ; menus sans recherche ni
-  sous-menus ; dialogues sans volets Electron.
+  sous-menus ; dialogues sans volets Electron ; toasts à deux places, trois visibles ; squelette
+  qui n'apparaît qu'après 150 ms ; état d'erreur avec actions de reprise et détails repliés.
 
 ```
 MIT License

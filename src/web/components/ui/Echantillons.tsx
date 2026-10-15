@@ -1,14 +1,17 @@
 // Page d'échantillons interne (`/?echantillons`) : chaque primitive v3 dans ses
 // états, en clair et en sombre. Sert aux mesures E2E et à la critique design.
-import { Archive, Ellipsis, Pencil, Plus, Settings, Trash2, X } from "lucide-react";
-import { type ReactNode, useEffect, useState } from "react";
+import { Archive, Ellipsis, Inbox, Pencil, Plus, Settings, Trash2, X } from "lucide-react";
+import { type ReactNode, useEffect, useRef, useState } from "react";
 
 import { confirm } from "../../lib/confirm.ts";
+import { toast } from "../../lib/toasts.ts";
 
 import { Badge } from "./badge.tsx";
 import { Button, IconButton } from "./button.tsx";
 import { ConfirmHost } from "./confirm-dialog.tsx";
 import { Dialog, DialogClose, DialogContent, DialogDescription, DialogFooter, DialogTitle, DialogTrigger } from "./dialog.tsx";
+import { EmptyState } from "./empty-state.tsx";
+import { ErrorState } from "./error-state.tsx";
 import {
   DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuLabel, DropdownMenuSeparator, DropdownMenuShortcut, DropdownMenuTrigger,
 } from "./dropdown-menu.tsx";
@@ -16,8 +19,10 @@ import { Input } from "./input.tsx";
 import { Kbd } from "./kbd.tsx";
 import { Popover, PopoverContent, PopoverTrigger } from "./popover.tsx";
 import { SegmentedControl } from "./segmented-control.tsx";
+import { Skeleton } from "./skeleton.tsx";
 import { StatusDot } from "./status-dot.tsx";
 import { Textarea } from "./textarea.tsx";
+import { Toaster } from "./toaster.tsx";
 import { TipProvider } from "./tooltip.tsx";
 
 function Section({ title, children }: { title: string; children: ReactNode }) {
@@ -35,6 +40,7 @@ export default function Echantillons() {
   const [filter, setFilter] = useState<"tout" | "actions" | "questions">("tout");
   const [mode, setMode] = useState<"simple" | "expert">("simple");
   const [reponse, setReponse] = useState("");
+  const saisie = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
     const root = document.documentElement;
@@ -42,10 +48,21 @@ export default function Echantillons() {
     root.dataset.theme = dark ? "dark" : "light";
   }, [dark]);
 
+  // Comme le fera l'écran du fil : la hauteur occupée en bas par la zone de saisie, pour les toasts.
+  useEffect(() => {
+    const el = saisie.current!;
+    const root = document.documentElement;
+    const publish = () => root.style.setProperty("--v3-saisie-h", `${Math.round(innerHeight - el.getBoundingClientRect().top)}px`);
+    const observer = new ResizeObserver(publish);
+    observer.observe(el);
+    addEventListener("resize", publish);
+    return () => { observer.disconnect(); removeEventListener("resize", publish); root.style.removeProperty("--v3-saisie-h"); };
+  }, []);
+
   return (
     <TipProvider>
     <main className="h-full overflow-auto bg-bg font-ui text-ui text-ink-1" data-echantillons>
-      <div className="mx-auto! grid max-w-[960px] gap-8 p-8!">
+      <div className="mx-auto! grid max-w-[960px] gap-8 p-8! pb-40!">
         <header className="flex items-center justify-between">
           <h1 className="text-title font-semibold">Primitives v3</h1>
           <Button onClick={() => setDark(!dark)}>{dark ? "Passer en thème clair" : "Passer en thème sombre"}</Button>
@@ -148,9 +165,35 @@ export default function Echantillons() {
           })}>Supprimer (échec simulé)</Button>
           <span className="text-meta text-ink-3" data-testid="reponse">{reponse}</span>
         </Section>
+
+        <Section title="Toasts">
+          <Button onClick={() => toast({ tone: "success", text: "Relance envoyée.", action: { label: "Annuler", run: () => {} } })}>Afficher une réussite</Button>
+          <Button onClick={() => toast({ tone: "error", text: "Codex ne répond pas." })}>Afficher une erreur</Button>
+        </Section>
+
+        <Section title="États">
+          <div aria-busy className="grid w-[320px] gap-2" data-testid="squelette">
+            {[0, 1].map((i) => (
+              <div className="flex h-11 items-center gap-2" key={i}>
+                <Skeleton className="size-6" />
+                <div className="grid flex-1 gap-1.5"><Skeleton className="h-3 w-3/4" /><Skeleton className="h-2.5 w-1/2" /></div>
+              </div>
+            ))}
+          </div>
+          <EmptyState className="w-[320px]" description="Les demandes des IA arrivent ici, et sur Telegram si vous l'avez activé." icon={<Inbox />} title="Rien à valider.">
+            <Button>Régler les notifications</Button>
+          </EmptyState>
+          <ErrorState className="w-[320px]" description="Votre question est gardée ; rien n'a été facturé." details="HTTP 504 après 30 s (codex, tâche 1842)" title="Codex ne répond pas.">
+            <Button variant="primary">Réessayer</Button><Button>Choisir une autre IA</Button>
+          </ErrorState>
+        </Section>
+      </div>
+      <div className="fixed inset-x-0 bottom-0 grid justify-items-center bg-bg px-4! pt-2! pb-6!" data-zone-saisie ref={saisie}>
+        <Textarea aria-label="Demande" className="w-full max-w-[720px]" placeholder="Relancer M. Lefèvre pour la facture F-2026-118" />
       </div>
     </main>
     <ConfirmHost />
+    <Toaster />
     </TipProvider>
   );
 }

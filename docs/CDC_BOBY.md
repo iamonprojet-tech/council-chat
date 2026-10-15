@@ -82,6 +82,10 @@ Budget : eval cost-stop $10, Spheron $0.88/h, H24 ≥60M tokens/mois 30j.
 
 ## 7. JOURNAL
 
+### 2026-10-15 soir — Interface v3 : primitives, partie C (vague 1.2c du plan v3)
+Quoi : toasts (`lib/toasts.ts` + `ui/toaster.tsx` : en bas à droite information et réussite 4 s avec « Annuler », en haut au centre erreur et action requise jusqu'à fermeture, trois visibles + « +N », posés au-dessus de la zone de saisie que l'écran publie en `--v3-saisie-h`) ; Skeleton (après 150 ms, pulsation 1,2 s), EmptyState, ErrorState (cause, reprises, détails repliés). Échantillons sur `/?echantillons` (avec une zone de saisie témoin), E2E `ui_v3_primitives_c` au bureau et au téléphone. Rien n'est monté dans l'application avant la coquille 1.3.
+Pourquoi : chaque état a son écran (règle 11) et les retours immédiats du §1.5, avec une seule primitive par besoin.
+
 ### 2026-10-15 soir — Interface v3 : primitives, partie B (vague 1.2b du plan v3)
 Quoi : `src/web/components/ui/` — DropdownMenu et Popover (une apparence commune, `menu.ts`), infobulle `Tip` (200 ms, au focus clavier seulement, branchée dans IconButton), Dialog, `confirm()` (`lib/confirm.ts`, zustand) et son hôte unique ConfirmHost (focus sur l'action, Entrée confirme, Échap annule, attente puis « fait », échec affiché dialogue ouvert). Toasts reportés en 1.2c pour tenir 600 lignes. Échantillons sur `/?echantillons`, E2E `ui_v3_primitives_b`. Rien n'est encore monté dans l'application (coquille 1.3).
 Pourquoi : une primitive par surcouche avant de refaire les écrans (règles 3 et 12, §5.14-5.19).
