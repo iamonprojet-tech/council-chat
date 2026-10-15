@@ -12,6 +12,7 @@ import {
   type Message,
 } from "./db.ts";
 import { deriveConversationTitle } from "./conversation_title.ts";
+import { AsyncLocalStorage } from "node:async_hooks";
 import { claimPendingFiles } from "./conversation_files.ts";
 import { UNTRUSTED_TOOL_OUTPUT_GUARD } from "./security/tool_output_guard.ts";
 import { log } from "./logger.ts";
@@ -79,7 +80,7 @@ export const DEFAULT_DISCUSSION_GATE = runDiscussionConsensusGate;
 function lastUserText(req: AskRequest): string | null {
   if (typeof req.prompt === "string" && req.prompt.trim().length > 0) {
     // Plan v3 2.5 — une pièce jointe (non fiable) ne choisit pas la mémoire injectée.
-    return req.prompt.split(FILES_BLOCK_HEADER)[0]!;
+    return req.noTools ? req.prompt.split(FILES_BLOCK_HEADER)[0]! : req.prompt;
   }
   const turns = req.history ?? [];
   for (let i = turns.length - 1; i >= 0; i--) {
@@ -174,21 +175,12 @@ async function computeGroundingSystem(
 /** IA en ligne de commande qui savent tourner sans aucun outil (Claude : `--tools ""` ; Kimi : agent sans outil). */
 const NO_TOOLS_CLI = new Set(["claude", "kimi"]);
 
-/**
- * Plan v3 2.5 — requête d'un tour portant une pièce jointe (prompt ou tour
- * précédent du même échange) : garde « données non fiables » dans le system et
- * aucun outil. Une IA en ligne de commande qui ne sait pas couper ses outils
- * ne reçoit pas la pièce jointe.
- */
-export function attachmentRequest(c: Pick<Connector, "id" | "kind">, req: AskRequest): AskRequest {
-  if (![req.prompt, ...req.history.map((t) => t.content)].some((t) => t.includes(FILES_BLOCK_HEADER))) return req;
-  if (c.kind === "cli" && !NO_TOOLS_CLI.has(c.id)) {
-    const strip = (t: string) => t.includes(FILES_BLOCK_HEADER)
-      ? `${t.split(FILES_BLOCK_HEADER)[0]}\n\n[Pièces jointes non transmises à cette IA : ses outils ne peuvent pas être coupés.]`
-      : t;
-    return { ...req, prompt: strip(req.prompt), history: req.history.map((t) => ({ ...t, content: strip(t.content) })) };
-  }
-  return { ...req, noTools: true, system: `${req.system ?? ""}\n\n${UNTRUSTED_TOOL_OUTPUT_GUARD}`.trim() };
+/** Plan v3 2.5 — le tour en cours porte-t-il une pièce jointe ? Posé par runTurnInner, lu par runConnector. */
+const attachmentTurn = new AsyncLocalStorage<{ files: boolean }>();
+
+/** Tour avec pièce jointe : garde « données non fiables » dans le system, aucun outil. */
+export function attachmentRequest(req: AskRequest, files: boolean): AskRequest {
+  return files ? { ...req, noTools: true, system: `${req.system ?? ""}\n\n${UNTRUSTED_TOOL_OUTPUT_GUARD}`.trim() } : req;
 }
 
 async function runConnector(
@@ -207,7 +199,7 @@ async function runConnector(
   // d'où l'ordre final [BOBY_CONTEXT] [MEMORY] [SKILLS] [Consigne]. No-op strict
   // si skills.enabled est OFF. Les jetons `$nom` viennent du texte de Bibi (runTurn).
   req = { ...req, system: withSkillsPrefix(req.system ?? "", { conversationId }) };
-  req = attachmentRequest(c, req);
+  req = attachmentRequest(req, attachmentTurn.getStore()?.files === true);
   // PR4 — injection mémoire projet V1 (no-op si pas de projectId ou pas
   // d'items active). Touch last_used_at sur les items inclus.
   if (projectId) {
@@ -628,7 +620,7 @@ async function resolveParticipants(ids: string[], emit: Emit, signal?: AbortSign
 export async function runTurn(input: SendCommand, emit: Emit, signal?: AbortSignal): Promise<void> {
   // Spec 009 — les jetons `$nom` ne proviennent QUE du texte de Bibi : posés ici
   // pour tout le tour, lus par withSkillsPrefix (jamais depuis une sortie de modèle).
-  return runWithSkillInvocations(input.text, () => runTurnInner(input, emit, signal));
+  return runWithSkillInvocations(input.text, () => attachmentTurn.run({ files: false }, () => runTurnInner(input, emit, signal)));
 }
 
 async function runTurnInner(input: SendCommand, emit: Emit, signal?: AbortSignal): Promise<void> {
@@ -810,6 +802,22 @@ async function runTurnInner(input: SendCommand, emit: Emit, signal?: AbortSignal
     const promptText = filesBlock ? `${text}${filesBlock}` : text;
     const answerInput = filesBlock ? { ...input, text: promptText } : input;
     const answerContextPath = filesBlock ? undefined : contextPath;
+    if (filesBlock) {
+      const store = attachmentTurn.getStore();
+      if (store) store.files = true;
+      // Les IA en ligne de commande qui ne savent pas couper leurs outils sont
+      // retirées de tout le tour (juge et chef compris) : elles verraient le
+      // fichier, ou les réponses qui le reprennent, avec leurs outils ouverts.
+      const unsafe = participants.filter((p) => p.kind === "cli" && !NO_TOOLS_CLI.has(p.id));
+      if (unsafe.length > 0) {
+        participants = participants.filter((p) => !unsafe.includes(p));
+        emit({ type: "error", message: `${unsafe.map((p) => p.displayName).join(", ")} : pièces jointes non lues sans outils, retiré(s) de ce tour.` });
+      }
+      if (participants.length === 0) {
+        emit({ type: "turn.complete", conversationId });
+        return;
+      }
+    }
 
     // PR4 — projectId pour l'injection mémoire (no-op si null).
     const projectId: string | null = conv.project_id ?? null;

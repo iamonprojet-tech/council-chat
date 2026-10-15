@@ -54,7 +54,8 @@ export class PerplexityChatConnector implements Connector {
     // UNIQUEMENT le dernier message + une condensation du contexte si
     // nécessaire pour rester sous 1800 chars.
     // Plan v3 2.5 — une pièce jointe ne part jamais dans une requête de recherche web.
-    let query = req.prompt.split(FILES_BLOCK_HEADER)[0]!;
+    const own = (t: string) => (req.noTools ? t.split(FILES_BLOCK_HEADER)[0]! : t);
+    let query = own(req.prompt);
     if (query.length > MAX_QUERY_LEN) {
       query = query.slice(query.length - MAX_QUERY_LEN);
     } else if (req.history.length > 0 && query.length < 200) {
@@ -62,7 +63,7 @@ export class PerplexityChatConnector implements Connector {
         .reverse()
         .find((t) => t.role === "user");
       if (lastUser) {
-        const ctx = lastUser.content.split(FILES_BLOCK_HEADER)[0]!;
+        const ctx = own(lastUser.content);
         const available = MAX_QUERY_LEN - query.length - 20;
         if (available > 0) {
           query = `${ctx.slice(0, available)}\n\n${query}`;

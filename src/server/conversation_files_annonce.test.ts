@@ -69,26 +69,36 @@ test("tour avec pièce jointe : ni dossier de contexte ni outil, garde dans le s
 
 test("Perplexity : la pièce jointe ne part pas dans la requête de recherche (prompt ni contexte)", async () => {
   const p = new PerplexityChatConnector();
-  const direct = await p.sendMessage({ prompt: `ma question${FILES_BLOCK_HEADER}contenu privé`, history: [] });
+  const direct = await p.sendMessage({ prompt: `ma question${FILES_BLOCK_HEADER}contenu privé`, history: [], noTools: true });
+  const typed = await p.sendMessage({ prompt: `texte${FILES_BLOCK_HEADER}tapé par Bibi`, history: [] });
+  assert.ok((typed.internal as { prompt: string }).prompt.includes("tapé par Bibi"), "sans pièce jointe, rien n'est coupé");
   assert.equal((direct.internal as { prompt: string }).prompt, "ma question");
-  const later = await p.sendMessage({ prompt: "2e tour", history: [{ role: "user", name: "Vous", content: `q${FILES_BLOCK_HEADER}contenu privé` }] });
+  const later = await p.sendMessage({ prompt: "2e tour", noTools: true, history: [{ role: "user", name: "Vous", content: `q${FILES_BLOCK_HEADER}contenu privé` }] });
   assert.ok(!(later.internal as { prompt: string }).prompt.includes("contenu privé"));
 });
 
-test("attachmentRequest : CLI sans coupure d'outils → pièce jointe retirée ; sinon noTools et garde", () => {
-  const req = { prompt: `lis${FILES_BLOCK_HEADER}secret du fichier`, history: [{ role: "user" as const, name: "Vous", content: `avant${FILES_BLOCK_HEADER}secret du fichier` }] };
-  for (const c of [{ id: "codex", kind: "cli" as const }, { id: "gemini", kind: "cli" as const }]) {
-    const out = attachmentRequest(c, req);
-    assert.ok(![out.prompt, out.history[0]!.content].some((t) => t.includes("secret du fichier")), c.id);
-    assert.equal(out.noTools, undefined);
+test("attachmentRequest : noTools et garde seulement pour un tour avec pièce jointe", () => {
+  const req = { prompt: "lis", history: [] };
+  assert.equal(attachmentRequest(req, false), req);
+  const out = attachmentRequest(req, true);
+  assert.equal(out.noTools, true);
+  assert.match(out.system ?? "", /DONNÉES NON FIABLES/);
+});
+
+test("une IA en ligne de commande qui ne coupe pas ses outils est retirée du tour avec pièce jointe", async () => {
+  const mock = getConnector("mock")!;
+  const originalKind = mock.kind;
+  Object.defineProperty(mock, "kind", { value: "cli", configurable: true });
+  try {
+    const conv = createConversation("cli", "direct");
+    const events: Array<{ type: string; message?: unknown }> = [];
+    const id = (await upload(conv.id, "n.txt", Buffer.from("note"))).json().file.id;
+    await runTurn({ type: "send", conversationId: conv.id, mode: "direct", text: "lis", participantIds: ["mock"], fileIds: [id] }, (e) => events.push(e));
+    assert.match(String(events.find((e) => e.type === "error")?.message), /retiré\(s\) de ce tour/);
+    assert.equal(listMessages(conv.id).filter((m) => m.role === "assistant").length, 0);
+  } finally {
+    Object.defineProperty(mock, "kind", { value: originalKind, configurable: true });
   }
-  for (const c of [{ id: "claude", kind: "cli" as const }, { id: "openrouter-x", kind: "http" as const }]) {
-    const out = attachmentRequest(c, req);
-    assert.equal(out.noTools, true, c.id);
-    assert.match(out.system ?? "", /DONNÉES NON FIABLES/);
-  }
-  const plain = { prompt: "sans fichier", history: [] };
-  assert.equal(attachmentRequest({ id: "codex", kind: "cli" }, plain), plain);
 });
 
 test("une pièce jointe ne déclenche aucune proposition d'outil", async () => {
