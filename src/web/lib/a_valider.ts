@@ -291,6 +291,8 @@ export function prettyArgs(json: string): string {
   }
 }
 
+const NAVS: ReadonlySet<unknown> = new Set<DayTarget["nav"]>(["chats", "engine-runs", "agentic-runs", "proposals", "routines", "telegram"]);
+
 /** Bloc `to_validate` de `/api/day`, validé ; `null` si la réponse est inexploitable. Un élément mal formé est écarté. */
 export function parseToValidate(j: unknown): { items: DayItem[]; total: number } | null {
   const tv = isObj(j) && j.ok === true ? j.to_validate : null;
@@ -298,7 +300,7 @@ export function parseToValidate(j: unknown): { items: DayItem[]; total: number }
   const items: DayItem[] = [];
   for (const i of tv.items) {
     const t = isObj(i) ? i.target : null;
-    if (!isObj(i) || !str(i.id) || typeof i.title !== "string" || !str(i.at) || !isObj(t) || !str(t.nav)) continue;
+    if (!isObj(i) || !str(i.id) || typeof i.title !== "string" || !str(i.at) || !isObj(t) || !NAVS.has(t.nav)) continue;
     const target: DayTarget = { nav: t.nav as DayTarget["nav"] };
     if (str(t.conversation_id)) target.conversation_id = t.conversation_id as string;
     items.push({ id: i.id as string, title: i.title, status: str(i.status) ?? "", at: i.at as string, target });

@@ -134,7 +134,7 @@ describe("a_valider", () => {
   it("réponses de /api/day et /api/questions validées : éléments mal formés écartés", () => {
     const good = { id: "question:q", title: "T", status: "pending", at: "2026-10-14T09:00:00Z", target: { nav: "chats", conversation_id: "c" } };
     const tv = parseToValidate({ ok: true, to_validate: { total: 4, items: [
-      good, { ...good, id: 3 }, { ...good, target: null }, { ...good, id: "workflow:w", status: 1, target: { nav: "proposals", conversation_id: 2 } }, "x",
+      good, { ...good, id: 3 }, { ...good, target: null }, { ...good, target: { nav: "bogus" } }, { ...good, id: "workflow:w", status: 1, target: { nav: "proposals", conversation_id: 2 } }, "x",
     ] } });
     assert.deepEqual(tv, { total: 4, items: [good, { id: "workflow:w", title: "T", status: "", at: good.at, target: { nav: "proposals" } }] });
     for (const bad of [null, { ok: false, error: "e" }, { ok: true }, { ok: true, to_validate: { items: {}, total: 1 } }, { ok: true, to_validate: { items: [], total: "1" } }]) {
