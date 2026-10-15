@@ -130,6 +130,8 @@ export interface PendingTool {
   reason: string;
   estimated_cost: string | null;
   expires_at: string;
+  /** Empreinte serveur de l'action affichée (outil, arguments, serveur) ; `null` si absente. */
+  action_sha256: string | null;
 }
 
 export interface EngineRun {
@@ -196,6 +198,7 @@ export function findPendingTool(j: unknown, confirmId: string | null): PendingTo
   return {
     id: p.id as string, tool_id: p.tool_id as string, args_json: p.args_json, risk_level: str(p.risk_level) ?? "",
     reason: str(p.reason) ?? "", estimated_cost: str(p.estimated_cost), expires_at: str(p.expires_at) ?? "",
+    action_sha256: str(p.action_sha256),
   };
 }
 
@@ -266,6 +269,23 @@ export function verifyCheckpoint(c: WorkflowCheckpoint, pending: PendingTool | n
  */
 export function workflowDecisionBody(wf: Workflow, decision: "approved" | "denied"): Record<string, unknown> {
   return wf.checkpoint ? { decision, confirm_id: wf.checkpoint.confirm_id } : { decision, payload_sha256: wf.payload_sha256, confirm_id: "" };
+}
+
+/** Run agentique décidable ici : sa confirmation est affichée, en attente, avec son empreinte. */
+export function agenticDecidable(pending: PendingTool | null): pending is PendingTool & { action_sha256: string } {
+  return pending !== null && pending.action_sha256 !== null;
+}
+
+/** Corps de la décision d'un run agentique : la confirmation et l'action affichées, jamais d'autres. */
+export function agenticDecisionBody(pending: PendingTool & { action_sha256: string }, decision: "approved" | "denied"): Record<string, string> {
+  return { decision, confirm_id: pending.id, action_sha256: pending.action_sha256 };
+}
+
+const AGENTIC_STALE_CODES: ReadonlySet<unknown> = new Set(["CONFIRM_STALE", "CONFIRM_CLOSED", "ACTION_CHANGED", "RUN_NOT_PAUSED"]);
+
+/** Refus parce que l'action affichée n'est plus celle en attente (409, ou 400 d'un run déjà repris) : à relire. Les autres refus gardent leur message. */
+export function agenticStale(body: unknown): boolean {
+  return isObj(body) && AGENTIC_STALE_CODES.has(body.code);
 }
 
 /** Corps de la décision d'un plan : la confirmation affichée, jamais une autre. */

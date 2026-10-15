@@ -36,6 +36,10 @@ interface RunSummary {
   status: string;
   pending_tool_id: string | null;
   confirm_id: string | null;
+  /** Empreinte de l'action en attente ; l'accord la renvoie avec `confirm_id`. */
+  action_sha256?: string | null;
+  /** Action liée à cette empreinte, affichée avant tout accord. */
+  pending_action?: { tool_id: string; args_json: string; server: string | null } | null;
   iterations: number;
   tool_calls: number;
   test_mode: boolean;
@@ -179,7 +183,8 @@ export function AgenticRunsPanel({ onClose }: { onClose: () => void }): React.Re
         const r = await fetch(`/api/agentic/runs/${run.id}/approve`, {
           method: "POST",
           headers: { "content-type": "application/json" },
-          body: JSON.stringify({ decision }),
+          // Accord lié à l'action chargée : le serveur refuse (409) si elle a changé ou expiré.
+          body: JSON.stringify({ decision, confirm_id: run.confirm_id, action_sha256: run.action_sha256 }),
         });
         const j = (await r.json()) as {
           ok?: boolean;
@@ -388,10 +393,18 @@ export function AgenticRunsPanel({ onClose }: { onClose: () => void }): React.Re
                       Outil en attente : <code>{run.pending_tool_id}</code>
                     </span>
                   </div>
+                  {/* L'accord porte l'empreinte de cette action : elle est montrée avant, sinon pas d'approbation. */}
+                  {run.pending_action ? (
+                    <pre className="agentic-pending-args" style={{ margin: "4px 0", whiteSpace: "pre-wrap", fontSize: 12 }}>
+                      {run.pending_action.server ? `${run.pending_action.server} · ` : ""}{run.pending_action.tool_id}{"\n"}{run.pending_action.args_json}
+                    </pre>
+                  ) : (
+                    <div className="wf-banner__summary">Confirmation expirée ou déjà traitée : approbation impossible.</div>
+                  )}
                   <div className="wf-banner__actions">
                     <button
                       className="wf-banner__btn-approve"
-                      disabled={busy === run.id}
+                      disabled={busy === run.id || !run.pending_action || !run.action_sha256}
                       onClick={() => void decide(run, "approved")}
                       style={{ display: "inline-flex", alignItems: "center", gap: 6 }}
                     >

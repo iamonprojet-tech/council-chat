@@ -106,7 +106,7 @@ const brokerEffect = (version = 3) => ({
  */
 async function mockSources(page, sent, opts = {}) {
   let missionConfirm = "k1";
-  await page.route(/\/api\/(day$|day\/fiche\/engine_plan|workflows\?|workflows\/va-wf-(pause|fail)|engine\/runs\/va-mission|agentic\/runs\/va-run|tools\/pending|broker\/effects)/, async (route) => {
+  await page.route(/\/api\/(day$|day\/fiche\/(engine_plan|agentic_run)|workflows\?|workflows\/va-wf-(pause|fail)|engine\/runs\/va-mission|agentic\/runs\/va-run|tools\/pending|broker\/effects)/, async (route) => {
     const req = route.request();
     const path = new URL(req.url()).pathname;
     const body = req.method() === "POST" ? req.postDataJSON() : null;
@@ -152,6 +152,15 @@ async function mockSources(page, sent, opts = {}) {
     }
     if (path === "/api/engine/runs/va-mission") return json(route, { ok: true, run: missionRun(missionConfirm) });
     // Fiche du plan simulé, liée à la confirmation courante ; en panne, l'approbation reste bloquée.
+    // Fiche du run agentique simulée seulement dans le scénario d'accord : arguments signés montrés.
+    if (decodeURIComponent(path) === "/api/day/fiche/agentic_run:va-run") {
+      if (!opts.agenticFiche) return route.fallback();
+      const subject = sent.agentic.length > 0 ? "Facture F-2026-118, seconde relance" : "Facture F-2026-118, relance";
+      const v = (valeur) => ({ valeur });
+      return json(route, { ok: true, fiche: { type: "agentic_run", id: "va-run", confirm_id: "va-confirm", quoi: v("Appeler l’outil gmail.send, puis reprendre le run"),
+        cible: v(null), cout: v("0,002 $"), reversible: v(null), prepare_par: v("claude"),
+        apercu: v(JSON.stringify({ to: "b.lefevre@orange.fr", subject }, null, 2)) } });
+    }
     if (decodeURIComponent(path) === "/api/day/fiche/engine_plan:va-mission") {
       return opts.ficheDown ? json(route, { ok: false, error: "panne" }, 500) : json(route, missionFiche(missionConfirm));
     }
@@ -165,6 +174,13 @@ async function mockSources(page, sent, opts = {}) {
       sent.gone.push("engine_plan:va-mission");
       return json(route, { ok: true, decision: body.decision });
     }
+    // Premier accord : l'action a changé entre-temps (409), le second porte l'empreinte relue.
+    if (path === "/api/agentic/runs/va-run/approve") {
+      sent.agentic.push(body);
+      if (sent.agentic.length === 1) return json(route, { ok: false, code: "ACTION_CHANGED", error: "L'action a changé depuis son affichage : relisez-la avant de décider." }, 409);
+      sent.gone.push("agentic_run:va-run");
+      return json(route, { ok: true, status: "done", run_id: "va-run", decision: body.decision });
+    }
     if (path === "/api/agentic/runs/va-run") {
       return json(route, { ok: true, events: [], run: { id: "va-run", conversation_id: "va-conv", goal: "Relancer M. Lefèvre pour la facture F-2026-118",
         model: "claude", status: "needs_confirm", pending_tool_id: "gmail.send", confirm_id: "va-confirm", created_at: ago(14 * MIN) } });
@@ -176,9 +192,10 @@ async function mockSources(page, sent, opts = {}) {
         return json(route, { ok: true, pending: [{ id: "wf-cf", tool_id: "fs.write", status: "pending", expires_at: ahead(10 * MIN),
           args_json: JSON.stringify({ path: "factures/octobre.csv", content: "9 factures classées" }) }] });
       }
+      if (sent.agenticExpired) return json(route, { ok: true, pending: [] });
       return json(route, { ok: true, pending: [{ id: "va-confirm", tool_id: "gmail.send", risk_level: "high", reason: "Envoi d’un e-mail à l’extérieur",
-        estimated_cost: "0,002 $", expires_at: ahead(50 * MIN), status: "pending",
-        args_json: JSON.stringify({ to: "b.lefevre@orange.fr", subject: "Facture F-2026-118, relance" }) }] });
+        estimated_cost: "0,002 $", expires_at: ahead(50 * MIN), status: "pending", action_sha256: (sent.agentic.length > 0 ? "b" : "a").repeat(64),
+        args_json: JSON.stringify({ to: "b.lefevre@orange.fr", subject: sent.agentic.length > 0 ? "Facture F-2026-118, seconde relance" : "Facture F-2026-118, relance" }) }] });
     }
     if (opts.brokerOff) return json(route, { ok: false, error: "introuvable" }, 404);
     if (path === "/api/broker/effects") {
@@ -201,7 +218,7 @@ async function mockSources(page, sent, opts = {}) {
   });
 }
 
-const newSent = () => ({ plan: [], broker: [], edit: [], workflow: [], brokerGone: false, gone: [] });
+const newSent = () => ({ plan: [], broker: [], edit: [], workflow: [], agentic: [], brokerGone: false, gone: [] });
 
 async function api(page, method, url, body) {
   return page.evaluate(async ([m, u, b]) => {
@@ -296,9 +313,11 @@ describe("interface v2, À valider", () => {
       assert.match(await page.locator(".v2av-crumb").textContent(), /demandé par claude il y a 1[23] min/);
       assert.equal(await page.locator(".v2av-crumb .v2-av").getAttribute("title"), "Claude");
       assert.equal(await page.locator(".v2av-box__head .v2av-mono").textContent(), "gmail.send");
-      // Lecture seule : la route d'accord ne peut pas être liée à la confirmation affichée.
-      assert.equal(await page.locator(".v2av-go, .v2av-deny").count(), 0);
-      assert.equal(await page.locator(".v2av-decide__note").textContent(), "Se décide dans Runs agentiques");
+      // Confirmation en attente avec son empreinte, mais arguments inconnus de la fiche : Approuver bloqué, Refuser possible.
+      assert.equal(await primary(page).textContent(), "Approuver");
+      assert.equal(await primary(page).isDisabled(), true);
+      assert.equal(await page.locator(".v2av-deny").count(), 1);
+      assert.equal(await page.locator(".v2av-decide__note").textContent(), "Arguments de l’appel illisibles : approbation impossible ici");
 
       // Approbation Telegram : lecture seule.
       await row(page, "note de version").click();
@@ -379,6 +398,39 @@ describe("interface v2, À valider", () => {
       await row(page, "PR #412").waitFor({ state: "detached" });
       const decision = { decision: "approved", shown_envelope_hash: "f00dfeed".repeat(8), render_version: 3, csrf: "c".repeat(64) };
       assert.deepEqual(sent.broker, [decision, { ...decision, render_version: 4 }], "le second clic porte l'aperçu relu");
+    } finally {
+      await ctx.close();
+    }
+  });
+
+  it("run agentique : accord lié à l'action affichée, relue après un refus 409 ou une expiration", async () => {
+    const { ctx, page, sent } = await openInbox({ agenticFiche: true });
+    try {
+      await row(page, "Lefèvre").click();
+      await page.locator(".v2av-facts dd", { hasText: "b.lefevre@orange.fr" }).waitFor();
+      // Confirmation sortie de la liste du serveur pendant l'affichage : détail relu, plus de boutons.
+      sent.agenticExpired = true;
+      await page.evaluate(() => window.dispatchEvent(new Event("focus")));
+      await page.locator(".v2av-alert", { hasText: "n’est plus en attente" }).waitFor();
+      assert.equal(await page.locator(".v2av-go, .v2av-deny").count(), 0);
+      assert.equal(await page.locator(".v2av-decide__note").textContent(), "Se décide dans Runs agentiques");
+      delete sent.agenticExpired;
+      await row(page, "PR #412").click();
+      await page.locator(".v2av-box__body").waitFor();
+      await row(page, "Lefèvre").click();
+      await page.locator(".v2av-facts dd", { hasText: "b.lefevre@orange.fr" }).waitFor();
+      assert.equal(await primary(page).isDisabled(), false, "fiche de la confirmation affichée, arguments montrés");
+      await primary(page).click();
+      await page.locator(".v2av-decide__err", { hasText: "L’action a changé ou a expiré : relisez-la avant de décider." }).waitFor();
+      // Relue : la nouvelle action est affichée, le run reste à décider.
+      await page.locator(".v2av-facts dd", { hasText: "seconde relance" }).waitFor();
+      assert.equal(await row(page, "Lefèvre").count(), 1);
+      await primary(page).click();
+      await row(page, "Lefèvre").waitFor({ state: "detached" });
+      assert.deepEqual(sent.agentic, [
+        { decision: "approved", confirm_id: "va-confirm", action_sha256: "a".repeat(64) },
+        { decision: "approved", confirm_id: "va-confirm", action_sha256: "b".repeat(64) },
+      ]);
     } finally {
       await ctx.close();
     }

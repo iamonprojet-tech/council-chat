@@ -368,6 +368,22 @@ export function updateRun(
   db.prepare(`UPDATE agentic_runs SET ${sets.join(", ")} WHERE id=?`).run(...vals);
 }
 
+/**
+ * Reprise d'une pause : un seul appelant fait passer le run de `needs_confirm`
+ * à `running`, et seulement pour la confirmation attendue.
+ */
+export function claimPausedRun(id: string, confirm_id: string): boolean {
+  return db.prepare(
+    "UPDATE agentic_runs SET status='running', updated_at=? WHERE id=? AND status='needs_confirm' AND confirm_id=?",
+  ).run(new Date().toISOString(), id, confirm_id).changes === 1;
+}
+
+/** Run en pause sur cette confirmation, s'il existe. */
+export function runIdForConfirm(confirm_id: string): string | null {
+  const row = db.prepare("SELECT id FROM agentic_runs WHERE confirm_id=?").get(confirm_id) as { id: string } | undefined;
+  return row?.id ?? null;
+}
+
 export interface AppendEventInput {
   iteration: number;
   fn_name: string;

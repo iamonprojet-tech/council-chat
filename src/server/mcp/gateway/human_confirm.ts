@@ -9,6 +9,7 @@ import { db, insertAuditEvent } from "../../db.ts";
 import { getGatewayMasterKey } from "./credentials.ts";
 import { reasonFingerprint } from "../../audit_goal.ts";
 import { pushTrigger } from "../../push/triggers.ts";
+import { sha256Canonical } from "../../continuity/canonical.ts";
 
 const TTL_MS = 15 * 60 * 1000;
 
@@ -281,6 +282,14 @@ export function getPendingConfirm(id: string): PendingConfirm | null {
     decided_at: row.decided_at,
     expires_at: row.expires_at,
   };
+}
+
+/**
+ * Empreinte de l'action montrée à l'humain (outil, arguments, serveur) : un
+ * accord la renvoie pour prouver qu'il porte sur cette action exacte.
+ */
+export function confirmActionSha256(c: PendingConfirm): string {
+  return sha256Canonical({ tool_id: c.tool_id, args: JSON.parse(c.args_json) as unknown, server: c.server ?? null });
 }
 
 export function decideConfirm(

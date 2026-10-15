@@ -151,6 +151,8 @@ describe("cohérence visible des workflows", () => {
       status: approved ? "done" : "needs_confirm",
       pending_tool_id: approved ? null : toolId,
       confirm_id: approved ? null : "confirm-visible",
+      action_sha256: approved ? null : "a".repeat(64),
+      pending_action: approved ? null : { tool_id: toolId, args_json: '{"id":"fixture"}', server: "coverage" },
       iterations: 1,
       tool_calls: approved ? 1 : 0,
       test_mode: true,
@@ -200,6 +202,8 @@ describe("cohérence visible des workflows", () => {
       const panel = page.locator('.cc-panel[aria-label="Runs agentiques"]');
       await panel.getByRole("button", { name: "Approuver et reprendre", exact: true })
         .waitFor({ timeout: 30_000 });
+      // L'action liée à l'empreinte est montrée avant l'accord.
+      assert.equal(await panel.locator(".agentic-pending-args").innerText(), `coverage · ${toolId}\n{"id":"fixture"}`);
       await panel.getByRole("button", { name: "Approuver et reprendre", exact: true }).click();
 
       const visibleReceipt = panel.getByLabel(`Reçu d'approbation ${runId}`);
@@ -213,7 +217,7 @@ describe("cohérence visible des workflows", () => {
       await panel.getByText("décision approved", { exact: true }).waitFor({ timeout: 10_000 });
       await panel.getByText("résultat outil enregistré", { exact: true }).waitFor({ timeout: 10_000 });
       assert.ok(detailLoads >= 1, "le détail du même run doit être rechargé après approbation");
-      assert.deepEqual(approvalBodies, [{ decision: "approved" }]);
+      assert.deepEqual(approvalBodies, [{ decision: "approved", confirm_id: "confirm-visible", action_sha256: "a".repeat(64) }]);
     } finally {
       await ctx.close();
     }
@@ -233,6 +237,8 @@ describe("cohérence visible des workflows", () => {
       status: "needs_confirm",
       pending_tool_id: "danger.test",
       confirm_id: "confirm-errors",
+      action_sha256: "e".repeat(64),
+      pending_action: { tool_id: "danger.test", args_json: "{}", server: null },
       iterations: 1,
       tool_calls: 0,
       test_mode: true,

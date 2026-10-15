@@ -1,7 +1,7 @@
 import { strict as assert } from "node:assert";
 import { describe, it } from "node:test";
 import {
-  findPendingTool, inTab, itemsFromDay, mergeItems, nextKey, parseAgenticRun, parseEngineRun,
+  agenticDecidable, agenticDecisionBody, agenticStale, findPendingTool, inTab, itemsFromDay, mergeItems, nextKey, parseAgenticRun, parseEngineRun,
   listReply, liveConfirmIds, verifyCheckpoint, parseQuestions, parseToValidate, parseWorkflow, pausedWorkflowItems, planApprovable, planDecisionBody, planPending, prettyArgs, reversibleFact, riskLabel, shortAge, tabCounts, validUntil,
   workflowDecisionBody, workflowFacts, type EngineRun, type InboxItem,
 } from "./a_valider.ts";
@@ -78,14 +78,29 @@ describe("a_valider", () => {
     assert.equal(parseAgenticRun({ ok: true, run: { id: "r" } }), null);
     const run = parseAgenticRun({ ok: true, run: { id: "r", goal: "But", model: "claude", pending_tool_id: "fs.write", confirm_id: "c1", created_at: "x" } });
     assert.deepEqual(run, { id: "r", goal: "But", model: "claude", pending_tool_id: "fs.write", confirm_id: "c1", created_at: "x" });
-    const pendingBody = { ok: true, pending: [null, { id: "c0", tool_id: "x", args_json: "{}" }, { id: "c1", tool_id: "fs.write", args_json: "{}", risk_level: "high", reason: "écrit", estimated_cost: "0,01 $", expires_at: "e" }] };
+    const pendingBody = { ok: true, pending: [null, { id: "c0", tool_id: "x", args_json: "{}" }, { id: "c1", tool_id: "fs.write", args_json: "{}", risk_level: "high", reason: "écrit", estimated_cost: "0,01 $", expires_at: "e", action_sha256: "h1" }] };
     const p = findPendingTool(pendingBody, "c1");
-    assert.deepEqual(p, { id: "c1", tool_id: "fs.write", args_json: "{}", risk_level: "high", reason: "écrit", estimated_cost: "0,01 $", expires_at: "e" });
+    assert.deepEqual(p, { id: "c1", tool_id: "fs.write", args_json: "{}", risk_level: "high", reason: "écrit", estimated_cost: "0,01 $", expires_at: "e", action_sha256: "h1" });
     assert.equal(findPendingTool(pendingBody, "absent"), null);
     assert.equal(findPendingTool({ ok: true, pending: [{ id: "c2", tool_id: "x" }] }, "c2"), null);
     assert.equal(findPendingTool(null, "c1"), null);
     const bare = findPendingTool({ pending: [{ id: "c3", tool_id: "t", args_json: "{}" }] }, "c3");
-    assert.deepEqual(bare, { id: "c3", tool_id: "t", args_json: "{}", risk_level: "", reason: "", estimated_cost: null, expires_at: "" });
+    assert.deepEqual(bare, { id: "c3", tool_id: "t", args_json: "{}", risk_level: "", reason: "", estimated_cost: null, expires_at: "", action_sha256: null });
+  });
+  it("run agentique : la décision porte sur la confirmation et l'empreinte affichées", () => {
+    const p = findPendingTool({ ok: true, pending: [{ id: "c1", tool_id: "fs.write", args_json: "{}", action_sha256: "h1" }] }, "c1");
+    assert.ok(agenticDecidable(p));
+    assert.deepEqual(agenticDecisionBody(p, "approved"), { decision: "approved", confirm_id: "c1", action_sha256: "h1" });
+    assert.deepEqual(agenticDecisionBody(p, "denied"), { decision: "denied", confirm_id: "c1", action_sha256: "h1" });
+    // Sans empreinte (serveur ancien) ou sans confirmation en attente : rien à décider ici.
+    assert.equal(agenticDecidable({ ...p, action_sha256: null }), false);
+    assert.equal(agenticDecidable(null), false);
+    // Seuls les conflits d'action périmée se relisent ; un autre 409 (moteur du run modifié) garde son message.
+    assert.equal(agenticStale({ code: "ACTION_CHANGED" }), true);
+    assert.equal(agenticStale({ code: "CONFIRM_CLOSED" }), true);
+    assert.equal(agenticStale({ code: "RUN_NOT_PAUSED" }), true, "run déjà repris ailleurs (400)");
+    assert.equal(agenticStale({ error: "Identité du moteur absente" }), false);
+    assert.equal(agenticStale(null), false);
   });
 
   it("mission : lecture validée, cible et frontière, décision sur la confirmation affichée", () => {
@@ -150,7 +165,7 @@ describe("a_valider", () => {
     const wf = parseWorkflow({ ok: true, workflow: base, steps })!;
     assert.deepEqual(wf.checkpoint, { confirm_id: "cf", position: 1, tool_id: "fs.write", description: "Écrire le classement", args: '{"path":"o.csv"}', verified: false });
     // Arguments résolus par l'exécuteur : ceux de la confirmation signée font foi.
-    const signed = { id: "cf", tool_id: "fs.write", args_json: '{"text":"résolu"}', risk_level: "high", reason: "", estimated_cost: null, expires_at: "" };
+    const signed = { id: "cf", tool_id: "fs.write", args_json: '{"text":"résolu"}', risk_level: "high", reason: "", estimated_cost: null, expires_at: "", action_sha256: null };
     assert.deepEqual(verifyCheckpoint(wf.checkpoint!, signed), { ...wf.checkpoint!, args: '{"text":"résolu"}', verified: true });
     assert.equal(verifyCheckpoint(wf.checkpoint!, { ...signed, tool_id: "autre" }).verified, false);
     assert.equal(verifyCheckpoint(wf.checkpoint!, null).verified, false);
