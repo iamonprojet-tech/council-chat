@@ -45,6 +45,8 @@ describe("interface v2 — Le bureau, bulles d'action", () => {
       assert.ok(Math.max(...delays) < 300, `délais : ${delays.join(", ")} ms`);
       assert.equal(worst, 0, "aucun chevauchement pendant tout le scénario");
       assert.equal(await page.locator(".v2-obub__ic svg").first().getAttribute("viewBox"), "0 0 9 9");
+      // Une case = un pixel CSS : aucune rangée de l'icône ne tombe.
+      assert.deepEqual(await page.locator(".v2-obub__ic").first().evaluate((el) => { const r = el.getBoundingClientRect(); return [r.width, r.height]; }), [9, 9]);
       assert.equal((await page.locator(".v2-office__labels").innerText()).includes("texte du modèle"), false);
       assert.deepEqual(errors, []);
     } finally {
