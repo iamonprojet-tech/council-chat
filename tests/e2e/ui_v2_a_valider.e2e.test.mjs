@@ -64,9 +64,14 @@ function seed() {
       VALUES(?,?,?,?,?,?,?,?,?,?)`)
       .run("va-run", "bibi", "va-conv", "Relancer M. Lefèvre pour la facture F-2026-118", "claude", "needs_confirm",
         "va-confirm", "gmail.send", ago(14 * MIN), ago(12 * MIN));
-    db.prepare(`INSERT INTO engine_runs(id,conversation_id,project_id,goal,status,phase,access_mode,created_at,updated_at)
-      VALUES(?,?,?,?,?,?,?,?,?)`)
-      .run("va-mission", "va-conv", null, "Mettre à jour 7 dépendances mineures", "awaiting_plan_approval", "plan", "WRITE", ago(130 * MIN), ago(120 * MIN));
+    db.prepare(`INSERT INTO engine_runs(id,conversation_id,project_id,goal,status,phase,access_mode,confirm_id,created_at,updated_at)
+      VALUES(?,?,?,?,?,?,?,?,?,?)`)
+      .run("va-mission", "va-conv", null, "Mettre à jour 7 dépendances mineures", "awaiting_plan_approval", "plan", "WRITE", "va-plan-cf", ago(130 * MIN), ago(120 * MIN));
+    // Confirmations encore décidables : sans elles, /api/day ne compte ni le run ni le plan.
+    const confirm = db.prepare(`INSERT INTO tools_pending_confirm(id,user_id,tool_id,args_json,risk_level,reason,status,created_at,expires_at)
+      VALUES(?,?,?,?,?,?,?,?,?)`);
+    confirm.run("va-confirm", "bibi", "gmail.send", "{}", "high", "Envoi d’un e-mail", "pending", ago(12 * MIN), ahead(6 * 60 * MIN));
+    confirm.run("va-plan-cf", "bibi", "engine.plan", "{}", "high", "Plan", "pending", ago(120 * MIN), ahead(6 * 60 * MIN));
   } finally {
     db.close();
   }
@@ -115,7 +120,12 @@ async function mockSources(page, sent, opts = {}) {
       // Page fermée pendant la relecture (rafraîchissement périodique) : rien à répondre.
       const day = await route.fetch().then((r) => r.json()).catch(() => null);
       if (!day) return undefined;
-      const items = [...(opts.extraDay ?? []), ...day.to_validate.items].filter((i) => !sent.gone.includes(i.id));
+      // Le vrai /api/day liste un workflow en pause sur une étape et, gate allumée, les effets du courtier.
+      const broker = opts.brokerOff || sent.brokerGone ? []
+        : [{ id: "broker:va-fx", title: "Action externe", status: "proposee", at: ago(8 * MIN), target: { nav: "inbox" } }];
+      const items = [...(opts.extraDay ?? []), ...broker, ...day.to_validate.items].filter((i) => !sent.gone.includes(i.id))
+        .map((i) => (i.id === "workflow:va-wf-pause" && sent.workflow.length === 1 ? { ...i, status: "paused", target: { nav: "inbox" } } : i))
+        .sort((x, y) => y.at.localeCompare(x.at));
       return json(route, { ...day, to_validate: { items, total: day.to_validate.total + items.length - day.to_validate.items.length } });
     }
     // Le workflow en pause apparaît dans GET /api/workflows, comme sur le vrai serveur.
@@ -145,9 +155,10 @@ async function mockSources(page, sent, opts = {}) {
     }
     if (path === "/api/workflows/va-wf-pause/approve") {
       sent.workflow.push(body);
-      if (sent.workflow.length > 1) return json(route, { ok: true, workflow: { id: "va-wf-pause", status: "done" } });
-      // Le vrai /api/day ne liste pas un workflow en pause.
-      sent.gone.push("workflow:va-wf-pause");
+      if (sent.workflow.length > 1) {
+        sent.gone.push("workflow:va-wf-pause");
+        return json(route, { ok: true, workflow: { id: "va-wf-pause", status: "done" } });
+      }
       return json(route, { ok: false, needs_human: true, workflow: { id: "va-wf-pause", status: "paused" } }, 202);
     }
     if (path === "/api/engine/runs/va-mission") return json(route, { ok: true, run: missionRun(missionConfirm) });
@@ -264,7 +275,7 @@ describe("interface v2, À valider", () => {
     const { ctx, page } = await openInbox();
     try {
       const sub = await page.locator(".v2-tbar__sub").textContent();
-      assert.match(sub, /^6 demandes, la plus ancienne il y a 2 h$/, "le courtier n'entre pas dans le compteur de /api/day");
+      assert.match(sub, /^7 demandes, la plus ancienne il y a 2 h$/, "même total que l'onglet Tout et le badge, courtier compris");
       await page.getByRole("heading", { name: "À valider", level: 1 }).waitFor({ state: "attached" });
       const tabs = page.locator(".v2-tbar .v2av-seg");
       assert.deepEqual(await tabs.getByRole("tab").allTextContents(), ["Tout 7", "Actions 5", "Questions 2"]);
@@ -340,13 +351,13 @@ describe("interface v2, À valider", () => {
     const { ctx, page } = await openInbox();
     try {
       const count = page.locator(".v2-side .v2-count");
-      assert.equal(await count.textContent(), "6");
+      assert.equal(await count.textContent(), "7");
       await row(page, "quel ton").click();
       await page.getByRole("button", { name: OPTIONS[1], exact: true }).click();
       assert.equal(await page.getByLabel("Votre réponse", { exact: true }).inputValue(), OPTIONS[1]);
       await primary(page).click();
       await row(page, "quel ton").waitFor({ state: "detached" });
-      await page.locator(".v2-side .v2-count", { hasText: "5" }).waitFor();
+      await page.locator(".v2-side .v2-count", { hasText: "6" }).waitFor();
       // L'élément suivant prend sa place.
       assert.equal(await page.locator(".v2av-row[aria-current]").locator("b").textContent(), "Mettre à jour 7 dépendances mineures");
       const answered = await api(page, "GET", "/api/questions?status=answered");
@@ -356,7 +367,7 @@ describe("interface v2, À valider", () => {
       await page.locator(".v2av-steps").waitFor();
       await page.locator(".v2av-deny").click();
       await row(page, "newsletters").waitFor({ state: "detached" });
-      await page.locator(".v2-side .v2-count", { hasText: "4" }).waitFor();
+      await page.locator(".v2-side .v2-count", { hasText: "5" }).waitFor();
       const wf = await api(page, "GET", "/api/workflows/va-wf");
       assert.equal(wf.workflow.status, "cancelled");
     } finally {
@@ -629,7 +640,7 @@ describe("interface v2, À valider", () => {
     } });
     try {
       await partial.page.locator(".v2-side").getByRole("button", { name: /^À valider/ }).click();
-      await partial.page.locator(".v2av-alert", { hasText: "Source indisponible, liste incomplète : les actions externes du courtier, les workflows en pause, le détail des questions." }).waitFor();
+      await partial.page.locator(".v2av-alert", { hasText: "Liste complète, mais détail indisponible pour l’instant : les actions externes du courtier, les workflows en pause, le détail des questions." }).waitFor();
       await row(partial.page, "prévenir M. Garnier").click();
       await partial.page.locator(".v2av-decide__note", { hasText: "Question illisible pour l’instant" }).waitFor();
       assert.equal(await partial.page.locator(".v2av-go").count(), 0);

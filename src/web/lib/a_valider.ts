@@ -32,13 +32,14 @@ export interface Fact {
   block?: boolean;
 }
 
-const KINDS: ReadonlySet<string> = new Set(["question", "agentic_run", "engine_plan", "approval", "workflow"]);
+const KINDS: ReadonlySet<string> = new Set(["question", "agentic_run", "engine_plan", "approval", "workflow", "broker"]);
 
-const SUMMARY: Record<Exclude<InboxKind, "question" | "broker">, string> = {
+const SUMMARY: Record<Exclude<InboxKind, "question">, string> = {
   agentic_run: "Run agentique, attend votre accord",
   engine_plan: "Mission, plan à valider",
   approval: "Approbation, se décide sur Telegram",
   workflow: "Proposition, à approuver",
+  broker: "Action externe",
 };
 
 function questionSummary(q: HumanQuestion | undefined): string {
@@ -56,14 +57,27 @@ export function itemsFromDay(items: DayItem[], questions: HumanQuestion[]): Inbo
     const kind = it.id.slice(0, cut);
     if (cut < 1 || !KINDS.has(kind)) continue;
     const ref = it.id.slice(cut + 1);
-    const k = kind as Exclude<InboxKind, "broker">;
+    const k = kind as InboxKind;
     out.push({
       key: it.id, kind: k, ref, title: it.title, at: it.at,
-      summary: k === "question" ? questionSummary(questions.find((q) => q.id === ref)) : SUMMARY[k],
-      target: it.target.nav === "telegram" ? null : it.target,
+      summary: k === "question" ? questionSummary(questions.find((q) => q.id === ref))
+        : k === "workflow" && it.status === "paused" ? PAUSED_SUMMARY : SUMMARY[k],
+      target: it.target.nav === "telegram" || it.target.nav === "inbox" ? null : it.target,
     });
   }
   return out;
+}
+
+/**
+ * Les demandes sont celles de `/api/day` (même total que le badge) ; une source détaillée
+ * (workflow en pause, courtier) ne fait que compléter l'élément de même identifiant, sa
+ * date restant celle du serveur (ordre de la liste).
+ */
+export function withDetails(fromDay: InboxItem[], detailed: InboxItem[]): InboxItem[] {
+  return fromDay.map((i) => {
+    const d = detailed.find((x) => x.key === i.key);
+    return d ? { ...d, at: i.at } : i;
+  });
 }
 
 /** Plus récentes d'abord, comme `/api/day`. */
@@ -71,9 +85,10 @@ export function mergeItems(a: InboxItem[], b: InboxItem[]): InboxItem[] {
   return [...a, ...b].sort((x, y) => y.at.localeCompare(x.at));
 }
 
-export function tabCounts(items: InboxItem[]): Record<InboxTab, number> {
+/** « Tout » = le total du serveur (`/api/day`, celui du badge), demandes plus anciennes non listées comprises. */
+export function tabCounts(items: InboxItem[], total = items.length): Record<InboxTab, number> {
   const questions = items.filter((i) => i.kind === "question").length;
-  return { all: items.length, actions: items.length - questions, questions };
+  return { all: total, actions: items.length - questions, questions };
 }
 
 export function inTab(items: InboxItem[], tab: InboxTab): InboxItem[] {
@@ -326,7 +341,7 @@ export function prettyArgs(json: string): string {
   }
 }
 
-const NAVS: ReadonlySet<unknown> = new Set<DayTarget["nav"]>(["chats", "engine-runs", "agentic-runs", "proposals", "routines", "telegram"]);
+const NAVS: ReadonlySet<unknown> = new Set<DayTarget["nav"]>(["chats", "engine-runs", "agentic-runs", "proposals", "routines", "telegram", "inbox"]);
 
 /** Bloc `to_validate` de `/api/day`, validé ; `null` si la réponse est inexploitable. Un élément mal formé est écarté. */
 export function parseToValidate(j: unknown): { items: DayItem[]; total: number } | null {
@@ -362,10 +377,12 @@ export function liveConfirmIds(j: unknown): Set<string> {
   return new Set(list.filter(isObj).filter((p) => str(p.id) && p.status === "pending").map((p) => p.id as string));
 }
 
+const PAUSED_SUMMARY = "Workflow, étape à confirmer";
+
 /**
- * Workflows en pause sur une étape à confirmer (`GET /api/workflows`) : /api/day ne les
- * liste pas, cette source durable les garde visibles jusqu'à la décision. Aucun écran
- * du cockpit ne les traite ailleurs : pas de cible.
+ * Workflows en pause sur une étape à confirmer (`GET /api/workflows`) : /api/day les
+ * liste, cette source y ajoute le jeton de la confirmation. Aucun écran du cockpit ne
+ * les traite ailleurs : pas de cible.
  */
 export function pausedWorkflowItems(j: unknown, live: ReadonlySet<string>): InboxItem[] {
   const list = isObj(j) && j.ok === true && Array.isArray(j.workflows) ? j.workflows : [];
@@ -373,7 +390,7 @@ export function pausedWorkflowItems(j: unknown, live: ReadonlySet<string>): Inbo
     .filter((w) => str(w.id) && w.status === "paused" && live.has(w.confirm_id as string) && typeof w.title === "string" && str(w.created_at))
     .map((w) => ({
       key: `workflow:${w.id as string}`, kind: "workflow" as const, ref: w.id as string, title: (w.title as string) || "Workflow",
-      summary: "Workflow, étape à confirmer", at: w.created_at as string, target: null, version: w.confirm_id as string,
+      summary: PAUSED_SUMMARY, at: w.created_at as string, target: null, version: w.confirm_id as string,
     }));
 }
 

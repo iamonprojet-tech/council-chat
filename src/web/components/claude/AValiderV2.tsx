@@ -11,7 +11,7 @@ import { emptyMessage, formatAge, type DayTarget } from "../../lib/my_day.ts";
 import {
   agenticDecidable, agenticDecisionBody, agenticStale, findPendingTool, inTab, itemsFromDay, listReply, liveConfirmIds, mergeItems, nextKey, parseAgenticRun, parseEngineRun,
   parseQuestions, parseToValidate, parseWorkflow, pausedWorkflowItems, planApprovable, planDecisionBody, planPending, prettyArgs, riskLabel, shortAge, tabCounts, validUntil,
-  verifyCheckpoint, workflowDecisionBody, workflowFacts,
+  verifyCheckpoint, withDetails, workflowDecisionBody, workflowFacts,
   type AgenticRun, type EngineRun, type Fact, type InboxItem, type InboxTab, type PendingTool, type Workflow,
 } from "../../lib/a_valider.ts";
 import {
@@ -424,9 +424,10 @@ interface AValiderV2Props {
 export function AValiderV2({ onOpen }: AValiderV2Props): React.ReactElement {
   const [items, setItems] = useState<InboxItem[] | null>(null);
   const [more, setMore] = useState(0);
+  const [total, setTotal] = useState(0);
   const [questions, setQuestions] = useState<HumanQuestion[]>([]);
   const [err, setErr] = useState<string | null>(null);
-  // Sources secondaires en panne : leurs demandes manquent, on le dit (seul le 404 de la gate courtier est attendu).
+  // Sources secondaires en panne : la liste (/api/day) reste complète, leur détail manque ; on le dit (seul le 404 de la gate courtier est attendu).
   const [missing, setMissing] = useState<string[]>([]);
   const [tab, setTab] = useState<InboxTab>("all");
   const [selected, setSelected] = useState<string | null>(null);
@@ -476,14 +477,15 @@ export function AValiderV2({ onOpen }: AValiderV2Props): React.ReactElement {
       if (!listReply(qs, "questions")) down.push("le détail des questions");
       setMissing(down);
       const fromDay = itemsFromDay(tv.items, qList);
-      // Étape en pause listée seulement si le serveur dit sa confirmation encore en attente.
+      // La liste et le total sont ceux de /api/day (le badge) ; workflows en pause et courtier n'en complètent que le détail.
       const live = liveConfirmIds(pending ? pending.body : null);
       if (pending && listReply(pending.body, "pending") && agenticShown.current && !live.has(agenticShown.current)) setReread((n) => n + 1);
-      const paused = pausedWorkflowItems(workflows ? workflows.body : null, live).filter((p) => !fromDay.some((i) => i.key === p.key));
-      const merged = mergeItems([...fromDay, ...paused], broker && broker.status === 200 ? brokerItems(broker.body) : []);
+      const merged = withDetails(fromDay, [...pausedWorkflowItems(workflows ? workflows.body : null, live),
+        ...(broker && broker.status === 200 ? brokerItems(broker.body) : [])]);
       const kept = stick.current;
       setItems(kept && !merged.some((i) => i.key === kept.key) ? mergeItems(merged, [kept]) : merged);
       setMore(Math.max(0, tv.total - tv.items.length));
+      setTotal(tv.total);
       setErr(null);
     } catch {
       if (mine === generation.current) setErr("serveur injoignable");
@@ -544,6 +546,8 @@ export function AValiderV2({ onOpen }: AValiderV2Props): React.ReactElement {
     stick.current = null;
     setSelected(nextKey(visible, key));
     setItems((list) => (list ?? []).filter((i) => i.key !== key));
+    // Le total suit la liste tout de suite ; la relecture ci-dessous le resynchronise.
+    setTotal((n) => Math.max(0, n - 1));
     window.dispatchEvent(new Event(DAY_CHANGED));
     // Liste plafonnée par /api/day : relue pour que les demandes masquées remontent.
     void load();
@@ -591,7 +595,7 @@ export function AValiderV2({ onOpen }: AValiderV2Props): React.ReactElement {
     }
   };
 
-  const counts = tabCounts(items ?? []);
+  const counts = tabCounts(items ?? [], total);
   const pick = (t: InboxTab): void => {
     // Changer d'onglet, c'est quitter l'élément : son refus affiché ne le retient plus.
     stick.current = null;
@@ -615,7 +619,7 @@ export function AValiderV2({ onOpen }: AValiderV2Props): React.ReactElement {
       <h1 className="sr-only">À valider</h1>
       {slot && createPortal(<Tabs tab={tab} counts={counts} where="bar" onTab={pick} />, slot)}
       {/* Une erreur prime sur « Rien à valider » : jamais de fausse absence de demandes. */}
-      {items !== null && items.length === 0 && !err && missing.length === 0 ? (
+      {items !== null && items.length === 0 && !err ? (
         <div className="v2av-empty">
           <Inbox aria-hidden="true" />
           <p>{emptyMessage("to_validate")}</p>
@@ -625,7 +629,7 @@ export function AValiderV2({ onOpen }: AValiderV2Props): React.ReactElement {
           <div className="v2av-list">
             <Tabs tab={tab} counts={counts} where="list" onTab={pick} />
             {err && <p className="v2av-alert" role="alert">Impossible de charger les demandes : {err}</p>}
-            {missing.length > 0 && <p className="v2av-alert" role="alert">Source indisponible, liste incomplète : {missing.join(", ")}.</p>}
+            {missing.length > 0 && <p className="v2av-alert" role="alert">Liste complète, mais détail indisponible pour l’instant : {missing.join(", ")}.</p>}
             {items === null ? <p className="v2av-note">Chargement…</p> : visible.length === 0 ? (
               <p className="v2av-note">{tab === "questions" ? "Aucune question en attente." : "Aucune action en attente."}</p>
             ) : (

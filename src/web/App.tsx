@@ -1464,7 +1464,7 @@ export function App(): React.ReactElement {
       : activeNav === "routines" ? <Suspense fallback={<LazyFallback />}><RoutinesPanel onClose={() => setActiveNav("chats")} /></Suspense>
       // Interface v2 : « Accueil » ouvre « Ma journée » même gate éteinte, et
       // « À valider » son bloc homonyme.
-      : activeNav === "day" && (dayEnabled || uiV2) ? <Suspense fallback={<LazyFallback />}><MyDay onOpen={openDayTarget} /></Suspense>
+      : activeNav === "day" && (dayEnabled || uiV2) ? <Suspense fallback={<LazyFallback />}><MyDay onOpen={openDayTarget} inbox={uiV2} /></Suspense>
       : activeNav === "home" && uiV2 ? (
           <Suspense fallback={<LazyFallback />}>
             <HomeDashboard event={homeEvent} onAsk={askFromHome} askSettings={{ mode, participantIds: selected, maxRounds, projectName: currentProject?.name ?? null }} onNav={setActiveNav} onOpenTask={openTask} onOpenDay={openDayTarget} />

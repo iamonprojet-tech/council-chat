@@ -3,7 +3,7 @@ import { describe, it } from "node:test";
 import {
   agenticDecidable, agenticDecisionBody, agenticStale, findPendingTool, inTab, itemsFromDay, mergeItems, nextKey, parseAgenticRun, parseEngineRun,
   listReply, liveConfirmIds, verifyCheckpoint, parseQuestions, parseToValidate, parseWorkflow, pausedWorkflowItems, planApprovable, planDecisionBody, planPending, prettyArgs, reversibleFact, riskLabel, shortAge, tabCounts, validUntil,
-  workflowDecisionBody, workflowFacts, type EngineRun, type InboxItem,
+  withDetails, workflowDecisionBody, workflowFacts, type EngineRun, type InboxItem,
 } from "./a_valider.ts";
 import type { DayItem } from "./my_day.ts";
 import type { HumanQuestion } from "./ask_human.ts";
@@ -37,12 +37,33 @@ describe("a_valider", () => {
     assert.deepEqual(items[4].target, { nav: "agentic-runs" });
   });
 
+  it("itemsFromDay : workflow en pause et courtier listés par le serveur, sans autre écran", () => {
+    const items = itemsFromDay([
+      { ...day("workflow:w2", "2026-10-14T08:00:00Z", "inbox"), status: "paused" },
+      { ...day("broker:fx", "2026-10-14T07:00:00Z", "inbox"), status: "proposee" },
+    ], []);
+    assert.deepEqual(items.map((i) => [i.kind, i.ref, i.summary, i.target]), [
+      ["workflow", "w2", "Workflow, étape à confirmer", null],
+      ["broker", "fx", "Action externe", null],
+    ]);
+  });
+
+  it("withDetails : la liste du serveur fait foi, une source détaillée ne complète que son élément", () => {
+    const mk = (key: string, summary: string): InboxItem => ({ key, kind: "workflow", ref: key, title: key, summary, at: "2026-10-14T08:00:00Z", target: null });
+    const merged = withDetails([mk("workflow:a", "serveur"), mk("broker:b", "serveur")],
+      [{ ...mk("broker:b", "détail"), at: "2026-10-01T00:00:00Z" }, mk("broker:absent", "détail")]);
+    assert.deepEqual(merged.map((i) => [i.key, i.summary, i.at]),
+      [["workflow:a", "serveur", "2026-10-14T08:00:00Z"], ["broker:b", "détail", "2026-10-14T08:00:00Z"]]);
+  });
+
   it("onglets, fusion par date, élément suivant après une décision", () => {
     const mk = (key: string, kind: InboxItem["kind"], at: string): InboxItem => ({ key, kind, ref: key, title: key, summary: "", at, target: null });
     const a = [mk("q", "question", "2026-10-14T09:00:00Z"), mk("w", "workflow", "2026-10-14T07:00:00Z")];
     const all = mergeItems(a, [mk("b", "broker", "2026-10-14T08:00:00Z")]);
     assert.deepEqual(all.map((i) => i.key), ["q", "b", "w"]);
     assert.deepEqual(tabCounts(all), { all: 3, actions: 2, questions: 1 });
+    // « Tout » = total du serveur, demandes plus anciennes non listées comprises.
+    assert.deepEqual(tabCounts(all, 7), { all: 7, actions: 2, questions: 1 });
     assert.equal(inTab(all, "all"), all);
     assert.deepEqual(inTab(all, "questions").map((i) => i.key), ["q"]);
     assert.deepEqual(inTab(all, "actions").map((i) => i.key), ["b", "w"]);

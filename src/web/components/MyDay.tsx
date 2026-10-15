@@ -18,11 +18,12 @@ const BLOCKS: Array<{ id: DayBlockId; title: string }> = [
   { id: "todo", title: "À faire" },
 ];
 
-/** `only` (interface v2, écran « À valider ») : un seul bloc, sans la ligne de budget. */
-export function MyDay({ onOpen, only, title = "Ma journée" }: {
+/** `only` (interface v2, écran « À valider ») : un seul bloc, sans la ligne de budget. `inbox` : l'écran « À valider » existe (v2). */
+export function MyDay({ onOpen, only, title = "Ma journée", inbox = false }: {
   onOpen: (target: DayTarget) => void;
   only?: DayBlockId;
   title?: string;
+  inbox?: boolean;
 }): React.ReactElement {
   const [day, setDay] = useState<Day | null>(null);
   const [err, setErr] = useState<string | null>(null);
@@ -76,7 +77,7 @@ export function MyDay({ onOpen, only, title = "Ma journée" }: {
                   const meta = `${statusLabel(item.status)} · ${formatAge(item.at, now)}`;
                   return (
                     <li key={item.id}>
-                      {isOpenable(item.target) ? (
+                      {isOpenable(item.target, inbox) ? (
                         <button type="button" className="myday__item" onClick={() => onOpen(item.target)}
                           aria-label={`${item.title}, ${meta}. ${targetLabel(item.target)}`}>
                           <span className="myday__item-title">{item.title}</span>
