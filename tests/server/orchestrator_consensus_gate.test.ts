@@ -366,7 +366,7 @@ test("CooldownError rend une carte cooldown et diffuse l'alerte dédiée", async
       undefined, undefined, null, { consensusGate: async () => null },
     );
     const [message] = dbMod.listMessages(conversation.id);
-    assert.match(message?.content ?? "", /rate-limit.*cooldown/iu);
+    assert.match(message?.content ?? "", /en pause : limite de demandes atteinte.* Détail technique : rate-limit$/u);
     assert.ok(events.some((event) => event.type === "message.done" && event.status === "cooldown"));
     assert.ok(events.some((event) => event.type === "cooldown" && event.connectorId === connectorId));
   } finally {

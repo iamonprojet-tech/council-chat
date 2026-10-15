@@ -10,7 +10,7 @@ import type { ConnectorInfo, Conversation, Message, Mode, Project, ServerEvent }
 import { MODE_LABEL, MODES } from "./lib/modes.ts";
 import { resolveCoreCouncilIds } from "./lib/council_preset.ts";
 import { estimateTurnCost, needsCostConfirmation } from "./lib/turn_estimate.ts";
-import { recordedCast } from "./lib/discuter_v2.ts";
+import { pauseAlert, recordedCast } from "./lib/discuter_v2.ts";
 import {
   costsByAuthor,
   formatEstimatedUsd,
@@ -843,9 +843,9 @@ export function App(): React.ReactElement {
     } else if (e.type === "error") {
       pushAlert(e.message);
       playErrorSound();
-      pushActivity({ kind: "error", text: e.message });
+      pushActivity({ kind: "error", text: e.detail ? `${e.message} Détail technique : ${e.detail}` : e.message });
     } else if (e.type === "cooldown") {
-      pushAlert(`${e.connectorName} est en pause (${e.reason}).`);
+      pushAlert(pauseAlert(e.connectorName, e.reason));
       playCooldownSound();
       pushActivity({
         kind: "error",

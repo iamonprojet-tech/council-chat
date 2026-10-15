@@ -26,7 +26,7 @@ import {
   markConnectorInferenceSuccess,
   setCooldown,
 } from "./connectors/registry.ts";
-import { explainConnectorError } from "./connectors/user_messages.ts";
+import { explainConnectorError, pauseDetectedNote, pausedUntilNote } from "./connectors/user_messages.ts";
 import {
   CooldownError,
   type AskRequest,
@@ -215,7 +215,7 @@ async function runConnector(
   // Connecteur Tier 2 déjà en cooldown : on n'essaie même pas.
   const cd = getCooldown(c.id);
   if (cd > 0) {
-    const note = `⚠️ ${c.displayName} est en pause jusqu'à ${new Date(cd).toLocaleTimeString("fr-FR")}.`;
+    const note = `⚠️ ${pausedUntilNote(c.displayName, cd)}`;
     updateMessage(msg.id, { content: note, status: "cooldown" });
     emit({ type: "message.chunk", messageId: msg.id, delta: note });
     emit({ type: "message.done", messageId: msg.id, status: "cooldown" });
@@ -482,9 +482,7 @@ async function runConnector(
     if (err instanceof CooldownError) {
       markConnectorInferenceFailure(c, err);
       setCooldown(err.connectorId, err.cooldownUntil);
-      const note =
-        `⚠️ ${c.displayName} : ${err.reason} détecté. ${c.displayName} est mis en pause, ` +
-        `sans nouvelle tentative automatique.`;
+      const note = `⚠️ ${pauseDetectedNote(c.displayName, err.reason)}`;
       updateMessage(msg.id, { content: note, status: "cooldown" });
       emit({ type: "message.chunk", messageId: msg.id, delta: note });
       emit({ type: "message.done", messageId: msg.id, status: "cooldown" });
@@ -927,7 +925,8 @@ async function runTurnInner(input: SendCommand, emit: Emit, signal?: AbortSignal
   } catch (err) {
     if (!signal?.aborted) {
       log("error", { scope: "runTurn", error: String(err) });
-      emit({ type: "error", message: `Le tour a échoué : ${err instanceof Error ? err.message : String(err)}` });
+      // La phrase reste en clair ; la cause technique va au journal d'activité, pas dans l'alerte.
+      emit({ type: "error", message: "Le tour n'a pas pu aboutir. Réessayez dans un instant.", detail: err instanceof Error ? err.message : String(err) });
     }
     emit({ type: "turn.complete", conversationId });
   }

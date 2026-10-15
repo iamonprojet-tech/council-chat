@@ -143,7 +143,8 @@ test("une panne de persistance reste visible, termine le tour et permet la repri
   assert.equal(failed.events.filter(e => e.type === "turn.complete").length, 1);
   const errors = failed.events.filter(e => e.type === "error");
   assert.equal(errors.length, 1);
-  assert.match(errors[0].message, /message storage unavailable/);
+  assert.equal(errors[0].message, "Le tour n'a pas pu aboutir. Réessayez dans un instant.");
+  assert.match(errors[0].detail, /message storage unavailable/);
   const resumed = await turn();
   assert.equal(sent, 1);
   assert.equal(resumed.messages.filter(m => m.role === "assistant" && m.status === "done").length, 1);

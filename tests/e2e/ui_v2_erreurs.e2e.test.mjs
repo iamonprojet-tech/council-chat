@@ -69,6 +69,17 @@ describe("interface v2 : réponses en erreur", () => {
       await card.getByText("Claude a renvoyé une erreur. Réessayez.", { exact: true }).waitFor();
       assert.equal(await card.getByText("spawn EACCES").isVisible(), false, "détail replié");
       assert.notEqual(await card.evaluate((el) => getComputedStyle(el).backgroundColor), await page.locator(".bclaude__main, main").first().evaluate((el) => getComputedStyle(el).backgroundColor));
+      // Les jetons du système : fond `--danger-tint`, cause en 13 px, titre en 13 px / 500.
+      const look = await card.evaluate((el) => {
+        const ref = document.createElement("div");
+        ref.style.background = "var(--danger-tint)";
+        el.append(ref);
+        const tint = getComputedStyle(ref).backgroundColor;
+        ref.remove();
+        const head = getComputedStyle(el.querySelector(".v2-error__head"));
+        return [getComputedStyle(el).backgroundColor === tint, getComputedStyle(el.querySelector(".v2-error__cause")).fontSize, head.fontSize, head.fontWeight];
+      });
+      assert.deepEqual(look, [true, "13px", "13px", "500"]);
       assert.equal(await page.locator(".v2-actions[role=group]").count(), 0, "pas de barre « Copier » sous une erreur");
 
       await card.getByRole("button", { name: "Demander à une autre IA" }).click();
@@ -90,11 +101,11 @@ describe("interface v2 : réponses en erreur", () => {
   });
 
   it("une IA en pause (statut cooldown) : même carte d'erreur", async () => {
-    seed("er-3", [["⚠️ Claude est en pause jusqu'à 16:53:00.", {}]], "cooldown");
+    seed("er-3", [["⚠️ Claude est en pause jusqu'à 16 h 53.", {}]], "cooldown");
     const { ctx, page } = await open([]);
     try {
       const card = page.getByRole("region", { name: "Erreur de Claude" });
-      await card.getByText("Claude est en pause jusqu'à 16:53:00.", { exact: true }).waitFor();
+      await card.getByText("Claude est en pause jusqu'à 16 h 53.", { exact: true }).waitFor();
       await card.getByRole("button", { name: "Relancer" }).waitFor();
     } finally {
       await ctx.close();

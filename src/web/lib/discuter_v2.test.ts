@@ -2,7 +2,7 @@ import { strict as assert } from "node:assert";
 import { test } from "node:test";
 
 import type { ConsensusCard } from "./consensus_card.ts";
-import { councilView, consensusView, errorCause, failedReply, formatElapsed, groupTurns, recordedCast, spokenElapsed, judgeName, messageTime, progressText, relaunchCost, roundBreak, routeCost, routeLabel } from "./discuter_v2.ts";
+import { councilView, consensusView, errorCause, failedReply, formatElapsed, groupTurns, recordedCast, spokenElapsed, judgeName, messageTime, pauseAlert, progressText, relaunchCost, roundBreak, routeCost, routeLabel } from "./discuter_v2.ts";
 import type { Message } from "./types.ts";
 
 let seq = 0;
@@ -204,4 +204,10 @@ test("failedReply : échec d'une IA ou pause ; ni un arrêt demandé, ni le comp
   // Le moteur Projet finit aussi un arrêt en `error`, avec son journal : ce n'est pas une IA à relancer.
   assert.equal(failedReply(msg({ status: "error", author_id: "engine" })), false);
   assert.equal(failedReply(msg({ status: "error", author_id: "agent" })), false);
+});
+
+test("pauseAlert : la raison de la pause en clair, jamais le code brut", () => {
+  assert.equal(pauseAlert("Claude", "rate-limit"), "Claude est en pause : limite de demandes atteinte.");
+  assert.equal(pauseAlert("Claude", "login-wall"), "Claude est en pause : reconnexion nécessaire.");
+  assert.equal(pauseAlert("Claude", "inédite"), "Claude est en pause : raison inconnue.");
 });

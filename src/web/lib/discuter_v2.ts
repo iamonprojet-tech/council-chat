@@ -232,3 +232,16 @@ export function errorCause(content: string): { cause: string; detail: string | n
   if (at < 0) return { cause: text, detail: null };
   return { cause: text.slice(0, at), detail: text.slice(at + " Détail technique : ".length) };
 }
+
+
+/** Raison d'une mise en pause (événement `cooldown`), en clair ; jamais le code brut. */
+const PAUSE_REASON: Record<string, string> = {
+  captcha: "vérification anti-robot demandée",
+  "login-wall": "reconnexion nécessaire",
+  "rate-limit": "limite de demandes atteinte",
+  blocked: "accès bloqué",
+};
+
+export function pauseAlert(name: string, reason: string): string {
+  return `${name} est en pause : ${PAUSE_REASON[reason] ?? "raison inconnue"}.`;
+}

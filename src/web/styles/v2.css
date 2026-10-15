@@ -214,15 +214,15 @@
 .v2-menu__cost { margin-left: auto; padding-left: 16px; font-size: 12px; color: var(--fg-muted); }
 /* Réponse en erreur : distincte d'une réponse, cause et reprises. */
 .v2-error {
-  margin-top: 24px; padding: 12px 14px; border: 1px solid color-mix(in srgb, var(--danger) 35%, var(--border));
-  border-radius: 8px; background: color-mix(in srgb, var(--danger) 6%, var(--surface));
+  margin-top: 24px; padding: 12px 16px; border: 1px solid var(--border-strong);
+  border-radius: 8px; background: var(--danger-tint);
 }
-.bclaude--v2 .v2-error__head { display: flex; align-items: center; gap: 8px; margin: 0; font: 600 13px/1.4 var(--sans); color: var(--fg); }
+.bclaude--v2 .v2-error__head { display: flex; align-items: center; gap: 8px; margin: 0; font: 500 13px/1.4 var(--sans); color: var(--fg); }
 .v2-error__head svg { width: 16px; height: 16px; flex: none; color: var(--danger); }
-.bclaude--v2 .v2-error__cause { margin: 4px 0 0 24px; font: 400 13.5px/1.5 var(--sans); color: var(--fg-2); }
-.v2-error__detail { margin: 6px 0 0 24px; font-size: 12px; color: var(--fg-muted); }
+.bclaude--v2 .v2-error__cause { margin: 4px 0 0 24px; font: 400 13px/1.5 var(--sans); color: var(--fg-2); }
+.v2-error__detail { margin: 8px 0 0 24px; font-size: 12px; color: var(--fg-muted); }
 .v2-error__detail code { display: block; margin-top: 4px; overflow-wrap: anywhere; }
-.v2-error__acts { display: flex; flex-wrap: wrap; gap: 8px; margin: 10px 0 0 24px; }
+.v2-error__acts { display: flex; flex-wrap: wrap; gap: 8px; margin: 12px 0 0 24px; }
 .v2-menu__empty { margin: 0; padding: 6px 8px; font-size: 12px; color: var(--fg-muted); }
 /* Tableaux des réponses (.tbl) : filets, chiffres tabulaires. */
 .bclaude--v2 .v2-thread .msg__body table { width: 100%; border-collapse: collapse; font: 400 13.5px/1.45 var(--sans); font-variant-numeric: tabular-nums; }
