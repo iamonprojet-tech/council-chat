@@ -65,6 +65,11 @@ describe("interface v3 : coquille", () => {
       assert.equal(await filter.inputValue(), "");
       await side.getByText("Relance facture F-118").waitFor();
 
+      // Choisir une discussion depuis l'Accueil l'ouvre à l'écran.
+      await side.getByText("Devis Lefèvre").click();
+      assert.equal(await nav.getByRole("button", { name: "Discussions" }).getAttribute("aria-current"), "page");
+      await nav.getByRole("button", { name: "Accueil" }).click();
+
       await tabs.getByRole("button", { name: "Ma journée" }).click();
       assert.equal(await tabs.getByRole("button", { name: "Ma journée" }).getAttribute("aria-current"), "page");
       assert.equal(await nav.getByRole("button", { name: "Accueil" }).getAttribute("aria-current"), "page");
