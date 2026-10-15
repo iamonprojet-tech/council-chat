@@ -424,7 +424,7 @@ async function handleCallback(
     });
     return;
   }
-  if (!(await isCallbackFromOriginChat(approval.tg_chat_id, cb, client))) return;
+  if (!(await isCallbackFromOriginMessage(approval, cb, client))) return;
   if (approval.status !== "pending") {
     // Une approval consommée n'est PAS forcément une approval appliquée : entre
     // `decideApproval` et la transition du job il y a deux transactions, donc
@@ -697,7 +697,7 @@ async function handleQuestionCallback(
     await alert("Question introuvable");
     return;
   }
-  if (!(await isCallbackFromOriginChat(question.tg_chat_id, cb, client))) return;
+  if (!(await isCallbackFromOriginMessage(question, cb, client))) return;
   if (question.status !== "pending") {
     await alert(`Déjà close (${question.status})`);
     return;
@@ -721,16 +721,21 @@ async function handleQuestionCallback(
 // ---------------------------------------------------------------------------
 
 /**
- * S.6 — un callback_data n'est valable que dans le chat où son message a été
- * attaché (envoi initial ou dernier /approvals) : rejoué depuis un autre chat,
- * même autorisé, ou sans chat attaché, il est refusé et audité.
+ * S.6 — un callback_data n'est valable que sur le message auquel il est
+ * attaché (envoi initial ou dernier /approvals) : rejoué depuis un autre chat
+ * ou un autre message, même autorisé, ou sans message attaché, il est refusé
+ * et audité.
  */
-async function isCallbackFromOriginChat(
-  originChatId: number | null,
+async function isCallbackFromOriginMessage(
+  origin: { tg_chat_id: number | null; tg_message_id: number | null },
   cb: TelegramCallbackQuery,
   client: TelegramClient,
 ): Promise<boolean> {
-  if (originChatId !== null && originChatId === cb.message?.chat.id) return true;
+  if (
+    origin.tg_chat_id !== null &&
+    origin.tg_chat_id === cb.message?.chat.id &&
+    origin.tg_message_id === cb.message.message_id
+  ) return true;
   insertAuditEvent("telegram.unauthorized", "system", {
     chat_id: cb.message?.chat.id ?? null,
     user_id: cb.from.id,

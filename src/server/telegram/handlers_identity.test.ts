@@ -174,6 +174,15 @@ describe("rejeu d'un callback_data valide depuis un autre chat", () => {
     assert.deepEqual(answers, ["Non autorisé"]);
   });
 
+  it("ancien bouton dans le même chat après /approvals : refusé", async () => {
+    const a = createApproval({ kind: "test", subject: "même chat" });
+    attachTelegramMessage(a.id, PRIVATE, 304);
+    await handleUpdate(text("/approvals", PRIVATE, PRIVATE), client);
+    await handleUpdate(click(`approval:${a.id}:defer`, PRIVATE, PRIVATE, 304), client);
+    assert.equal(getApproval(a.id)?.status, "pending");
+    assert.deepEqual(answers, ["Non autorisé"]);
+  });
+
   it("bouton d'une approbation jamais attachée : refusé", async () => {
     const a = createApproval({ kind: "test", subject: "orpheline" });
     await handleUpdate(click(`approval:${a.id}:approve`, PRIVATE, PRIVATE, 303), client);
