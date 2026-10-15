@@ -11,7 +11,7 @@ process.env.BOBY_GATEWAY_KEY =
   process.env.BOBY_GATEWAY_KEY ?? "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
 
 const { createConversation, db, insertAuditEvent } = await import("../db.ts");
-const { createEngineRun, getEngineRun, updateEngineRun } = await import("./store.ts");
+const { addEngineRunAgents, createEngineRun, getEngineRun, updateEngineRun } = await import("./store.ts");
 const {
   createPlanConfirm,
   decidePlan,
@@ -252,6 +252,19 @@ test("un plan approuvé n'est plus récupérable si sa frontière source a chang
   const recovery = prepareNewProjectRecoveryPlan(run.id, "bibi");
   assert.equal(recovery.ok, false);
   assert.match(recovery.error ?? "", /aucun plan approuvé récupérable/iu);
+});
+
+test("un plan récupéré dans un nouveau run garde les IA qui l'ont planifié", () => {
+  n++;
+  const conversation = createConversation(`conv-plan-${n}`, "projet", null);
+  const run = createEngineRun({ conversation_id: conversation.id, goal: "inspecte seulement", access_mode: "READ_ONLY" });
+  addEngineRunAgents(run.id, ["claude", "gemini"]);
+  createPlanConfirm(run, "PLAN LECTURE", run.goal, "bibi");
+  assert.equal(decidePlan(getEngineRun(run.id)!, "bibi", "approved").ok, true);
+  updateEngineRun(run.id, { status: "error", error: "repo projet non propre : fixture", finished_at: new Date().toISOString() });
+  const recovery = prepareNewProjectRecoveryPlan(run.id, "bibi");
+  assert.equal(recovery.ok, true, recovery.error);
+  assert.deepEqual(getEngineRun(recovery.runId!)?.agent_ids, ["claude", "gemini"]);
 });
 
 test("la migration legacy refuse une source d'audit qui n'a aucun plan récupérable", () => {

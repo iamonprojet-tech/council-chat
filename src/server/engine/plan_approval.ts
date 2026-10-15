@@ -27,6 +27,7 @@ import {
   insertAuditEvent,
 } from "../db.ts";
 import {
+  addEngineRunAgents,
   countActiveForProject,
   createEngineRun,
   getEngineRun,
@@ -799,6 +800,8 @@ export function prepareNewProjectRecoveryPlan(
       access_mode: source.access_mode,
       test_mode: source.test_mode,
     });
+    // Le plan repris garde ses planificateurs : la planification n'est pas rejouée.
+    addEngineRunAgents(replacement.id, source.agent_ids);
     const confirmId = createPlanConfirm(replacement, recovered.plan, source.goal, user_id, source);
     insertAuditEvent("engine.plan.recovered_new_project", user_id, {
       source_run_id: source.id,
