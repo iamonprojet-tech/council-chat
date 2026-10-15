@@ -88,7 +88,7 @@ Pourquoi : P0 mesuré (`elementFromPoint` au centre de Stop = le toast). Limite 
 
 ### 2026-10-15 — Devise d'affichage : taux BCE, devise de facturation par fournisseur, réglage par utilisateur
 Quoi : `GET /api/fx/rates` (taux BCE pour 1 €, cache 24 h, repli daté, `billing` fournisseur → devise), préférence `uiPrefs.currency` par utilisateur, formateur pur `src/web/lib/money.ts`, sélecteur dans Réglages. Les écrans sont branchés par la session 6.
-Pourquoi : décision n° 8 de Bibi. Branche `feat/v3-devise-20261015`. À trancher : Google et DeepSeek facturent selon le compte (devise non affirmée, `null`).
+Pourquoi : décision n° 8 de Bibi. Branche `feat/v3-devise-20261015`, spec 026 dans la PR #276. À trancher : Google et DeepSeek facturent selon le compte (devise non affirmée, `null`).
 
 ### 2026-10-15 — Fiche serveur obligatoire avant d'approuver dans l'écran À valider v2 (runs agentiques, plans de mission)
 Quoi : `GET /api/day/fiche/:key` (clés de `/api/day`) renvoie une fiche établie côté serveur (`src/server/day/fiche.ts`, module pur) : ce qui va se passer, cible, coût, réversible, préparé par, aperçu ; `null` = « inconnu », rien n'est déduit d'un nom d'outil (réversible « non » seulement sur capacité `irreversible`/`monetary` déclarée, « oui » seulement pour un outil déclaré en lecture seule ; cible seulement pour un schéma d'arguments connu). L'écran À valider (v2) affiche ces six lignes pour ces deux types et n'approuve pas sans la fiche de la confirmation affichée. Autres types : 422 « fiche non disponible pour ce type », affichage inchangé.
