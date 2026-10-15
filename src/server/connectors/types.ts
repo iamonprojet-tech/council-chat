@@ -11,6 +11,9 @@ export interface ChatTurn {
   content: string;
 }
 
+/** Plan v3 2.5 — en-tête du bloc d'annonce des pièces jointes : tout ce qui suit est une pièce jointe, jamais le texte de Bibi. */
+export const FILES_BLOCK_HEADER = "\n\n[Fichiers joints à ce message]\n";
+
 export interface AskRequest {
   /** Le nouveau message à traiter. */
   prompt: string;
@@ -33,6 +36,11 @@ export interface AskRequest {
    * de mélanger code privé et web).
    */
   contextPath?: string;
+  /**
+   * Plan v3 2.5 — tour portant une pièce jointe (donnée non fiable) : les
+   * connecteurs capables n'ouvrent aucun outil.
+   */
+  noTools?: boolean;
   /** Annulation coopérative. */
   signal?: AbortSignal;
 }

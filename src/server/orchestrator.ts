@@ -12,7 +12,8 @@ import {
   type Message,
 } from "./db.ts";
 import { deriveConversationTitle } from "./conversation_title.ts";
-import { claimPendingFiles, FILES_BLOCK_HEADER } from "./conversation_files.ts";
+import { claimPendingFiles } from "./conversation_files.ts";
+import { UNTRUSTED_TOOL_OUTPUT_GUARD } from "./security/tool_output_guard.ts";
 import { log } from "./logger.ts";
 import type { Emit, SendCommand } from "./protocol.ts";
 import { canCall, getBreakerState, recordFailure, recordSuccess, releaseProbeInFlight } from "./health/circuit_breaker.ts";
@@ -30,6 +31,7 @@ import {
 import { explainConnectorError } from "./connectors/user_messages.ts";
 import {
   CooldownError,
+  FILES_BLOCK_HEADER,
   type AskRequest,
   type ChatTurn,
   type Connector,
@@ -185,6 +187,11 @@ async function runConnector(
   // d'où l'ordre final [BOBY_CONTEXT] [MEMORY] [SKILLS] [Consigne]. No-op strict
   // si skills.enabled est OFF. Les jetons `$nom` viennent du texte de Bibi (runTurn).
   req = { ...req, system: withSkillsPrefix(req.system ?? "", { conversationId }) };
+  // Plan v3 2.5 — tour portant une pièce jointe (prompt ou tour précédent du
+  // même échange) : garde « données non fiables » dans le system, aucun outil.
+  if ([req.prompt, ...req.history.map((t) => t.content)].some((t) => t.includes(FILES_BLOCK_HEADER))) {
+    req = { ...req, noTools: true, system: `${req.system ?? ""}\n\n${UNTRUSTED_TOOL_OUTPUT_GUARD}`.trim() };
+  }
   // PR4 — injection mémoire projet V1 (no-op si pas de projectId ou pas
   // d'items active). Touch last_used_at sur les items inclus.
   if (projectId) {

@@ -14,6 +14,7 @@ import type { Readable } from "node:stream";
 import { pipeline } from "node:stream/promises";
 import type { FastifyInstance, FastifyReply } from "fastify";
 import { dataRoot } from "./data_root.ts";
+import { FILES_BLOCK_HEADER } from "./connectors/types.ts";
 import { db, getConversation } from "./db.ts";
 import { redact } from "./redact.ts";
 import { neutralizeToolOutput, UNTRUSTED_TOOL_OUTPUT_GUARD } from "./security/tool_output_guard.ts";
@@ -25,8 +26,8 @@ const MAX_TOTAL_BYTES = 5 * 1024 * 1024 * 1024;
 const MAX_NAME_CHARS = 120;
 const MAX_ANNOUNCED_TEXT_CHARS = 20_000; // par fichier
 const MAX_ANNOUNCED_TOTAL_CHARS = 40_000; // pour tout le tour
-/** En-tête du bloc d'annonce : tout ce qui suit est une pièce jointe, jamais le texte de Bibi. */
-export const FILES_BLOCK_HEADER = "\n\n[Fichiers joints à ce message]\n";
+const REDACT_LOOKAHEAD = 4096; // une clé PEM complète tient dedans
+
 const TEXT_EXTS = new Set(["txt", "md", "csv"]);
 const MIME: Record<string, string> = {
   pdf: "application/pdf",
@@ -273,10 +274,12 @@ export function claimPendingFiles(conversationId: string, messageId: string, fil
     const max = Math.min(MAX_ANNOUNCED_TEXT_CHARS, budget);
     if (max === 0) return `${head} : contenu non inclus (limite du tour atteinte).`;
     let text: string;
-    try { text = readPrefix(join(dataRoot(), "conversation-files", conversationId, r.storage_name), max + 1); } catch { return `${head} : illisible.`; }
+    // Lu avec une marge : un secret à cheval sur la coupure est masqué AVANT de couper.
+    try { text = readPrefix(join(dataRoot(), "conversation-files", conversationId, r.storage_name), max + REDACT_LOOKAHEAD); } catch { return `${head} : illisible.`; }
     budget -= Math.min(text.length, max);
     const cut = text.length > max;
-    const clean = redact(text.slice(0, max)); // jamais un secret reconnu vers les IA
+    const redacted = redact(text);
+    const clean = { text: redacted.text.slice(0, max), hits: redacted.hits }; // jamais un secret reconnu vers les IA
     const notes = [cut ? `${max} premiers caractères` : "", clean.hits ? "secrets masqués" : ""].filter(Boolean).join(", ");
     return `${head}${notes ? ` — ${notes}` : ""} :\n<fichier nom="${name}">\n${neutralizeToolOutput(clean.text).replace(/<\/fichier/gi, "<\\/fichier")}\n</fichier>`;
   });

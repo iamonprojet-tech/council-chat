@@ -10,7 +10,8 @@ import Fastify from "fastify";
 
 import { parseSendCommand } from "./app.ts";
 import { getConnector } from "./connectors/registry.ts";
-import type { AskRequest, ReplyChunk, ReplyHandle } from "./connectors/types.ts";
+import { PerplexityChatConnector } from "./connectors/perplexity-chat.ts";
+import { FILES_BLOCK_HEADER, type AskRequest, type ReplyChunk, type ReplyHandle } from "./connectors/types.ts";
 import { registerConversationFileRoutes } from "./conversation_files.ts";
 import { createConversation, listMessages, setContextPath } from "./db.ts";
 import { upsertEntry } from "./mcp/gateway/tools_registry.ts";
@@ -39,24 +40,32 @@ test("parseSendCommand : fileIds facultatif, tableau de 10 chaînes au plus", ()
   for (const fileIds of ["f1", [1], Array(11).fill("f")]) assert.equal(parseSendCommand({ ...cmd, fileIds }), "fileIds invalide");
 });
 
-test("tour avec pièce jointe : aucun dossier de contexte (donc aucun outil de lecture) n'est ouvert", async () => {
+test("tour avec pièce jointe : ni dossier de contexte ni outil, garde dans le system, secret masqué même à la coupure", async () => {
   const mock = getConnector("mock")!;
   const originalSend = mock.sendMessage;
   const originalFetch = mock.fetchReply;
-  const seen: Array<string | undefined> = [];
-  mock.sendMessage = async (req: AskRequest): Promise<ReplyHandle> => { seen.push(req.contextPath); return { connectorId: mock.id, internal: req }; };
+  const seen: AskRequest[] = [];
+  mock.sendMessage = async (req: AskRequest): Promise<ReplyHandle> => { seen.push(req); return { connectorId: mock.id, internal: req }; };
   mock.fetchReply = async function* (): AsyncGenerator<ReplyChunk> { yield { delta: "ok" }; };
   try {
     const conv = createConversation("contexte", "direct");
     setContextPath(conv.id, tmpdir());
     const send = (fileIds?: string[]) => runTurn({ type: "send", conversationId: conv.id, mode: "direct", text: "lis", participantIds: ["mock"], fileIds }, () => {});
     await send();
-    await send([(await upload(conv.id, "n.txt", Buffer.from("note"))).json().file.id]);
-    assert.deepEqual(seen, [tmpdir(), undefined]);
+    const fakeSecret = `sess-${"x".repeat(24)}`; // construit à l'exécution : rien de réel
+    await send([(await upload(conv.id, "n.txt", Buffer.from(`${"a".repeat(19_990)}\n${fakeSecret}`))).json().file.id]);
+    assert.deepEqual(seen.map((r) => [r.contextPath, r.noTools]), [[tmpdir(), undefined], [undefined, true]]);
+    assert.match(seen[1]!.system ?? "", /DONNÉES NON FIABLES/);
+    assert.ok(!seen[1]!.prompt.includes("sess-x") && seen[1]!.prompt.includes("secrets masqués"));
   } finally {
     mock.sendMessage = originalSend;
     mock.fetchReply = originalFetch;
   }
+});
+
+test("Perplexity : la pièce jointe ne part pas dans la requête de recherche", async () => {
+  const handle = await new PerplexityChatConnector().sendMessage({ prompt: `ma question${FILES_BLOCK_HEADER}contenu privé`, history: [] });
+  assert.equal((handle.internal as { prompt: string }).prompt, "ma question");
 });
 
 test("une pièce jointe ne déclenche aucune proposition d'outil", async () => {

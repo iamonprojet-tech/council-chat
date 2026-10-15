@@ -84,6 +84,7 @@ export class ClaudeCliConnector implements Connector {
           model: `${MODEL_LABEL} (Claude Max, effort ${REASONING})`,
         }),
         contextPath: req.contextPath,
+        noTools: req.noTools === true,
         signal: req.signal,
       },
     };
@@ -99,6 +100,8 @@ export class ClaudeCliConnector implements Connector {
     // Spec 008 — pont hooks (kind chat = lecture seule) ; null tant que cli_hooks.enabled est OFF.
     const hooks = registerCliRun({ runId: `chat-${randomUUID()}`, kind: "chat", agent: "claude" });
     const args = buildClaudeCliArgs((handle.internal as { contextPath?: string }).contextPath, hooks?.host.settingsPath);
+    // Plan v3 2.5 — tour avec pièce jointe : aucun outil intégré ni MCP (`--tools ""`, CLI 2.1.299).
+    if ((handle.internal as { noTools?: boolean }).noTools) args.push("--tools", "", "--strict-mcp-config");
     let buf = "";
     let streamedText = false;
     let resultFallback = "";
