@@ -93,12 +93,19 @@ describe("interface v3 : coquille", () => {
       await tabs.getByRole("button", { name: "Projets" }).waitFor();
       assert.equal(await tabs.getByRole("button", { name: "Studio" }).count(), 0);
       assert.equal(await tabs.getByRole("button", { name: "Missions" }).count(), 0);
-      assert.equal(await page.locator(".cc-terminal").count(), 0, "pas de terminal en Simple");
+      assert.equal(await page.locator(".cc-terminal").isVisible(), false, "pas de terminal en Simple");
 
       const mode = page.getByRole("radiogroup", { name: "Affichage" });
       assert.equal(await mode.getByRole("radio", { name: "Simple" }).getAttribute("aria-checked"), "true");
       await mode.getByRole("radio", { name: "Expert" }).click();
       await tabs.getByRole("button", { name: "Studio" }).waitFor();
+      await page.locator(".cc-terminal").waitFor();
+      // Revenir en Simple masque le terminal sans le démonter (sa session continue).
+      const term = await page.locator(".cc-terminal").elementHandle();
+      await mode.getByRole("radio", { name: "Simple" }).click();
+      await page.locator(".cc-terminal").waitFor({ state: "hidden" });
+      assert.equal(await term.evaluate((el) => el.isConnected), true, "le terminal reste monté");
+      await mode.getByRole("radio", { name: "Expert" }).click();
       await page.locator(".cc-terminal").waitFor();
 
       await page.reload({ waitUntil: "networkidle" });

@@ -205,6 +205,8 @@ export function ClaudeShell(props: ClaudeShellProps): React.ReactElement {
   }, [projOpen]);
   const [showArchived, setShowArchived] = useState(false);
   const [convQuery, setConvQuery] = useState("");
+  const navNow = useRef(props.activeNav);
+  navNow.current = props.activeNav;
   // Mobile (≤900px) : sidebar off-canvas, fermée par défaut, ouverte au hamburger.
   const [sideOpen, setSideOpen] = useState(false);
   useEffect(() => {
@@ -398,7 +400,9 @@ export function ClaudeShell(props: ClaudeShellProps): React.ReactElement {
                         // v3 : la liste est là sur tous les écrans ; choisir une discussion l'ouvre aussi à l'écran, une fois chargée.
                         onClick={() => {
                           setSideOpen(false);
-                          void Promise.resolve(props.onSelectConversation(c.id)).then((ok) => { if (v3 && ok !== false) props.onSelectNav("chats"); });
+                          // Un autre écran choisi pendant le chargement l'emporte.
+                          const from = navNow.current;
+                          void Promise.resolve(props.onSelectConversation(c.id)).then((ok) => { if (v3 && ok !== false && navNow.current === from) props.onSelectNav("chats"); });
                         }}
                         title={c.title}
                       >
@@ -727,7 +731,8 @@ export function ClaudeShell(props: ClaudeShellProps): React.ReactElement {
         </>
       )}
 
-      {terminal && props.terminalSlot}
+      {/* Simple : le terminal est masqué, jamais démonté (le démonter fermerait sa session et la commande en cours). */}
+      {v3 ? <div style={{ display: terminal ? "contents" : "none" }}>{props.terminalSlot}</div> : props.terminalSlot}
       {props.overlaySlot}
       {props.alertsSlot}
     </div>

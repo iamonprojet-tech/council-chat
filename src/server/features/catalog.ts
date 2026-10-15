@@ -180,7 +180,7 @@ const DEFS: readonly FeatureDef[] = [
     key: "ui.expert.enabled",
     label: "Mode Expert",
     description:
-      "Montre la machinerie que le mode Simple range : Studio, Atelier, Améliorer boby, terminal, modèles exacts et coût en jetons. Se règle aussi dans le pied du menu latéral.",
+      "Montre ce que le mode Simple range : Studio, Atelier, Missions et le terminal. Se règle aussi dans le pied du menu latéral.",
     group: "essentiel",
     restart_required: false,
     requires: "ui.v3.enabled",
