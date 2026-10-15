@@ -17,9 +17,15 @@
 // UNTRUSTED), bornés ici.
 
 import type { FastifyInstance, FastifyRequest } from "fastify";
-import { db } from "../db.ts";
+import { db, getProject } from "../db.ts";
 import { getDailyBudgetUsd, getDailyCostUsd } from "../billing/budget.ts";
 import { QUESTION_KIND } from "../questions/store.ts";
+import { getRun } from "../agentic/store.ts";
+import { getEngineRun } from "../engine/store.ts";
+import { getVerifiedPendingPlan } from "../engine/plan_approval.ts";
+import { getPendingConfirm } from "../mcp/gateway/human_confirm.ts";
+import { getEntry } from "../mcp/gateway/tools_registry.ts";
+import { agenticFiche, enginePlanFiche, type Fiche } from "./fiche.ts";
 
 export type DayNav = "chats" | "engine-runs" | "agentic-runs" | "proposals" | "routines" | "telegram";
 
@@ -165,6 +171,42 @@ function userIdFromReq(req: FastifyRequest): string {
   return "bibi";
 }
 
+type FicheReply = { code: 200; fiche: Fiche } | { code: 403 | 404 | 409 | 422; error: string };
+
+/** Fiche d'une demande par sa clé de `/api/day` ; seuls les runs agentiques et les plans de mission en ont une. */
+export function loadFiche(key: string, userId: string): FicheReply {
+  const cut = key.indexOf(":");
+  const type = key.slice(0, cut);
+  const id = key.slice(cut + 1);
+  if (cut < 1 || !id) return { code: 404, error: "demande introuvable" };
+  if (type === "agentic_run") {
+    const run = getRun(id);
+    if (!run) return { code: 404, error: "demande introuvable" };
+    if (run.user_id !== userId) return { code: 403, error: "demande d’un autre utilisateur" };
+    if (run.status !== "needs_confirm") return { code: 409, error: "cette demande n’attend plus de décision" };
+    const p = run.confirm_id ? getPendingConfirm(run.confirm_id) : null;
+    // Confirmation d'un autre utilisateur : ses arguments ne sont pas montrés.
+    const pending = p && p.user_id === userId ? p : null;
+    const tool = pending ? pending.tool_id : run.pending_tool_id;
+    const entry = tool ? getEntry(tool) : null;
+    return { code: 200, fiche: agenticFiche({ run, pending, capabilities: entry ? entry.capabilities : null }) };
+  }
+  if (type === "engine_plan") {
+    const run = getEngineRun(id);
+    if (!run) return { code: 404, error: "demande introuvable" };
+    // Une mission n'a pas de propriétaire propre : celui de sa confirmation fait foi.
+    const pending = run.confirm_id ? getPendingConfirm(run.confirm_id) : null;
+    if (pending && pending.user_id !== userId) return { code: 403, error: "demande d’un autre utilisateur" };
+    if (run.status !== "awaiting_plan_approval") return { code: 409, error: "cette demande n’attend plus de décision" };
+    const project = run.project_id ? getProject(run.project_id) : null;
+    return { code: 200, fiche: enginePlanFiche({
+      run, project_name: project ? project.name : null, plan: getVerifiedPendingPlan(run, userId),
+      estimated_cost: pending ? pending.estimated_cost : null,
+    }) };
+  }
+  return { code: 422, error: "fiche non disponible pour ce type" };
+}
+
 export function registerDayRoutes(app: FastifyInstance): void {
   app.get("/api/day", async (req, reply) => {
     const q = req.query as { conversation_id?: unknown };
@@ -173,5 +215,11 @@ export function registerDayRoutes(app: FastifyInstance): void {
       return reply.code(400).send({ ok: false, error: "conversation_id : 1 à 128 caractères" });
     }
     return buildDay({ userId: userIdFromReq(req), conversationId: c as string | undefined, now: new Date() });
+  });
+  app.get("/api/day/fiche/:key", async (req, reply) => {
+    const key = (req.params as { key?: string }).key ?? "";
+    const r = loadFiche(key, userIdFromReq(req));
+    if (r.code !== 200) return reply.code(r.code).send({ ok: false, error: r.error });
+    return { ok: true, fiche: r.fiche };
   });
 }
