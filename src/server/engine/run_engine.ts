@@ -1257,6 +1257,12 @@ async function runEngineInternal(
     let deliveryError: string | null = null;
     // Arrêt demandé : aucune collecte, aucun patch, aucune revue ni livraison ensuite.
     const stopped = (): boolean => opts.signal?.aborted === true;
+    // Collecte du diff, relevé du contenu livré et patch vérifié sont synchrones :
+    // une demande d'arrêt reçue pendant ce temps n'est traitée qu'en rendant la
+    // main à la boucle (un tour pour lire le socket, un pour router la requête).
+    const yieldForStop = async (): Promise<void> => {
+      for (let i = 0; i < 2; i++) await new Promise<void>((resolve) => setImmediate(resolve));
+    };
     if (accessMode === "WRITE" && !continuityExecution && !opts.testMode && execOk && !stopped()) {
       let diff = "";
       let diffFailed = false;
@@ -1265,17 +1271,14 @@ async function runEngineInternal(
         const diffCollector = opts.diffCollector ?? (async (repoPath: string, baseRef: string) =>
           collectTrustedWorkspaceDiff(repoPath, baseRef));
         diff = await diffCollector(ws.repoPath, ws.baseRef);
-        // La collecte réelle est synchrone (spawnSync) : une demande d'arrêt reçue
-        // pendant ce temps n'est traitée qu'en rendant la main à la boucle (un tour
-        // pour lire le socket, un pour router la requête). Arrivée plus tard,
-        // l'arrêt trouve la mission finie et répond 409 avec son vrai statut.
-        for (let i = 0; i < 2; i++) await new Promise<void>((resolve) => setImmediate(resolve));
         assertEngineAdmissionsOpen();
       } catch (e) {
         diffFailed = true;
         deliveryError = String(e);
         insertAuditEvent("engine.diff_error", "engine", { run_id: run.id, error: deliveryError });
       }
+      const contenuLivré = !diffFailed && diff.trim().length > 0 ? workspaceContentIdentity(ws.repoPath) : null;
+      await yieldForStop();
       if (diffFailed) {
         push("\n\n❌ Livraison impossible : le diff n'a pas pu être figé sans modifier le workspace. Le run est en erreur ; aucune livraison n'est annoncée.");
       } else if (stopped()) {
@@ -1287,7 +1290,6 @@ async function runEngineInternal(
         // doit porter sur ce qui est LIVRÉ, pas seulement sur ce qui a été testé.
         // Si le contenu a bougé entre le dernier test et la collecte du diff, le
         // vert ne vaut plus pour ce patch.
-        const contenuLivré = workspaceContentIdentity(ws.repoPath);
         if (verification === "verified" && (contenuLivré === null || contenuLivré !== contenuTesté)) {
           insertAuditEvent("engine.verification_content_mismatch", "engine", {
             run_id: run.id,
@@ -1315,6 +1317,7 @@ async function runEngineInternal(
           : createPatchProposal(proposal);
         patchId = patch.id;
         safeUpdate({ patch_proposal_id: patch.id, status: "reviewing", phase: "review" });
+        await yieldForStop();
         const sceau = verification === "verified"
           ? "✅ vérifié (tests exécutés et verts)"
           : verification === "failed"

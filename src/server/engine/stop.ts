@@ -62,7 +62,9 @@ export function missionDoneActions(run: EngineRunRow): DoneAction[] {
 export async function stopEngineRun(id: string): Promise<StopResponse> {
   const run = getEngineRun(id);
   if (!run) return { code: 404, body: { ok: false, error: "engine run introuvable" } };
-  if (TERMINAL.has(run.status)) {
+  const execution = findEngineExecution(id);
+  // Statut final écrit mais exécution encore enregistrée (nettoyage) : on la suit.
+  if (TERMINAL.has(run.status) && !execution) {
     return { code: 409, body: { ok: false, error: "mission déjà terminée", status: run.status } };
   }
   // Continuity : une mission avec un run gouverné actif se termine par sa reprise
@@ -73,7 +75,6 @@ export async function stopEngineRun(id: string): Promise<StopResponse> {
       body: { ok: false, error: "mission sous Continuity : arrêt non pris en charge par cette route", status: run.status },
     };
   }
-  const execution = findEngineExecution(id);
   let path: "execution" | "plan" | "orphan";
   let costUsd: number | null = null;
   if (execution) {

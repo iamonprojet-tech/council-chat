@@ -443,6 +443,11 @@ test("statut aborted écrit mais exécution encore dans le registre : 202, non c
       assert.equal(r.body.status, "aborted");
       assert.equal(r.body.confirmed, false);
     }
+    const again = await stopEngineRun(run.id);
+    assert.equal(again.code, 202, "un nouvel arrêt suit l'exécution encore enregistrée, pas de 409");
+    execution.release();
+    const after = await stopEngineRun(run.id);
+    assert.equal(after.code, 409);
   } finally {
     _setStopWaitForTest(null);
     execution.release();
