@@ -74,14 +74,29 @@ function useBureauData(): { view: BureauView; reload: () => void } {
   useEffect(() => {
     // Une réponse commencée avant l'ouverture, ou pendant une coupure, n'a laissé aucun événement :
     // on oublie les discussions suivies et on relit les conversations récentes.
+    // Fins observées pendant la relecture : une réponse ou un tour déjà terminé n'est pas rejoué.
+    let ended: Set<string> | null = null;
     const hydrate = async (): Promise<void> => {
+      const seen = new Set<string>();
+      ended = seen;
       dispatch({ type: "bureau.reset" });
       const ids = recentConversations(await api.listConversations("active").catch(() => null), Date.now());
-      for (const id of ids) for (const e of liveMessages(await api.conversation(id).catch(() => null))) dispatch(e);
+      for (const id of ids) {
+        for (const e of liveMessages(await api.conversation(id).catch(() => null))) {
+          const m = (e as { message: { id: string; conversation_id: string } }).message;
+          if (!seen.has(m.id) && !seen.has(m.conversation_id)) dispatch(e);
+        }
+      }
+      if (ended === seen) ended = null;
       setNow(Date.now());
     };
     void hydrate();
-    const offEvent = onServerEvent((e) => { dispatch(e); setNow(Date.now()); });
+    const offEvent = onServerEvent((e) => {
+      if (ended && e.type === "message.done") ended.add(e.messageId);
+      if (ended && (e.type === "turn.complete" || e.type === "discussion.stopped")) ended.add(e.conversationId);
+      dispatch(e);
+      setNow(Date.now());
+    });
     const offReconnect = onServerReconnect(() => void hydrate());
     return () => { offEvent(); offReconnect(); };
   }, []);
@@ -100,15 +115,20 @@ function useBureauData(): { view: BureauView; reload: () => void } {
       for (const id of missingRuns(engine, agentic)) linkedRuns.push(await settle(api.bureau.agenticRun(id), parseAgenticOne));
       if (!alive) return;
       const runs = agentic ? [...agentic, ...linkedRuns.filter((r): r is NonNullable<typeof r> => r !== null)] : null;
-      setSnap((s) => ({ ...s, connectors, agentic: runs, engine, workflows, day }));
+      // Une lecture qui échoue garde la dernière valeur connue de sa source.
+      setSnap((s) => ({
+        ...s, connectors: connectors ?? s.connectors, agentic: runs ?? s.agentic, engine: engine ?? s.engine,
+        workflows: workflows ?? s.workflows, day: day ?? s.day,
+      }));
       setNow(Date.now());
     };
     const loadQuotas = async (): Promise<void> => {
       const quotas = await settle(api.usageQuotas(), parseQuotas);
       if (!alive) return;
+      if (!quotas) return;
       setSnap((s) => ({ ...s, quotas }));
       // Un relevé frais remplace les mises à jour reçues avant lui.
-      if (quotas) dispatch({ type: "bureau.quotas" });
+      dispatch({ type: "bureau.quotas" });
     };
     void load();
     void loadQuotas();
@@ -376,7 +396,7 @@ function Roster(props: RosterProps): React.ReactElement {
         <h2 id="v2-roster-h">Qui fait quoi</h2>
         <span>{waitingText(waiting)}</span>
       </div>
-      {view.agents.length === 0 && <p className="v2-roster__empty">Aucune IA connectée pour le moment.</p>}
+      {view.agents.length === 0 && <p className="v2-roster__empty">{view.known ? "Aucune IA connectée pour le moment." : "Lecture de l'état des IA…"}</p>}
       {view.agents.map((a) => {
         const open = props.selected === a.key;
         return (

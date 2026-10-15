@@ -56,6 +56,8 @@ export interface AgentView {
 }
 
 export interface BureauView {
+  /** La liste des connecteurs a été lue au moins une fois. */
+  known: boolean;
   agents: AgentView[];
   offline: Array<{ id: string; name: string; look: LookKey | null }>;
   unattributed: Task[];
@@ -454,5 +456,5 @@ export function deriveBureau(src: Sources): BureauView {
   const shownWaiting = [...agents.flatMap((a) => a.tasks), ...unattributed].filter((t) => t.status === "attend votre accord").length;
   const pendingTotal = src.day ? src.day.total : 0;
   const pendingOther = Math.max(0, pendingTotal - shownWaiting);
-  return { agents, offline: offline.filter((o) => !seen.has(o.id)), unattributed, pendingOther, pendingTotal };
+  return { known: src.connectors !== null, agents, offline: offline.filter((o) => !seen.has(o.id)), unattributed, pendingOther, pendingTotal };
 }

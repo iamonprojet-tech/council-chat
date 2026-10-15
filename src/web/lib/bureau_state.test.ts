@@ -114,6 +114,8 @@ test("non connectée : absente de la scène, listée à part ; sans vérificatio
   // Une source de travaux illisible : on ne prétend pas qu'une IA est disponible.
   assert.equal(deriveBureau(base({ agentic: null })).agents[0].status, "unknown");
   assert.deepEqual(deriveBureau(base({ connectors: null })).agents, []);
+  assert.equal(deriveBureau(base({ connectors: null })).known, false);
+  assert.equal(deriveBureau(base()).known, true);
 });
 
 test("missions : IA du run agentique piloté, étapes du moteur ; sinon sans IA identifiée", () => {
