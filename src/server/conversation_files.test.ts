@@ -138,14 +138,16 @@ test("annonce dans le tour : fichiers désignés seulement, rattachés au messag
     const conv = createConversation("annonce", "direct");
     const other = createConversation("autre", "direct");
     const id = async (c: string, n: string, b: Buffer) => (await upload(c, n, b)).json().file.id as string;
-    const ids = [await id(conv.id, "prix.csv", Buffer.from("article;prix\nvis;3\n")), await id(conv.id, "plan.pdf", PDF)];
+    const fakeSecret = `sess-${"x".repeat(24)}`; // construit à l'exécution : rien de réel
+    const ids = [await id(conv.id, "prix.csv", Buffer.from(`article;prix\nvis;3\n${fakeSecret}\n`)), await id(conv.id, "plan.pdf", PDF)];
     const abandoned = await id(conv.id, "brouillon.txt", Buffer.from("abandonné"));
     const foreign = await id(other.id, "ailleurs.txt", Buffer.from("autre discussion"));
     const send = (text: string, fileIds?: string[]) =>
       runTurn({ type: "send", conversationId: conv.id, mode: "direct", text, participantIds: ["mock"], fileIds }, () => {});
     await send("compare les prix", [...ids, foreign]);
     assert.ok(prompts[0]!.startsWith("compare les prix"));
-    assert.match(prompts[0]!, /prix\.csv \(text\/csv, 19 octets\)/);
+    assert.match(prompts[0]!, /prix\.csv \(text\/csv, 49 octets\) — secrets masqués/);
+    assert.ok(!prompts[0]!.includes(fakeSecret));
     assert.ok(prompts[0]!.includes("article;prix\nvis;3"));
     assert.match(prompts[0]!, /plan\.pdf \(application\/pdf, \d+ octets\)/);
     assert.ok(!prompts[0]!.includes("brouillon.txt") && !prompts[0]!.includes("ailleurs.txt"));
@@ -157,6 +159,12 @@ test("annonce dans le tour : fichiers désignés seulement, rattachés au messag
 
     await send("et ensuite ?", ids);
     assert.equal(prompts[1], "et ensuite ?");
+
+    // Mode outillé : refus avant tout message, le fichier reste en attente.
+    const events: Array<{ type: string; message?: unknown }> = [];
+    await runTurn({ type: "send", conversationId: conv.id, mode: "agentique", text: "agis", participantIds: ["mock"], fileIds: [abandoned] }, (e) => events.push(e));
+    assert.match(String(events.find((e) => e.type === "error")?.message), /Pièces jointes non lues/);
+    assert.equal(listMessages(conv.id).filter((m) => m.role === "user").length, 2);
 
     // Mode délégué (débat) : l'annonce arrive aussi, le texte total reste borné.
     const debate = createConversation("débat", "debate");

@@ -608,8 +608,7 @@ export async function runTurn(input: SendCommand, emit: Emit, signal?: AbortSign
 }
 
 async function runTurnInner(input: SendCommand, emit: Emit, signal?: AbortSignal): Promise<void> {
-  const { conversationId, mode } = input;
-  let { text } = input;
+  const { conversationId, mode, text } = input;
   try {
     signal?.throwIfAborted();
     // Validation : la conversation doit exister (audit Codex v0.2.0).
@@ -637,6 +636,13 @@ async function runTurnInner(input: SendCommand, emit: Emit, signal?: AbortSignal
         type: "error",
         message: "Cible Projet non confirmée ou différente de la conversation. Aucun appel IA lancé.",
       });
+      emit({ type: "turn.complete", conversationId });
+      return;
+    }
+    // Plan v3 2.5 — pas d'agent outillé sur la base d'une pièce jointe
+    // (docs/AUDIT_CODEX_ATTACHMENTS.md P3) : refus net, les fichiers restent en attente.
+    if (input.fileIds?.length && (mode === "agentique" || mode === "projet")) {
+      emit({ type: "error", message: "Pièces jointes non lues dans ce mode : choisissez une réponse des IA. Aucun appel IA lancé." });
       emit({ type: "turn.complete", conversationId });
       return;
     }
@@ -771,14 +777,12 @@ async function runTurnInner(input: SendCommand, emit: Emit, signal?: AbortSignal
       }
     }
 
-    // Plan v3 2.5 — les fichiers désignés par l'envoi sont rattachés à ce message (jamais
-    // réannoncés) et annoncés aux IA, après le titre et ASI01 qui ne portent que
-    // sur le texte de Bibi ; `input` suit pour les modes qui le relisent.
+    // Plan v3 2.5 — les fichiers désignés par l'envoi sont rattachés à ce message
+    // (jamais réannoncés). Leur annonce ne rejoint QUE le prompt des réponses :
+    // titre, ASI01, routage, recherche, mémoire et moteur gardent le texte de Bibi.
     const filesBlock = claimPendingFiles(conversationId, userMsg.id, input.fileIds ?? []);
-    if (filesBlock) {
-      text = `${text}\n\n${filesBlock}`;
-      input = { ...input, text };
-    }
+    const promptText = filesBlock ? `${text}\n\n${filesBlock}` : text;
+    const answerInput = filesBlock ? { ...input, text: promptText } : input;
 
     // PR4 — projectId pour l'injection mémoire (no-op si null).
     const projectId: string | null = conv.project_id ?? null;
@@ -790,7 +794,7 @@ async function runTurnInner(input: SendCommand, emit: Emit, signal?: AbortSignal
       await routeAndRun({
         text,
         emit,
-        canAct: isEngineEnabled(),
+        canAct: isEngineEnabled() && !filesBlock,
         runAct: () =>
           runEngine({ goal: text, projectId, conversationId, participants, emit, signal }).then(() => {}),
         runAnswer: async (decision) => {
@@ -812,7 +816,7 @@ async function runTurnInner(input: SendCommand, emit: Emit, signal?: AbortSignal
                 c,
                 conversationId,
                 {
-                  prompt: text,
+                  prompt: promptText,
                   history: priorHistory,
                   contextPath,
                   signal,
@@ -880,7 +884,7 @@ async function runTurnInner(input: SendCommand, emit: Emit, signal?: AbortSignal
             runConnector(
               c,
               conversationId,
-              { prompt: text, history: priorHistory, contextPath, signal, system: groundBlock },
+              { prompt: promptText, history: priorHistory, contextPath, signal, system: groundBlock },
               0,
               emit,
               "assistant",
@@ -904,7 +908,7 @@ async function runTurnInner(input: SendCommand, emit: Emit, signal?: AbortSignal
         const m = await runConnector(
           c,
           conversationId,
-          { prompt: text, history: [...priorHistory, ...additions], contextPath, signal, system },
+          { prompt: promptText, history: [...priorHistory, ...additions], contextPath, signal, system },
           0,
           emit,
           "assistant",
@@ -916,11 +920,11 @@ async function runTurnInner(input: SendCommand, emit: Emit, signal?: AbortSignal
         prevMessages.push(m);
       }
     } else if (mode === "discussion") {
-      await runDiscussion(input, participants, priorHistory, emit, contextPath, signal, projectId);
+      await runDiscussion(answerInput, participants, priorHistory, emit, contextPath, signal, projectId);
     } else if (mode === "boss") {
-      await runBoss(input, participants, priorHistory, emit, contextPath, signal, projectId);
+      await runBoss(answerInput, participants, priorHistory, emit, contextPath, signal, projectId);
     } else {
-      await runDebate(input, participants, priorHistory, emit, contextPath, signal, projectId);
+      await runDebate(answerInput, participants, priorHistory, emit, contextPath, signal, projectId);
     }
     // PR-UX-V2 — `shareThinking` est wired plus bas dans runDebate/runDiscussion
     // via `effectiveShareThinking(input)` ; le default est ON pour ces modes.

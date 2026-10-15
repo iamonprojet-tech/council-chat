@@ -11,6 +11,7 @@ import { join, sep } from "node:path";
 import type { FastifyInstance, FastifyReply } from "fastify";
 import { dataRoot } from "./data_root.ts";
 import { db, getConversation } from "./db.ts";
+import { redact } from "./redact.ts";
 import { neutralizeToolOutput, UNTRUSTED_TOOL_OUTPUT_GUARD } from "./security/tool_output_guard.ts";
 
 export const MAX_FILE_BYTES = 20 * 1024 * 1024;
@@ -175,7 +176,7 @@ export function claimPendingFiles(conversationId: string, messageId: string, fil
   rows.sort((a, b) => a.created_at.localeCompare(b.created_at) || a.id.localeCompare(b.id));
   let budget = MAX_ANNOUNCED_TOTAL_CHARS;
   const parts = rows.map((r) => {
-    const name = neutralizeToolOutput(r.original_name);
+    const name = neutralizeToolOutput(redact(r.original_name).text);
     const head = `- ${name} (${r.mime}, ${r.size} octets)`;
     const ext = r.storage_name.slice(r.storage_name.lastIndexOf(".") + 1);
     if (!TEXT_EXTS.has(ext)) return `${head} : contenu non extrait.`;
@@ -185,7 +186,9 @@ export function claimPendingFiles(conversationId: string, messageId: string, fil
     try { text = readPrefix(join(dataRoot(), "conversation-files", conversationId, r.storage_name), max + 1); } catch { return `${head} : illisible.`; }
     budget -= Math.min(text.length, max);
     const cut = text.length > max;
-    return `${head}${cut ? ` — ${max} premiers caractères` : ""} :\n<fichier nom="${name}">\n${neutralizeToolOutput(text.slice(0, max)).replace(/<\/fichier/gi, "<\\/fichier")}\n</fichier>`;
+    const clean = redact(text.slice(0, max)); // jamais un secret reconnu vers les IA
+    const notes = [cut ? `${max} premiers caractères` : "", clean.hits ? "secrets masqués" : ""].filter(Boolean).join(", ");
+    return `${head}${notes ? ` — ${notes}` : ""} :\n<fichier nom="${name}">\n${neutralizeToolOutput(clean.text).replace(/<\/fichier/gi, "<\\/fichier")}\n</fichier>`;
   });
   return `[Fichiers joints à ce message]\n${UNTRUSTED_TOOL_OUTPUT_GUARD}\n${parts.join("\n")}`;
 }
