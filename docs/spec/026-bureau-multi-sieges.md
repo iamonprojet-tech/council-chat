@@ -90,7 +90,11 @@ boby, et pas autre chose ».
 - **Administrateur** : réglages de l'entreprise, sièges, rattachements, membres des projets
   partagés, attestations (023, B.4, B.5). **Il ne voit aucun poste** s'il n'est pas aussi
   responsable (023, C.4).
-- L'éditeur de boby (Bibi) n'a accès à aucun poste d'aucune entreprise.
+- L'éditeur de boby (Bibi) n'a accès à aucun poste d'aucune entreprise **par le produit** (aucun
+  rôle, aucune route, aucune vue). Si boby héberge l'instance, l'exploitant de l'hôte garde un
+  accès technique (base, fichiers) : il est exceptionnel, journalisé, limité à la maintenance et
+  décrit dans le contrat de sous-traitance (art. 28) ; installé chez le client, l'éditeur n'a
+  aucun accès. La matrice 3.3 décrit l'accès par le produit.
 
 ### 3.3 Qui voit quoi (matrice ; par défaut, le plus restrictif)
 
@@ -106,7 +110,7 @@ Légende : **oui** ; **non** ; **N1/N2** = selon le niveau de détail choisi par
 |---|---|---|---|---|---|---|
 | Nom affiché et avatar choisi par le salarié (initiales par défaut) | oui | selon réglage (défaut : « un membre du projet ») | oui | oui (liste des sièges) | non | non |
 | État présent de ses travaux, par IA (au repos, en cours, attend une validation, bloqué, terminé) | oui | oui, pour les travaux **de ce projet** | oui (N1) | non | non | non |
-| Nombre de travaux par état | oui | non | oui (N1) | non | non | non |
+| Nombre de travaux par état (un travail « terminé » sort de la vue d'équipe à la fin de la plage horaire du jour : aucun cumul) | oui | non | oui (N1) | non | non | non |
 | Titre du travail en cours et numéro d'étape | oui | oui, pour les travaux de ce projet | N2 seulement | non | non | non |
 | Détail d'**un** travail (plan, étapes, fichiers et outils, coût de ce run) | oui | oui, pour les travaux de ce projet seulement | partagé seulement | non | non | non |
 | Reste du panneau A.5 de la 023 (historique des 20 dernières tâches de l'IA, quota et solde globaux, liens vers les autres surfaces) | oui | **non** | **non** | non | non | non |
@@ -138,7 +142,9 @@ Règles :
    jamais.
 5. **IA qui exécutent un travail** : quand un salarié confie un travail à une IA, elle reçoit ce
    qu'il lui confie (consigne, conversation, fichiers autorisés, mémoire de son siège : 023 A,
-   fonctionnement existant) et le fournisseur de cette IA est destinataire de ces données pour
+   fonctionnement existant) ; le fournisseur de cette IA, et celui de chaque outil ou connecteur
+   externe utilisé par le travail (Slack, GitHub, recherche web, serveur MCP…), est destinataire
+   de ces données pour
    l'exécution seulement ; c'est hors de la vue d'équipe, que **aucune** IA ne reçoit (023 B.1,
    C.4). La notice (7.2) et le registre (7.4) le disent.
 6. Les droits sont **relus à chaque émission**, pas seulement à l'abonnement (023, C.3) : un
@@ -297,7 +303,8 @@ activée.
 > ne sert pas à évaluer, noter, classer ou sanctionner. Aucune IA ne produit cette vue ni ne
 > vous évalue : elle est calculée par un programme simple à partir de l'état de vos travaux. Les
 > IA de boby n'utilisent vos consignes et vos fichiers que pour réaliser les tâches que vous leur
-> confiez ; leurs fournisseurs ({liste}) les reçoivent pour cela seulement.
+> confiez ; leurs fournisseurs et ceux des outils et connecteurs utilisés ({liste}) les reçoivent
+> pour cela seulement.
 >
 > **Ce que voit votre responsable ({nom ou fonction})** : {niveau 1 : l'état présent de vos
 > travaux boby (en cours, en attente, bloqué, terminé) et leur nombre / niveau 2 : en plus, le
@@ -360,7 +367,7 @@ postérieure à l'avis du CSE.
 | Base légale | {intérêt légitime, art. 6.1.f — à confirmer} |
 | Personnes concernées | salariés titulaires d'un siège boby |
 | Données | nom affiché, avatar choisi, état présent des travaux, nombre par état, {titre et étape (N2)}, budget et quotas, validations soumises, détail des travaux partagés par le salarié, journal des consultations ; **projets partagés** : pour les travaux du projet, état, titre, plan et étapes, chemins de fichiers et outils utilisés, coût du run, {nom de qui a lancé le travail, si l'entreprise l'affiche} |
-| Destinataires | fournisseurs d'IA choisis par le salarié, pour l'exécution de ses travaux seulement (hors vue d'équipe) ; responsables rattachés (selon le niveau) ; membres des projets partagés (travaux du projet seulement) ; administrateurs (liste des sièges : nom affiché et avatar, rôles, rattachements ; aucun poste) |
+| Destinataires | fournisseurs d'IA et des outils et connecteurs externes utilisés par le salarié, pour l'exécution de ses travaux seulement (hors vue d'équipe) ; responsables rattachés (selon le niveau) ; membres des projets partagés (travaux du projet seulement) ; administrateurs (liste des sièges : nom affiché et avatar, rôles, rattachements ; aucun poste) |
 | Durées | vue d'équipe : projection de l'état présent, non conservée ; **données sources** (travaux, leurs états et événements, dans l'espace du salarié) : conservées selon les durées de l'espace du salarié (à fixer, spec 014), jamais exposées en historique dans la vue d'équipe ; journal des consultations : {n} mois puis effacé ; travaux d'un projet partagé : tant que le projet existe, puis {n} mois après son archivage ou sa suppression (à fixer, spec 014) ; un membre retiré perd l'accès tout de suite ; attestations : {durée à fixer} |
 | Transferts hors UE | {selon hébergement et fournisseurs d'IA du salarié — à compléter} |
 | Sécurité | comptes nominatifs, rôles, droits relus à chaque envoi, audit chaîné, minimisation côté serveur |
@@ -510,6 +517,8 @@ S'ajoutent à 023 B.8 :
 - [ ] Isolement entre projets : la projection d'un travail vue par un membre ne contient rien
       d'un travail personnel ou d'un autre projet de la même IA, ni l'historique ni le quota global
       de cette IA.
+- [ ] Un travail terminé n'est plus compté dans la vue d'équipe après la fin de la plage horaire
+      du jour (aucun cumul de travaux terminés par personne).
 - [ ] Un test d'API vérifie la matrice 3.3 ligne par ligne pour chaque rôle (salarié, membre,
       responsable rattaché, responsable non rattaché, administrateur).
 - [ ] Le miroir du salarié contient toujours au moins les champs vus par n'importe quel autre
