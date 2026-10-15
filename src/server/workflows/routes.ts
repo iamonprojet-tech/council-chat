@@ -15,7 +15,7 @@ import { auditPath, appendAudit } from "./audit_log.ts";
 import { readFileSync, existsSync } from "node:fs";
 // Brief 2 v0.91.0 — endpoint /approve consomme le confirm_id existant via
 // la même API que /api/tools/confirm (decideConfirm).
-import { decideConfirm } from "../mcp/gateway/human_confirm.ts";
+import { confirmActionSha256, decideConfirm, getPendingConfirm } from "../mcp/gateway/human_confirm.ts";
 import { hashSteps, type ProposedStep } from "./proposal.ts";
 import { normalizeApprovalDecision } from "../approval_decision.ts";
 import { syncLinkedProjectsForWorkflow } from "../projects/lifecycle.ts";
@@ -132,8 +132,14 @@ export function registerWorkflowsRoutes(app: FastifyInstance): void {
         confirm_id?: string;
         decision?: "approved" | "denied" | "approve" | "reject";
         payload_sha256?: string;
+        action_sha256?: unknown;
+        strict?: unknown;
       };
       const user_id = userIdFromReq(req);
+      // S.2 — nouveaux écrans : `strict: true` exige, pour l'accord comme pour le
+      // refus, l'empreinte de la proposition ou la confirmation et l'action vues.
+      // Sans lui, ancien comportement (corps vide = refus de ce qui est en attente).
+      const strict = b.strict === true;
 
       // GC : passe à "expired" les pending_approval dont le TTL est dépassé
       // avant toute lecture de wf.
@@ -172,10 +178,11 @@ export function registerWorkflowsRoutes(app: FastifyInstance): void {
             error: "payload modifié depuis la proposition (tampering détecté)",
           });
         }
-        if (typeof b.payload_sha256 === "string" && b.payload_sha256 !== currentHash) {
+        if ((strict || typeof b.payload_sha256 === "string") && b.payload_sha256 !== currentHash) {
           return reply.code(409).send({
             ok: false,
-            error: `payload_sha256 client (${b.payload_sha256.slice(0, 8)}…) ne correspond pas au workflow (${currentHash.slice(0, 8)}…)`,
+            code: "PAYLOAD_CHANGED",
+            error: `payload_sha256 client (${String(b.payload_sha256).slice(0, 8)}…) ne correspond pas au workflow (${currentHash.slice(0, 8)}…)`,
           });
         }
 
@@ -217,10 +224,19 @@ export function registerWorkflowsRoutes(app: FastifyInstance): void {
           error: `workflow status=${wf.status} sans confirm_id pendant — rien à approuver`,
         });
       }
-      if (typeof b.confirm_id === "string" && b.confirm_id !== wf.confirm_id) {
+      if ((strict || typeof b.confirm_id === "string") && b.confirm_id !== wf.confirm_id) {
         return reply.code(409).send({
           ok: false,
+          code: "CONFIRM_STALE",
           error: "confirm_id ne correspond pas au checkpoint actif de ce workflow",
+        });
+      }
+      const shown = strict ? getPendingConfirm(wf.confirm_id) : null;
+      if (strict && (!shown || b.action_sha256 !== confirmActionSha256(shown))) {
+        return reply.code(409).send({
+          ok: false,
+          code: "ACTION_CHANGED",
+          error: "L'action a changé depuis son affichage : relisez-la avant de décider.",
         });
       }
       const confirm_id = wf.confirm_id;
