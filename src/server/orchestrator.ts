@@ -12,6 +12,7 @@ import {
   type Message,
 } from "./db.ts";
 import { deriveConversationTitle } from "./conversation_title.ts";
+import { claimPendingFiles } from "./conversation_files.ts";
 import { log } from "./logger.ts";
 import type { Emit, SendCommand } from "./protocol.ts";
 import { canCall, getBreakerState, recordFailure, recordSuccess, releaseProbeInFlight } from "./health/circuit_breaker.ts";
@@ -607,7 +608,8 @@ export async function runTurn(input: SendCommand, emit: Emit, signal?: AbortSign
 }
 
 async function runTurnInner(input: SendCommand, emit: Emit, signal?: AbortSignal): Promise<void> {
-  const { conversationId, mode, text } = input;
+  const { conversationId, mode } = input;
+  let { text } = input;
   try {
     signal?.throwIfAborted();
     // Validation : la conversation doit exister (audit Codex v0.2.0).
@@ -689,6 +691,10 @@ async function runTurnInner(input: SendCommand, emit: Emit, signal?: AbortSignal
       meta: userMeta,
     });
     emit({ type: "message.created", message: userMsg });
+    // Plan v3 2.5 — les fichiers déposés pour ce tour sont rattachés à ce message
+    // (donc jamais réannoncés) ; leur annonce rejoint le texte vu par les IA
+    // après le titre et ASI01, qui ne portent que sur le texte de Bibi.
+    const filesBlock = claimPendingFiles(conversationId, userMsg.id);
 
     // Titre dérivé du premier message : sans ça, toutes les conversations
     // héritaient du gabarit `Conseil HH:MM — <projet>` et étaient
@@ -768,6 +774,8 @@ async function runTurnInner(input: SendCommand, emit: Emit, signal?: AbortSignal
         return;
       }
     }
+
+    if (filesBlock) text = `${text}\n\n${filesBlock}`;
 
     // PR4 — projectId pour l'injection mémoire (no-op si null).
     const projectId: string | null = conv.project_id ?? null;

@@ -76,6 +76,7 @@ import { bootstrapToolsRegistry } from "./mcp/gateway/bootstrap.ts";
 import { registerMcpExternalRoutes } from "./mcp/external/routes.ts";
 import { registerMcpMarketplaceRoutes } from "./mcp/marketplace/routes.ts";
 import { registerMediaRoutes } from "./media/routes.ts";
+import { registerConversationFileRoutes } from "./conversation_files.ts";
 import { bootstrapMediaModels } from "./media/bootstrap.ts";
 import { registerIntegrationsRoutes } from "./integrations/routes.ts";
 import { bootstrapIntegrationsTools } from "./integrations/bootstrap.ts";
@@ -2672,6 +2673,8 @@ export async function buildApp(opts: BuildAppOptions = {}): Promise<BuiltApp> {
   if (!opts.labIsolated) bootstrapToolsRegistry();
   // PR-OMEGA PR-2 v0.87.0 — Multimodal media (Fal.ai primary, image + video)
   registerMediaRoutes(app);
+  // Plan v3 2.5 — pièces jointes d'une discussion (dépôt confiné + liste).
+  registerConversationFileRoutes(app);
   if (!opts.labIsolated) bootstrapMediaModels();
   // PR-OMEGA PR-3 v0.88.0 — Integrations max (Slack/Telegram/Pennylane live + 9 wired)
   registerIntegrationsRoutes(app);
