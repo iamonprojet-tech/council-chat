@@ -41,6 +41,7 @@ import { insertAuditEvent } from "../db.ts";
 import { log } from "../logger.ts";
 import type { Emit } from "../protocol.ts";
 import { pushTrigger } from "../push/triggers.ts";
+import { bureauObject } from "../bureau_object.ts";
 import { redactDeep, redactText } from "../redact.ts";
 import { getCliHooksLoopCap } from "./config.ts";
 import { FRAME_MAX_BYTES, RUN_ID_PATTERN, clampStoredPayload, parseFrame, type HookPayload } from "./frame.ts";
@@ -80,6 +81,10 @@ export interface RegisterRunInput {
   kind: CliRunKind;
   enforce: boolean;
   billing?: CliRunBilling;
+  /** IA qui agit (identifiant de connecteur, ex. `claude`) ; absente si le site ne la connaît pas. */
+  agent?: string;
+  /** Kind `agentic` : run agentique piloté. */
+  parentRunId?: string;
 }
 
 export interface CliRunInjection {
@@ -140,6 +145,8 @@ interface RunContext {
   tokenHash: Buffer;
   dir: string;
   billing: CliRunBilling | null;
+  /** `agent` et `parentRunId` repris sur chaque événement `cli.*` (Bureau : quelle IA agit). */
+  who: { agent?: string; parentRunId?: string };
   startedAt: string;
   seq: number;
   stored: number;
@@ -366,6 +373,7 @@ export class HookBridgeServer {
     this.deps.emit({
       type: "cli.context",
       runId: ctx.runId,
+      ...ctx.who,
       usedTokens: ctx.context?.usedTokens ?? 0,
       windowSize: ctx.context?.windowSize ?? 0,
       usedPct: ctx.context?.usedPct ?? 0,
@@ -443,6 +451,7 @@ export class HookBridgeServer {
         type: "cli.hook",
         runId: ctx.runId,
         kind: ctx.kind,
+        ...ctx.who,
         seq,
         ts,
         event: hook.event,
@@ -450,6 +459,7 @@ export class HookBridgeServer {
         ...(hook.toolUseId ? { toolUseId: redactText(hook.toolUseId) } : {}),
         ...(hook.event === "PreToolUse" || decision.verdict !== "allow" ? { decision: wsDecision } : {}),
         ...(decision.reason ? { reason: redactText(decision.reason) } : {}),
+        ...this.objectOf(hook),
       });
     } else {
       ctx.dropped += 1;
@@ -457,6 +467,13 @@ export class HookBridgeServer {
     }
     updateCliHookRun(ctx.runId, patch);
     return JSON.stringify(decision.response);
+  }
+
+  /** Objet court (D5) d'un `PreToolUse` : WebSocket seulement, jamais en base ni en journal. */
+  private objectOf(hook: HookPayload): { object?: string } {
+    if (hook.event !== "PreToolUse" || !hook.toolName) return {};
+    const object = bureauObject(hook.toolName, hook.toolInput);
+    return object ? { object } : {};
   }
 
   private setSessionId(ctx: RunContext, sessionId: string, patch: Parameters<typeof updateCliHookRun>[1]): void {
@@ -475,6 +492,7 @@ export class HookBridgeServer {
     this.deps.emit({
       type: "cli.state",
       runId: ctx.runId,
+      ...ctx.who,
       state: ctx.state,
       ...(ctx.sessionId ? { sessionId: ctx.sessionId } : {}),
       ...(notificationType ? { notificationType: redactText(notificationType).slice(0, 64) } : {}),
@@ -562,6 +580,10 @@ export class HookBridgeServer {
       tokenHash,
       dir,
       billing: input.billing ?? null,
+      who: {
+        ...(input.agent ? { agent: input.agent } : {}),
+        ...(input.parentRunId ? { parentRunId: input.parentRunId } : {}),
+      },
       startedAt,
       seq: 0,
       stored: 0,

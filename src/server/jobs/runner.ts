@@ -201,6 +201,7 @@ export async function runAgent(
     ? registerCliRun({
         runId: `${jobId}-${randomUUID().slice(0, 8)}`,
         kind: "job",
+        agent: "claude",
         billing: { agent: agentName, kind: "pipeline", estimatedUsd },
       })
     : null;

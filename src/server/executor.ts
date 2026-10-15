@@ -791,7 +791,7 @@ async function execute(
   const prompt = buildExecutorPrompt(wo, isolation === "sandbox" ? "/workspace" : cwd);
   const isClaude = wo.executor === "claude-code";
   hooks = isClaude
-    ? registerCliRun({ runId: run.id, kind: "executor", billing: { agent: "claude", kind: "pipeline" } })
+    ? registerCliRun({ runId: run.id, kind: "executor", agent: "claude", billing: { agent: "claude", kind: "pipeline" } })
     : null;
   if (hooks) emitLog("sys", `Hooks CLI : pont actif${hooks.enforce ? " (enforce)" : " (observation)"}.`);
   const buffers = { stdout: "", stderr: "" };
@@ -1085,7 +1085,7 @@ async function verifyRun(
       if (signal?.aborted) throw new Error("cage reviewer annulée avant démarrage");
       // Spec 008 — kind reviewer (lecture seule) ; null tant que le pont est OFF ou si le reviewer est codex.
       const reviewHooks = verifier === "claude"
-        ? registerCliRun({ runId: `${run.id}-review`, kind: "reviewer" })
+        ? registerCliRun({ runId: `${run.id}-review`, kind: "reviewer", agent: "claude" })
         : null;
       let result: Awaited<ReturnType<typeof runExecutorInCage>>;
       try {
@@ -1115,7 +1115,7 @@ async function verifyRun(
       verdict = result.stdout.trim();
     } else if (verifier === "claude") {
       // Spec 008 — kind reviewer (lecture seule) ; null tant que le pont est OFF.
-      const reviewHooks = registerCliRun({ runId: `${run.id}-review`, kind: "reviewer" });
+      const reviewHooks = registerCliRun({ runId: `${run.id}-review`, kind: "reviewer", agent: "claude" });
       let r: Awaited<ReturnType<typeof runCli>>;
       try {
         r = await runCli(CLAUDE, ["-p", "--output-format", "json", ...(reviewHooks?.host.args ?? [])], {

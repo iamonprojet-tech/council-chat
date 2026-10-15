@@ -143,6 +143,7 @@ test("gate ON : --settings + --output-format json + BOBY_HOOK_* (run = <jobId>-<
   assert.equal(typeof rec.hookEnv.BOBY_HOOK_TOKEN, "string");
   assert.deepEqual(rec.hookResults.map((h) => [h.event, h.status]), [["SessionStart", 0], ["PreToolUse", 0], ["Stop", 0]]);
   assert.deepEqual(emitted.filter((e) => e.type === "cli.state").map((e) => (e as { state: string }).state), ["started", "working", "stopped", "ended"]);
+  assert.deepEqual([...new Set(emitted.filter((e) => e.type.startsWith("cli.")).map((e) => (e as { agent?: string }).agent))], ["claude"], "Bureau v3 : chaque cli.* dit quelle IA agit");
   assert.equal(getCliHookRun(jobId), null, "plus de ligne nommée par le seul jobId");
   const row = getCliHookRun(runId);
   assert.equal(row?.kind, "job");
@@ -197,4 +198,16 @@ test("gate ON mais agent non instrumentable (stub, pas de cliHooks) : rien n'est
   assert.equal(getCliHookRun(jobId), null);
   teardownJobWorktree(jobId);
   setSetting("cli_hooks.enabled", "false");
+});
+
+test("plafond budgétaire : l'annulation d'un job codex garde agent=codex (le pont ne réécrit pas l'attribution)", async () => {
+  const jobId = setupReadyJob("budget-codex");
+  process.env.BOBY_DAILY_BUDGET_USD = "0.0000001";
+  try {
+    await assert.rejects(runAgent(jobId, { command: join(TMP_DIR, "fake-codex"), args: [], env: {}, timeoutMs: 1_000 }));
+  } finally {
+    delete process.env.BOBY_DAILY_BUDGET_USD;
+  }
+  const cancelled = listJobEvents(jobId).find((e) => e.toState === "CANCELLED");
+  assert.equal((cancelled?.payload as Record<string, unknown>).agent, "codex");
 });

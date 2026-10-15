@@ -157,7 +157,7 @@ function runAgentBinary(agent: CouncilAgent, prompt: string): Promise<string> {
   if (agent === "claude") {
     const bin = process.env.BOBY_CLAUDE_BIN ?? DEFAULT_CLAUDE_BIN;
     // Spec 008 — pont hooks (kind council = lecture seule) ; null tant que cli_hooks.enabled est OFF.
-    const hooks = registerCliRun({ runId: `council-${randomUUID()}`, kind: "council" });
+    const hooks = registerCliRun({ runId: `council-${randomUUID()}`, kind: "council", agent: "claude" });
     const env = hooks ? { ...safeEnv(ENV_PROFILES.claude), ...hooks.host.env } : safeEnv(ENV_PROFILES.claude);
     return spawnCapture(bin, ["--print", prompt, ...(hooks?.host.args ?? [])], timeoutMs, env)
       .finally(() => hooks?.finish(null));
