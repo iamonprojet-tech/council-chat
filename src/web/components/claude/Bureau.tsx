@@ -368,7 +368,7 @@ function TaskBlock({ task, onOpen, onCancelled }: TaskBlockProps): React.ReactEl
       <div className="v2-focus__meta">
         <span>{task.status.charAt(0).toUpperCase() + task.status.slice(1)}</span>
         {task.detail && <span>{task.detail}</span>}
-        {task.costUsd !== null && <span>Coût de la tâche <b className="num">{formatUsd(task.costUsd)}</b></span>}
+        {task.costUsd !== null && <span>Coût de la tâche <b className="num">{formatUsd(task.costUsd)}</b>{task.costEstimated && " (estimé)"}</span>}
       </div>
       <div className="v2-focus__btns">
         {task.target && <button type="button" className="v2-btn" onClick={() => onOpen(task.target as DayTarget)}><ExternalLink aria-hidden="true" />Ouvrir le travail</button>}

@@ -101,6 +101,7 @@ test("scheduler: routine notify échue → run ok, livraison Telegram + push, é
   assert.equal(runs[0].status, "ok");
   assert.equal(runs[0].trigger, "schedule");
   assert.equal(runs[0].output, "Bois de l'eau");
+  assert.deepEqual([runs[0].costUsd, runs[0].costKind], [null, null], "aucun appel d'IA compté : coût non mesuré");
 });
 
 test("scheduler: council_prompt → budget comptabilisé par agent répondant, sortie formatée", async () => {
@@ -122,6 +123,7 @@ test("scheduler: council_prompt → budget comptabilisé par agent répondant, s
   const run = await sched.runRoutine(r, "manual", deps);
   assert.equal(run.status, "ok");
   assert.deepEqual(spy.recorded, ["claude", "codex"], "réservés avant le spawn : surcompte si un agent échoue (overcount = safe)");
+  assert.deepEqual([run.costUsd, run.costKind], [0.06, "estimated"], "coût du run = forfait compté par boby, marqué estimé");
   assert.match(run.output ?? "", /🧠 CLAUDE \(1\.5s\)\n\nça avance/);
   assert.equal(spy.push.length, 0, "push désactivé sur cette routine");
   assert.equal(spy.telegram.length, 1);
@@ -138,6 +140,7 @@ test("scheduler: budget dépassé → run error, rien livré", async () => {
   const run = await sched.runRoutine(r, "schedule", deps);
   assert.equal(run.status, "error");
   assert.match(run.error ?? "", /Budget quotidien dépassé/);
+  assert.equal(run.costUsd, null, "refusé avant toute réservation : rien compté");
   assert.equal(spy.councilCalls, 0);
   assert.equal(spy.telegram.length + spy.push.length, 0);
 });

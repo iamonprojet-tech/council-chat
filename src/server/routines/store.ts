@@ -2,8 +2,9 @@
 // Tables créées à l'import, même patron que jobs/store.ts.
 
 import { randomUUID } from "node:crypto";
-import { db } from "../db.ts";
+import { db, migrateAddColumn } from "../db.ts";
 import type { CouncilAgent } from "../telegram/council.ts";
+import type { CostKind } from "../billing/task_cost.ts";
 
 db.exec(`
   CREATE TABLE IF NOT EXISTS routines (
@@ -32,6 +33,9 @@ db.exec(`
   );
   CREATE INDEX IF NOT EXISTS idx_routine_runs_routine ON routine_runs(routine_id, started_at);
 `);
+// Coût du run tel que boby l'a compté ; NULL = non mesuré.
+migrateAddColumn("ALTER TABLE routine_runs ADD COLUMN cost_usd REAL", "cost_usd");
+migrateAddColumn("ALTER TABLE routine_runs ADD COLUMN cost_kind TEXT", "cost_kind");
 
 export type RoutineAction =
   | { kind: "council_prompt"; prompt: string; agents: CouncilAgent[] }
@@ -64,6 +68,8 @@ export interface RoutineRun {
   finishedAt: string | null;
   output: string | null;
   error: string | null;
+  costUsd: number | null;
+  costKind: CostKind | null;
 }
 
 export interface RoutineInput {
@@ -101,6 +107,8 @@ interface DbRun {
   finished_at: string | null;
   output: string | null;
   error: string | null;
+  cost_usd: number | null;
+  cost_kind: CostKind | null;
 }
 
 /** Au-delà, la sortie d'un run est tronquée avant stockage. */
@@ -133,6 +141,8 @@ function toRun(r: DbRun): RoutineRun {
     finishedAt: r.finished_at,
     output: r.output,
     error: r.error,
+    costUsd: r.cost_usd,
+    costKind: r.cost_kind,
   };
 }
 
@@ -252,6 +262,10 @@ export function finishRun(id: string, status: Exclude<RunStatus, "running">, out
     id,
   );
   return getRun(id);
+}
+
+export function setRunCost(id: string, usd: number, kind: CostKind): void {
+  db.prepare("UPDATE routine_runs SET cost_usd = ?, cost_kind = ? WHERE id = ?").run(usd, kind, id);
 }
 
 export function getRun(id: string): RoutineRun | null {

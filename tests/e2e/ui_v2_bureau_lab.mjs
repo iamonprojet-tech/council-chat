@@ -77,7 +77,7 @@ const CONNECTORS = () => [
   connector("grok_api", "Grok (API)", { enabled: false, request_ready: false }),
 ];
 // En pause : seul état où la route d'arrêt existante interrompt vraiment le travail.
-const WORKFLOW = { id: "wf-veille", title: "Veille des prix du chêne", status: "paused", current_step: 1, cost_usd: 0.04,
+const WORKFLOW = { id: "wf-veille", title: "Veille des prix du chêne", status: "paused", current_step: 1, cost_usd: 0.04, cost_kind: "real",
   dag: [{ description: "Chercher les tarifs" }, { description: "Comparer" }, { description: "Résumer" }] };
 
 export const json = (route, body) => route.fulfill({ contentType: "application/json", body: JSON.stringify(body) });

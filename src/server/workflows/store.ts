@@ -2,6 +2,7 @@
 
 import { randomUUID } from "node:crypto";
 import { db } from "../db.ts";
+import type { CostKind } from "../billing/task_cost.ts";
 import { pushTrigger } from "../push/triggers.ts";
 import type {
   WorkflowRow,
@@ -22,6 +23,7 @@ interface DbWorkflow {
   confirm_id: string | null;
   test_mode: number;
   cost_usd: number;
+  cost_kind: CostKind | null;
   error: string | null;
   created_at: string;
   started_at: string | null;
@@ -102,6 +104,7 @@ function rowToWorkflow(r: DbWorkflow): WorkflowRow {
     confirm_id: r.confirm_id,
     test_mode: r.test_mode === 1,
     cost_usd: r.cost_usd,
+    cost_kind: r.cost_kind,
     error: r.error,
     created_at: r.created_at,
     started_at: r.started_at,

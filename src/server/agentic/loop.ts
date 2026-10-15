@@ -116,6 +116,8 @@ export interface RunRecorder {
     pending_tool_id: string;
     iterations: number;
     tool_calls: number;
+    /** Coût estimé cumulé ; null = non mesuré (aucun tour modèle, ou simulation). */
+    cost_usd: number | null;
   }): void;
   onTerminal(t: {
     status: AgenticStatus;
@@ -124,6 +126,7 @@ export interface RunRecorder {
     messages: Messages;
     iterations: number;
     tool_calls: number;
+    cost_usd: number | null;
   }): void;
 }
 
@@ -851,6 +854,7 @@ async function driveLoop(state: LoopState, deps: DriveDeps): Promise<AgenticResu
           pending_tool_id: head.tool_id,
           iterations: state.iteration,
           tool_calls: state.totalToolCalls,
+          cost_usd: measuredCost(deps, state),
         });
       } catch {
         /* persistance best-effort */
@@ -871,6 +875,11 @@ async function driveLoop(state: LoopState, deps: DriveDeps): Promise<AgenticResu
   }
 }
 
+/** Un run sans tour modèle, ou piloté par la simulation (coût forcé à 0), n'a rien mesuré. */
+function measuredCost(deps: DriveDeps, state: LoopState): number | null {
+  return state.iteration === 0 || deps.driver.identity?.provider === "simulation" ? null : state.costUsd;
+}
+
 function terminal(
   deps: DriveDeps,
   state: LoopState,
@@ -889,6 +898,7 @@ function terminal(
       messages: state.messages,
       iterations: state.iteration,
       tool_calls: state.totalToolCalls,
+      cost_usd: measuredCost(deps, state),
     });
   } catch {
     /* persistance best-effort */

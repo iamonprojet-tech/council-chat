@@ -29,10 +29,13 @@ test("réponses inexploitables : null, jamais une liste inventée", () => {
   assert.deepEqual(parseDay({ ok: true, to_validate: { items: [{ id: "a" }, { id: 3 }, null], total: 2 } }), { ids: ["a"], total: 2 });
   assert.equal(parseQuota({ id: 3 }), null);
   assert.deepEqual(parseConnectors({ connectors: [{ id: "x" }, { nope: 1 }, "z"] }), [{ id: "x", name: "x", enabled: false, ready: false, checked: false, cooldownUntil: null }]);
-  assert.deepEqual(parseAgentic({ runs: [{ id: "r", status: "running" }] }), [{ id: "r", goal: "", model: "", status: "running", iterations: 0, toolCalls: 0, updatedAt: null }]);
-  assert.deepEqual(parseEngine({ runs: [{ id: "e", status: "executing", phase: "verify", agentic_run_id: "r", updated_at: "2026-10-15T08:00:00Z" }] }), [{ id: "e", goal: "", status: "executing", phase: "verify", agenticRunId: "r", updatedAt: NOW }]);
-  assert.deepEqual(parseWorkflows({ workflows: [{ id: "w", status: "running", goal: "But", dag: [{ description: "Chercher" }, { tool_id: "slack.post" }, {}], current_step: 1, cost_usd: 0.02 }] }),
-    [{ id: "w", title: "But", status: "running", steps: ["Chercher", "slack.post", "étape"], current: 1, costUsd: 0.02 }]);
+  assert.deepEqual(parseAgentic({ runs: [{ id: "r", status: "running" }] }), [{ id: "r", goal: "", model: "", status: "running", iterations: 0, toolCalls: 0, updatedAt: null, cost: null }]);
+  assert.deepEqual(parseEngine({ runs: [{ id: "e", status: "executing", phase: "verify", agentic_run_id: "r", updated_at: "2026-10-15T08:00:00Z" }] }), [{ id: "e", goal: "", status: "executing", phase: "verify", agenticRunId: "r", updatedAt: NOW, cost: null }]);
+  assert.deepEqual(parseWorkflows({ workflows: [{ id: "w", status: "running", goal: "But", dag: [{ description: "Chercher" }, { tool_id: "slack.post" }, {}], current_step: 1, cost_usd: 0.02, cost_kind: "real" }] }),
+    [{ id: "w", title: "But", status: "running", steps: ["Chercher", "slack.post", "étape"], current: 1, cost: { usd: 0.02, estimated: false } }]);
+  // 0 par défaut sans nature : non mesuré, pas « 0,00 $ ».
+  assert.equal(parseWorkflows({ workflows: [{ id: "w", status: "running", cost_usd: 0, cost_kind: null }] })?.[0].cost, null);
+  assert.deepEqual(parseAgentic({ runs: [{ id: "r", status: "running", cost_usd: 0.1, cost_kind: "estimated" }] })?.[0].cost, { usd: 0.1, estimated: true });
   assert.deepEqual(parseWorkflows({ workflows: [{ id: "w", status: "running", title: "T" }] })?.[0].steps, []);
   assert.deepEqual(parseQuotas({ providers: [{ id: "codex", windows: [{ used_pct: 100, resets_at: "2026-10-15T09:30:00Z" }, { used_pct: 40 }] }, { id: 1 }] }),
     [{ id: "codex", full: true, resetsAt: Date.parse("2026-10-15T09:30:00Z") }]);
@@ -124,7 +127,7 @@ test("missions : IA du run agentique piloté, étapes du moteur ; sinon sans IA 
     agentic: [{ id: "a1", goal: "", model: "openai/gpt-5", status: "done", iterations: 0, toolCalls: 0, updatedAt: NOW }],
     engine: [
       { id: "e1", goal: "Corriger verify_identity", status: "executing", phase: "verify", agenticRunId: "a1", updatedAt: NOW },
-      { id: "e2", goal: "", status: "planning", phase: null, agenticRunId: null, updatedAt: NOW },
+      { id: "e2", goal: "", status: "planning", phase: null, agenticRunId: null, updatedAt: NOW, cost: { usd: 0.3, estimated: true } },
       { id: "e3", goal: "Plan", status: "awaiting_plan_approval", phase: "plan", agenticRunId: "a1", updatedAt: NOW },
       { id: "e4", goal: "Fini", status: "done", phase: null, agenticRunId: null, updatedAt: NOW },
     ],
@@ -135,18 +138,20 @@ test("missions : IA du run agentique piloté, étapes du moteur ; sinon sans IA 
   const exec = codex.tasks.find((t) => t.id === "engine:e1")!;
   assert.deepEqual(exec.steps.map((s) => s.state), ["done", "done", "now", "todo", "todo"]);
   assert.deepEqual(v.unattributed.map((t) => [t.id, t.title, t.steps.length]), [["engine:e2", "Mission", 0]]);
+  assert.deepEqual([v.unattributed[0].costUsd, v.unattributed[0].costEstimated, exec.costUsd], [0.3, true, null]);
 });
 
 test("workflows : sans IA identifiée, étapes, coût et arrêt par leur route", () => {
   const v = deriveBureau(base({ workflows: [
-    { id: "w1", title: "Veille", status: "running", steps: ["a", "b"], current: 1, costUsd: 0.04 },
-    { id: "w2", title: "", status: "paused", steps: [], current: 0, costUsd: null },
-    { id: "w3", title: "Prop", status: "pending_approval", steps: [], current: 0, costUsd: null },
-    { id: "w4", title: "Fini", status: "done", steps: [], current: 0, costUsd: null },
+    { id: "w1", title: "Veille", status: "running", steps: ["a", "b"], current: 1, cost: { usd: 0.04, estimated: true } },
+    { id: "w2", title: "", status: "paused", steps: [], current: 0 },
+    { id: "w3", title: "Prop", status: "pending_approval", steps: [], current: 0 },
+    { id: "w4", title: "Fini", status: "done", steps: [], current: 0 },
   ] }));
   assert.deepEqual(v.unattributed.map((t) => [t.title, t.status, t.cancelId]), [["Veille", "en cours", null], ["Workflow", "en pause", "w2"], ["Prop", "attend votre accord", null]]);
   assert.deepEqual(v.unattributed[0].steps.map((s) => s.state), ["done", "now"]);
-  assert.equal(v.unattributed[0].costUsd, 0.04);
+  assert.deepEqual([v.unattributed[0].costUsd, v.unattributed[0].costEstimated], [0.04, true]);
+  assert.equal(v.unattributed[1].costUsd, null);
   // Seule une proposition en attente a un écran qui la montre.
   assert.deepEqual(v.unattributed.map((t) => t.target), [null, null, { nav: "proposals" }]);
 });
@@ -295,7 +300,7 @@ test("demandes à valider déjà montrées par leur travail : comptées une fois
   const v = deriveBureau(base({
     agentic: [{ id: "s", goal: "", model: "simulation:local", status: "needs_confirm", iterations: 0, toolCalls: 0, updatedAt: NOW }],
     engine: [{ id: "e", goal: "Plan", status: "awaiting_plan_approval", phase: "plan", agenticRunId: null, updatedAt: NOW }],
-    workflows: [{ id: "w", title: "Prop", status: "pending_approval", steps: [], current: 0, costUsd: null }],
+    workflows: [{ id: "w", title: "Prop", status: "pending_approval", steps: [], current: 0 }],
     day: { ids: ["agentic_run:s", "engine_plan:e", "workflow:w", "question:q"], total: 4 },
   }));
   assert.equal(v.pendingOther, 1);

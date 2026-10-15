@@ -1,5 +1,7 @@
 // PR-B v0.89.0 — Types des workflows agentic.
 
+import type { CostKind } from "../billing/task_cost.ts";
+
 export interface WorkflowStepSpec {
   /** Position dans le DAG (0-indexed). */
   index: number;
@@ -40,6 +42,8 @@ export interface WorkflowRow {
   confirm_id: string | null;
   test_mode: boolean;
   cost_usd: number;
+  /** Nature de `cost_usd` (`real` | `estimated`) ; null = non mesuré, `cost_usd` (0) ne veut alors rien dire. */
+  cost_kind: CostKind | null;
   error: string | null;
   created_at: string;
   started_at: string | null;

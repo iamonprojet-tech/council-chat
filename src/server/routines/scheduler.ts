@@ -20,6 +20,7 @@ import {
   startRun,
   finishRun,
   getRun,
+  setRunCost,
   updateRoutine,
   type Routine,
   type RoutineAction,
@@ -124,7 +125,7 @@ export function computeNextRun(cron: string, tz: string, from: Date): string | n
   return nextRun(parseCron(cron), from, tz)?.toISOString() ?? null;
 }
 
-async function executeAction(action: RoutineAction, deps: SchedulerDeps): Promise<string> {
+async function executeAction(action: RoutineAction, deps: SchedulerDeps, runId: string): Promise<string> {
   if (action.kind === "notify") return action.text;
   // Budget vérifié AVANT le spawn sur la SOMME des estimations (un council à
   // deux agents coûte les deux ; finding Codex P2), puis comptabilisé pour les
@@ -137,6 +138,8 @@ async function executeAction(action: RoutineAction, deps: SchedulerDeps): Promis
   // échoue ensuite (overcount = safe, même philosophie que billing/budget.ts).
   // Finding Codex #192 : avant, deux routines concurrentes lisaient le même solde.
   for (const agent of action.agents) deps.recordAgentCall(agent, deps.estimateCost(agent));
+  // Coût du run = ce forfait compté par boby (aucun coût réel ne remonte du council) : estimé.
+  setRunCost(runId, estimatedTotal, "estimated");
   const result = await deps.runCouncil(action.prompt, action.agents);
   const blocks: string[] = [];
   for (const a of result.answers) {
@@ -182,7 +185,7 @@ export async function runRoutine(routine: Routine, trigger: RunTrigger, deps: Sc
       finishRun(run.id, "skipped", null, ROUTINE_GUARD_SKIP_REASON);
       insertAuditEvent("routine.run.skipped", "system", { routine_id: routine.id, run_id: run.id, trigger, reason: "guard" });
     } else {
-      const output = await executeAction(routine.action, deps);
+      const output = await executeAction(routine.action, deps, run.id);
       await deliver(routine, output, deps);
       finishRun(run.id, "ok", output, null);
       insertAuditEvent("routine.run.ok", "system", { routine_id: routine.id, run_id: run.id, trigger, chars: output.length });
