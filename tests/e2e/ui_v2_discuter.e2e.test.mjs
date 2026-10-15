@@ -291,8 +291,7 @@ describe("interface v2, écran Discuter", () => {
     const { ctx, page } = await openV2();
     try {
       const answer = page.getByRole("article", { name: "Réponse de boby" });
-      await answer.getByRole("heading", { name: "Synthèse de 3 IA", level: 2 }).waitFor();
-      await answer.getByText("par Claude, juge").waitFor();
+      await answer.getByRole("heading", { name: "Synthèse par Claude", level: 2 }).waitFor();
       assert.match(await answer.locator(".v2-answer__lead .msg__body").evaluate((el) => getComputedStyle(el).fontFamily), /^"?Newsreader"?/);
       await answer.locator(".v2-answer__lead table td", { hasText: "4 260 €" }).waitFor();
       const note = answer.locator(".v2-consensus__note");

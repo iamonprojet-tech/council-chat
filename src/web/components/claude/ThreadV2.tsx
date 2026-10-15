@@ -222,11 +222,10 @@ function CouncilAnswer({ view, showThinking, onFork }: CouncilProps): React.Reac
         <>
           <div className="v2-answer__head">
             <img src="/favicon.svg" alt="" width={22} height={22} />
-            <h2>Synthèse de {opinions.length} IA</h2>
+            <h2>Synthèse par {judgeName(synthesis)}</h2>
             <span className="v2-avs">
               {opinions.map((o) => <span key={o.authorId} className="v2-avatar v2-avatar--20"><AIAvatar id={o.authorId} /></span>)}
             </span>
-            <span className="v2-muted">par {judgeName(synthesis)}, juge</span>
           </div>
           <div className="v2-answer__lead">
             <SafeMessageBubble m={synthesis} showThinking={showThinking} onFork={onFork} />

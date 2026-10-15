@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import {
-  CHEF_SPOT, DESKS, SCENE_H, SCENE_W, WALK_SPEED, assignSpots, deskSpot, isWalking, moveTo, parisClock, parisParts, pct, poseAt, route,
+  CHEF_SPOT, DESKS, SCENE_H, SCENE_W, WALK_MS, assignSpots, deskSpot, isWalking, moveTo, parisClock, parisParts, pct, poseAt, route,
   routeLength, seasonOf, spriteBox, still, walkAt, type Spot,
 } from "./office_scene.ts";
 
@@ -68,14 +68,27 @@ test("trajets : par les portes et le couloir, direct dans une même pièce", () 
 test("marche : position interpolée, pas alternés, arrivée à la pose de la place", () => {
   const to = deskSpot("claude");
   const pts: Array<readonly [number, number]> = [[0, 100], [0, 0], [100, 0]];
-  const up = walkAt(pts, to, 10 / WALK_SPEED);
+  // 200 px parcourus en WALK_MS : 10 px = 1/20 du trajet.
+  const up = walkAt(pts, to, WALK_MS / 20);
   assert.equal(up.walking, true);
   assert.equal(up.pose, "back");
   assert.ok(Math.abs(up.y - 90) < 1e-9);
-  const right = walkAt(pts, to, 150 / WALK_SPEED);
+  const right = walkAt(pts, to, (WALK_MS * 3) / 4);
   assert.equal(right.pose, "front");
   assert.ok([1, 2].includes(right.frame));
   assert.deepEqual(walkAt(pts, to, 1e9), still(to, false, 0));
+});
+
+test("marche : durée bornée et brève, quelle que soit la distance", () => {
+  assert.ok(WALK_MS >= 300 && WALK_MS <= 500);
+  const to = deskSpot("claude");
+  for (const pts of [[[0, 0], [10, 0]], [[0, 0], [600, 0], [600, 300]]] as Array<Array<readonly [number, number]>>) {
+    assert.equal(walkAt(pts, to, WALK_MS - 1).walking, true);
+    assert.deepEqual(walkAt(pts, to, WALK_MS + 1), still(to, false, 0));
+  }
+  const m = moveTo(moveTo(undefined, to, 0, true), assignSpots([{ key: "claude", place: "kitchen" }]).get("claude") as Spot, 1000, true);
+  assert.equal(isWalking(m, 1000 + WALK_MS - 1), true);
+  assert.equal(isWalking(m, 1000 + WALK_MS), false);
 });
 
 test("pose immobile : assis, frappe au clavier seulement en travail, debout sinon", () => {
