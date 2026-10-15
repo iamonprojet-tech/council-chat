@@ -79,7 +79,8 @@ describe("GET /api/day", () => {
     assert.equal(res.statusCode, 200);
     const body = res.json();
     assert.equal(body.ok, true);
-    for (const block of [body.to_validate, body.today, body.todo]) {
+    assert.deepEqual(body.to_validate, { items: [], total: 0, ready: 0, to_renew: 0 });
+    for (const block of [body.today, body.todo]) {
       assert.deepEqual(block, { items: [], total: 0 });
     }
     assert.deepEqual(body.budget, { spent_usd: 0, limit_usd: 7 });
@@ -226,18 +227,6 @@ describe("buildDay", () => {
 describe("À valider : seulement les décisions humaines, une fois chacune", () => {
   const mine = (userId: string): string[] => buildDay({ userId, now: new Date() }).to_validate.items.map((i) => i.id);
 
-  it("une confirmation échue (même encore `pending` en base) ou expirée n'est pas une demande", () => {
-    const conv = createConversation("Échues", "direct");
-    const live = waitingRun("echu", conv.id, "Vivante");
-    const lazy = waitingRun("echu", conv.id, "Échue, pas encore marquée", confirm("echu", -1000));
-    const marked = waitingRun("echu", conv.id, "Marquée expirée");
-    db.prepare("UPDATE tools_pending_confirm SET status = 'expired' WHERE id = ?").run(agentic.getRun(marked.id)!.confirm_id);
-    const ids = mine("echu");
-    assert.ok(ids.includes(`agentic_run:${live.id}`));
-    assert.ok(!ids.includes(`agentic_run:${lazy.id}`));
-    assert.ok(!ids.includes(`agentic_run:${marked.id}`));
-  });
-
   it("workflow en pause : compté si sa confirmation est vivante, sinon non", () => {
     const pause = (title: string, confirmId: string | null) => {
       const wf = createWorkflow({ user_id: "wfp", title, goal: "g", dag: [], agent_ids: ["kimi"] });
@@ -318,5 +307,77 @@ describe("À valider : seulement les décisions humaines, une fois chacune", () 
     assert.ok(!ids.includes(`engine_plan:${mission.id}`));
     assert.equal(new Set(ids).size, ids.length);
     assert.equal(day.to_validate.total, ids.length);
+  });
+});
+
+describe("S.7 : « à renouveler » distinct de « prête à approuver », compté à part", () => {
+  const state = (block: { items: DayItem[] }, id: string) => block.items.find((i) => i.id === id)?.state;
+
+  it("plan de mission expiré (marqué ou échu) : à renouveler, pas prêt", () => {
+    const conv = createConversation("Plans S.7", "direct");
+    const live = planToApprove("s7-plan", conv.id, "Vivant");
+    const lazy = planToApprove("s7-plan", conv.id, "Échu", confirm("s7-plan", -1000));
+    const marked = planToApprove("s7-plan", conv.id, "Marqué expiré");
+    db.prepare("UPDATE tools_pending_confirm SET status = 'expired' WHERE id = ?").run(engine.getEngineRun(marked.id)!.confirm_id);
+    const day = buildDay({ userId: "s7-plan", conversationId: conv.id, now: new Date() });
+    assert.equal(state(day.to_validate, `engine_plan:${live.id}`), "ready");
+    assert.equal(state(day.to_validate, `engine_plan:${lazy.id}`), "to_renew");
+    assert.equal(state(day.to_validate, `engine_plan:${marked.id}`), "to_renew");
+    assert.deepEqual([day.to_validate.total, day.to_validate.ready, day.to_validate.to_renew], [3, 1, 2]);
+  });
+
+  it("run à confirmation expirée : dans « À faire » et « À valider », marqué à renouveler, compté à part", () => {
+    const conv = createConversation("Runs S.7", "direct");
+    const live = waitingRun("s7-run", conv.id, "Vivante");
+    const lazy = waitingRun("s7-run", conv.id, "Échue, pas encore marquée", confirm("s7-run", -1000));
+    const marked = waitingRun("s7-run", conv.id, "Marquée expirée");
+    db.prepare("UPDATE tools_pending_confirm SET status = 'expired' WHERE id = ?").run(agentic.getRun(marked.id)!.confirm_id);
+    const day = buildDay({ userId: "s7-run", conversationId: conv.id, now: new Date() });
+    assert.equal(state(day.to_validate, `agentic_run:${live.id}`), "ready");
+    for (const r of [lazy, marked]) {
+      assert.equal(state(day.to_validate, `agentic_run:${r.id}`), "to_renew");
+      assert.equal(state(day.todo, `agentic_run:${r.id}`), "to_renew");
+    }
+    assert.equal(state(day.todo, `agentic_run:${live.id}`), undefined, "une demande prête n'est pas à faire");
+    assert.deepEqual([day.to_validate.total, day.to_validate.ready, day.to_validate.to_renew], [3, 1, 2]);
+    assert.equal(day.todo.total, 2);
+    assert.deepEqual(buildDay({ userId: "autre", now: new Date() }).todo.items.filter((i) => i.state), [], "filtre utilisateur");
+  });
+
+  it("simulation du courtier : jamais comptée", async () => {
+    await import("../broker/schema.ts");
+    const now = Date.now();
+    const add = db.prepare(`INSERT INTO broker_effects (id, kind, kind_version, payload_json, target_json, account_json, origin_json,
+      simulation, render_version, envelope_hash, dedup_key, status, created_at, expires_at) VALUES (?, 'k', 1, '{}', '{}', '{}', ?, ?, 1, 'h', ?, 'proposee', ?, ?)`);
+    for (const [id, sim] of [["s7-reel", 0], ["s7-simu", 1]] as const) {
+      add.run(id, JSON.stringify({ user_id: "s7-fx" }), sim, id, new Date(now).toISOString(), new Date(now + 3600_000).toISOString());
+    }
+    setSetting("broker.enabled", "1");
+    try {
+      const tv = buildDay({ userId: "s7-fx", now: new Date() }).to_validate;
+      assert.deepEqual(tv.items.filter((i) => i.id.startsWith("broker:")).map((i) => [i.id, i.state]), [["broker:s7-reel", "ready"]]);
+    } finally {
+      setSetting("broker.enabled", "0");
+    }
+  });
+
+  it("même nombre partout : compteur, liste d'À valider, « À faire » de Ma journée, route et conversation", async () => {
+    const conv = createConversation("Partout", "direct");
+    const other = createConversation("Ailleurs", "direct");
+    waitingRun("bibi", conv.id, "Prête");
+    const run = waitingRun("bibi", conv.id, "À renouveler", confirm("bibi", -1000));
+    const plan = planToApprove("bibi", conv.id, "Plan à renouveler", confirm("bibi", -1000));
+    waitingRun("bibi", other.id, "Ailleurs, à renouveler", confirm("bibi", -1000));
+    for (const url of ["/api/day", `/api/day?conversation_id=${encodeURIComponent(conv.id)}`]) {
+      const { to_validate: tv, todo } = (await getDay(url)).json() as { to_validate: { items: DayItem[]; total: number; ready: number; to_renew: number }; todo: { items: DayItem[] } };
+      const renew = tv.items.filter((i) => i.state === "to_renew").map((i) => i.id).sort();
+      assert.equal(tv.total, tv.items.length, url);
+      assert.equal(tv.ready, tv.items.filter((i) => i.state === "ready").length, url);
+      assert.equal(tv.to_renew, renew.length, url);
+      assert.deepEqual(todo.items.filter((i) => i.state === "to_renew").map((i) => i.id).sort(), renew, url);
+    }
+    const scoped = (await getDay(`/api/day?conversation_id=${encodeURIComponent(conv.id)}`)).json();
+    assert.deepEqual([scoped.to_validate.ready, scoped.to_validate.to_renew], [1, 2]);
+    assert.deepEqual(scoped.todo.items.map((i: DayItem) => i.id).sort(), [`agentic_run:${run.id}`, `engine_plan:${plan.id}`].sort());
   });
 });

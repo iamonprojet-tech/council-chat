@@ -642,7 +642,7 @@ describe("crédits : synthèse, validation, mise à jour WebSocket", () => {
 const dayItem = (id: string, status: string, iso: string): DayItem => ({ id, title: `Tâche ${id}`, status, at: iso, target: { nav: "agentic-runs" } });
 const dayOf = (items: DayItem[], total = items.length): Day => ({
   ok: true, generated_at: new Date(NOW).toISOString(),
-  to_validate: { items: [], total: 0 }, today: { items, total }, todo: { items: [], total: 0 },
+  to_validate: { items: [], total: 0, ready: 0, to_renew: 0 }, today: { items, total }, todo: { items: [], total: 0 },
   budget: { spent_usd: 0, limit_usd: 0 },
 });
 
