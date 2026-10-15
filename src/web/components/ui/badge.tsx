@@ -11,7 +11,7 @@ const badgeVariants = cva("inline-flex h-5 w-fit shrink-0 items-center rounded-s
   variants: {
     tone: {
       neutral: "bg-fill-active text-ink-2",
-      accent: "bg-accent-tint text-accent",
+      accent: "bg-accent-tint text-accent-hover", // `text-accent` sur ce fond : 4,05:1 en clair
       ok: "bg-ok-tint text-ok",
       danger: "bg-danger-tint text-danger",
     },

@@ -66,6 +66,12 @@ describe("interface v3 : primitives, partie A", () => {
         const primary = page.getByRole("button", { name: "Approuver" });
         const [fg, bg] = await primary.evaluate((e) => [getComputedStyle(e).color, getComputedStyle(e).backgroundColor]);
         assert.ok(contrast(fg, bg) >= 4.5, `${theme} contraste du bouton principal ${contrast(fg, bg).toFixed(2)}`);
+
+        // Texte informatif à 4,5:1 : badges et placeholders.
+        const pairs = await page.$$eval('[data-slot="badge"], [data-slot="input"]:not(:disabled)[placeholder], [data-slot="textarea"][placeholder]', (els) =>
+          els.map((e) => [e.textContent || e.placeholder, getComputedStyle(e, e.placeholder ? "::placeholder" : null).color, getComputedStyle(e).backgroundColor]));
+        assert.ok(pairs.length >= 6);
+        for (const [name, ink, ground] of pairs) assert.ok(contrast(ink, ground) >= 4.5, `${theme} « ${name} » ${contrast(ink, ground).toFixed(2)}`);
       }
 
       // Focus clavier : la première tabulation atteint le bouton de thème, anneau accent visible.

@@ -5,7 +5,7 @@ import { cva } from "class-variance-authority";
 
 // Forme commune des champs (Input, Textarea, puis Select en 1.2b). `!` : voir button.tsx.
 export const controlVariants = cva(
-  "w-full min-w-0 rounded-md border bg-surface px-2.5! font-ui! text-ui! text-ink-1 outline-none transition-[border-color,box-shadow] duration-(--dur-1) placeholder:text-ink-4 disabled:cursor-not-allowed disabled:opacity-50",
+  "w-full min-w-0 rounded-md border bg-surface px-2.5! font-ui! text-ui! text-ink-1 outline-none transition-[border-color,box-shadow] duration-(--dur-1) placeholder:text-ink-3 disabled:cursor-not-allowed disabled:opacity-50",
   {
     variants: {
       invalid: {
