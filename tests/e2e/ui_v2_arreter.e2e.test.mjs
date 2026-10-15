@@ -101,7 +101,8 @@ describe("interface v2 : arrêter une réponse", () => {
 
         await page.locator(".v2-progress").getByText("Claude répond").waitFor();
         // Le pied de la réponse est réservé pendant l'écriture : le fil ne sautera pas.
-        assert.ok((await page.locator(".v2-actions").last().boundingBox()).height >= 28);
+        // Au téléphone, la barre aura des cibles de 44 px : c'est cette hauteur qui est réservée.
+        assert.ok((await page.locator(".v2-actions").last().boundingBox()).height >= (name === "téléphone" ? 44 : 28));
         assert.equal(await page.locator(".v2-actions[role=group]").count(), 0, "aucune action sur une réponse en cours");
         assert.match(await page.locator(".v2-progress .v2-elapsed").textContent(), /\d+ s/);
         assert.equal(await page.locator(".alert--progress").count(), 0, "plus de toast d'avancement");

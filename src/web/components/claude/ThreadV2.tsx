@@ -199,7 +199,8 @@ function MessageActions({ m, onFork }: MessageActionsProps): React.ReactElement 
         {copied ? <Check aria-hidden="true" /> : <Copy aria-hidden="true" />}
         <span>{copied ? "Copié" : "Copier"}</span>
       </button>
-      {onFork && (
+      {/* Une sortie locale (/search) n'est pas en base : on ne peut pas en repartir. */}
+      {onFork && !m.meta?.local && (
         <button type="button" className="v2-quiet" onClick={() => onFork(m.id)}>
           <GitBranch aria-hidden="true" /><span>Repartir d’ici</span>
         </button>
@@ -311,7 +312,12 @@ function CouncilAnswer({ view, showThinking, onFork }: CouncilProps): React.Reac
           </div>
         </div>
       )}
-      {view.rest.map((m) => <Reply key={m.id} m={m} showThinking={showThinking} />)}
+      {view.rest.map((m) => (
+        <Fragment key={m.id}>
+          <Reply m={m} showThinking={showThinking} />
+          {m.role !== "system" && <MessageActions m={m} onFork={onFork} />}
+        </Fragment>
+      ))}
     </article>
   );
 }

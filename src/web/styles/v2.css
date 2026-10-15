@@ -254,7 +254,7 @@
 @media (max-width: 900px) {
   .bclaude--v2 .v2-quiet, .bclaude--v2 .v2-route, .bclaude--v2 .v2-aipick, .bclaude--v2 .v2-tab,
   .bclaude--v2 .v2-btn, .bclaude--v2 .v2-link, .bclaude--v2 .v2-adv__mode, .bclaude--v2 .v2-adv__ai,
-  .bclaude--v2 .v2-actions .v2-quiet { min-height: 44px; }
+  .bclaude--v2 .v2-actions, .bclaude--v2 .v2-actions .v2-quiet { min-height: 44px; }
   .bclaude--v2 .v2-adv__fields .cc-share-thinking, .bclaude--v2 .v2-adv__fields select { height: 44px; }
   .bclaude--v2 .v2-send, .bclaude--v2 .v2-ibtn, .bclaude--v2 .v2-composer--reply .v2-quiet, .v2-toend__btn { width: 44px; height: 44px; }
   .bclaude--v2 .v2-composer--reply { padding: 4px 4px 4px 12px; }

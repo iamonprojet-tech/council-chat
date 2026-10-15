@@ -1355,7 +1355,9 @@ export function App(): React.ReactElement {
               round: 0,
               content: `**🔍 Recherche web : « ${query} »**\n\n${safeText}`,
               status: "done",
-              meta: {},
+              // Affichée sans être enregistrée : la barre d'actions n'offre que Copier.
+              meta: { local: true },
+              thinking: null,
               created_at: new Date().toISOString(),
             } as Message,
           ]);
