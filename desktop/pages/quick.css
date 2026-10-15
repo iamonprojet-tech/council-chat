@@ -18,7 +18,8 @@ input:focus-visible { box-shadow: none; } /* seul champ de la fenêtre : le curs
 .msg .btn { margin-left: auto; }
 .msg .btn + .btn { margin-left: 0; }
 .ok { color: var(--ok); }
-.ok .btn, .err .btn { color: var(--text-1); }
+.ok .btn, .err .btn, .pending .btn { color: var(--text-1); }
 .err { color: var(--danger); }
-.err #err-text { color: var(--text-2); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.pending { color: var(--warn); }
+.err #err-text, .pending .msg-text { color: var(--text-2); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .foot.done .team, .foot.done .hints { display: none; }

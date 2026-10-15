@@ -1,16 +1,23 @@
 // Nouvelle demande, de n'importe quelle app : Entrée envoie, Échap ferme. Le texte n'est
-// effacé qu'une fois la demande partie ; en cas d'échec il reste là, avec Réessayer.
+// effacé qu'une fois la demande reçue par boby ; sinon il reste là, avec Réessayer ou Vérifier.
 const api = window.bobyDesktop;
 const $ = (id) => document.getElementById(id);
 const q = $("q");
 let sending = false;
 let sent = false;
+// Partie, mais boby ne l'a pas encore : Entrée vérifie au lieu de renvoyer (pas de doublon).
+let pending = false;
+const ERR = {
+  echec: "Non envoyée : boby ne répond pas. Votre texte est gardé.",
+  refusee: "Non envoyée : voyez la fenêtre boby. Votre texte est gardé.",
+};
 
 function show(state) {
   $("foot").classList.toggle("done", state !== "idle");
   $("ok").hidden = state !== "ok";
   $("err").hidden = state !== "err";
   $("sending").hidden = state !== "sending";
+  $("pending").hidden = state !== "pending";
 }
 
 async function loadTeam() {
@@ -29,9 +36,15 @@ $("f").addEventListener("submit", async (e) => {
   if (!text || sending) return;
   sending = true;
   show("sending");
-  const result = await api.quickSubmit(text).catch(() => "echec");
+  const result = await (pending ? api.quickCheck(text) : api.quickSubmit(text)).catch(() => "echec");
   sending = false;
-  if (result === "echec") return show("err");
+  // Texte changé pendant l'envoi : Entrée enverra le nouveau, pas une vérification de l'ancien.
+  pending = result === "en-attente" && q.value.trim() === text;
+  if (result === "en-attente") return show("pending");
+  if (result in ERR) {
+    $("err-text").textContent = ERR[result];
+    return show("err");
+  }
   // À confirmer : la fenêtre boby est passée devant, la demande y attend.
   // Le champ n'est vidé que s'il contient encore la demande partie (rien de tapé entre-temps).
   const same = q.value.trim() === text;
@@ -44,8 +57,9 @@ $("f").addEventListener("submit", async (e) => {
 });
 $("open").addEventListener("click", () => api.quickOpen());
 $("open-err").addEventListener("click", () => api.quickOpen());
+$("open-pending").addEventListener("click", () => api.quickOpen());
 q.addEventListener("input", () => {
-  if (sent) { sent = false; show("idle"); }
+  if (sent || pending) { sent = pending = false; show("idle"); }
 });
 document.addEventListener("keydown", (e) => {
   if (e.key === "Escape") api.quickClose();

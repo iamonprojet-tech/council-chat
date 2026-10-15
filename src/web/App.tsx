@@ -63,6 +63,7 @@ import { useUIStore } from "./store/uiStore.ts";
 import { ClaudeShell } from "./components/claude/ClaudeShell.tsx";
 import { classifyWhoami, resolveClassroomAuthGate, resolveV3AuthGate } from "./lib/v3_auth_gate.ts";
 import { takeNavLink, type NavLink } from "./lib/nav_link.ts";
+import { previewAsk } from "./lib/home_ask.ts";
 import {
   isConnectorSelectable,
   keepSelectableSelection,
@@ -217,22 +218,26 @@ export function App(): React.ReactElement {
   // envoi que le composer (mêmes réglages, aucun champ en plus). Sans IA connue ou si
   // l'ouverture n'a pas abouti, elle attend dans le composer au lieu de partir.
   const [composerDraft, setComposerDraft] = useState<string | null>(null);
-  const askFromHome = async (text: string, cancelled: () => boolean): Promise<boolean> => {
+  // `hold` : la demande attend dans le composer au lieu de partir (coût à confirmer, app Mac).
+  const askInNew = async (text: string, cancelled: () => boolean, hold = false): Promise<{ conversationId: string; sent: boolean } | null> => {
     // Comme le composer : pas de second tour pendant qu'un autre tourne (état et Stop non séparés par conversation).
     if (busy) {
       pushAlert("Un tour est en cours : attendez sa fin ou arrêtez-le dans Discuter.");
-      return false;
+      return null;
     }
     const expectedProjectId = currentProject?.id ?? null;
     const created = await handleCreateConversation(cancelled);
-    if (!created) return false;
+    if (!created) return null;
     // Envoi fait dans le composer pendant la préparation : la demande attend au lieu de doubler le tour.
-    if (!created.ready || selected.length === 0 || busyRef.current) {
+    if (hold || !created.ready || selected.length === 0 || busyRef.current) {
       setComposerDraft(text);
       pushAlert("Demande non envoyée : elle attend dans le composer.");
-    } else sendTo(created.id, text, mode === "projet" ? { conversationId: created.id, expectedProjectId } : undefined);
-    return true;
+      return { conversationId: created.id, sent: false };
+    }
+    sendTo(created.id, text, mode === "projet" ? { conversationId: created.id, expectedProjectId } : undefined);
+    return { conversationId: created.id, sent: true };
   };
+  const askFromHome = async (text: string, cancelled: () => boolean): Promise<boolean> => (await askInNew(text, cancelled)) !== null;
   const [homeEvent, setHomeEvent] = useState<HomeEvent | null>(null);
   // Incrémenté pour redonner le focus au composer (création de conversation).
   const [composerFocusSignal, setComposerFocusSignal] = useState(0);
@@ -488,6 +493,28 @@ export function App(): React.ReactElement {
     else void handleCreateConversation();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [navLink, startupReady, featuresRead]);
+
+  // Nouvelle demande de l'app Mac : événement `boby:demande` { text, reply } (pris en charge =
+  // preventDefault), envoyé comme depuis l'Accueil. `reply` reçoit la conversation et si la
+  // demande est partie, ou null si rien n'a été créé ; la confirmation du coût se fait ici.
+  const [macAsk, setMacAsk] = useState<{ text: string; reply: (r: unknown) => void } | null>(null);
+  useEffect(() => {
+    const take = (e: Event): void => {
+      const d = (e as CustomEvent<{ text?: unknown; reply?: unknown } | null>).detail;
+      if (typeof d?.text !== "string" || typeof d.reply !== "function") return;
+      e.preventDefault();
+      setMacAsk({ text: d.text, reply: d.reply as (r: unknown) => void });
+    };
+    window.addEventListener("boby:demande", take);
+    return () => window.removeEventListener("boby:demande", take);
+  }, []);
+  useEffect(() => {
+    if (!macAsk || !startupReady || !featuresRead) return;
+    setMacAsk(null);
+    const hold = previewAsk(macAsk.text, { mode, participantIds: selected, maxRounds, projectName: currentProject?.name ?? null }).confirm !== null;
+    void askInNew(macAsk.text, () => false, hold).then(macAsk.reply, () => macAsk.reply(null));
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [macAsk, startupReady, featuresRead]);
 
   // --- Montage applicatif : connecteurs, settings, conversation, WebSocket ---
   // Ne se déclenche QUE quand l'utilisateur est authentifié.

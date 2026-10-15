@@ -1,6 +1,6 @@
 import { strict as assert } from "node:assert";
 import { test } from "node:test";
-import { acceleratorFromKey, isAccelerator, parseSettings, QUICK_ENTRY_HEIGHT, QUICK_ENTRY_SHORTCUT, QUICK_ENTRY_WIDTH, quickEntryBounds, quickEntryText, registerQuickEntry, shortcutLabel } from "./quick-entry.ts";
+import { acceleratorFromKey, askReply, isAccelerator, parseSettings, QUICK_ENTRY_HEIGHT, QUICK_ENTRY_SHORTCUT, QUICK_ENTRY_WIDTH, quickEntryBounds, quickEntryText, registerQuickEntry, requestReceived, shortcutLabel } from "./quick-entry.ts";
 
 test("raccourci déjà pris : signalé, jamais réenregistré", () => {
   const calls: string[] = [];
@@ -53,4 +53,19 @@ test("accélérateur contrôlé à la frontière IPC, réglages relus avec défa
   assert.deepEqual(parseSettings(null), { shortcut: "Control+Alt+Space", notifications: true });
   assert.deepEqual(parseSettings({ shortcut: "Command+B", notifications: false }), { shortcut: "Command+B", notifications: false });
   assert.deepEqual(parseSettings({ shortcut: "--inspect", notifications: "non" }), { shortcut: "Control+Alt+Space", notifications: true });
+});
+
+test("réponse de la page boby : conversation et demande partie ou gardée, rien d'autre", () => {
+  assert.deepEqual(askReply({ conversationId: "c1", sent: true }), { conversationId: "c1", sent: true });
+  assert.deepEqual(askReply({ conversationId: "c1", sent: false, x: 1 }), { conversationId: "c1", sent: false });
+  for (const raw of [null, "sans-reponse", { conversationId: "", sent: true }, { conversationId: "c1" }, { conversationId: 1, sent: true }]) assert.equal(askReply(raw), null, JSON.stringify(raw));
+});
+
+test("« Envoyée » seulement si boby a enregistré la demande comme message de Bibi", () => {
+  const body = (messages: unknown) => ({ conversation: { id: "c1" }, messages });
+  assert.equal(requestReceived(body([{ role: "user", content: "Bonjour" }]), "Bonjour"), true);
+  // Conversation créée mais message resté dans la file WebSocket : rien d'enregistré.
+  assert.equal(requestReceived(body([]), "Bonjour"), false);
+  assert.equal(requestReceived(body([{ role: "assistant", content: "Bonjour" }, { role: "user", content: "Bonjour !" }]), "Bonjour"), false);
+  for (const raw of [null, {}, { messages: "x" }, body([null])]) assert.equal(requestReceived(raw, "Bonjour"), false);
 });

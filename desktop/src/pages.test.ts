@@ -1,6 +1,6 @@
 import { strict as assert } from "node:assert";
 import { test } from "node:test";
-import { isPage, pageUrl, resolvePage } from "./pages.ts";
+import { isPage, isWaitingPage, pageUrl, resolvePage } from "./pages.ts";
 
 const DIR = "/App/boby.app/Contents/Resources/app.asar/pages";
 
@@ -26,4 +26,9 @@ test("IPC : seule la page attendue est reconnue", () => {
   for (const sender of ["boby://app/quick.html", "https://myboby.org/choose.html", "file:///x/pages/choose.html", "boby://autre/choose.html", ""]) {
     assert.ok(!isPage(sender, "choose.html"), sender);
   }
+});
+
+test("fenêtre en route vers boby : vierge ou démarrage du serveur local, jamais la panne", () => {
+  for (const url of ["", "about:blank", pageUrl("offline.html", { etat: "demarrage", cible: "local" })]) assert.equal(isWaitingPage(url), true, url);
+  for (const url of [pageUrl("offline.html", { etat: "injoignable", cible: "local" }), pageUrl("quick.html", { etat: "demarrage" }), "http://127.0.0.1:8787/", "pas une url"]) assert.equal(isWaitingPage(url), false, url);
 });
