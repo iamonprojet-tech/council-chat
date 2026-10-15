@@ -308,7 +308,7 @@ function CouncilAnswer({ view, showThinking, onFork }: CouncilProps): React.Reac
               </Fragment>
             ))}
             {/* Sans synthèse (débat arrêté avant le juge), la barre suit l'avis affiché. */}
-            {!synthesis && <MessageActions m={current.messages[current.messages.length - 1]} onFork={onFork} />}
+            {!synthesis && <MessageActions key={current.messages[current.messages.length - 1].id} m={current.messages[current.messages.length - 1]} onFork={onFork} />}
           </div>
         </div>
       )}
