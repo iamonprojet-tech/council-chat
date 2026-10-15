@@ -19,7 +19,7 @@ import {
   EMPTY_LIVE, deriveBureau, liveMessages, missingRuns, parseAgentic, parseAgenticOne, parseConnectors, parseDay, parseEngine, parseQuotas, parseWorkflows, recentConversations, reduceLive,
   type AgentView, type BureauView, type Sources, type Task,
 } from "../../lib/bureau_state.ts";
-import { EMPTY_BUREAU_LIVE, actionIcon, actionText, currentAction, nextChange, reduceBureauLive, shownAction, waitingRuns, type BureauLive, type LiveAction } from "../../lib/bureau_live.ts";
+import { EMPTY_BUREAU_LIVE, actionIcon, actionText, currentAction, latestAction, nextChange, reduceBureauLive, shownAction, waitingRuns, type BureauLive, type LiveAction } from "../../lib/bureau_live.ts";
 import { HIDDEN_BUBBLE, bubbleBusy, bubbleText, bubbleTo, clampRect, resolveBubbleOverlaps, stepBubble, type BubbleContent, type Rect } from "../../lib/bureau_bubbles.ts";
 import { ICONS } from "../../lib/bureau_icons.ts";
 import type { DayTarget } from "../../lib/my_day.ts";
@@ -72,7 +72,7 @@ function useDarkShell(ref: React.RefObject<HTMLElement | null>): boolean {
 const settle = <T,>(p: Promise<unknown>, parse: (r: unknown) => T | null): Promise<T | null> => p.then(parse, () => null);
 
 /** Vraies données : relues à chaque événement qui les touche, en filet toutes les 30 s (quotas : 60 s). */
-function useBureauData(connectorList: ConnectorInfo[]): { view: BureauView; reload: () => void; actions: Map<string, LiveAction> } {
+function useBureauData(connectorList: ConnectorInfo[]): { view: BureauView; reload: () => void; actions: Map<string, LiveAction>; doingNow: Map<string, LiveAction> } {
   const [live, dispatch] = useReducer((s: typeof EMPTY_LIVE, e: Parameters<typeof reduceLive>[1]) => reduceLive(s, e, Date.now()), EMPTY_LIVE);
   // Action en cours de chaque IA : appliquée dès l'événement, sans attendre la scène.
   const [acts, dispatchAct] = useReducer((s: BureauLive, e: Parameters<typeof reduceBureauLive>[1]) => reduceBureauLive(s, e, Date.now()), EMPTY_BUREAU_LIVE);
@@ -176,11 +176,14 @@ function useBureauData(connectorList: ConnectorInfo[]): { view: BureauView; relo
     return () => clearTimeout(t);
   }, [acts, now]);
   const view = useMemo(() => deriveBureau({ ...snap, connectors, live, now }), [snap, connectors, live, now]);
-  const actions = useMemo(() => new Map(view.agents.flatMap((a) => {
-    const act = shownAction(currentAction(acts, a.key, now), { status: a.status, waitingRuns: waitingRuns(a.tasks, snap.engine) }, polledAt);
+  // Bulles : au rythme de 1,5 s par IA ; « Qui fait quoi » : l'action réelle, tout de suite.
+  const shown = (of: typeof currentAction): Map<string, LiveAction> => new Map(view.agents.flatMap((a) => {
+    const act = shownAction(of(acts, a.key, now), { status: a.status, waitingRuns: waitingRuns(a.tasks, snap.engine) }, polledAt);
     return act ? [[a.key, act] as const] : [];
-  })), [view, acts, now, polledAt, snap.engine]);
-  return { view, reload: () => setTick((n) => n + 1), actions };
+  }));
+  const actions = useMemo(() => shown(currentAction), [view, acts, now, polledAt, snap.engine]);
+  const doingNow = useMemo(() => shown(latestAction), [view, acts, now, polledAt, snap.engine]);
+  return { view, reload: () => setTick((n) => n + 1), actions, doingNow };
 }
 
 function PixelSvg({ grid, w, h }: { grid: Grid; w: number; h: number }): React.ReactElement {
@@ -654,7 +657,7 @@ export interface BureauProps {
 
 export default function Bureau({ connectors, onOpen, onInbox }: BureauProps): React.ReactElement {
   const root = useRef<HTMLDivElement>(null);
-  const { view, reload, actions: doing } = useBureauData(connectors);
+  const { view, reload, actions: doing, doingNow } = useBureauData(connectors);
   const narrow = useMedia("(max-width: 900px)");
   const reduced = useMedia("(prefers-reduced-motion: reduce)");
   const night = useDarkShell(root);
@@ -724,7 +727,7 @@ export default function Bureau({ connectors, onOpen, onInbox }: BureauProps): Re
             </p>
           </div>
         )}
-        <Roster view={view} actions={doing} selected={selected} onSelect={pick} onOpen={onOpen} onInbox={onInbox} onChanged={reload} />
+        <Roster view={view} actions={doingNow} selected={selected} onSelect={pick} onOpen={onOpen} onInbox={onInbox} onChanged={reload} />
       </div>
       {mode === "list" && (
         <p className="v2-office-note v2-office-note--list">

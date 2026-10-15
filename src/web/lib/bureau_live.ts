@@ -150,6 +150,9 @@ export function currentAction(s: BureauLive, key: string, now: number): LiveActi
   return a && now - a.at <= ACTION_STALE_MS ? a : null;
 }
 
+/** Action réelle de l'IA `key` en ce moment, sans le rythme des bulles (« Qui fait quoi »), ou `null`. */
+export const latestAction = (s: BureauLive, key: string, now: number): LiveAction | null => (s.agents[key] ? pick(s.agents[key].active, now) : null);
+
 /** Délai (ms) avant le prochain changement de bulle en attente, ou `null`. */
 export function nextChange(s: BureauLive, now: number): number | null {
   // Une attente échue est déjà affichée (`currentAction`) : rien à reprogrammer.

@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { ACTION_STALE_MS, BUBBLE_GAP_MS, EMPTY_BUREAU_LIVE, VERBS, actionIcon, actionText, currentAction, nextChange, reduceBureauLive, shownAction, waitingRuns, type BureauLive } from "./bureau_live.ts";
+import { ACTION_STALE_MS, BUBBLE_GAP_MS, EMPTY_BUREAU_LIVE, VERBS, actionIcon, actionText, currentAction, latestAction, nextChange, reduceBureauLive, shownAction, waitingRuns, type BureauLive } from "./bureau_live.ts";
 import type { EngineLite, Task } from "./bureau_state.ts";
 import { ICONS } from "./bureau_icons.ts";
 import type { ServerEvent } from "./types.ts";
@@ -87,6 +87,10 @@ test("une bulle par IA au plus toutes les 1,5 s ; la dernière attend son tour",
   // Rafale du même outil, ou retour à l'action affichée : aucune attente.
   assert.equal(nextChange(play([[T, hook("Read")], [T + 300, hook("Read")]]), T + 300), null);
   assert.equal(nextChange(play([[T, hook("Read")], [T + 200, hook("Edit")], [T + 300, hook("Read")]]), T + 300), null);
+  // « Qui fait quoi » ne suit pas ce rythme : l'action réelle tout de suite, fin comprise.
+  const burst = play([[T, hook("Read")], [T + 200, hook("Edit")]]);
+  assert.equal(actionText(latestAction(burst, "claude", T + 200)!), "modifie un fichier");
+  assert.equal(latestAction(play([[T, tool("tavily__search", "start")], [T + 300, tool("tavily__search", "end")]]), "gemini", T + 300), null);
   // Autre IA : son propre rythme.
   assert.equal(text(play([[T, hook("Read")], [T + 100, { ...hook("Edit"), agent: "codex" }]]), "codex", T + 100), "modifie un fichier");
 });
