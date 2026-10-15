@@ -2,7 +2,7 @@ import { strict as assert } from "node:assert";
 import { test } from "node:test";
 
 import type { ConsensusCard } from "./consensus_card.ts";
-import { councilView, consensusView, errorCause, failedReply, formatElapsed, groupTurns, recordedCast, spokenElapsed, judgeName, messageTime, pauseAlert, progressText, relaunchCost, roundBreak, routeCost, routeLabel } from "./discuter_v2.ts";
+import { consensusView, councilNote, councilRound, councilView, errorCause, failedReply, formatElapsed, groupTurns, judgeName, messageTime, pauseAlert, progressText, recordedCast, relaunchCost, roundBreak, routeCost, routeLabel, spokenElapsed } from "./discuter_v2.ts";
 import type { Message } from "./types.ts";
 
 let seq = 0;
@@ -210,4 +210,20 @@ test("pauseAlert : la raison de la pause en clair, jamais le code brut", () => {
   assert.equal(pauseAlert("Claude", "rate-limit"), "Claude est en pause : limite de demandes atteinte.");
   assert.equal(pauseAlert("Claude", "login-wall"), "Claude est en pause : reconnexion nécessaire.");
   assert.equal(pauseAlert("Claude", "inédite"), "Claude est en pause : raison inconnue.");
+});
+
+test("councilNote : la lecture du 1er tour en langage clair, sans pastille ni « council »", () => {
+  assert.equal(councilNote("🟢 Consensus du council — Consensus UNANIME (3/3) : pour"), "Les 3 IA sont d’accord.");
+  assert.equal(councilNote("🟢 Consensus du council — Consensus UNANIME (2/2) : autre"), "Les 2 IA ont répondu, sans position nette.");
+  assert.equal(councilNote("🟡 Consensus du council — Consensus MAJORITAIRE (2/3) : contre. Dissensus : gemini"), "Un point les divise : 2 IA sur 3 sont d’accord.");
+  assert.equal(councilNote("🔴 Consensus du council — Pas de consensus (3 opinions individuelles) : pour(1), contre(1), mitige(1)"), "Les IA ne sont pas d’accord.");
+  // Forme inconnue : le texte du serveur, sans pictogramme ni jargon ajouté.
+  assert.equal(councilNote("🟣 Autre chose"), "Autre chose");
+});
+
+test("councilRound : les tours dits simplement", () => {
+  assert.equal(councilRound(1), "1er tour — chacun répond");
+  assert.equal(councilRound(2), "2e tour — chacun relit les autres");
+  assert.equal(councilRound(3), "Synthèse");
+  assert.equal(councilRound(4), "4e tour");
 });

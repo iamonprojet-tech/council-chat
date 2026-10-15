@@ -322,3 +322,15 @@
 .v3 .bclaude.bclaude--v2 { --v2-sbar-h: 24px; }
 .v3 .bclaude--v2 .bclaude__top { height: 48px; }
 .v3 .v2h-panel { top: 48px; }
+
+/* ── Interface v3 : le fil (SYSTEME v3 §3, §4) ───────────────────────────── */
+/* Le serif signe le livrable : la synthèse en Newsreader 17/27, les avis en Hanken 14,5/22. */
+.v3 .bclaude--v2 .v2-answer__lead .msg .msg__body { font: 400 17px/27px var(--serif); letter-spacing: normal; }
+.v3 .bclaude--v2 .v2-opinion .msg .msg__body { font: 400 14.5px/22px var(--sans); }
+/* Fondu de 24 px au-dessus du composer : le fil s'efface au lieu d'être coupé net. */
+.v3 .bclaude--v2 .bclaude__dock { position: relative; }
+.v3 .bclaude--v2 .bclaude__dock::before {
+  content: ""; position: absolute; left: 0; right: 0; top: -24px; height: 24px; pointer-events: none;
+  background: linear-gradient(to bottom, transparent, var(--bg));
+}
+.v3 .bclaude--v2 .v2-main--start .bclaude__dock::before { display: none; }

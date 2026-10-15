@@ -295,7 +295,7 @@ describe("interface v2, écran Discuter", () => {
       assert.match(await answer.locator(".v2-answer__lead .msg__body").evaluate((el) => getComputedStyle(el).fontFamily), /^"?Newsreader"?/);
       await answer.locator(".v2-answer__lead table td", { hasText: "4 260 €" }).waitFor();
       const note = answer.locator(".v2-consensus__note");
-      assert.match(await note.textContent(), /^Consensus du council — Consensus UNANIME \(3\/3\) : Bois Rhône Négoce/);
+      assert.equal(await note.textContent(), "Les 3 IA sont d’accord.");
       // Une barre d'actions sous la synthèse ; « Repartir d'ici » une seule fois (six avant).
       const bar = answer.getByRole("group", { name: "Actions sur la réponse de Claude (juge)" });
       await bar.waitFor();
@@ -314,13 +314,13 @@ describe("interface v2, écran Discuter", () => {
       assert.equal(await tabs.nth(0).getAttribute("aria-selected"), "true");
       const panel = answer.getByRole("tabpanel");
       await panel.getByText("Avis de Claude : Bois Rhône Négoce.").waitFor();
-      await panel.getByText("Round 2 — critiques croisées").waitFor();
+      await panel.getByText("2e tour — chacun relit les autres").waitFor();
       // Les pensées restent dans chaque avis.
       await panel.getByRole("button", { name: /Réflexion/ }).click();
       await panel.getByText("Je compare les délais.").waitFor();
       await tabs.nth(1).click();
       await panel.getByText("Avis de Gemini : demander le certificat de séchage.").waitFor();
-      assert.equal(await panel.getByText("Round 1 — réponses indépendantes").count(), 0, "un seul avis, pas de repère");
+      assert.equal(await panel.getByText("1er tour — chacun répond").count(), 0, "un seul avis, pas de repère");
       await tabs.nth(1).press("ArrowRight");
       await panel.getByText("Avis de DeepSeek : ChêneDirect est trop cher.").waitFor();
       assert.equal(await tabs.nth(2).evaluate((el) => el === document.activeElement), true);
@@ -348,7 +348,7 @@ describe("interface v2, écran Discuter", () => {
       await gate.getByRole("heading", { name: "Un point les divise", level: 3 }).waitFor();
       await gate.getByText("Le ton de la deuxième relance").waitFor();
       assert.deepEqual(await gate.locator(".v2-consensus__who > span").allTextContents(), ["Claude : d’accord", "Codex : en désaccord"]);
-      assert.deepEqual(await page.locator(".v2-thread .round-sep").allTextContents(), ["Round 2 — critiques croisées"]);
+      assert.deepEqual(await page.locator(".v2-thread .round-sep").allTextContents(), ["2e tour — chacun relit les autres"]);
       await page.locator('.v2-thread .msg[data-author="codex"] .msg__author', { hasText: "Codex" }).waitFor();
       assert.equal(await page.locator(".v2-tabs").count(), 0);
       // Une barre par réponse d'IA, aucune sous le verdict de la porte.

@@ -84,6 +84,29 @@ export function roundBreak(replies: Message[], index: number): boolean {
   return index > 0 && replies[index].round > 0 && replies[index].round !== replies[index - 1].round;
 }
 
+/**
+ * Lecture du 1er tour d'un débat, écrite par le serveur (« 🟢 Consensus du
+ * council — Consensus UNANIME (3/3) : pour »), dite en langage clair. La
+ * position est une heuristique de mots : sans position nette, on ne dit pas
+ * « d'accord ».
+ */
+export function councilNote(content: string): string {
+  const unanimous = /UNANIME \((\d+)\/\d+\) : (\S+)/u.exec(content);
+  if (unanimous) return unanimous[2] === "autre" ? `Les ${unanimous[1]} IA ont répondu, sans position nette.` : `Les ${unanimous[1]} IA sont d’accord.`;
+  const majority = /MAJORITAIRE \((\d+)\/(\d+)\)/u.exec(content);
+  if (majority) return `Un point les divise : ${majority[1]} IA sur ${majority[2]} sont d’accord.`;
+  if (/Pas de consensus/u.test(content)) return "Les IA ne sont pas d’accord.";
+  return content.replace(/^[^\p{L}\p{N}]+/u, "").trim();
+}
+
+/** Tours d'un débat, dits simplement (sans « Round »). */
+export function councilRound(round: number): string {
+  if (round === 1) return "1er tour — chacun répond";
+  if (round === 2) return "2e tour — chacun relit les autres";
+  if (round === 3) return "Synthèse";
+  return `${round}e tour`;
+}
+
 export interface ConsensusView {
   heading: string;
   points: string[];

@@ -11,11 +11,11 @@ import { useVirtualizer } from "@tanstack/react-virtual";
 import { AlertTriangle, Check, CheckCheck, ChevronDown, Copy, GitBranch, Pencil, RotateCcw, Split, CircleHelp } from "lucide-react";
 import type { Message, Mode } from "../../lib/types.ts";
 import { consensusCardFromMessage, type ConsensusCard } from "../../lib/consensus_card.ts";
-import { councilView, consensusView, errorCause, failedReply, groupTurns, judgeName, messageTime, progressText, recordedCast, relaunchCost, roundBreak, type CouncilView, type RoundProgress, type Turn } from "../../lib/discuter_v2.ts";
+import { consensusView, councilNote, councilRound, councilView, errorCause, failedReply, groupTurns, judgeName, messageTime, progressText, recordedCast, relaunchCost, roundBreak, type CouncilView, type RoundProgress, type Turn } from "../../lib/discuter_v2.ts";
 import { useUIStore } from "../../store/uiStore.ts";
 import { AIAvatar } from "../PixelAvatar.tsx";
 import { QuestionBanner } from "../QuestionBanner.tsx";
-import { ROUND_LABELS, SafeMessageBubble } from "../ChatThread.tsx";
+import { SafeMessageBubble } from "../ChatThread.tsx";
 import { Elapsed } from "./Elapsed.tsx";
 import { ScrollToEnd } from "./ScrollToEnd.tsx";
 
@@ -34,7 +34,6 @@ interface Acts {
   cost: (ask: Message, over: RelaunchChoice["over"]) => string | null;
 }
 
-const roundLabel = (round: number): string => ROUND_LABELS[round] ?? `Round ${round}`;
 
 /** Même seuil que ChatThread : au-delà, seuls les tours visibles sont montés. */
 const VIRT_THRESHOLD = 50;
@@ -178,7 +177,7 @@ function TurnV2({ turn, last, showThinking, acts }: TurnProps): React.ReactEleme
       ) : (
         turn.replies.map((m, i) => (
           <Fragment key={m.id}>
-            {roundBreak(turn.replies, i) && <div className="round-sep">{roundLabel(m.round)}</div>}
+            {roundBreak(turn.replies, i) && <div className="round-sep">{councilRound(m.round)}</div>}
             {failedReply(m) ? <ErrorCard m={m} ask={turn.user} acts={acts} /> : <Reply m={m} showThinking={showThinking} />}
             {m.role !== "system" && !failedReply(m) && <MessageActions m={m} ask={turn.user} acts={acts} />}
           </Fragment>
@@ -435,7 +434,7 @@ function CouncilAnswer({ view, ask, showThinking, acts }: CouncilProps): React.R
           </div>
         </>
       )}
-      {note && <p className="v2-consensus__note">{note.content}</p>}
+      {note && <p className="v2-consensus__note">{councilNote(note.content)}</p>}
       {/* La barre ferme la synthèse, après sa ligne de verdict ; une synthèse en échec n'a que sa carte. */}
       {synthesis && !failedReply(synthesis) && <MessageActions m={synthesis} ask={ask} acts={acts} />}
       {current && (
@@ -464,7 +463,7 @@ function CouncilAnswer({ view, ask, showThinking, acts }: CouncilProps): React.R
           <div className="v2-opinion" role="tabpanel" id={`v2-panel-${current.messages[0].id}`} aria-labelledby={`v2-tab-${current.messages[0].id}`}>
             {current.messages.map((m) => (
               <Fragment key={m.id}>
-                {current.messages.length > 1 && <p className="v2-opinion__round">{roundLabel(m.round)}</p>}
+                {current.messages.length > 1 && <p className="v2-opinion__round">{councilRound(m.round)}</p>}
                 {failedReply(m) ? <ErrorCard m={m} ask={ask} acts={acts} /> : <SafeMessageBubble m={m} showThinking={showThinking} />}
               </Fragment>
             ))}
