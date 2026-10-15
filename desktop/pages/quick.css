@@ -1,0 +1,24 @@
+/* Nouvelle demande : une fenêtre qui flotte au-dessus de tout (seule ombre permise, celle du système). */
+html, body { background: var(--surface); overflow: hidden; }
+form { display: flex; flex-direction: column; height: 100vh; }
+.field { display: flex; align-items: center; gap: 12px; height: 64px; padding: 0 20px; flex: none; }
+.field > .ico { width: 20px; height: 20px; color: var(--text-3); }
+input { flex: 1; min-width: 0; border: 0; outline: 0; background: transparent; color: var(--text-1); font: 400 18px/24px var(--sans);
+  -webkit-user-select: text; user-select: text; caret-color: var(--accent); }
+input::placeholder { color: var(--text-4); }
+input:focus-visible { box-shadow: none; } /* seul champ de la fenêtre : le curseur suffit */
+.foot { display: flex; align-items: center; justify-content: space-between; gap: 12px; height: 44px; padding: 0 20px; flex: none;
+  border-top: 1px solid var(--line); background: var(--surface-sunk); font: 400 12px/16px var(--sans); color: var(--text-3); }
+.team { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.team-skel { display: inline-block; width: 180px; height: 10px; vertical-align: middle; }
+.hints { display: inline-flex; align-items: center; gap: 4px; white-space: nowrap; }
+.hints kbd:not(:first-child) { margin-left: 8px; }
+.msg { display: inline-flex; align-items: center; gap: 8px; flex: 1; }
+.msg .btn:last-child { margin-right: -12px; } /* texte du dernier bouton sur la marge de 20 px */
+.msg .btn { margin-left: auto; }
+.msg .btn + .btn { margin-left: 0; }
+.ok { color: var(--ok); }
+.ok .btn, .err .btn { color: var(--text-1); }
+.err { color: var(--danger); }
+.err #err-text { color: var(--text-2); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.foot.done .team, .foot.done .hints { display: none; }

@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!-- Adapté de Hermes Desktop (Nous Research), apps/desktop/electron/entitlements.mac.plist @ d923a5eb, licence MIT — voir THIRD_PARTY_NOTICES.md.
+     Runtime renforcé : JIT de V8 (Electron et Node embarqué), modules natifs signés par d'autres
+     (node-pty), micro pour la dictée. Ni caméra, ni agenda. -->
+<plist version="1.0">
+<dict>
+  <key>com.apple.security.cs.allow-jit</key>
+  <true/>
+  <key>com.apple.security.cs.disable-library-validation</key>
+  <true/>
+  <key>com.apple.security.device.audio-input</key>
+  <true/>
+</dict>
+</plist>

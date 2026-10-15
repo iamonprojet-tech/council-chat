@@ -1,0 +1,44 @@
+<!doctype html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; font-src 'self'">
+<title>boby</title>
+<link rel="stylesheet" href="style.css">
+<link rel="stylesheet" href="offline.css">
+</head>
+<body>
+<!-- Démarrage : la forme de l'interface, en squelette, et ce qui se passe en une ligne. -->
+<div id="demarrage" class="shell" hidden>
+  <aside class="side">
+    <div class="titlebar"></div>
+    <div class="skel"></div><div class="skel"></div>
+    <div class="gap"></div>
+    <div class="skel"></div><div class="skel"></div><div class="skel"></div><div class="skel"></div><div class="skel"></div>
+  </aside>
+  <section class="main">
+    <div class="titlebar"></div>
+    <div class="col">
+      <div class="skel line"></div>
+      <div class="skel row"></div><div class="skel row"></div><div class="skel row"></div>
+    </div>
+    <p class="state" role="status"><span class="spinner" aria-hidden="true"></span><span>Démarrage de boby sur ce Mac</span></p>
+  </section>
+</div>
+<!-- Injoignable : la cause en une phrase, puis les actions de reprise. -->
+<div id="injoignable" hidden>
+  <div class="titlebar"></div>
+  <main class="err">
+    <svg class="ico big" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 7.5v5.5M12 16.5v.01"/></svg>
+    <h1 class="title">boby ne répond pas</h1>
+    <p class="cause" id="cause"></p>
+    <div class="actions">
+      <a class="btn btn--primary" id="retry" href="boby://app/do/retry">Réessayer <kbd>↵</kbd></a>
+      <a class="btn btn--secondary" id="log" href="boby://app/do/log" hidden>Ouvrir le journal</a>
+      <a class="btn btn--quiet" href="boby://app/do/choose">Changer de boby</a>
+    </div>
+  </main>
+</div>
+<script src="offline.js"></script>
+</body>
+</html>

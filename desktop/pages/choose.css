@@ -1,0 +1,16 @@
+main { padding: 4px 32px 24px; display: flex; flex-direction: column; height: calc(100% - 52px); }
+.wordmark { margin-bottom: 20px; }
+.choices { display: flex; flex-direction: column; gap: 8px; margin-top: 16px; }
+.choice {
+  display: grid; grid-template-columns: 24px 1fr 16px; align-items: center; gap: 12px; min-height: 56px; padding: 8px 14px;
+  border: 1px solid var(--line-strong); border-radius: 8px; background: var(--surface); text-align: left; cursor: pointer;
+  font: inherit; color: inherit; transition: border-color var(--dur-1) var(--ease-std), background-color var(--dur-1) var(--ease-std);
+}
+.choice:hover { background: var(--fill-hover); }
+.choice[aria-checked="true"] { border-color: var(--text-3); background: var(--fill-active); }
+.choice .ico { width: 20px; height: 20px; color: var(--text-2); }
+.choice b { display: block; font: 500 13px/18px var(--sans); }
+.choice .radio { width: 16px; height: 16px; border-radius: 50%; border: 1px solid var(--line-strong); background: var(--surface); }
+.choice[aria-checked="true"] .radio { border: 5px solid var(--accent); }
+footer { margin-top: auto; display: flex; align-items: center; justify-content: space-between; padding-top: 20px; }
+.choice:focus-visible { box-shadow: none; } /* la sélection (bord et fond) montre déjà le focus */

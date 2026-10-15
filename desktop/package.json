@@ -10,11 +10,14 @@
     "build": "node build.mjs",
     "start": "node build.mjs && electron .",
     "check": "tsc --noEmit -p .",
-    "test": "node --test src/*.test.ts"
+    "test": "node --test src/*.test.ts",
+    "stage": "node scripts/stage-server.mjs",
+    "dist": "node build.mjs && node scripts/stage-server.mjs && electron-builder --config electron-builder.config.cjs --mac"
   },
   "devDependencies": {
     "@types/node": "24.19.1",
     "electron": "44.5.1",
+    "electron-builder": "26.17.0",
     "esbuild": "0.28.2",
     "typescript": "7.0.2"
   },

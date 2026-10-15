@@ -1,0 +1,52 @@
+<!doctype html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; font-src 'self'">
+<title>Réglages</title>
+<link rel="stylesheet" href="style.css">
+<link rel="stylesheet" href="settings.css">
+</head>
+<body>
+<div class="titlebar"><h1 class="title">Réglages</h1></div>
+<main>
+  <section>
+    <h2 class="group-label">Général</h2>
+    <div class="row">
+      <div><b>Votre boby se trouve</b><span class="meta">Ce que cette app ouvre</span></div>
+      <div class="segmented" role="radiogroup" aria-label="Votre boby">
+        <button type="button" role="radio" data-target="online">En ligne</button>
+        <button type="button" role="radio" data-target="local">Sur ce Mac</button>
+      </div>
+    </div>
+  </section>
+  <section id="cage-group" hidden>
+    <h2 class="group-label">Espace isolé</h2>
+    <div class="row">
+      <div><b><span id="cage-dot" class="dot" aria-hidden="true"></span>Exécution des tâches</b><span class="meta" id="cage-text"></span></div>
+      <button type="button" class="btn btn--secondary btn--sm" id="cage-action" hidden></button>
+    </div>
+  </section>
+  <section>
+    <h2 class="group-label">Nouvelle demande</h2>
+    <div class="row">
+      <div><b>Raccourci</b><span class="meta">Ouvre la fenêtre Nouvelle demande depuis n'importe quelle app</span></div>
+      <button type="button" class="btn btn--secondary btn--sm keys" id="shortcut" aria-describedby="shortcut-err"></button>
+    </div>
+    <p class="field-err" id="shortcut-err" role="alert" hidden><span id="shortcut-msg"></span></p>
+    <p class="field-note"><button type="button" class="link" id="shortcut-reset">Rétablir ⌃⌥Espace</button></p>
+  </section>
+  <section>
+    <h2 class="group-label">Notifications</h2>
+    <label class="row"><div><b>Quand une IA demande votre accord</b><span class="meta">Notification, et compteur sur l'icône du Dock</span></div>
+      <input type="checkbox" role="switch" class="switch" id="notifications"></label>
+  </section>
+  <section>
+    <h2 class="group-label">Démarrage</h2>
+    <label class="row"><div><b>Ouvrir boby à l'ouverture de session</b><span class="meta">boby attend dans la barre des menus</span></div>
+      <input type="checkbox" role="switch" class="switch" id="login"></label>
+  </section>
+</main>
+<script src="settings.js"></script>
+</body>
+</html>
