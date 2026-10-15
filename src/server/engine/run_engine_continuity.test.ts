@@ -17,7 +17,8 @@ process.env.BOBY_CONTINUITY_MODE = "enforce";
 const { runEngine } = await import("./run_engine.ts");
 const { resolveEngineContinuityPolicy } = await import("../continuity/policy.ts");
 const { cloneWorkspaceForRun, engineConvId } = await import("./workspace_context.ts");
-const { createEngineRun, updateEngineRun } = await import("./store.ts");
+const { createEngineRun, getEngineRun, reconcileEngineRunsAtBoot, updateEngineRun } = await import("./store.ts");
+const { stopEngineRun } = await import("./stop.ts");
 const { ensureRepoExists } = await import("../projects/workspace.ts");
 const {
   createConversation,
@@ -43,8 +44,11 @@ const {
   acquireMissionLease,
   captureWorkerProcessIdentity,
   createMissionRun,
+  getMissionLease,
+  getMissionRun,
 } = await import("../continuity/lease.ts");
-const { beginSameCliRecovery, completeSameCliRecovery } = await import("../continuity/recovery.ts");
+const { beginSameCliRecovery, completeSameCliRecovery, getRecovery } = await import("../continuity/recovery.ts");
+const { getRunLifecycle } = await import("../continuity/run-lifecycle.ts");
 const { recordProcessExitStopProof } = await import("../continuity/stop-proof.ts");
 
 upsertEntry({
@@ -923,4 +927,198 @@ test("continuity engine bloque un contract_sha Gate corrompu malgré une lease c
   assert.equal(run.status, "error");
   assert.match(run.error ?? "", /Recovery\/Gate incohérent|Gate/);
   assertNoEffectOrReceipt(fixture.missionId, rawCalls);
+});
+
+// ── S.4 : arrêt d'une mission sous Continuity (POST /api/engine/runs/:id/stop) ──
+
+/** Le writer stoppé ne peut plus rien : FAILED, lecture seule, sans jeton de fencing. */
+function assertWriterStopped(runId: string): void {
+  const run = getMissionRun(runId);
+  assert.equal(run?.state, "FAILED");
+  assert.equal(run?.access_mode, "READ_ONLY");
+  assert.equal(run?.fencing_token, null);
+  assert.equal(run?.interruption_reason, "arrêt demandé");
+  assert.notEqual(getRunLifecycle(runId)?.to_state, "ACTIVE_WRITE");
+}
+
+test("arrêt sous Continuity : plus de 409, CLI coupé, writer stoppé, bail rendu, aucune reprise", LINUX_PROC_STAT, async () => {
+  const fixture = await provisionFixture({
+    scope: ["src/server/continuity"],
+    actionRelativePath: "src/server/continuity/stop.txt",
+  });
+  let waiting!: () => void;
+  const atWait = new Promise<void>((resolve) => { waiting = resolve; });
+  let cut = false;
+  const pending = runEngine({
+    goal: fixture.goal,
+    conversationId: fixture.conversationId,
+    projectId: fixture.projectId,
+    resumeRunId: fixture.missionId,
+    approvedPlan: "",
+    emit: () => undefined,
+    testMode: true,
+    driver: {
+      model: "test-model",
+      complete: async (_messages: unknown, _specs: unknown, signal?: AbortSignal) => {
+        waiting();
+        return await new Promise<never>((_resolve, reject) => {
+          signal?.addEventListener("abort", () => { cut = true; reject(new Error("aborted")); }, { once: true });
+        });
+      },
+    },
+  });
+  await atWait;
+  const res = await stopEngineRun(fixture.missionId);
+  assert.equal(res.code, 200);
+  assert.equal(res.body.ok, true);
+  assert.equal((res.body as { status: string }).status, "aborted");
+  assert.equal((res.body as { confirmed: boolean }).confirmed, true);
+  assert.equal(cut, true, "l'appel au CLI reçoit l'arrêt");
+  assert.equal((await pending).status, "aborted");
+  assertWriterStopped(fixture.continuityRunId);
+  assert.equal(getMissionLease(fixture.missionId), null, "le bail est rendu");
+  const audit = listAuditEvents(200).find((event) =>
+    event.kind === "engine.stop" && event.payload.run_id === fixture.missionId);
+  assert.equal(audit?.payload.path, "continuity");
+  // Redémarrage simulé : rien n'est réconcilié, aucune succession Continuity possible.
+  reconcileEngineRunsAtBoot();
+  assert.equal(getEngineRun(fixture.missionId)?.status, "aborted");
+  assert.throws(() => createMissionRun({
+    run_id: nextId("continuity-run"),
+    mission_id: fixture.missionId,
+    provider: "test-provider",
+    cli: "test-cli",
+    worker_instance_id: nextId("worker"),
+    started_at: new Date().toISOString(),
+  }), /terminal/);
+});
+
+test("mission coupée par l'extinction puis arrêtée : la reprise Continuity est refusée", LINUX_PROC_STAT, async () => {
+  const baseMs = Date.now();
+  const fixture = await provisionFixture({
+    scope: ["src/server/continuity"],
+    actionRelativePath: "src/server/continuity/after-boot.txt",
+    deferMissionRun: true,
+  });
+  const continuityRoot = join(root, nextId("continuity-store"));
+  process.env.BOBY_CONTINUITY_ROOT = continuityRoot;
+  const stopped = await checkpointAndStopWriter(fixture, continuityRoot, baseMs);
+  // Réconciliation au démarrage de main : mission `interrupted`, que la reprise Continuity accepte.
+  updateEngineRun(fixture.missionId, { status: "interrupted" });
+  const res = await stopEngineRun(fixture.missionId);
+  assert.equal(res.code, 200, "une mission reprenable par Continuity n'est pas « déjà terminée »");
+  assert.equal(getEngineRun(fixture.missionId)?.status, "aborted");
+  assertWriterStopped(fixture.continuityRunId);
+  const stopProof = recordProcessExitStopProof({
+    run_id: fixture.continuityRunId,
+    pid: stopped.pid,
+    exit_code: null,
+    signal: stopped.signal,
+    observed_at: new Date(baseMs + 200).toISOString(),
+    detail: "isolated test worker stopped",
+  });
+  assert.throws(() => beginSameCliRecovery({
+    mission_id: fixture.missionId,
+    previous_run_id: fixture.continuityRunId,
+    recovery_run_id: nextId("continuity-recovery-run"),
+    provider: "test-provider",
+    cli: "test-cli",
+    worker_instance_id: nextId("recovery-worker"),
+    worker_process: captureWorkerProcessIdentity(process.pid),
+    now_ms: baseMs + 200,
+    created_at: new Date(baseMs + 200).toISOString(),
+    previous_stop_proof: stopProof,
+    workspace_root: fixture.workspaceRoot,
+    continuity_root: continuityRoot,
+    open_fresh_session: () => { throw new Error("aucune session ne doit être ouverte"); },
+  }), /terminale/);
+});
+
+test("arrêt pendant une reprise en attente du Gate : la reprise s'abandonne, état cohérent", LINUX_PROC_STAT, async () => {
+  const baseMs = Date.now();
+  const fixture = await provisionFixture({
+    scope: ["src/server/continuity"],
+    actionRelativePath: "src/server/continuity/race-pending.txt",
+    deferMissionRun: true,
+  });
+  const begun = await beginRecoveryFixture(fixture, baseMs);
+  assert.equal((await stopEngineRun(fixture.missionId)).code, 200);
+  assert.equal(getEngineRun(fixture.missionId)?.status, "aborted");
+  // Close dans la transaction d'arrêt, sans attendre que le worker de reprise revienne.
+  assert.equal(getRecovery(begun.opened.recovery.recovery_id)?.status, "ABANDONED");
+  assert.throws(() => completeSameCliRecovery({
+    recovery_id: begun.opened.recovery.recovery_id,
+    raw_comprehension: begun.opened.raw_comprehension,
+    now_ms: baseMs + 210,
+    ttl_ms: 120_000,
+    decided_at: new Date(baseMs + 210).toISOString(),
+  }), /terminale/);
+  assert.equal(getRecovery(begun.opened.recovery.recovery_id)?.status, "ABANDONED");
+  assert.equal(getMissionRun(begun.recoveryRunId)?.state, "FAILED");
+  assert.equal(getMissionRun(fixture.continuityRunId)?.state, "INTERRUPTED");
+  const writers = db.prepare(
+    "SELECT COUNT(*) AS n FROM continuity_mission_runs WHERE mission_id=? AND (state='ACTIVE' OR access_mode='WRITE')",
+  ).get(fixture.missionId) as { n: number };
+  assert.equal(writers.n, 0, "aucun writer ne subsiste");
+  assert.equal(getMissionLease(fixture.missionId), null, "le bail de l'ancien writer interrompu est rendu");
+});
+
+test("arrêt juste après une reprise réussie : le nouveau writer est stoppé, bail rendu", LINUX_PROC_STAT, async () => {
+  const baseMs = Date.now();
+  const fixture = await provisionFixture({
+    scope: ["src/server/continuity"],
+    actionRelativePath: "src/server/continuity/race-done.txt",
+    deferMissionRun: true,
+  });
+  const recovered = await recoverFixture(fixture, baseMs);
+  assert.equal(recovered.completed.lease?.run_id, recovered.recoveryRunId);
+  assert.equal((await stopEngineRun(fixture.missionId)).code, 200);
+  assert.equal(getEngineRun(fixture.missionId)?.status, "aborted");
+  assertWriterStopped(recovered.recoveryRunId);
+  assert.equal(getMissionLease(fixture.missionId), null);
+});
+
+test("arrêt pendant une action Continuity en vol : effet incertain mis en quarantaine, bail rendu", LINUX_PROC_STAT, async () => {
+  const fixture = await provisionFixture({
+    scope: ["src/server/continuity"],
+    actionRelativePath: "src/server/continuity/in-flight.txt",
+  });
+  let dispatched!: () => void;
+  const atDispatch = new Promise<void>((resolve) => { dispatched = resolve; });
+  let release!: () => void;
+  const released = new Promise<void>((resolve) => { release = resolve; });
+  const pending = runEngine({
+    goal: fixture.goal,
+    conversationId: fixture.conversationId,
+    projectId: fixture.projectId,
+    resumeRunId: fixture.missionId,
+    approvedPlan: "",
+    emit: () => undefined,
+    testMode: true,
+    driver: toolDriver(fixture.actionPath),
+    dispatch: async () => {
+      dispatched();
+      await released;
+      return { ok: true, data: { written: true } };
+    },
+  });
+  await atDispatch;
+  const stopping = stopEngineRun(fixture.missionId);
+  release();
+  const res = await stopping;
+  assert.equal(res.code, 200);
+  assert.equal((await pending).status, "aborted");
+  const receipt = db.prepare("SELECT status FROM continuity_action_receipts WHERE mission_id=?")
+    .get(fixture.missionId) as { status: string };
+  assert.equal(receipt.status, "UNKNOWN", "l'effet parti sans résultat sûr reste à vérifier");
+  assertWriterStopped(fixture.continuityRunId);
+  assert.equal(getMissionLease(fixture.missionId), null);
+  const audit = listAuditEvents(200).find((event) =>
+    event.kind === "engine.stop" && event.payload.run_id === fixture.missionId);
+  const operations = db.prepare("SELECT state FROM continuity_operations WHERE mission_id=?")
+    .all(fixture.missionId) as { state: string }[];
+  assert.deepEqual(operations.map((o) => o.state), ["QUARANTINED"]);
+  assert.deepEqual(audit?.payload.continuity, {
+    stopped_runs: [fixture.continuityRunId], lease_released: true, quarantined_effects: 2, uncertain_effects: 0,
+  });
 });

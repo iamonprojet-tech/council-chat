@@ -277,7 +277,7 @@ test("mission déjà terminée : 409 ; mission inconnue : 404", async () => {
   assert.equal((await stop("inconnue")).statusCode, 404);
 });
 
-test("mission avec un run Continuity actif : 409, rien n'est terminalisé", async () => {
+test("mission avec un run Continuity actif : l'arrêt passe par Continuity (writer FAILED), plus de 409", async () => {
   const conv = createConversation("continuity", "projet", null);
   const run = createEngineRun({ conversation_id: conv.id, goal: "gouvernée" });
   updateEngineRun(run.id, { status: "executing" });
@@ -288,10 +288,60 @@ test("mission avec un run Continuity actif : 409, rien n'est terminalisé", asyn
      VALUES (?,?,?,?,?,?,?,?,?,?,?)`,
   ).run(`cr-${run.id}`, run.id, "p", "c", "ACTIVE", "READ_ONLY", "w", 1, "t", now, now);
   const res = await stop(run.id);
-  assert.equal(res.statusCode, 409);
-  assert.equal(res.json().status, "executing");
-  assert.match(res.json().error, /Continuity/);
-  assert.equal(getEngineRun(run.id)!.status, "executing");
+  assert.equal(res.statusCode, 200);
+  assert.equal(res.json().status, "aborted");
+  assert.equal(getEngineRun(run.id)!.status, "aborted");
+  const writer = db.prepare("SELECT state, interruption_reason FROM continuity_mission_runs WHERE run_id=?")
+    .get(`cr-${run.id}`) as { state: string; interruption_reason: string };
+  assert.deepEqual({ ...writer }, { state: "FAILED", interruption_reason: "arrêt demandé" });
+  assert.deepEqual(auditKinds(run.id, "engine.stop")[0]!.continuity,
+    { stopped_runs: [`cr-${run.id}`], lease_released: false, quarantined_effects: 0, uncertain_effects: 0 });
+});
+
+test("Continuity : writer ACTIVE alors que le moteur a déjà écrit aborted/error → writer stoppé ; FINALIZING → 409 sans rien toucher", async () => {
+  const { appendRunLifecycleTransition } = await import("../continuity/run-lifecycle.ts");
+  const now = new Date().toISOString();
+  const governed = (status: "aborted" | "error" | "executing", runState = "ACTIVE") => {
+    const conv = createConversation("continuity", "projet", null);
+    const run = createEngineRun({ conversation_id: conv.id, goal: "gouvernée" });
+    updateEngineRun(run.id, { status });
+    db.prepare(
+      `INSERT INTO continuity_mission_runs (run_id, mission_id, provider, cli, state, access_mode,
+         worker_instance_id, worker_pid, worker_start_token, started_at, last_heartbeat_at)
+       VALUES (?,?,?,?,?,?,?,?,?,?,?)`,
+    ).run(`cr-${run.id}`, run.id, "p", "c", runState, "READ_ONLY", "w", 1, "t", now, now);
+    return run.id;
+  };
+  const state = (id: string) =>
+    (db.prepare("SELECT state FROM continuity_mission_runs WHERE run_id=?").get(`cr-${id}`) as { state: string }).state;
+  const late = governed("aborted");
+  const res = await stop(late);
+  assert.equal(res.statusCode, 200);
+  assert.equal(res.json().status, "aborted");
+  assert.equal(state(late), "FAILED");
+  const failed = governed("error");
+  const cleaned = await stop(failed);
+  assert.equal(cleaned.statusCode, 200, "writer nettoyé : jamais de 409 après coup");
+  assert.equal(cleaned.json().status, "error");
+  assert.equal(state(failed), "FAILED");
+  // Claim CREATED commité avant que le moteur n'écrive aborted : clos aussi, pas de 409.
+  const lateClaim = governed("aborted", "CREATED");
+  assert.equal((await stop(lateClaim)).statusCode, 200);
+  assert.equal(state(lateClaim), "FAILED");
+  // Course avec un claim : run CREATED, pas encore de bail.
+  const claimed = governed("executing", "CREATED");
+  assert.equal((await stop(claimed)).statusCode, 200);
+  assert.equal(state(claimed), "FAILED");
+
+  const finalizing = governed("executing");
+  for (const to_state of ["ACTIVE_READ_ONLY", "ACTIVE_WRITE", "FINALIZING"] as const) {
+    appendRunLifecycleTransition({ mission_id: finalizing, run_id: `cr-${finalizing}`, to_state, evidence: {}, created_at: now });
+  }
+  const refused = await stop(finalizing);
+  assert.equal(refused.statusCode, 409);
+  assert.match(refused.json().error, /finalisation Continuity/);
+  assert.equal(getEngineRun(finalizing)!.status, "executing");
+  assert.equal(state(finalizing), "ACTIVE");
 });
 
 test("done_actions : tiré des données (audit, outils des runs liés, patch), sans les refus", () => {
@@ -500,6 +550,113 @@ test("arrêt pendant le nettoyage après la pause d'approbation : plan annulé, 
   } finally {
     execution.release();
   }
+});
+
+test("finalisation Continuity engagée par un autre processus pendant un arrêt ordinaire (constats Codex P1)", async () => {
+  const { appendRunLifecycleTransition } = await import("../continuity/run-lifecycle.ts");
+  const finalizingWriter = (id: string) => {
+    const now = new Date().toISOString();
+    db.prepare(
+      `INSERT INTO continuity_mission_runs (run_id, mission_id, provider, cli, state, access_mode,
+         worker_instance_id, worker_pid, worker_start_token, started_at, last_heartbeat_at)
+       VALUES (?,?,?,?,?,?,?,?,?,?,?)`,
+    ).run(`cr-${id}`, id, "p", "c", "ACTIVE", "READ_ONLY", "w", 1, "t", now, now);
+    for (const to_state of ["ACTIVE_READ_ONLY", "ACTIVE_WRITE", "FINALIZING"] as const) {
+      appendRunLifecycleTransition({ mission_id: id, run_id: `cr-${id}`, to_state, evidence: {}, created_at: now });
+    }
+  };
+  const writerState = (id: string) =>
+    (db.prepare("SELECT state FROM continuity_mission_runs WHERE run_id=?").get(`cr-${id}`) as { state: string }).state;
+  // Exécution d'ici : le claim FINALIZING arrive pendant l'attente, runEngine écrit aborted.
+  // Mission terminale : la finalisation ne peut plus aboutir, le writer est clos (sinon bloqué à jamais).
+  const conv = createConversation("finalisation tardive", "projet", null);
+  const run = createEngineRun({ conversation_id: conv.id, goal: "finalisation tardive" });
+  updateEngineRun(run.id, { status: "executing" });
+  const execution = beginEngineExecution();
+  execution.bindRun(run.id);
+  execution.signal.addEventListener("abort", () => {
+    finalizingWriter(run.id);
+    updateEngineRun(run.id, { status: "aborted" });
+    execution.release();
+  }, { once: true });
+  const r = await stopEngineRun(run.id);
+  assert.equal(r.code, 200);
+  assert.equal(writerState(run.id), "FAILED");
+  // Claim ACTIVE pendant l'attente et mission finie en erreur : le writer est clos, donc pas de 409 après coup.
+  const run3 = createEngineRun({ conversation_id: conv.id, goal: "claim puis erreur" });
+  updateEngineRun(run3.id, { status: "executing" });
+  const execution3 = beginEngineExecution();
+  execution3.bindRun(run3.id);
+  execution3.signal.addEventListener("abort", () => {
+    const now = new Date().toISOString();
+    db.prepare(
+      `INSERT INTO continuity_mission_runs (run_id, mission_id, provider, cli, state, access_mode,
+         worker_instance_id, worker_pid, worker_start_token, started_at, last_heartbeat_at)
+       VALUES (?,?,?,?,?,?,?,?,?,?,?)`,
+    ).run(`cr-${run3.id}`, run3.id, "p", "c", "ACTIVE", "READ_ONLY", "w", 1, "t", now, now);
+    updateEngineRun(run3.id, { status: "error" });
+    execution3.release();
+  }, { once: true });
+  const r3 = await stopEngineRun(run3.id);
+  assert.equal(r3.code, 200);
+  assert.equal(writerState(run3.id), "FAILED");
+  assert.equal(auditKinds(run3.id, "engine.stop").length, 1);
+  // Plan en pause : le claim arrive avant l'annulation, qui ne doit plus terminaliser.
+  const run2 = createEngineRun({ conversation_id: conv.id, goal: "plan puis finalisation", test_mode: true });
+  const execution2 = beginEngineExecution();
+  execution2.bindRun(run2.id);
+  const confirmId = createPlanConfirm(getEngineRun(run2.id)!, "PLAN: 1) lire", run2.goal, "bibi");
+  execution2.signal.addEventListener("abort", () => {
+    finalizingWriter(run2.id);
+    execution2.release();
+  }, { once: true });
+  const r2 = await stopEngineRun(run2.id);
+  assert.equal(r2.code, 409);
+  assert.equal(getEngineRun(run2.id)!.status, "awaiting_plan_approval");
+  assert.equal(getPendingConfirm(confirmId)!.status, "pending");
+  assert.equal(writerState(run2.id), "ACTIVE");
+});
+
+test("writer Continuity d'un autre processus vivant : arrêt non confirmé (202), son aborted jamais écrasé (constat Codex P1)", async () => {
+  const { captureWorkerProcessIdentity } = await import("../continuity/lease.ts");
+  const other = captureWorkerProcessIdentity(process.ppid);
+  const conv = createConversation("writer ailleurs", "projet", null);
+  const run = createEngineRun({ conversation_id: conv.id, goal: "writer ailleurs" });
+  updateEngineRun(run.id, { status: "executing" });
+  const now = new Date().toISOString();
+  db.prepare(
+    `INSERT INTO continuity_mission_runs (run_id, mission_id, provider, cli, state, access_mode,
+       worker_instance_id, worker_pid, worker_start_token, started_at, last_heartbeat_at)
+     VALUES (?,?,?,?,?,?,?,?,?,?,?)`,
+  ).run(`cr-${run.id}`, run.id, "p", "c", "ACTIVE", "READ_ONLY", "w", other.pid, other.start_token, now, now);
+  const res = await stop(run.id);
+  assert.equal(res.statusCode, 202, "son CLI peut encore tourner là-bas");
+  assert.equal(res.json().status, "aborted");
+  assert.equal(res.json().confirmed, false);
+
+  // L'exécution distante tombe ensuite sur son fencing invalidé : son écriture finale n'écrase pas l'arrêt.
+  const conv2 = createConversation("arrêt écrit ailleurs", "projet", null);
+  const pending = runEngine({
+    goal: "arrêtée ailleurs",
+    conversationId: conv2.id,
+    emit: () => undefined,
+    testMode: true,
+    driver: {
+      model: "mock-stop",
+      complete: async () => {
+        const id = (db.prepare("SELECT id FROM engine_runs WHERE conversation_id=?").get(conv2.id) as { id: string }).id;
+        updateEngineRun(id, { status: "aborted" });
+        throw new Error("lease fencing: lease absent, expiré ou obsolète");
+      },
+    },
+    workspaceProvider: async () => ({
+      projectId: "stop-ws", slug: "stop-ws", repoPath: TMP, targetRepoPath: TMP, baseRef: "HEAD", created: true,
+    }),
+  });
+  const final = await pending;
+  assert.equal(getEngineRun(final.id)!.status, "aborted");
+  updateEngineRun(final.id, { status: "awaiting_plan_approval" });
+  assert.equal(getEngineRun(final.id)!.status, "aborted", "aucune écriture ne ressuscite une mission arrêtée");
 });
 
 test("runs agentiques de la mission : pause close et accord révoqué, run encore en vol arrêté (constat Codex P1)", async () => {
