@@ -58,6 +58,10 @@ describe("POST /api/workflows/:id/reissue-confirm", () => {
   it("expirée → réémise ; l'ancienne reste refusée ; l'étape ne part qu'après l'accord explicite", async () => {
     const old = await paused("wf-reissue");
     expire(old);
+    // Une relance après l'échéance ne détruit pas le workflow : il reste à renouveler.
+    const after = await exec.execute("wf-reissue");
+    assert.match(after.error ?? "", /à renouveler/);
+    assert.equal(store.getWorkflow("wf-reissue")?.status, "paused");
     await withApp(async (app) => {
       const shown = (await app.inject({ method: "GET", url: "/api/workflows/wf-reissue", headers: { "x-boby-user": "bibi" } })).json();
       assert.equal(shown.confirm_reissue_available, true);
@@ -172,12 +176,13 @@ describe("S.1 — confirmations antérieures et relais conversation", () => {
     delete env.tool_sig;
     db.prepare("UPDATE tools_pending_confirm SET args_json=? WHERE id=?").run(JSON.stringify(env), old);
     expire(old);
+    // Non réémissible : la relance l'annule comme avant (pas de pause sans issue).
+    const legacy = await exec.execute("wf-reissue-legacy");
+    assert.equal(legacy.error, "validation humaine expirée");
+    assert.equal(store.getWorkflow("wf-reissue-legacy")?.status, "cancelled");
     await withApp(async (app) => {
       const shown = (await app.inject({ method: "GET", url: "/api/workflows/wf-reissue-legacy", headers: { "x-boby-user": "bibi" } })).json();
       assert.equal(shown.confirm_reissue_available, false);
-      const res = await post(app, "/api/workflows/wf-reissue-legacy/reissue-confirm", { confirm_id: old });
-      assert.equal(res.statusCode, 409, res.body);
-      assert.equal(res.json().code, "CONFIRM_INVALID");
     });
   });
 

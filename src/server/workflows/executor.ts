@@ -16,6 +16,7 @@ import { handleMissingTool } from "./discovery.ts";
 import { evaluateCheckpoint, isDecided } from "./checkpoints.ts";
 import {
   consumeApprovedConfirm,
+  getPendingConfirm,
   revokeConfirm,
   type ApprovedDispatchReceipt,
 } from "../mcp/gateway/human_confirm.ts";
@@ -526,6 +527,14 @@ async function executeInner(workflow_id: string): Promise<ExecuteResult> {
           });
           updateWorkflow(workflow_id, { confirm_id: null });
           wf = getWorkflow(workflow_id)!;
+        } else if (decision === "expired" && getPendingConfirm(wf.confirm_id)?.tool_signature) {
+          // S.1 : une validation échue ne détruit plus le workflow (comme les plans,
+          // BOBY-AUDIT-0003) : il reste en pause, sa confirmation se réémet, rien ne part.
+          return {
+            ok: false,
+            workflow: getWorkflow(workflow_id)!,
+            error: "validation humaine expirée — à renouveler (POST /api/workflows/:id/reissue-confirm)",
+          };
         } else if (decision === "denied" || decision === "expired") {
           appendAudit({
             ts: new Date().toISOString(),
