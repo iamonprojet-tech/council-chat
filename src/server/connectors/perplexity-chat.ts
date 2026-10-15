@@ -62,7 +62,7 @@ export class PerplexityChatConnector implements Connector {
         .reverse()
         .find((t) => t.role === "user");
       if (lastUser) {
-        const ctx = lastUser.content;
+        const ctx = lastUser.content.split(FILES_BLOCK_HEADER)[0]!;
         const available = MAX_QUERY_LEN - query.length - 20;
         if (available > 0) {
           query = `${ctx.slice(0, available)}\n\n${query}`;

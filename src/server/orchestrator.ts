@@ -171,6 +171,26 @@ async function computeGroundingSystem(
   return g.block;
 }
 
+/** IA en ligne de commande qui savent tourner sans aucun outil (Claude : `--tools ""` ; Kimi : agent sans outil). */
+const NO_TOOLS_CLI = new Set(["claude", "kimi"]);
+
+/**
+ * Plan v3 2.5 — requête d'un tour portant une pièce jointe (prompt ou tour
+ * précédent du même échange) : garde « données non fiables » dans le system et
+ * aucun outil. Une IA en ligne de commande qui ne sait pas couper ses outils
+ * ne reçoit pas la pièce jointe.
+ */
+export function attachmentRequest(c: Pick<Connector, "id" | "kind">, req: AskRequest): AskRequest {
+  if (![req.prompt, ...req.history.map((t) => t.content)].some((t) => t.includes(FILES_BLOCK_HEADER))) return req;
+  if (c.kind === "cli" && !NO_TOOLS_CLI.has(c.id)) {
+    const strip = (t: string) => t.includes(FILES_BLOCK_HEADER)
+      ? `${t.split(FILES_BLOCK_HEADER)[0]}\n\n[Pièces jointes non transmises à cette IA : ses outils ne peuvent pas être coupés.]`
+      : t;
+    return { ...req, prompt: strip(req.prompt), history: req.history.map((t) => ({ ...t, content: strip(t.content) })) };
+  }
+  return { ...req, noTools: true, system: `${req.system ?? ""}\n\n${UNTRUSTED_TOOL_OUTPUT_GUARD}`.trim() };
+}
+
 async function runConnector(
   c: Connector,
   conversationId: string,
@@ -187,11 +207,7 @@ async function runConnector(
   // d'où l'ordre final [BOBY_CONTEXT] [MEMORY] [SKILLS] [Consigne]. No-op strict
   // si skills.enabled est OFF. Les jetons `$nom` viennent du texte de Bibi (runTurn).
   req = { ...req, system: withSkillsPrefix(req.system ?? "", { conversationId }) };
-  // Plan v3 2.5 — tour portant une pièce jointe (prompt ou tour précédent du
-  // même échange) : garde « données non fiables » dans le system, aucun outil.
-  if ([req.prompt, ...req.history.map((t) => t.content)].some((t) => t.includes(FILES_BLOCK_HEADER))) {
-    req = { ...req, noTools: true, system: `${req.system ?? ""}\n\n${UNTRUSTED_TOOL_OUTPUT_GUARD}`.trim() };
-  }
+  req = attachmentRequest(c, req);
   // PR4 — injection mémoire projet V1 (no-op si pas de projectId ou pas
   // d'items active). Touch last_used_at sur les items inclus.
   if (projectId) {

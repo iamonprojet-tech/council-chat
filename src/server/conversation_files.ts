@@ -279,7 +279,10 @@ export function claimPendingFiles(conversationId: string, messageId: string, fil
     budget -= Math.min(text.length, max);
     const cut = text.length > max;
     const redacted = redact(text);
-    const clean = { text: redacted.text.slice(0, max), hits: redacted.hits }; // jamais un secret reconnu vers les IA
+    // Une clé PEM ouverte avant la coupure mais fermée au-delà de la marge est masquée jusqu'au bout.
+    const kept = redacted.text.slice(0, max);
+    const open = kept.search(/-----BEGIN [A-Z ]*PRIVATE KEY-----(?![\s\S]*-----END)/);
+    const clean = open < 0 ? { text: kept, hits: redacted.hits } : { text: `${kept.slice(0, open)}[REDACTED:pem-private]`, hits: redacted.hits + 1 };
     const notes = [cut ? `${max} premiers caractères` : "", clean.hits ? "secrets masqués" : ""].filter(Boolean).join(", ");
     return `${head}${notes ? ` — ${notes}` : ""} :\n<fichier nom="${name}">\n${neutralizeToolOutput(clean.text).replace(/<\/fichier/gi, "<\\/fichier")}\n</fichier>`;
   });

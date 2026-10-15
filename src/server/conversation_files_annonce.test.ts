@@ -15,7 +15,7 @@ import { FILES_BLOCK_HEADER, type AskRequest, type ReplyChunk, type ReplyHandle 
 import { registerConversationFileRoutes } from "./conversation_files.ts";
 import { createConversation, listMessages, setContextPath } from "./db.ts";
 import { upsertEntry } from "./mcp/gateway/tools_registry.ts";
-import { runTurn } from "./orchestrator.ts";
+import { attachmentRequest, runTurn } from "./orchestrator.ts";
 
 const app = Fastify();
 registerConversationFileRoutes(app);
@@ -57,15 +57,38 @@ test("tour avec pièce jointe : ni dossier de contexte ni outil, garde dans le s
     assert.deepEqual(seen.map((r) => [r.contextPath, r.noTools]), [[tmpdir(), undefined], [undefined, true]]);
     assert.match(seen[1]!.system ?? "", /DONNÉES NON FIABLES/);
     assert.ok(!seen[1]!.prompt.includes("sess-x") && seen[1]!.prompt.includes("secrets masqués"));
+    // Clé PEM ouverte avant la coupure, fermée bien au-delà de la marge de lecture.
+    const pem = ["-----BEGIN", "PRIVATE KEY-----"].join(" "); // assemblé : aucun motif littéral dans le dépôt
+    await send([(await upload(conv.id, "k.txt", Buffer.from(`${"a".repeat(19_900)}\n${pem}\n${"Q".repeat(9_000)}`))).json().file.id]);
+    assert.ok(!seen[2]!.prompt.includes("QQQQ") && seen[2]!.prompt.includes("[REDACTED:pem-private]"));
   } finally {
     mock.sendMessage = originalSend;
     mock.fetchReply = originalFetch;
   }
 });
 
-test("Perplexity : la pièce jointe ne part pas dans la requête de recherche", async () => {
-  const handle = await new PerplexityChatConnector().sendMessage({ prompt: `ma question${FILES_BLOCK_HEADER}contenu privé`, history: [] });
-  assert.equal((handle.internal as { prompt: string }).prompt, "ma question");
+test("Perplexity : la pièce jointe ne part pas dans la requête de recherche (prompt ni contexte)", async () => {
+  const p = new PerplexityChatConnector();
+  const direct = await p.sendMessage({ prompt: `ma question${FILES_BLOCK_HEADER}contenu privé`, history: [] });
+  assert.equal((direct.internal as { prompt: string }).prompt, "ma question");
+  const later = await p.sendMessage({ prompt: "2e tour", history: [{ role: "user", name: "Vous", content: `q${FILES_BLOCK_HEADER}contenu privé` }] });
+  assert.ok(!(later.internal as { prompt: string }).prompt.includes("contenu privé"));
+});
+
+test("attachmentRequest : CLI sans coupure d'outils → pièce jointe retirée ; sinon noTools et garde", () => {
+  const req = { prompt: `lis${FILES_BLOCK_HEADER}secret du fichier`, history: [{ role: "user" as const, name: "Vous", content: `avant${FILES_BLOCK_HEADER}secret du fichier` }] };
+  for (const c of [{ id: "codex", kind: "cli" as const }, { id: "gemini", kind: "cli" as const }]) {
+    const out = attachmentRequest(c, req);
+    assert.ok(![out.prompt, out.history[0]!.content].some((t) => t.includes("secret du fichier")), c.id);
+    assert.equal(out.noTools, undefined);
+  }
+  for (const c of [{ id: "claude", kind: "cli" as const }, { id: "openrouter-x", kind: "http" as const }]) {
+    const out = attachmentRequest(c, req);
+    assert.equal(out.noTools, true, c.id);
+    assert.match(out.system ?? "", /DONNÉES NON FIABLES/);
+  }
+  const plain = { prompt: "sans fichier", history: [] };
+  assert.equal(attachmentRequest({ id: "codex", kind: "cli" }, plain), plain);
 });
 
 test("une pièce jointe ne déclenche aucune proposition d'outil", async () => {
