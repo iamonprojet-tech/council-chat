@@ -91,7 +91,10 @@ export function roundBreak(replies: Message[], index: number): boolean {
  * « d'accord ».
  */
 export function councilNote(content: string): string {
+  // Une seule IA, ou aucune, ne fait pas un accord.
+  if (/aucune opinion/u.test(content)) return "Aucune IA n’a répondu au 1er tour.";
   const unanimous = /UNANIME \((\d+)\/\d+\) : (\S+)/u.exec(content);
+  if (unanimous && unanimous[1] === "1") return "Une seule IA a répondu au 1er tour.";
   if (unanimous) return unanimous[2] === "autre" ? `Les ${unanimous[1]} IA ont répondu, sans position nette.` : `Les ${unanimous[1]} IA sont d’accord.`;
   const majority = /MAJORITAIRE \((\d+)\/(\d+)\) : (\S+?)\.?(?:\s|$)/u.exec(content);
   if (majority) {
