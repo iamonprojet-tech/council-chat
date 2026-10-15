@@ -9,7 +9,7 @@
 import { randomUUID } from "node:crypto";
 import { db, insertAuditEvent, updateProject } from "../db.ts";
 import { mergeAgentIds, parseAgentIds } from "../connectors/attribution.ts";
-import { emitIfToValidate, statusOf } from "../live.ts";
+import { emitIfToValidate, emitLive, statusOf } from "../live.ts";
 import { projectStatusForEngineStatus } from "../projects/engine_projection.ts";
 import type { EngineWorkspaceAccessMode } from "./workspace_context.ts";
 
@@ -282,8 +282,11 @@ export function updateEngineRun(
   vals.push(id);
   const before = patch.status ? statusOf("engine_runs", id) : null;
   db.prepare(`UPDATE engine_runs SET ${sets.join(", ")} WHERE id=?`).run(...vals);
-  // Temps réel : mission qui entre en attente d'accord de son plan, ou qui en sort.
-  if (patch.status) emitIfToValidate(["awaiting_plan_approval"], before, patch.status);
+  // Temps réel : statut de mission changé (dont l'entrée en attente d'accord de son plan, ou la sortie).
+  if (patch.status && patch.status !== before) {
+    emitLive({ type: "engine.run", runId: id, status: patch.status });
+    emitIfToValidate(["awaiting_plan_approval"], before, patch.status);
+  }
   const updated = getEngineRun(id);
   if (updated?.project_id) syncProjectStatusFromLatestEngineRun(updated.project_id);
 }

@@ -14,6 +14,8 @@ const workflows = await import("./workflows/store.ts");
 const routines = await import("./routines/store.ts");
 const engine = await import("./engine/store.ts");
 const approvals = await import("./telegram/approvals.ts");
+process.env.BOBY_GATEWAY_KEY = process.env.BOBY_GATEWAY_KEY ?? "ab".repeat(32); // clé factice de test
+const confirms = await import("./mcp/gateway/human_confirm.ts");
 import type { ServerEvent } from "./protocol.ts";
 
 let got: ServerEvent[] = [];
@@ -51,8 +53,13 @@ test("workflow : proposition, pause, fin, expiration", () => {
   const wf = workflows.createWorkflow({ user_id: "bibi", title: "t", goal: "g", dag, initial_status: "pending_approval" });
   assert.deepEqual(got, [{ type: "workflow.update", workflowId: wf.id, status: "pending_approval" }, CHANGED]);
   got = [];
-  workflows.updateWorkflow(wf.id, { current_step: 1 });
+  workflows.updateWorkflow(wf.id, { cost_usd: 0.1 });
   workflows.updateWorkflow(wf.id, { status: "pending_approval" });
+  assert.deepEqual(got, []);
+  workflows.updateWorkflow(wf.id, { current_step: 1 });
+  assert.deepEqual(got, [{ type: "workflow.update", workflowId: wf.id, status: "pending_approval" }, CHANGED], "étape courante affichée");
+  got = [];
+  workflows.updateWorkflow("inconnu", { current_step: 1 });
   assert.deepEqual(got, []);
   workflows.updateWorkflow(wf.id, { status: "paused" });
   workflows.updateWorkflow(wf.id, { status: "paused", current_step: 1, confirm_id: "cf2" });
@@ -92,13 +99,15 @@ test("routine : début puis fin d'exécution", () => {
 
 test("mission : attente d'accord du plan, entrée et sortie", () => {
   const r = engine.createEngineRun({ conversation_id: "c", goal: "g" });
+  const run = (status: string) => ({ type: "engine.run", runId: r.id, status });
   engine.updateEngineRun(r.id, { status: "planning" });
-  assert.deepEqual(got, []);
+  assert.deepEqual(got, [run("planning")]);
+  got = [];
   engine.updateEngineRun(r.id, { status: "awaiting_plan_approval" });
-  assert.deepEqual(got, [CHANGED]);
   engine.updateEngineRun(r.id, { phase: "plan" });
+  engine.updateEngineRun(r.id, { status: "awaiting_plan_approval" });
   engine.updateEngineRun(r.id, { status: "executing" });
-  assert.deepEqual(got, [CHANGED, CHANGED]);
+  assert.deepEqual(got, [run("awaiting_plan_approval"), CHANGED, run("executing"), CHANGED]);
 });
 
 test("approvals : création, décision, réponse, expirations", () => {
@@ -135,4 +144,11 @@ test("plusieurs instances : chacune reçoit, un débranchement n'affecte que la 
   offOther();
   live.emitLive({ type: "to_validate.changed" });
   assert.deepEqual([got.length, other.length], [2, 1]);
+});
+
+test("confirmation d'outil décidée : elle quitte « À valider » tout de suite", () => {
+  const c = confirms.createPendingConfirm({ user_id: "bibi", tool_id: "fs.write", args: {}, risk_level: "low", reason: "test" });
+  assert.equal(confirms.decideConfirm(c.id, "bibi", "approved").ok, true);
+  assert.equal(confirms.decideConfirm(c.id, "bibi", "approved").ok, false);
+  assert.deepEqual(got, [CHANGED]);
 });

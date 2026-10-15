@@ -9,6 +9,7 @@ export function liveTopic(e: ServerEvent): LiveTopic | null {
   switch (e.type) {
     case "agentic.run":
     case "workflow.update":
+    case "engine.run":
     case "engine.phase":
       return "tasks";
     case "routine.run":

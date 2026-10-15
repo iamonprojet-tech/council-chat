@@ -275,10 +275,12 @@ export function updateWorkflow(
   // Un workflow arrêté le reste : aucune écriture de statut (done/failed/
   // paused…) d'une exécution encore en vol ne peut écraser `cancelled`.
   const guard = patch.status !== undefined && patch.status !== "cancelled" ? " AND status != 'cancelled'" : "";
-  const before = patch.status ? statusOf("workflows", id) : null;
+  const before = statusOf("workflows", id);
   const res = db.prepare(`UPDATE workflows SET ${sets.join(", ")} WHERE id=?${guard}`).run(...vals);
-  if (Number(res.changes ?? 0) > 0 && patch.status && (patch.status !== before || patch.confirm_id !== undefined)) {
-    workflowChanged(id, before, patch.status);
+  // Temps réel : statut, nouvelle confirmation ou étape courante changés (affichés par l'Accueil et Le bureau).
+  const status = patch.status ?? before;
+  if (Number(res.changes ?? 0) > 0 && status && (status !== before || patch.confirm_id !== undefined || patch.current_step !== undefined)) {
+    workflowChanged(id, before, status);
   }
   // Spec 003 — fin de workflow : une notification, titre lu en base.
   if (Number(res.changes ?? 0) > 0 && (patch.status === "done" || patch.status === "failed")) {

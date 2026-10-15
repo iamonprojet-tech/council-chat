@@ -5,6 +5,7 @@ import { coalesce, liveTopic } from "./live_refresh.ts";
 test("liveTopic : chaque événement temps réel vise sa relecture, les autres rien", () => {
   assert.equal(liveTopic({ type: "agentic.run", runId: "r", status: "done" }), "tasks");
   assert.equal(liveTopic({ type: "workflow.update", workflowId: "w", status: "paused" }), "tasks");
+  assert.equal(liveTopic({ type: "engine.run", runId: "m", status: "error" }), "tasks");
   assert.equal(liveTopic({ type: "engine.phase", runId: "m", phase: "plan", status: "done" }), "tasks");
   assert.equal(liveTopic({ type: "routine.run", routineId: "a", runId: "b", status: "ok" }), "routines");
   assert.equal(liveTopic({ type: "to_validate.changed" }), "to_validate");
