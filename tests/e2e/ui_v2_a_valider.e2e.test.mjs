@@ -379,6 +379,12 @@ describe("interface v2, À valider", () => {
       await page.locator(".v2av-decide__err", { hasText: "outil mail.send introuvable" }).waitFor();
       await page.locator(".v2av-decide__note", { hasText: "Ce workflow ne se décide plus ici" }).waitFor();
       assert.equal(await page.locator(".v2av-go, .v2av-deny").count(), 0);
+      // Plus aucune source ne le liste (« failed ») : relecture faite, l'échec reste lisible.
+      sent.gone.push("workflow:va-wf-fail");
+      await page.evaluate(() => window.dispatchEvent(new Event("focus")));
+      await page.waitForTimeout(800);
+      await page.locator(".v2av-decide__err", { hasText: "outil mail.send introuvable" }).waitFor();
+      assert.equal(await row(page, "Envoyer le relevé").count(), 1);
       delete sent.failed;
       await row(page, "factures d’octobre").click();
       await page.locator(".v2av-steps").waitFor();
@@ -403,7 +409,7 @@ describe("interface v2, À valider", () => {
       await page.locator(".v2av-self").click();
       await page.locator(".bclaude__conv--active", { hasText: "Avis Google de septembre" }).waitFor();
       assert.equal((await api(page, "GET", "/api/questions?status=pending")).questions.some((q) => q.id === "va-q-libre"), true);
-      assert.deepEqual(sent, { ...newSent(), gone: ["workflow:va-wf-pause"] });
+      assert.deepEqual(sent, { ...newSent(), gone: ["workflow:va-wf-fail", "workflow:va-wf-pause"] });
     } finally {
       await ctx.close();
     }

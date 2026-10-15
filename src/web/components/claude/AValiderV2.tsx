@@ -409,6 +409,9 @@ export function AValiderV2({ onOpen }: AValiderV2Props): React.ReactElement {
 
   // Seule la dernière relecture lancée écrit la liste : une plus ancienne, arrivée après, ressusciterait une demande tranchée.
   const generation = useRef(0);
+  // Élément dont un refus du serveur est affiché : gardé dans la liste (même si plus aucune source
+  // ne le donne, ex. workflow « failed ») tant qu'on ne le quitte pas, pour que l'erreur reste lisible.
+  const stick = useRef<InboxItem | null>(null);
   const load = useCallback(async () => {
     const mine = ++generation.current;
     try {
@@ -438,7 +441,9 @@ export function AValiderV2({ onOpen }: AValiderV2Props): React.ReactElement {
       // Étape en pause listée seulement si le serveur dit sa confirmation encore en attente.
       const live = liveConfirmIds(pending ? pending.body : null);
       const paused = pausedWorkflowItems(workflows ? workflows.body : null, live).filter((p) => !fromDay.some((i) => i.key === p.key));
-      setItems(mergeItems([...fromDay, ...paused], broker && broker.status === 200 ? brokerItems(broker.body) : []));
+      const merged = mergeItems([...fromDay, ...paused], broker && broker.status === 200 ? brokerItems(broker.body) : []);
+      const kept = stick.current;
+      setItems(kept && !merged.some((i) => i.key === kept.key) ? mergeItems(merged, [kept]) : merged);
       setMore(Math.max(0, tv.total - tv.items.length));
       setErr(null);
     } catch {
@@ -495,6 +500,7 @@ export function AValiderV2({ onOpen }: AValiderV2Props): React.ReactElement {
   }, [current, open]);
 
   const done = (key: string): void => {
+    stick.current = null;
     setSelected(nextKey(visible, key));
     setItems((list) => (list ?? []).filter((i) => i.key !== key));
     window.dispatchEvent(new Event(DAY_CHANGED));
@@ -510,8 +516,9 @@ export function AValiderV2({ onOpen }: AValiderV2Props): React.ReactElement {
       const out = await sendDecision(current, detail, decision, draft);
       if (out.done) done(current.key);
       // Workflow arrêté sur une étape : la liste relue le présente comme tel (source durable).
-      else if (out.detail && out.detail.kind === "workflow") void load();
+      else if (out.detail && out.detail.kind === "workflow" && out.detail.wf.checkpoint) void load();
       if (!out.done && shown.current === current.key) {
+        stick.current = current;
         setActionErr(out.error);
         if (out.detail) setLoaded({ key: current.key, d: out.detail });
       }
@@ -578,7 +585,7 @@ export function AValiderV2({ onOpen }: AValiderV2Props): React.ReactElement {
                 {visible.map((it) => (
                   <li key={it.key}>
                     <button type="button" className="v2av-row" aria-current={current !== null && it.key === current.key ? "true" : undefined}
-                      onClick={() => { setSelected(it.key); setOpen(true); }}>
+                      onClick={() => { if (it.key !== currentKey) stick.current = null; setSelected(it.key); setOpen(true); }}>
                       <b>{it.title}</b>
                       <span className="v2av-row__sum">{it.summary}</span>
                       <span className="v2av-row__foot">
