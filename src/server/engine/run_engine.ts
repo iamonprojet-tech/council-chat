@@ -515,6 +515,9 @@ async function runEngineInternal(
       access_mode: accessMode,
       test_mode: opts.testMode === true,
       mode: opts.mode,
+      // Sans userId (chat WebSocket, Telegram) : « bibi » par défaut, car ces canaux n'ont pas
+      // d'identité utilisateur (session sans utilisateur) et l'interface web n'envoie jamais
+      // `x-boby-user` : elle lit donc bien ces missions comme « bibi ».
       user_id: opts.userId,
     });
   // Arrêt ciblé (POST /api/engine/runs/:id/stop) : lié avant le premier await.
