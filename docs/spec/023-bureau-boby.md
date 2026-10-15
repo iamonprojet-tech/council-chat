@@ -48,8 +48,10 @@ l'attendent. Rien d'autre.
 - **Aucune activité inventée.** Le bureau n'est pas une simulation : un personnage ne bouge, ne
   tape et ne parle que sur un événement réel (section A.3). Au repos, il est au repos. Pas de
   « faux travail » d'ambiance pour faire vivant.
-- **Aucune reprise de Munder Difflin ni de The Office.** Ni personnages, ni noms, ni dessins, ni
-  décor, ni tileset, ni texte. Lecture seule de leur dépôt pour la licence (section A.9).
+- **Rien de visible repris de Munder Difflin ni de The Office.** Ni personnages, ni noms, ni
+  dessins, ni décor, ni tileset, ni texte, ni apparence reconnaissable. Seul leur **code** sous
+  licence MIT ou ISC peut être repris et amélioré, avec provenance et notice (section A.9 ;
+  décision de Bibi du 15 octobre 2026).
 - **Pas un nouvel écran d'accueil.** L'accueil reste « Ma journée » (spec 019 §5). Le bureau est
   une vue de l'espace « Travaux » (UI_UX P2, P4), qui partage ses données avec la liste des
   travaux.
@@ -224,7 +226,16 @@ de Bitmoji ou de Snap n'est copié ou imité.
 ### A.3 Table de correspondance événement → lieu, animation, bulle
 
 Les bulles sont des clés fixes (`bubble`) traduites côté client ; les paramètres entre accolades
-sont bornés (nombres, heures, noms tirés d'une liste fermée). Colonne « Source » : **existant**
+sont bornés (nombres, heures, noms tirés d'une liste fermée).
+
+**Objet court (décision 5 de Bibi).** Un verbe peut être suivi d'un objet court calculé et
+filtré **par le serveur** (`src/server/bureau_object.ts`) : nom de fichier sans chemin, domaine
+d'une URL publique, premier mot d'une commande d'une liste fermée ; charset `[A-Za-z0-9._-]`,
+32 caractères au plus ; refus de tout ce qui ressemble à un secret (`.env`, clés, jetons, numéros,
+hôtes internes). Au moindre doute, pas d'objet et le repli générique (« lit un document »,
+« modifie un fichier », « lance une commande »). L'objet part sur le WebSocket seulement : jamais
+en base, journal, Telegram, notification ni chez un fournisseur. Le client revérifie sa forme. Une
+bulle par IA au plus toutes les 1,5 s ; la plus récente attend son tour. Colonne « Source » : **existant**
 = déjà émis sur `origin/main` ; **nouveau** = à émettre dans les PR A2 et A7.
 
 | # | Source | Condition | Lieu | Animation | Bulle |
@@ -236,11 +247,11 @@ sont bornés (nombres, heures, noms tirés d'une liste fermée). Colonne « Sour
 | 5 | idem | `toolName` ∈ {WebFetch, WebSearch} | borne de recherche | marche, lit | « cherche sur le web » |
 | 6 | idem | `toolName` = Task | poste | passe un dossier | « confie une sous-tâche » |
 | 7 | idem | `toolName` = TodoWrite | tableau | écrit au tableau | « met à jour sa liste » |
-| 8 | idem | `toolName` = Skill | étagère | prend un classeur | « prend une skill » |
+| 8 | idem | `toolName` = Skill | étagère | prend un classeur | « prend un savoir-faire » |
 | 9 | idem | `toolName` commence par `mcp__` | poste | tape | « utilise l'outil {serveur} » si le serveur est au catalogue, sinon « utilise un outil externe » |
 | 10 | idem | `decision` = `deny` | poste | boby le chien arrive, lève la patte | « action refusée par boby » |
-| 11 | existant `cli.state` | `waiting_permission` | ton bureau | marche, attend | « attend ton feu vert » |
-| 12 | existant `cli.state` | `waiting_human` | ton bureau | attend | « a une question pour toi » |
+| 11 | existant `cli.state` | `waiting_permission` | ton bureau | marche, attend | « attend votre feu vert » |
+| 12 | existant `cli.state` | `waiting_human` | ton bureau | attend | « a une question pour vous » |
 | 13 | existant `cli.state` | `compacting` / retour `working` | poste | range son bureau | « fait de la place dans sa mémoire » |
 | 14 | existant `cli.state` | `stopped` | poste | se recule | « a terminé, à relire » |
 | 15 | existant `cli.state` | `ended` | poste | repos | aucune |
@@ -290,8 +301,10 @@ prioritaire et un badge « 2 tâches ».
 
 ### A.4 Animations et rythme
 
-- Déplacement d'un lieu à l'autre : 300 à 500 ms (UI_UX §2.3), interrompu par tout nouvel
-  événement ; bulles : apparition 150 ms, durée de vie tant que l'état dure, au plus une bulle par
+- Déplacement d'un lieu à l'autre : marche à 48 px/s (pixels de la scène), trajet plafonné à
+  6 s (au-delà, la marche accélère), interrompue par tout nouvel événement (décision D6 du plan
+  Bureau v3, à juger en vrai par Bibi) ; l'état affiché (liste, panneau, bulle) n'attend jamais la
+  fin d'une marche ; bulles : apparition 150 ms, durée de vie tant que l'état dure, au plus une bulle par
   personnage.
 - Boucles de travail (taper, lire) en 2 à 4 images à 6-8 images par seconde, coupées dès que
   l'état change. Au repos : immobile, pas de respiration ni de clignement (règle « pas d'activité
@@ -407,12 +420,21 @@ licence `MIT`, dernier push 2026-10-13T17:49:38Z, README version 0.5.3) :
 - remerciements : `shahar061/the-office` pour la carte du bureau.
 
 Règles pour boby : aucun fichier, dessin, nom, carte, tileset ou texte de Munder Difflin, de
-LimeZu ou de *The Office* dans le dépôt ; aucun personnage qui évoque la série. Si un mécanisme de
-leur code est un jour cité (comme la spec 007 le fait pour `breaker.ts`), la citation porte le
-fichier et la ligne, sans copie, et la notice MIT est respectée si un extrait devait être repris.
+LimeZu ou de *The Office* dans le dépôt ; aucun personnage qui évoque la série.
 
-**Nos dessins et animations.** Décision de Bibi : **l'animation est faite par nous** (code et
-mouvements du bureau). Pour les dessins, décision D5 (position de Codex) : prototypes
+**Reprise de code autorisée (décision 2 de Bibi, 15 octobre 2026).** La logique sous licence MIT
+(Munder Difflin, tag `v0.5.5`, `41f900f`) ou ISC (`shahar061/the-office`, `9a11be7`) peut être
+reprise et améliorée : fonctions pures et réglages (fondu et anti-chevauchement des bulles,
+recherche de chemin, enveloppes, chorégraphie des tableaux, primitives de dessin sans les
+recettes de personnages). Conditions : licence vérifiée fichier par fichier à la révision copiée ;
+en tête de chaque fichier « Adapté de <projet> (<licence>), <chemin> @ <révision> — voir
+THIRD_PARTY_NOTICES.md » ; bloc correspondant dans `THIRD_PARTY_NOTICES.md` ; rien de ce que voit
+l'utilisateur n'est repris (textes, icônes, noms, images, décor). Ce qui n'existe que dans leur
+application compilée n'est pas copié : seules les mesures et techniques sont reprises, réécrites
+par nous. Premier usage : `src/web/lib/bureau_bubbles.ts`.
+
+**Nos dessins et animations.** Décision de Bibi : **l'animation est faite par nous** (mouvements
+et dessins du bureau ; le code peut reprendre la logique MIT/ISC ci-dessus). Pour les dessins, décision D5 (position de Codex) : prototypes
 géométriques ou générés d'abord, puis illustrateur pour l'identité finale si le concept passe les
 tests ; contractualiser précisément les droits sans ériger l'absence d'IA en obligation
 technique. Décision D6 (position de Codex) : fixer budget, livrables et critères avant

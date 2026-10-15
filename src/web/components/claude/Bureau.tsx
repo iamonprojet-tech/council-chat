@@ -4,7 +4,7 @@
 // validations restent dans « À valider ». Scène portée de la maquette
 // (design-v2/assets/office.js), dessinée par boby.
 
-import { useEffect, useMemo, useReducer, useRef, useState, type CSSProperties } from "react";
+import { useEffect, useLayoutEffect, useMemo, useReducer, useRef, useState, type CSSProperties } from "react";
 import { createPortal } from "react-dom";
 import { CircleCheck, CircleDot, Circle, ExternalLink, Ghost, Info, LayoutGrid, List, Pause, Play, Square, TreePine } from "lucide-react";
 import { api } from "../../lib/api.ts";
@@ -19,6 +19,9 @@ import {
   EMPTY_LIVE, deriveBureau, liveMessages, missingRuns, parseAgentic, parseAgenticOne, parseConnectors, parseDay, parseEngine, parseQuotas, parseWorkflows, recentConversations, reduceLive,
   type AgentView, type BureauView, type Sources, type Task,
 } from "../../lib/bureau_state.ts";
+import { EMPTY_BUREAU_LIVE, actionIcon, actionText, currentAction, nextChange, reduceBureauLive, shownAction, type BureauLive, type LiveAction } from "../../lib/bureau_live.ts";
+import { HIDDEN_BUBBLE, bubbleBusy, bubbleText, bubbleTo, clampRect, resolveBubbleOverlaps, stepBubble, type BubbleContent, type Rect } from "../../lib/bureau_bubbles.ts";
+import { ICONS } from "../../lib/bureau_icons.ts";
 import type { DayTarget } from "../../lib/my_day.ts";
 import type { ConnectorInfo } from "../../lib/types.ts";
 import { useDrawerFocus } from "../../lib/useDrawerFocus.ts";
@@ -69,8 +72,12 @@ function useDarkShell(ref: React.RefObject<HTMLElement | null>): boolean {
 const settle = <T,>(p: Promise<unknown>, parse: (r: unknown) => T | null): Promise<T | null> => p.then(parse, () => null);
 
 /** Vraies données : relues à chaque événement qui les touche, en filet toutes les 30 s (quotas : 60 s). */
-function useBureauData(connectorList: ConnectorInfo[]): { view: BureauView; reload: () => void } {
+function useBureauData(connectorList: ConnectorInfo[]): { view: BureauView; reload: () => void; actions: Map<string, LiveAction> } {
   const [live, dispatch] = useReducer((s: typeof EMPTY_LIVE, e: Parameters<typeof reduceLive>[1]) => reduceLive(s, e, Date.now()), EMPTY_LIVE);
+  // Action en cours de chaque IA : appliquée dès l'événement, sans attendre la scène.
+  const [acts, dispatchAct] = useReducer((s: BureauLive, e: Parameters<typeof reduceBureauLive>[1]) => reduceBureauLive(s, e, Date.now()), EMPTY_BUREAU_LIVE);
+  // Début de la dernière relecture complète : une action plus récente l'emporte sur l'état relu.
+  const [polledAt, setPolledAt] = useState(0);
   const [snap, setSnap] = useState<Omit<Sources, "live" | "now" | "connectors">>({ agentic: null, engine: null, workflows: null, day: null, quotas: null });
   // Connecteurs : ceux que l'application tient déjà à jour (événements de pause compris). Les relire
   // ici toutes les 8 s relancerait les sondes de santé des CLI à chaque fois.
@@ -86,11 +93,12 @@ function useBureauData(connectorList: ConnectorInfo[]): { view: BureauView; relo
       const seen = new Set<string>();
       ended = seen;
       dispatch({ type: "bureau.reset" });
+      dispatchAct({ type: "bureau.reset" });
       const ids = recentConversations(await api.listConversations("active").catch(() => null), Date.now());
       for (const id of ids) {
         for (const e of liveMessages(await api.conversation(id).catch(() => null))) {
           const m = (e as { message: { id: string; conversation_id: string } }).message;
-          if (!seen.has(m.id) && !seen.has(m.conversation_id)) dispatch(e);
+          if (!seen.has(m.id) && !seen.has(m.conversation_id)) { dispatch(e); dispatchAct(e); }
         }
       }
       if (ended === seen) ended = null;
@@ -101,6 +109,7 @@ function useBureauData(connectorList: ConnectorInfo[]): { view: BureauView; relo
       if (ended && e.type === "message.done") ended.add(e.messageId);
       if (ended && (e.type === "turn.complete" || e.type === "discussion.stopped")) ended.add(e.conversationId);
       dispatch(e);
+      dispatchAct(e);
       setNow(Date.now());
     });
     const offReconnect = onServerReconnect(() => void hydrate());
@@ -113,6 +122,7 @@ function useBureauData(connectorList: ConnectorInfo[]): { view: BureauView; relo
     let shown = 0;
     const load = async (): Promise<void> => {
       const seq = ++started;
+      const asked = Date.now();
       const [agentic, engine, workflows, day] = await Promise.all([
         // Seuls les runs actifs comptent : filtrés côté serveur, aucun n'est caché par l'historique.
         Promise.all([settle(api.bureau.agenticRuns("running"), parseAgentic), settle(api.bureau.agenticRuns("needs_confirm"), parseAgentic)])
@@ -130,6 +140,7 @@ function useBureauData(connectorList: ConnectorInfo[]): { view: BureauView; relo
         ...s, agentic: runs ?? s.agentic, engine: engine ?? s.engine,
         workflows: workflows ?? s.workflows, day: day ?? s.day,
       }));
+      if (runs && engine && workflows && day) setPolledAt(asked);
       setNow(Date.now());
     };
     const loadQuotas = async (): Promise<void> => {
@@ -157,8 +168,19 @@ function useBureauData(connectorList: ConnectorInfo[]): { view: BureauView; relo
     const offReconnect = onServerReconnect(refresh);
     return () => { alive = false; clearInterval(t1); clearInterval(t2); offEvent(); offReconnect(); refresh.stop(); refreshQuotas.stop(); };
   }, [tick]);
+  // Bulle en attente de son tour (1,5 s par IA) : on revient la montrer à l'heure.
+  useEffect(() => {
+    const wait = nextChange(acts, Date.now());
+    if (wait === null) return;
+    const t = setTimeout(() => setNow(Date.now()), wait + 10);
+    return () => clearTimeout(t);
+  }, [acts, now]);
   const view = useMemo(() => deriveBureau({ ...snap, connectors, live, now }), [snap, connectors, live, now]);
-  return { view, reload: () => setTick((n) => n + 1) };
+  const actions = useMemo(() => new Map(view.agents.flatMap((a) => {
+    const act = shownAction(currentAction(acts, a.key, now), a.status, polledAt);
+    return act ? [[a.key, act] as const] : [];
+  })), [view, acts, now, polledAt]);
+  return { view, reload: () => setTick((n) => n + 1), actions };
 }
 
 function PixelSvg({ grid, w, h }: { grid: Grid; w: number; h: number }): React.ReactElement {
@@ -185,6 +207,7 @@ function Face({ look, connectorId }: FaceProps): React.ReactElement {
 
 interface SceneProps {
   view: BureauView;
+  actions: Map<string, LiveAction>;
   avatar: UserAvatar;
   night: boolean;
   season: SceneConfig["season"];
@@ -204,12 +227,54 @@ function sceneLabel(a: AgentView): string {
   return `${a.name}, ${PLACE_LABEL[a.place]} : ${a.line}`;
 }
 
+const WAIT_VERBS = new Set(["feuvert", "question"]);
+const sceneContent = (a: AgentView, act: LiveAction | undefined): BubbleContent => (act ? { text: actionText(act), icon: actionIcon(act) } : { text: a.bubble, icon: null });
+const sceneWait = (a: AgentView, act: LiveAction | undefined): boolean => (act ? WAIT_VERBS.has(act.verb) : a.status === "waiting");
+
+/** Bulle d'un personnage : fondu, « … » animé et attente après une action (`live` : action en cours). */
+function SceneBubble({ content, live, wait, instant, bubRef, onLayout }: {
+  content: BubbleContent; live: boolean; wait: boolean; instant: boolean; bubRef: (el: HTMLElement | null) => void; onLayout: () => void;
+}): React.ReactElement {
+  const [b, setB] = useState(HIDDEN_BUBBLE);
+  const wasLive = useRef(false);
+  useEffect(() => {
+    // Fin d'une action : elle s'attarde 1,2 s et s'efface avant l'état relu.
+    setB((cur) => bubbleTo(cur, content, { instant, after: wasLive.current && !live }));
+    wasLive.current = live;
+  }, [content.text, content.icon, live, instant]);
+  const busy = !instant && bubbleBusy(b);
+  useEffect(() => {
+    if (!busy) return;
+    let raf = 0, last = performance.now();
+    const tick = (now: number): void => {
+      const dt = Math.min(0.1, (now - last) / 1000);
+      last = now;
+      setB((cur) => stepBubble(cur, dt));
+      raf = requestAnimationFrame(tick);
+    };
+    raf = requestAnimationFrame(tick);
+    return () => cancelAnimationFrame(raf);
+  }, [busy]);
+  const text = bubbleText(b, instant);
+  const hidden = b.state === "hidden";
+  useLayoutEffect(onLayout, [text, hidden, b.content?.icon]);
+  const icon = b.content?.icon ? ICONS[b.content.icon] : null;
+  const shownWait = b.content?.text === content.text && wait;
+  return (
+    <span ref={bubRef} className={`v2-obub${shownWait ? " v2-obub--wait" : ""}`} hidden={hidden} style={{ opacity: b.alpha }} aria-hidden="true">
+      {icon && <span className="v2-obub__ic"><PixelSvg grid={icon} w={9} h={9} /></span>}
+      {text}
+    </span>
+  );
+}
+
 function OfficeScene(props: SceneProps): React.ReactElement {
   const canvas = useRef<HTMLCanvasElement>(null);
   const tags = useRef(new Map<string, { tag: HTMLElement | null; bub: HTMLElement | null }>());
   const motions = useRef(new Map<LookKey, Motion>());
   const prevPlaces = useRef(new Map<LookKey, { place: Place; spot: Spot }>());
   const cache = useRef<SceneCache | null>(null);
+  const anchors = useRef(new Map<string, { x: number; y: number }>());
   const latest = useRef(props);
   latest.current = props;
   const onScene = props.view.agents.filter((a) => a.look !== null);
@@ -290,12 +355,7 @@ function OfficeScene(props: SceneProps): React.ReactElement {
       const el = tags.current.get(key);
       if (!el) return;
       if (el.tag) Object.assign(el.tag.style, pct(x + 8, y + below));
-      if (el.bub) {
-        // La bulle reste dans le cadre : centrée sur le personnage, poussée vers l'intérieur au bord.
-        const box = el.bub.offsetParent as HTMLElement | null;
-        const half = box ? (el.bub.offsetWidth / 2 / Math.max(1, box.offsetWidth)) * SCENE_W : 0;
-        Object.assign(el.bub.style, pct(Math.min(SCENE_W - half - 2, Math.max(half + 2, x + 8)), y - 1));
-      }
+      anchors.current.set(key, { x: x + 8, y: y - 1 });
     };
     for (const a of p.view.agents) {
       const look = a.look;
@@ -324,10 +384,26 @@ function OfficeScene(props: SceneProps): React.ReactElement {
       h: spriteBox(CHEF_SPOT, chef).h, chairBack: false, mug: false, hourglass: false, selected: false, dim: false,
     });
     place("vous", chef.x, chef.y, spriteBox(CHEF_SPOT, chef).below);
+    layoutBubbles();
     drawScene(ctx, { night: p.night, season: p.season, screens, occupied, meetSouth, agents }, t, cache.current ??= sceneCache(makeLayer));
   };
   const draw = useRef(render);
   draw.current = render;
+
+  // Bulles : au-dessus de leur personnage, bornées dans la scène, sans chevauchement.
+  const layoutBubbles = (): void => {
+    const items: Array<{ el: HTMLElement; r: Rect }> = [];
+    for (const [key, at] of anchors.current) {
+      const el = tags.current.get(key)?.bub;
+      const box = el?.offsetParent as HTMLElement | null | undefined;
+      if (!el || !box || el.hidden) continue;
+      const k = SCENE_W / Math.max(1, box.offsetWidth);
+      const w = el.offsetWidth * k, h = el.offsetHeight * k;
+      items.push({ el, r: clampRect({ x: at.x - w / 2, y: at.y - h * 1.33, w, h }, SCENE_W, SCENE_H) });
+    }
+    const lifts = resolveBubbleOverlaps(items.map((i) => i.r));
+    items.forEach(({ el, r }, i) => Object.assign(el.style, pct(r.x, r.y - lifts[i])));
+  };
 
   const onClick = (e: React.MouseEvent<HTMLCanvasElement>): void => {
     const r = e.currentTarget.getBoundingClientRect();
@@ -352,7 +428,14 @@ function OfficeScene(props: SceneProps): React.ReactElement {
       <div className="v2-office__labels">
         {onScene.map((a) => (
           <span key={a.key}>
-            <span ref={ref(a.key, "bub")} className={`v2-obub${a.status === "waiting" ? " v2-obub--wait" : ""}`} aria-hidden="true">{a.bubble}</span>
+            <SceneBubble
+              content={sceneContent(a, props.actions.get(a.key))}
+              live={props.actions.has(a.key)}
+              wait={sceneWait(a, props.actions.get(a.key))}
+              instant={props.frozen}
+              bubRef={ref(a.key, "bub")}
+              onLayout={layoutBubbles}
+            />
             <span ref={ref(a.key, "tag")} className="v2-otag-at" style={{ "--ai": LOOKS[a.look as LookKey].color } as CSSProperties}>
               <button
                 type="button"
@@ -427,12 +510,15 @@ function TaskBlock({ task, onOpen, onCancelled }: TaskBlockProps): React.ReactEl
 
 interface RosterProps {
   view: BureauView;
+  actions: Map<string, LiveAction>;
   selected: string | null;
   onSelect: (key: string) => void;
   onOpen: (t: DayTarget) => void;
   onInbox: () => void;
   onChanged: () => void;
 }
+
+const rosterAction = (act: LiveAction): string => `En ce moment : ${act.verb === "reflechit" ? "réfléchit" : actionText(act)}`;
 
 function waitingText(n: number): string {
   return n === 0 ? "personne ne vous attend" : `${n} vous attend${n > 1 ? "ent" : ""}`;
@@ -463,6 +549,7 @@ function Roster(props: RosterProps): React.ReactElement {
               <span className="v2-rrow__txt">
                 <b>{a.name}<span>{PLACE_LABEL[a.place]}</span></b>
                 <span className="v2-rrow__line">{a.line}</span>
+                {props.actions.has(a.key) && <span className="v2-rrow__now">{rosterAction(props.actions.get(a.key) as LiveAction)}</span>}
               </span>
             </button>
             {open && a.tasks.map((t) => <TaskBlock key={t.id} task={t} onOpen={props.onOpen} onCancelled={props.onChanged} />)}
@@ -567,7 +654,7 @@ export interface BureauProps {
 
 export default function Bureau({ connectors, onOpen, onInbox }: BureauProps): React.ReactElement {
   const root = useRef<HTMLDivElement>(null);
-  const { view, reload } = useBureauData(connectors);
+  const { view, reload, actions: doing } = useBureauData(connectors);
   const narrow = useMedia("(max-width: 900px)");
   const reduced = useMedia("(prefers-reduced-motion: reduce)");
   const night = useDarkShell(root);
@@ -620,6 +707,7 @@ export default function Bureau({ connectors, onOpen, onInbox }: BureauProps): Re
         {mode === "scene" && (
           <div className="v2-bureau__scene">
             <OfficeScene
+              actions={doing}
               view={view}
               avatar={avatar}
               night={night}
@@ -636,7 +724,7 @@ export default function Bureau({ connectors, onOpen, onInbox }: BureauProps): Re
             </p>
           </div>
         )}
-        <Roster view={view} selected={selected} onSelect={pick} onOpen={onOpen} onInbox={onInbox} onChanged={reload} />
+        <Roster view={view} actions={doing} selected={selected} onSelect={pick} onOpen={onOpen} onInbox={onInbox} onChanged={reload} />
       </div>
       {mode === "list" && (
         <p className="v2-office-note v2-office-note--list">

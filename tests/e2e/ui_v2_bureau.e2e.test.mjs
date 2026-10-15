@@ -4,7 +4,7 @@
 import { strict as assert } from "node:assert";
 import { describe, it } from "node:test";
 
-import { setupLab, goBureau, openBureau, startDebate, tag, row, canvasShot } from "./ui_v2_bureau_lab.mjs";
+import { setupLab, goBureau, openBureau, startDebate, tag, row, canvasShot, SCENARIO } from "./ui_v2_bureau_lab.mjs";
 
 setupLab(8898);
 
@@ -124,6 +124,9 @@ describe("interface v2 — Le bureau", () => {
       startDebate(box);
       await tag(page, "codex").and(page.locator("[data-status='meeting']")).waitFor();
       assert.ok(await tag(page, "codex").evaluate((el) => parseFloat(el.parentElement.style.top) < 30), "saut direct, sans marche");
+      // Bulle d'action instantanée, sans fondu (Bureau v3).
+      box.socket.send(JSON.stringify(SCENARIO[0][0]));
+      await page.waitForFunction(() => { const b = document.querySelector('.v2-otag[data-agent="claude"]').parentElement.previousElementSibling; return b.textContent.endsWith("lit devis-perrin.pdf") && b.style.opacity === "1"; }, null, { timeout: 1_000 });
       assert.deepEqual(errors, []);
     } finally {
       await ctx.close();
