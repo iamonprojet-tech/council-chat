@@ -11,7 +11,7 @@ import { emptyMessage, formatAge, type DayTarget } from "../../lib/my_day.ts";
 import {
   agenticFacts, engineFacts, findPendingTool, inTab, itemsFromDay, listReply, liveConfirmIds, mergeItems, nextKey, parseAgenticRun, parseEngineRun,
   parseQuestions, parseToValidate, parseWorkflow, pausedWorkflowItems, planApprovable, planDecisionBody, planPending, prettyArgs, riskLabel, shortAge, tabCounts, validUntil,
-  workflowDecisionBody, workflowFacts,
+  verifyCheckpoint, workflowDecisionBody, workflowFacts,
   type AgenticRun, type EngineRun, type Fact, type InboxItem, type InboxTab, type PendingTool, type Workflow,
 } from "../../lib/a_valider.ts";
 import {
@@ -75,7 +75,11 @@ async function loadDetail(item: InboxItem, questions: HumanQuestion[]): Promise<
   if (item.kind === "workflow") {
     const wf = parseWorkflow((await getJson(`/api/workflows/${id}`)).body);
     if (!wf) throw unreadable("Proposition");
-    return { kind: "workflow", wf };
+    if (!wf.checkpoint) return { kind: "workflow", wf };
+    // Étape en pause : les arguments réellement signés viennent de sa confirmation.
+    const list = await getJson("/api/tools/pending");
+    const signed = list.status === 200 && listReply(list.body, "pending") ? findPendingTool(list.body, wf.checkpoint.confirm_id) : null;
+    return { kind: "workflow", wf: { ...wf, checkpoint: verifyCheckpoint(wf.checkpoint, signed) } };
   }
   const effect = parseBrokerEffect((await getJson(`/api/broker/effects/${id}`)).body);
   if (!effect) throw unreadable("Proposition du courtier");
@@ -239,7 +243,8 @@ function primaryOf(d: Detail): string | null {
   // Lecture seule, décision dans « Runs agentiques », tant que la route n'accepte pas confirm_id.
   if (d.kind === "engine_plan" && !planPending(d.run)) return null;
   if (d.kind === "engine_plan") return d.run.legacy_plan_upgrade_available ? "Sécuriser ce plan historique" : "Approuver le plan";
-  if (d.kind === "workflow") return d.wf.checkpoint ? "Approuver cette étape" : d.wf.status === "pending_approval" ? "Approuver" : null;
+  if (d.kind === "workflow" && d.wf.checkpoint) return d.wf.checkpoint.verified ? "Approuver cette étape" : null;
+  if (d.kind === "workflow") return d.wf.status === "pending_approval" ? "Approuver" : null;
   if (d.kind === "broker" && brokerApprovable(d.effect)) return "Approuver";
   if (d.kind === "broker" && brokerRetryable(d.effect)) return "Refaire";
   return null;
@@ -251,7 +256,7 @@ function noteOf(d: Detail): string {
   if (d.kind === "agentic_run") return "Se décide dans Runs agentiques";
   if (d.kind === "engine_plan" && !planPending(d.run)) return "Cette mission ne se décide plus ici";
   if (d.kind === "workflow") {
-    if (d.wf.checkpoint) return "Le workflow est en pause sur cette étape";
+    if (d.wf.checkpoint) return d.wf.checkpoint.verified ? "Le workflow est en pause sur cette étape" : "Confirmation signée illisible : approbation impossible ici";
     return d.wf.status === "pending_approval" ? validUntil(d.wf.expires_at) : "Ce workflow ne se décide plus ici";
   }
   if (d.kind === "broker") {
@@ -323,10 +328,14 @@ function Preview({ d, draft, editing, onDraft, onEdit }: PreviewProps): React.Re
     return (
       <div className="v2av-preview">
         <div className="v2av-sec"><h3>L’étape à confirmer</h3></div>
-        <div className="v2av-box">
-          <div className="v2av-box__head"><span>Outil</span><span className="v2av-mono">{d.wf.checkpoint.tool_id}</span></div>
-          <pre className="v2av-code">{prettyArgs(d.wf.checkpoint.args)}</pre>
-        </div>
+        {d.wf.checkpoint.verified ? (
+          <div className="v2av-box">
+            <div className="v2av-box__head"><span>Outil</span><span className="v2av-mono">{d.wf.checkpoint.tool_id}</span></div>
+            <pre className="v2av-code">{prettyArgs(d.wf.checkpoint.args)}</pre>
+          </div>
+        ) : (
+          <p className="v2av-alert" role="alert">La confirmation signée de cette étape n’a pas pu être relue : ses arguments réels sont inconnus.</p>
+        )}
       </div>
     );
   }

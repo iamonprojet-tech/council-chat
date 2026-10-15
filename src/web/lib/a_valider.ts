@@ -156,7 +156,10 @@ export interface WorkflowCheckpoint {
   position: number | null;
   tool_id: string;
   description: string | null;
+  /** Arguments du DAG ; remplacés par ceux de la confirmation signée une fois vérifiée. */
   args: string;
+  /** Vrai seulement si la confirmation signée a été relue (outil identique) : ses arguments sont ceux affichés. */
+  verified: boolean;
 }
 
 export interface Workflow {
@@ -217,7 +220,7 @@ export function parseWorkflow(j: unknown): Workflow | null {
     const at = dag.findIndex((s) => isObj(s) && s.index === w.current_step);
     const spec = at >= 0 ? (dag[at] as Record<string, unknown>) : null;
     checkpoint = { confirm_id: w.confirm_id as string, position: at >= 0 ? at + 1 : null, tool_id: row.tool_id as string,
-      description: spec ? str(spec.description) || null : null, args: JSON.stringify(row.args ?? {}) };
+      description: spec ? str(spec.description) || null : null, args: JSON.stringify(row.args ?? {}), verified: false };
   }
   return {
     id: w.id as string, title: w.title, goal: str(w.goal) ?? "", status: str(w.status) ?? "", checkpoint, created_at: w.created_at as string,
@@ -260,6 +263,15 @@ export function workflowFacts(wf: Workflow): Fact[] {
   else if (wf.goal) facts.push({ label: "Ce qui va se passer", value: wf.goal, detail: `${n} étape${n > 1 ? "s" : ""}` });
   facts.push({ label: "Coût", value: `${usd(wf.cost_usd)} dépensés jusqu’ici`, detail: "Aucune estimation de la suite n’est fournie" });
   return facts;
+}
+
+/**
+ * L'exécuteur résout `input_step`/`text_from_step` avant de signer la confirmation : seuls
+ * les arguments de cette confirmation (`GET /api/tools/pending`) disent ce qui sera exécuté.
+ * Outil différent ou confirmation absente : étape non vérifiée, donc non approuvable.
+ */
+export function verifyCheckpoint(c: WorkflowCheckpoint, pending: PendingTool | null): WorkflowCheckpoint {
+  return pending && pending.tool_id === c.tool_id ? { ...c, args: pending.args_json, verified: true } : { ...c, verified: false };
 }
 
 /**

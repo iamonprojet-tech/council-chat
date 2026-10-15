@@ -162,7 +162,11 @@ async function mockSources(page, sent, opts = {}) {
     }
     if (path === "/api/tools/pending") {
       // L'étape du workflow en pause a sa confirmation vivante tant qu'elle n'est pas décidée.
-      if (sent.workflow.length === 1) return json(route, { ok: true, pending: [{ id: "wf-cf", tool_id: "fs.write", args_json: "{}", status: "pending", expires_at: ahead(10 * MIN) }] });
+      // Arguments signés (résolus par l'exécuteur), distincts du DAG brut : ce sont eux qui s'affichent.
+      if (sent.workflow.length === 1) {
+        return json(route, { ok: true, pending: [{ id: "wf-cf", tool_id: "fs.write", status: "pending", expires_at: ahead(10 * MIN),
+          args_json: JSON.stringify({ path: "factures/octobre.csv", content: "9 factures classées" }) }] });
+      }
       return json(route, { ok: true, pending: [{ id: "va-confirm", tool_id: "gmail.send", risk_level: "high", reason: "Envoi d’un e-mail à l’extérieur",
         estimated_cost: "0,002 $", expires_at: ahead(50 * MIN), status: "pending",
         args_json: JSON.stringify({ to: "b.lefevre@orange.fr", subject: "Facture F-2026-118, relance" }) }] });
@@ -392,6 +396,7 @@ describe("interface v2, À valider", () => {
       // Accord pris, arrêt sur une étape : elle s'affiche ici, exacte, et le workflow reste listé.
       await page.locator(".v2av-sec h3", { hasText: "L’étape à confirmer" }).waitFor();
       assert.match(await page.locator(".v2av-box > .v2av-code").textContent(), /"path": "factures\/octobre\.csv"/);
+      assert.match(await page.locator(".v2av-box > .v2av-code").textContent(), /"content": "9 factures classées"/, "arguments signés, pas le DAG brut");
       assert.equal(await page.locator(".v2av-facts dd").first().innerText(), "Exécuter l’étape 1 : Écrire le classement\nPuis le workflow reprend");
       assert.equal(await primary(page).textContent(), "Approuver cette étape");
       await page.locator(".v2av-row", { hasText: "Workflow, étape à confirmer" }).waitFor();
