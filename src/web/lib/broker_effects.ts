@@ -18,6 +18,7 @@ export interface BrokerAlert {
 export interface BrokerEffect {
   id: string;
   status: string;
+  status_reason: string | null;
   /** Simulation : refusable, jamais approuvable (le serveur refuse `simulation`). */
   simulation: boolean;
   created_at: string;
@@ -63,7 +64,7 @@ export function parseBrokerEffect(j: unknown): BrokerEffect | null {
   const a = isObj(e.apercu) ? e.apercu : {};
   const alerts = Array.isArray(a.alertes) ? a.alertes : [];
   return {
-    id: e.id as string, status: e.status as string, simulation: e.simulation === true, created_at: e.created_at as string, expires_at: str(e.expires_at),
+    id: e.id as string, status: e.status as string, status_reason: str(e.status_reason), simulation: e.simulation === true, created_at: e.created_at as string, expires_at: str(e.expires_at),
     render_version: e.render_version, envelope_hash: e.envelope_hash as string, compte: str(e.compte), empreinte: str(e.empreinte),
     quoi: str(a.quoi), depot: str(a.depot), visibilite: str(a.visibilite), public: a.public === true, scope: ciScope(a),
     notifies: Array.isArray(a.notifies) ? a.notifies.filter((n): n is string => typeof n === "string") : [],
@@ -126,6 +127,13 @@ export function brokerDecisionBody(e: BrokerEffect, decision: "approved" | "deni
 /** « Modifier » : seul le texte d'un commentaire se modifie. */
 export function brokerEditable(e: BrokerEffect): boolean {
   return brokerDecidable(e) && e.texte !== null;
+}
+
+/** État d'une proposition qui ne se décide plus, avec son motif (spec 025 §7.2). */
+export function brokerStateLabel(e: BrokerEffect): string {
+  if (e.status === "perimee") return e.status_reason === "workflow_non_qualifie" ? "Périmé : le workflow n’est plus qualifié" : "Périmé : la cible a changé depuis la proposition";
+  if (e.status === "expiree") return "Expiré : le délai de décision est passé";
+  return "Cette proposition ne se décide plus";
 }
 
 const ALERTE: Record<string, string> = { relance_deja_tentee: "Relance déjà tentée", depot_public: "PUBLIC : lisible par tous" };

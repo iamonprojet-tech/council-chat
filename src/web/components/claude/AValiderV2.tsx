@@ -15,7 +15,7 @@ import {
   type AgenticRun, type EngineRun, type Fact, type InboxItem, type InboxTab, type PendingTool, type Workflow,
 } from "../../lib/a_valider.ts";
 import {
-  alertLabel, brokerApprovable, brokerDecidable, brokerDecisionBody, brokerEditable, brokerError, brokerFacts, brokerItems, brokerRetryable, parseBrokerEffect,
+  alertLabel, brokerApprovable, brokerDecidable, brokerDecisionBody, brokerStateLabel, brokerEditable, brokerError, brokerFacts, brokerItems, brokerRetryable, parseBrokerEffect,
   type BrokerEffect,
 } from "../../lib/broker_effects.ts";
 import { lookFor } from "../../lib/pixel_avatars.ts";
@@ -262,7 +262,7 @@ function noteOf(d: Detail): string {
   if (d.kind === "broker") {
     if (brokerRetryable(d.effect)) return "Envoi précédent incertain : refaire peut créer un doublon";
     if (d.effect.simulation && brokerDecidable(d.effect)) return "Simulation : rien ne partira";
-    return brokerDecidable(d.effect) ? validUntil(d.effect.expires_at) : "Cette proposition ne se décide plus";
+    return brokerDecidable(d.effect) ? validUntil(d.effect.expires_at) : brokerStateLabel(d.effect);
   }
   return "";
 }

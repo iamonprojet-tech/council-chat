@@ -1,7 +1,7 @@
 import { strict as assert } from "node:assert";
 import { describe, it } from "node:test";
 import {
-  alertLabel, brokerApprovable, brokerDecidable, brokerDecisionBody, brokerEditable, brokerError, brokerFacts, brokerItems, brokerRetryable, parseBrokerEffect,
+  alertLabel, brokerApprovable, brokerDecidable, brokerStateLabel, brokerDecisionBody, brokerEditable, brokerError, brokerFacts, brokerItems, brokerRetryable, parseBrokerEffect,
   type BrokerEffect,
 } from "./broker_effects.ts";
 
@@ -74,6 +74,10 @@ describe("broker_effects (adaptateur du courtier)", () => {
     assert.equal(brokerEditable(rerun), false);
     assert.equal(brokerEditable({ ...rerun, status: "proposee" }), false);
     assert.deepEqual(brokerFacts(rerun)[1], { label: "Destinataire", value: "d" });
+    assert.equal(brokerStateLabel(rerun), "Périmé : la cible a changé depuis la proposition");
+    assert.equal(brokerStateLabel({ ...rerun, status_reason: "workflow_non_qualifie" }), "Périmé : le workflow n’est plus qualifié");
+    assert.equal(brokerStateLabel({ ...rerun, status: "expiree" }), "Expiré : le délai de décision est passé");
+    assert.equal(brokerStateLabel({ ...rerun, status: "refusee" }), "Cette proposition ne se décide plus");
     assert.deepEqual(brokerFacts(parseBrokerEffect({ ...EFFECT, effect: { ...EFFECT.effect, apercu: "x" } }) as BrokerEffect).map((f) => f.label), ["Compte", "Empreinte"]);
   });
 
