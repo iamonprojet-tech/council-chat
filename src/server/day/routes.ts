@@ -23,7 +23,7 @@ import { QUESTION_KIND } from "../questions/store.ts";
 import { getRun } from "../agentic/store.ts";
 import { getEngineRun } from "../engine/store.ts";
 import { getVerifiedPendingPlan } from "../engine/plan_approval.ts";
-import { getPendingConfirm } from "../mcp/gateway/human_confirm.ts";
+import { getPendingConfirm, verifyConfirmContext, type PendingConfirm } from "../mcp/gateway/human_confirm.ts";
 import { getEntry } from "../mcp/gateway/tools_registry.ts";
 import { agenticFiche, enginePlanFiche, type Fiche } from "./fiche.ts";
 
@@ -171,6 +171,17 @@ function userIdFromReq(req: FastifyRequest): string {
   return "bibi";
 }
 
+/**
+ * Confirmation du run, montrée seulement si elle est à cet utilisateur, vise l'outil
+ * mis en pause par le run et porte une signature valide : sinon ses arguments sont inconnus.
+ */
+function signedConfirm(id: string | null, userId: string, tool: string | null): PendingConfirm | null {
+  const p = id ? getPendingConfirm(id) : null;
+  if (!p || p.user_id !== userId || p.tool_id !== tool) return null;
+  const args = JSON.parse(p.args_json) as Record<string, unknown>;
+  return verifyConfirmContext({ args, server: p.server, conversationId: p.conversationId }, p.args_signature) ? p : null;
+}
+
 type FicheReply = { code: 200; fiche: Fiche } | { code: 403 | 404 | 409 | 422; error: string };
 
 /** Fiche d'une demande par sa clé de `/api/day` ; seuls les runs agentiques et les plans de mission en ont une. */
@@ -184,10 +195,8 @@ export function loadFiche(key: string, userId: string): FicheReply {
     if (!run) return { code: 404, error: "demande introuvable" };
     if (run.user_id !== userId) return { code: 403, error: "demande d’un autre utilisateur" };
     if (run.status !== "needs_confirm") return { code: 409, error: "cette demande n’attend plus de décision" };
-    const p = run.confirm_id ? getPendingConfirm(run.confirm_id) : null;
-    // Confirmation d'un autre utilisateur : ses arguments ne sont pas montrés.
-    const pending = p && p.user_id === userId ? p : null;
-    const tool = pending ? pending.tool_id : run.pending_tool_id;
+    const pending = signedConfirm(run.confirm_id, userId, run.pending_tool_id);
+    const tool = run.pending_tool_id;
     const entry = tool ? getEntry(tool) : null;
     return { code: 200, fiche: agenticFiche({ run, pending, capabilities: entry ? entry.capabilities : null }) };
   }

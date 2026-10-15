@@ -10,7 +10,7 @@ const TMP = mkdtempSync(join(tmpdir(), "boby-day-fiche-"));
 process.env.BOBY_DB_PATH = join(TMP, "test.sqlite");
 
 const { buildApp, SESSION_TTL, SESSION_COOKIE } = await import("../app.ts");
-const { createAuthSession, createConversation, createProject } = await import("../db.ts");
+const { createAuthSession, createConversation, createProject, db } = await import("../db.ts");
 const agentic = await import("../agentic/store.ts");
 const engine = await import("../engine/store.ts");
 const { createPlanConfirm } = await import("../engine/plan_approval.ts");
@@ -69,6 +69,24 @@ describe("GET /api/day/fiche/:key", () => {
       prepare_par: { valeur: "claude-opus" },
       apercu: { valeur: JSON.stringify({ note: "bonjour" }, null, 2) },
     } });
+  });
+
+  it("confirmation altérée ou visant un autre outil : arguments ni montrés ni lus", async () => {
+    upsertEntry({ tool_id: "filesystem.write_file", server_id: "filesystem", description: "écrit", capabilities: ["external_write"] });
+    const { run, confirm } = pausedRun("filesystem.write_file", { path: "/tmp/vrai.txt", content: "a" });
+    assert.equal((await getFiche(`agentic_run:${run.id}`)).json().fiche.cible.valeur, "/tmp/vrai.txt");
+    const row = db.prepare("SELECT args_json FROM tools_pending_confirm WHERE id=?").get(confirm.id) as { args_json: string };
+    const env = JSON.parse(row.args_json);
+    env.args.path = "/tmp/autre.txt";
+    db.prepare("UPDATE tools_pending_confirm SET args_json=? WHERE id=?").run(JSON.stringify(env), confirm.id);
+    let f = (await getFiche(`agentic_run:${run.id}`)).json().fiche;
+    assert.equal(f.cible.valeur, null);
+    assert.equal(f.apercu.valeur, null);
+    db.prepare("UPDATE tools_pending_confirm SET args_json=? WHERE id=?").run(row.args_json, confirm.id);
+    agentic.updateRun(run.id, { pending_tool_id: "filesystem.create_directory" });
+    f = (await getFiche(`agentic_run:${run.id}`)).json().fiche;
+    assert.equal(f.quoi.valeur, "Appeler l’outil filesystem.create_directory, puis reprendre le run");
+    assert.equal(f.apercu.valeur, null);
   });
 
   it("outil sans capacités déclarées : réversible inconnu, pas de coût inventé", async () => {
