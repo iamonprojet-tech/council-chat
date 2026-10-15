@@ -218,7 +218,7 @@ const elapsed = (iso: string, now: number): number => {
 
 /** Coût mesuré par le serveur (montant et nature `real` ou `estimated`) ; sinon null, 0 non qualifié compris. */
 export function measuredCost(usd: unknown, kind: unknown): { usd: number; estimated: boolean } | null {
-  return num(usd) && (kind === "real" || kind === "estimated") ? { usd, estimated: kind === "estimated" } : null;
+  return num(usd) && usd >= 0 && (kind === "real" || kind === "estimated") ? { usd, estimated: kind === "estimated" } : null;
 }
 /** Champs de coût d'une tâche. */
 function taskCost(usd: unknown, kind: unknown): Pick<DashTask, "cost_usd" | "cost_estimated"> {

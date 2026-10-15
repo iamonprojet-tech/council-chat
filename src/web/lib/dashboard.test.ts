@@ -5,7 +5,7 @@ import {
   aiFamily, applyQuotaUpdate, buildProjects, buildTasks, creditRow, creditRows, creditSummary,
   filterCounts, filterTasks, finishedOvernight, formatDuration, formatMoney, formatNumber, formatPct,
   lastMissionLabel, loadDashboard, needsYou, withEnginePhase, withQuotaUpdate, readFast, readSlow, assemble, overnightStart, parisDay, parisTimeLabel, parisToUtc, parseUsageQuotas,
-  progressLabel, projectTasksLabel, routinesToday, spendWeek, spentLabel, costLabel, TASK_FILTERS, taskStateLabel,
+  progressLabel, projectTasksLabel, routinesToday, spendWeek, spentLabel, costLabel, measuredCost, TASK_FILTERS, taskStateLabel,
   typo, whenLabel, NBSP, NNBSP, PROJECTS_LIMIT, isProviderQuota, ROUTINES_PROBED, RUNS_LIMIT, WORKFLOWS_LIMIT, PENDING_SLOW, slowWithQuotaUpdate,
   type AgenticRunInput, type DashboardClient, type DashProject, type DashTask, type LifecycleInput,
   type MissionInput, type ProviderQuotaInput, type UsageQuotasInput, type WorkflowInput,
@@ -411,6 +411,9 @@ describe("buildProjects", () => {
     assert.equal(spentLabel(0.42), t("0,42~$"));
     assert.equal(costLabel(0.42), t("0,42~$"));
     assert.equal(costLabel(0.42, true), t("0,42~$ estimé"));
+    assert.deepEqual(measuredCost(0, "real"), { usd: 0, estimated: false });
+    assert.equal(measuredCost(-0.1, "estimated"), null, "montant négatif : invalide");
+    assert.equal(measuredCost(0.1, "devine"), null);
     assert.equal(lastMissionLabel(null), null);
     assert.equal(lastMissionLabel({ last_workflow: null, latest_mission: { id: "m", status: "nouveau", phase: null } }), t("Dernière mission~: nouveau"));
   });
