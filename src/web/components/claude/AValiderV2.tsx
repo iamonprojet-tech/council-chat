@@ -637,6 +637,9 @@ export function AValiderV2({ onOpen }: AValiderV2Props): React.ReactElement {
         stick.current = current;
         setConfirmTake(false);
         setActionErr(errorOf(r));
+        // Demande changée depuis son affichage : détail relu (message gardé), la tentative suivante vise la confirmation en cours.
+        const key = current.key;
+        void loadDetail(current, questions).then((d) => { if (shown.current === key) setLoaded({ key, d }); }, () => undefined);
         void load();
       }
     } catch (e) {

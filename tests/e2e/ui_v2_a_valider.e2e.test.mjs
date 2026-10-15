@@ -692,9 +692,23 @@ describe("interface v2, À valider", () => {
       await page.locator(".v2av-take__no").click();
       await page.locator(".v2av-self").waitFor();
 
+      // Demande changée depuis son affichage (409) : message gardé, nouvelle tentative possible.
+      const sent = [];
+      await page.route(/\/api\/takeovers$/, (route) => {
+        if (route.request().method() !== "POST") return route.continue();
+        sent.push(route.request().postDataJSON());
+        if (sent.length > 1) return route.continue();
+        return route.fulfill({ status: 409, contentType: "application/json", body: JSON.stringify({ ok: false, error: "demande changée depuis son affichage : relisez-la" }) });
+      });
+      await page.locator(".v2av-self").click();
+      await page.locator(".v2av-take__yes").click();
+      await page.locator(".v2av-decide__err", { hasText: "demande changée depuis son affichage" }).waitFor();
+      assert.deepEqual(sent[0], { item_key: "workflow:va-wf-moi", confirm_id: "" }, "proposition affichée : aucune confirmation");
+
       await page.locator(".v2av-self").click();
       await page.locator(".v2av-take__yes").click();
       await row(page, "fournitures").waitFor({ state: "detached" });
+      assert.equal(sent.length, 2);
       await page.locator(".v2-side .v2-count", { hasText: String(before - 1) }).waitFor();
       const item = page.locator(".v2av-taken li", { hasText: "Commander les fournitures de novembre" });
       assert.match(await item.locator("span").textContent(), /^Workflow, pris en charge (à l'instant|il y a 1 min)$/);
