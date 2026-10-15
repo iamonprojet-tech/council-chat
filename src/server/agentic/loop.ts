@@ -813,6 +813,11 @@ async function driveLoop(state: LoopState, deps: DriveDeps): Promise<AgenticResu
         error: 'autonomie suspendue (kill-switch global "autonomy.halt" actif) — dispatch annulé',
       });
     }
+    // Même règle pour l'arrêt : un modèle qui répond malgré l'abort ne fait
+    // partir aucun outil.
+    if (deps.signal?.aborted) {
+      return terminal(deps, state, "aborted", null, { error: "aborted by user" });
+    }
 
     // Traite la tête de queue.
     const head = await processQueueHead(state, deps);

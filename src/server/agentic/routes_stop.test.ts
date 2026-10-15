@@ -208,4 +208,32 @@ describe("POST /api/agentic/runs/:id/stop", () => {
     assert.equal((await loop).status, "aborted");
     assert.equal(isRunActive(id), false);
   });
+
+  it("un modèle qui répond malgré l'arrêt ne fait partir aucun outil", async () => {
+    const id = newRun();
+    let release!: () => void;
+    let markWaiting!: () => void;
+    const waiting = new Promise<void>((r) => { markWaiting = r; });
+    const gate = new Promise<void>((r) => { release = r; });
+    const driver = { model: "mock-driver", complete: async (): Promise<Resp> => {
+      markWaiting();
+      await gate; // ignore le signal
+      return searchCall;
+    } };
+    let dispatched = 0;
+    const loop = runAgenticLoop({
+      goal: "veille", user_id: "bibi", conversation_id: store.getRun(id)!.conversation_id, driver,
+      toolSpecs: bundle, recorder: dbRecorder(id), dispatch: async () => { dispatched++; return { ok: true, data: {} }; },
+    });
+    await waiting;
+    await withApp(async (app) => {
+      const pending = stopReq(app, id);
+      setTimeout(release, 20);
+      const res = await pending;
+      assert.equal(res.statusCode, 200);
+      assert.deepEqual(res.json().done_actions, []);
+    });
+    assert.equal((await loop).status, "aborted");
+    assert.equal(dispatched, 0);
+  });
 });
