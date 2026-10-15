@@ -854,7 +854,7 @@ async function driveLoop(state: LoopState, deps: DriveDeps): Promise<AgenticResu
           pending_tool_id: head.tool_id,
           iterations: state.iteration,
           tool_calls: state.totalToolCalls,
-          cost_usd: measuredCost(deps, state),
+          cost_usd: measuredCost(state),
         });
       } catch {
         /* persistance best-effort */
@@ -875,9 +875,12 @@ async function driveLoop(state: LoopState, deps: DriveDeps): Promise<AgenticResu
   }
 }
 
-/** Un run sans tour modèle, ou piloté par la simulation (coût forcé à 0), n'a rien mesuré. */
-function measuredCost(deps: DriveDeps, state: LoopState): number | null {
-  return state.iteration === 0 || deps.driver.identity?.provider === "simulation" ? null : state.costUsd;
+/**
+ * Un tour chiffré coûte toujours plus que 0 (son entrée n'est jamais vide) : 0 = aucun tour
+ * chiffré (aucun appel, appel en échec, ou simulation dont le coût est forcé à 0), donc non mesuré.
+ */
+function measuredCost(state: LoopState): number | null {
+  return state.costUsd > 0 ? state.costUsd : null;
 }
 
 function terminal(
@@ -898,7 +901,7 @@ function terminal(
       messages: state.messages,
       iterations: state.iteration,
       tool_calls: state.totalToolCalls,
-      cost_usd: measuredCost(deps, state),
+      cost_usd: measuredCost(state),
     });
   } catch {
     /* persistance best-effort */

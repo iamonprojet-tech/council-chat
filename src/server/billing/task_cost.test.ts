@@ -54,9 +54,12 @@ test("run agentique : le coût estimé de la boucle est écrit en fin de run et 
   assert.deepEqual([res.json().run.cost_usd, res.json().run.cost_kind], [run.cost_usd, "estimated"]);
 });
 
-test("run agentique simulé : coût forcé à 0, donc non mesuré (null)", async () => {
+test("run agentique simulé, ou dont l'appel modèle échoue : rien de chiffré, donc non mesuré (null)", async () => {
   const id = await loopRun(finalDriver({ version: 1, provider: "simulation", model: "simulation:local" }));
   assert.deepEqual([agentic.getRun(id)!.cost_usd, agentic.getRun(id)!.cost_kind], [null, null]);
+  const failing: Driver = { model: "claude-opus", complete: async () => { throw new Error("fournisseur indisponible"); } };
+  const failed = agentic.getRun(await loopRun(failing))!;
+  assert.deepEqual([failed.status, failed.cost_usd, failed.cost_kind], ["error", null, null]);
 });
 
 test("mission : somme de ses runs mesurés (auto-fix compris), estimée ; rien de mesuré → null", async () => {
