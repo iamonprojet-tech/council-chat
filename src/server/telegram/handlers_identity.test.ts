@@ -32,19 +32,21 @@ after(() => {
 
 let sent: Array<{ chat_id: number; text: string; reply_markup?: unknown }>;
 let answers: string[];
+let cleared: Array<{ chat_id: number; message_id: number }>;
 const client = {
   async sendMessage(p: { chat_id: number; text: string }) {
     sent.push(p);
     return { message_id: 900 + sent.length, chat: { id: p.chat_id } };
   },
   async editMessageText() { return {}; },
-  async editMessageReplyMarkup() { return {}; },
+  async editMessageReplyMarkup(p: { chat_id: number; message_id: number }) { cleared.push(p); return {}; },
   async answerCallbackQuery(p: { text?: string }) { answers.push(p.text ?? ""); return {}; },
 } as unknown as Parameters<typeof handleUpdate>[1];
 
 beforeEach(() => {
   sent = [];
   answers = [];
+  cleared = [];
   store._resetQuestionsRuntimeForTest();
   db.setSetting("ask_human.auto_resume", "false");
 });
@@ -169,6 +171,7 @@ describe("rejeu d'un callback_data valide depuis un autre chat", () => {
     await handleUpdate(text("/approvals", GROUP, PRIVATE), client);
     assert.ok(sent.find((m) => m.text.includes(a.id))?.reply_markup);
     assert.equal(getApproval(a.id)?.tg_chat_id, GROUP);
+    assert.ok(cleared.some((c) => c.chat_id === PRIVATE && c.message_id === 302), "ancien clavier retiré");
     await handleUpdate(click(`approval:${a.id}:defer`, PRIVATE, PRIVATE, 302), client);
     assert.equal(getApproval(a.id)?.status, "pending");
     assert.deepEqual(answers, ["Non autorisé"]);
@@ -185,18 +188,16 @@ describe("rejeu d'un callback_data valide depuis un autre chat", () => {
 
   it("/approvals : approbation décidée pendant l'envoi, clavier retiré", async () => {
     const a = createApproval({ kind: "test", subject: "course" });
-    const cleared: number[] = [];
     const racing = {
       ...client,
       async sendMessage(p: { chat_id: number; text: string }) {
         if (p.text.includes(a.id)) decideApproval(a.id, "reject", { actor: "cockpit" });
         return client.sendMessage(p);
       },
-      async editMessageReplyMarkup(p: { message_id: number }) { cleared.push(p.message_id); return {}; },
     } as unknown as typeof client;
     await handleUpdate(text("/approvals", PRIVATE, PRIVATE), racing);
     assert.equal(getApproval(a.id)?.tg_chat_id, null);
-    assert.equal(cleared.length, 1);
+    assert.ok(cleared.some((c) => c.chat_id === PRIVATE && c.message_id > 900), "nouveau clavier retiré");
   });
 
   it("bouton d'une approbation jamais attachée : refusé", async () => {
