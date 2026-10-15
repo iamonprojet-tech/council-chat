@@ -250,6 +250,14 @@ describe("runCouncilOnDiff — arrêt de la mission", () => {
     assert.ok(session.finishedAt);
     const descendant = Number(readFileSync(pidFile, "utf8"));
     assert.throws(() => process.kill(descendant, 0), /ESRCH/, "aucun descendant du CLI de revue en vie");
+    // Via la revue d'un patch : trace « interrompue », jamais « terminée ».
+    const { reviewPatchWithCouncil } = await import("../projects/review.ts");
+    const patch = { id: `patch-abort-${Math.random()}`, diff_text: "x" } as Parameters<typeof reviewPatchWithCouncil>[0]["patch"];
+    await reviewPatchWithCouncil({ patch, projectId: "p", agents: ["codex"], signal: controller.signal });
+    const kinds = (db.prepare(
+      "SELECT kind FROM audit_events WHERE json_extract(payload_json,'$.patchId')=?",
+    ).all(patch.id) as { kind: string }[]).map((r) => r.kind);
+    assert.deepEqual(kinds, ["patch.review.interrupted"]);
     // Déjà arrêtée : aucun CLI lancé.
     const again = await runCouncilOnDiff(`test-job-abort-${Math.random()}`, "x", ["codex"], controller.signal);
     assert.equal(again.votes[0]!.error, "arrêt demandé");
