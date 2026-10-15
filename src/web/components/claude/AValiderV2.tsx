@@ -10,7 +10,7 @@ import { ANSWER_MAX_CHARS, answerDraftError, type HumanQuestion } from "../../li
 import { emptyMessage, formatAge, type DayTarget } from "../../lib/my_day.ts";
 import {
   agenticFacts, engineFacts, findPendingTool, inTab, itemsFromDay, liveConfirmIds, mergeItems, nextKey, parseAgenticRun, parseEngineRun,
-  parseQuestions, parseToValidate, parseWorkflow, pausedWorkflowItems, planApprovable, planDecisionBody, prettyArgs, riskLabel, shortAge, tabCounts, validUntil,
+  parseQuestions, parseToValidate, parseWorkflow, pausedWorkflowItems, planApprovable, planDecisionBody, planPending, prettyArgs, riskLabel, shortAge, tabCounts, validUntil,
   workflowDecisionBody, workflowFacts,
   type AgenticRun, type EngineRun, type Fact, type InboxItem, type InboxTab, type PendingTool, type Workflow,
 } from "../../lib/a_valider.ts";
@@ -223,6 +223,7 @@ function factsOf(d: Detail): Fact[] {
 function deniable(d: Detail): boolean {
   if (d.kind === "question" || d.kind === "approval" || d.kind === "agentic_run") return false;
   if (d.kind === "workflow") return d.wf.checkpoint !== null || d.wf.status === "pending_approval";
+  if (d.kind === "engine_plan") return planPending(d.run);
   return d.kind !== "broker" || brokerDecidable(d.effect);
 }
 
@@ -233,6 +234,7 @@ function primaryOf(d: Detail): string | null {
   // Run agentique : POST /api/agentic/runs/:id/approve vise la confirmation COURANTE du run, sans
   // pouvoir la lier à celle affichée ; un accord d'ici pourrait valider un outil jamais montré.
   // Lecture seule, décision dans « Runs agentiques », tant que la route n'accepte pas confirm_id.
+  if (d.kind === "engine_plan" && !planPending(d.run)) return null;
   if (d.kind === "engine_plan") return d.run.legacy_plan_upgrade_available ? "Sécuriser ce plan historique" : "Approuver le plan";
   if (d.kind === "workflow") return d.wf.checkpoint ? "Approuver cette étape" : d.wf.status === "pending_approval" ? "Approuver" : null;
   if (d.kind === "broker" && brokerApprovable(d.effect)) return "Approuver";
@@ -244,6 +246,7 @@ function noteOf(d: Detail): string {
   if (d.kind === "approval") return "Se décide sur Telegram";
   if (d.kind === "question" && !d.q) return "Question illisible pour l’instant : réponse impossible ici";
   if (d.kind === "agentic_run") return "Se décide dans Runs agentiques";
+  if (d.kind === "engine_plan" && !planPending(d.run)) return "Cette mission ne se décide plus ici";
   if (d.kind === "workflow") {
     if (d.wf.checkpoint) return "Le workflow est en pause sur cette étape";
     return d.wf.status === "pending_approval" ? validUntil(d.wf.expires_at) : "Ce workflow ne se décide plus ici";

@@ -131,6 +131,7 @@ export interface PendingTool {
 export interface EngineRun {
   id: string;
   goal: string;
+  status: string;
   project_id: string | null;
   project_name: string | null;
   access_mode: string;
@@ -195,7 +196,7 @@ export function parseEngineRun(j: unknown): EngineRun | null {
   const r = isObj(j) ? j.run : null;
   if (!isObj(r) || !str(r.id) || typeof r.goal !== "string" || !str(r.created_at)) return null;
   return {
-    id: r.id as string, goal: r.goal, project_id: str(r.project_id), project_name: str(r.project_name),
+    id: r.id as string, goal: r.goal, status: str(r.status) ?? "", project_id: str(r.project_id), project_name: str(r.project_name),
     access_mode: str(r.access_mode) ?? "", confirm_id: str(r.confirm_id), plan_preview: str(r.plan_preview) || null,
     planned_by_council: typeof r.planned_by_council === "boolean" ? r.planned_by_council : null,
     legacy_plan_upgrade_available: r.legacy_plan_upgrade_available === true, created_at: r.created_at as string,
@@ -274,6 +275,11 @@ export function workflowDecisionBody(wf: Workflow, decision: "approved" | "denie
 /** Corps de la décision d'un plan : la confirmation affichée, jamais une autre. */
 export function planDecisionBody(run: EngineRun, decision: "approved" | "denied"): { decision: string; confirm_id: string | null } {
   return { decision, confirm_id: run.confirm_id };
+}
+
+/** Mission encore à décider ; traitée ailleurs entre la liste et le détail, elle ne l'est plus. */
+export function planPending(run: EngineRun): boolean {
+  return run.status === "awaiting_plan_approval";
 }
 
 /** Un plan illisible bloque l'approbation, sauf plan historique à sécuriser. */

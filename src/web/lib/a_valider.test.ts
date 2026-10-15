@@ -2,7 +2,7 @@ import { strict as assert } from "node:assert";
 import { describe, it } from "node:test";
 import {
   agenticFacts, engineFacts, findPendingTool, inTab, itemsFromDay, mergeItems, nextKey, parseAgenticRun, parseEngineRun,
-  liveConfirmIds, parseQuestions, parseToValidate, parseWorkflow, pausedWorkflowItems, planApprovable, planDecisionBody, prettyArgs, reversibleFact, riskLabel, shortAge, tabCounts, validUntil,
+  liveConfirmIds, parseQuestions, parseToValidate, parseWorkflow, pausedWorkflowItems, planApprovable, planDecisionBody, planPending, prettyArgs, reversibleFact, riskLabel, shortAge, tabCounts, validUntil,
   workflowDecisionBody, workflowFacts, type EngineRun, type InboxItem,
 } from "./a_valider.ts";
 import type { DayItem } from "./my_day.ts";
@@ -97,7 +97,7 @@ describe("a_valider", () => {
   it("mission : lecture validée, cible et frontière, décision sur la confirmation affichée", () => {
     assert.equal(parseEngineRun({ ok: true, run: { id: "e" } }), null);
     assert.equal(parseEngineRun(null), null);
-    const raw = { id: "e", goal: "G", project_id: "p", project_name: "Garnier", access_mode: "WRITE", confirm_id: "k", plan_preview: "1. faire", planned_by_council: true, created_at: "x" };
+    const raw = { id: "e", goal: "G", status: "awaiting_plan_approval", project_id: "p", project_name: "Garnier", access_mode: "WRITE", confirm_id: "k", plan_preview: "1. faire", planned_by_council: true, created_at: "x" };
     const run = parseEngineRun({ ok: false, code: "PLAN_CONFIRM_REISSUED", run: raw }) as EngineRun;
     assert.equal(run.legacy_plan_upgrade_available, false);
     assert.deepEqual(engineFacts(run), [{ label: "Ce qui va se passer", value: "Exécuter le plan ci-dessous sur Garnier", detail: "Écriture autorisée" }]);
@@ -106,6 +106,9 @@ describe("a_valider", () => {
     assert.deepEqual(engineFacts({ ...run, project_name: null, access_mode: "" }), [{ label: "Ce qui va se passer", value: "Exécuter le plan ci-dessous sur le projet existant" }]);
     assert.deepEqual(planDecisionBody(run, "approved"), { decision: "approved", confirm_id: "k" });
     assert.equal(planApprovable(run), true);
+    assert.equal(planPending(run), true);
+    assert.equal(planPending(parseEngineRun({ run: { ...raw, status: "executing" } }) as EngineRun), false);
+    assert.equal((parseEngineRun({ run: { ...raw, status: 3 } }) as EngineRun).status, "");
     const empty = parseEngineRun({ run: { ...raw, plan_preview: "", planned_by_council: "oui", access_mode: 3 } }) as EngineRun;
     assert.equal(empty.plan_preview, null);
     assert.equal(empty.planned_by_council, null);
