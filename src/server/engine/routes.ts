@@ -22,6 +22,7 @@ import { runEngine } from "./run_engine.ts";
 import { withMissionIdentityBadge } from "../continuity/policy.ts";
 import { isEngineEnabled, selfAuditGovernanceError } from "./config.ts";
 import { stopEngineRun } from "./stop.ts";
+import { isEngineShuttingDown } from "./runtime.ts";
 import { getEngineRun, listActiveEngineRuns, listEngineRuns, updateEngineRun, countActiveForProject } from "./store.ts";
 import {
   decidePlan,
@@ -678,7 +679,8 @@ export function registerEngineRoutes(app: FastifyInstance, broadcast: Emit): voi
         const msg = (e instanceof Error ? e.message : String(e)).slice(0, 500);
         try {
           updateEngineRun(run.id, {
-            status: "error",
+            // Admissions fermées par l'extinction : la mission est coupée, pas en échec (plan v3, question 15).
+            status: isEngineShuttingDown() ? "aborted" : "error",
             error: `resume impossible: ${msg}`,
             finished_at: new Date().toISOString(),
           });
