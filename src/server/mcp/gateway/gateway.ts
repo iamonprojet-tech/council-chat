@@ -346,7 +346,11 @@ export async function callTool(req: ToolCallRequest): Promise<CallToolDecision> 
     mission_id: req.mission_id,
   });
   let effectStarted = false;
-  const effect = trackEffect({ conversation_id: req.conversationId, run_id: req.origin?.run_id, tool: req.tool });
+  const effect = trackEffect({
+    conversation_id: req.direct ? `tools-invoke:${req.conversationId}` : req.conversationId,
+    run_id: req.origin?.run_id,
+    tool: req.tool,
+  });
   const finish = (outcome: CallToolDecision): CallToolDecision => {
     effect.end(outcome.body.ok);
     auditShadowGatewayComparison(continuityCheck.shadow, {

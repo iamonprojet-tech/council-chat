@@ -34,11 +34,17 @@ test("extinction pendant un effet parti : mission aborted + résultat à vérifi
   assert.equal(JSON.parse(audit.payload_json).effect_outcome, "unknown");
 });
 
-test("extinction sans effet en cours : aborted sans la mention", () => {
-  const id = executingMission();
+test("extinction sans effet en cours : aborted sans la mention, projet resynchronisé", () => {
+  const ts = new Date().toISOString();
+  const projectId = `p-${Math.random()}`;
+  db.prepare("INSERT INTO projects (id,name,root_path,color,created_at,updated_at,slug,status) VALUES (?,?,?,?,?,?,?,?)")
+    .run(projectId, projectId, null, "#fff", ts, ts, projectId, "building");
+  const run = createEngineRun({ conversation_id: `c-${Math.random()}`, goal: "g", project_id: projectId });
+  updateEngineRun(run.id, { status: "executing" });
   reconcileEngineRunsAtBootDetailed();
-  assert.equal(getEngineRun(id)!.status, "aborted");
-  assert.equal(getEngineRun(id)!.result_to_verify, false);
+  assert.equal(getEngineRun(run.id)!.status, "aborted");
+  assert.equal(getEngineRun(run.id)!.result_to_verify, false);
+  assert.equal((db.prepare("SELECT status FROM projects WHERE id=?").get(projectId) as { status: string }).status, "cancelled");
 });
 
 test("effet fini avant l'extinction : pas de mention ; aucune reprise d'effet au redémarrage", () => {
@@ -108,6 +114,23 @@ test("passerelle : l'effet est tracé avant l'appel de l'adaptateur et clos à s
   assert.equal(row!.outcome, "ok");
   assert.ok(row!.finished_at);
   assert.equal(decisionEffectState({ run_id: "run-gw" }, "2000-01-01T00:00:00.000Z", true).cancellable, false);
+});
+
+test("passerelle : un appel HTTP direct n'est jamais attribué à une mission", async () => {
+  const adapter = getAdapter("tavily")!;
+  const { call, isConnected } = adapter;
+  adapter.isConnected = () => true;
+  adapter.call = async () => ({ ok: true, data: {} });
+  const conv = `engine:direct-${Math.random()}`;
+  setServerStateForConv(conv, "tavily", { enabled: true, grantedScopes: ["web:read"] });
+  try {
+    await callTool({ server: "tavily", tool: "tavily.search", args: { query: "x" }, conversationId: conv, direct: true });
+  } finally {
+    adapter.call = call;
+    adapter.isConnected = isConnected;
+  }
+  assert.equal(effects(conv).length, 0);
+  assert.equal(effects(`tools-invoke:${conv}`).length, 1);
 });
 
 test("passerelle : un refus avant l'adaptateur ne trace aucun effet", async () => {

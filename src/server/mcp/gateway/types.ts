@@ -56,6 +56,8 @@ export interface ToolCallRequest {
   mission_id?: string;
   /** Spec 025 §5.2 : contexte d'origine construit par le serveur (boucle agentique), jamais par le modèle. */
   origin?: AuthoritativeContext;
+  /** Appel HTTP direct : la conversation vient du client, l'effet n'est attribué à aucune mission ni workflow. */
+  direct?: true;
 }
 
 export interface ToolCallResult {

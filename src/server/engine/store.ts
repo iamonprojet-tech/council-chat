@@ -392,6 +392,7 @@ export function reconcileEngineRunsAtBootDetailed(): BootEngineReconciliation {
     .run(now, now, ...STATUTS_RUN_ORPHELIN);
 
   for (const run of orphelins) {
+    if (run.project_id) syncProjectStatusFromLatestEngineRun(run.project_id);
     const resultToVerify = hasCutEffect(`engine:${run.id}`);
     insertAuditEvent("engine.interrupted_at_boot", "engine", {
       run_id: run.id,

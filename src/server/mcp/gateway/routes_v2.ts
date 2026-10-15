@@ -443,6 +443,7 @@ export function registerToolsV2Routes(app: FastifyInstance): void {
       conversationId: invocationConversationId,
       // Spec 025 §5.2 : contexte `chat` construit par le serveur depuis la requête authentifiée, jamais depuis les arguments.
       origin: { kind: "chat", user_id: identity.user_id, conversation_id: invocationConversationId, simulation: false, guard_level: "healthy" },
+      direct: true,
     });
     return reply.code(result.status).send(result.body);
   });
