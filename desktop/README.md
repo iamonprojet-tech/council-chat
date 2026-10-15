@@ -2,7 +2,24 @@
 
 App Electron autour de boby : une fenêtre native qui ouvre **Mon boby en ligne (myboby.org)** ou
 **boby sur ce Mac (127.0.0.1:8787)**, avec le badge « À valider » dans le Dock, les notifications
-natives, l'icône dans la barre des menus et ⌥Espace pour une nouvelle demande.
+natives, l'icône dans la barre des menus, ⌃⌥Espace pour une nouvelle demande (modifiable) et une
+fenêtre Réglages (⌘,).
+
+## Ce que fait l'app
+
+- **Nouvelle demande** (⌃⌥Espace, depuis n'importe quelle app) : fenêtre créée au lancement et
+  seulement montrée, focus dans le champ ; Entrée envoie dans une nouvelle conversation (lien
+  direct `?nav=new` de l'interface web, fenêtre boby laissée derrière), Échap ferme. États : IA
+  prêtes (lues dans `GET /api/connectors`), envoi, « Envoyé · Ouvrir », erreur avec Réessayer (le
+  texte est gardé). Si boby garde la demande (aucune IA choisie, confirmation de coût), sa fenêtre
+  passe devant. Le coût estimé n'est pas affiché : l'équipe et le mode sont ceux choisis dans
+  boby, et l'API ne les expose pas.
+- **À valider** (menu, barre des menus, clic sur une notification) : lien direct `?nav=inbox`.
+- **Réglages** (⌘,) : boby en ligne ou sur ce Mac, espace isolé, raccourci (touche physique avec
+  ⌃, ⌥ ou ⌘ ; un raccourci déjà pris est refusé avec un message clair et l'ancien reste actif),
+  notifications, ouverture à la session (app empaquetée seulement).
+- Pages de l'app au système de design v3 (`pages/style.css` : jetons clair et sombre, Hanken
+  Grotesk et Newsreader, rayons 6-12, aucune ombre dans les pages).
 
 ## Lancer en développement
 

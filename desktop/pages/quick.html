@@ -8,11 +8,26 @@
 <link rel="stylesheet" href="quick.css">
 </head>
 <body>
-<form id="f">
-  <span class="mark" aria-hidden="true">b</span>
-  <input id="q" type="text" autocomplete="off" spellcheck="true" placeholder="Nouvelle demande à boby…" aria-label="Nouvelle demande à boby">
-  <span id="err" class="err" role="alert" hidden>Non envoyée : boby n'est pas prêt. Réessayez.</span>
-  <kbd aria-hidden="true">↩</kbd>
+<form id="f" autocomplete="off">
+  <div class="field">
+    <svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 20h9"/><path d="M16.4 3.6a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4Z"/></svg>
+    <input id="q" type="text" spellcheck="true" placeholder="Votre demande, en une phrase" aria-label="Nouvelle demande à boby" aria-describedby="foot">
+
+  </div>
+  <div class="foot" id="foot" role="status">
+    <span class="team" id="team"><span class="skel team-skel" aria-hidden="true"></span></span>
+    <span class="hints" id="hints"><kbd>↵</kbd> Envoyer <kbd>Échap</kbd> Fermer</span>
+    <span class="msg" id="sending" hidden><span class="spinner" aria-hidden="true"></span><span class="sending-text">Envoi à boby</span></span>
+    <span class="msg ok" id="ok" hidden>
+      <svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m5 12 5 5 9-10"/></svg>Envoyée
+      <button type="button" class="btn btn--quiet btn--sm" id="open">Ouvrir <kbd>↵</kbd></button>
+    </span>
+    <span class="msg err" id="err" hidden>
+      <svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 7.5v5.5M12 16.5v.01"/></svg><span id="err-text">Non envoyée : boby ne répond pas. Votre texte est gardé.</span>
+      <button type="submit" class="btn btn--quiet btn--sm">Réessayer <kbd>↵</kbd></button>
+      <button type="button" class="btn btn--quiet btn--sm" id="open-err">Ouvrir boby</button>
+    </span>
+  </div>
 </form>
 <script src="quick.js"></script>
 </body>

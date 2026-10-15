@@ -6,8 +6,10 @@ import { contextBridge, ipcRenderer } from "electron";
 contextBridge.exposeInMainWorld("bobyDesktop", {
   targets: (): Promise<unknown> => ipcRenderer.invoke("boby:targets"),
   choose: (id: string): void => ipcRenderer.send("boby:choose", id),
-  quickSubmit: (text: string): Promise<boolean> => ipcRenderer.invoke("boby:quick-submit", text),
+  quickSubmit: (text: string): Promise<string> => ipcRenderer.invoke("boby:quick-submit", text),
   quickClose: (): void => ipcRenderer.send("boby:quick-close"),
+  quickInfo: (): Promise<unknown> => ipcRenderer.invoke("boby:quick-info"),
+  quickOpen: (): void => ipcRenderer.send("boby:quick-open"),
   settings: (): Promise<unknown> => ipcRenderer.invoke("boby:settings"),
   setTarget: (id: string): Promise<unknown> => ipcRenderer.invoke("boby:set-target", id),
   setShortcut: (keys: unknown): Promise<unknown> => ipcRenderer.invoke("boby:set-shortcut", keys),

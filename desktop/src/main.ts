@@ -193,17 +193,19 @@ async function bobyPage(win: BrowserWindow): Promise<WebContents | null> {
   return target && navigationAllowed(target.origin, wc.getURL()) ? wc : null;
 }
 
-// shortcut: pilote l'interface v2 par ses libellés (« À valider », ⌘N) faute de lien
-// profond ; à remplacer par une route `?nav=inbox` côté web quand elle existera.
+/**
+ * Lien direct de l'interface web (`?nav=inbox`, `?nav=new`), par history.pushState + popstate :
+ * la page boby n'est pas rechargée. `null` si la fenêtre n'affiche pas boby (démarrage, panne).
+ */
+async function goTo(win: BrowserWindow, nav: "inbox" | "new"): Promise<WebContents | null> {
+  const wc = await bobyPage(win);
+  await wc?.executeJavaScript(`history.pushState(history.state, "", "/?nav=${nav}"); dispatchEvent(new PopStateEvent("popstate"));`);
+  return wc;
+}
+
 async function openInbox(): Promise<void> {
   const win = showMain();
-  const wc = win && (await bobyPage(win));
-  if (!wc) return;
-  await wc.executeJavaScript(`(() => {
-    const b = [...document.querySelectorAll('nav[aria-label="Espaces"] button')].find((x) => x.querySelector("span")?.textContent === "À valider");
-    if (b) b.click();
-    return Boolean(b);
-  })()`);
+  if (win) await goTo(win, "inbox");
 }
 
 /** La création de la conversation (POST /api/conversations) a abouti dans la page boby. */
@@ -222,15 +224,25 @@ function conversationCreated(wc: WebContents, origin: string, timeoutMs: number)
   });
 }
 
-/** Envoie la demande dans une nouvelle conversation ; faux si elle n'a pas pu partir (le texte est alors gardé). */
-async function sendRequest(text: string): Promise<boolean> {
-  const win = showMain();
-  const wc = win && (await bobyPage(win));
-  if (!wc || !target) return false;
-  const created = conversationCreated(wc, target.origin, 8000);
+/**
+ * Envoie la demande dans une nouvelle conversation, fenêtre boby laissée en arrière-plan :
+ * « envoyée » si le composer s'est vidé, « a-confirmer » s'il la garde (aucune IA choisie,
+ * confirmation de coût… : la fenêtre boby passe alors devant), « echec » si elle n'a pas pu
+ * partir (le texte reste dans Nouvelle demande).
+ */
+async function sendRequest(text: string): Promise<"envoyee" | "a-confirmer" | "echec"> {
+  if (!target) return "echec";
+  if (!mainWindow || mainWindow.isDestroyed()) openTarget();
+  const win = mainWindow;
+  if (!win) return "echec";
+  if (!win.isVisible()) win.showInactive();
+  const page = await bobyPage(win);
+  if (!page) return "echec";
+  const created = conversationCreated(page, target.origin, 8000);
   // Le composer courant perd le focus d'abord : seul celui de la nouvelle conversation peut le reprendre.
-  await wc.executeJavaScript(`document.activeElement?.blur(); window.dispatchEvent(new KeyboardEvent("keydown", { key: "n", metaKey: true, bubbles: true }));`);
-  if (!(await created)) return false;
+  await page.executeJavaScript("document.activeElement?.blur()");
+  const wc = await goTo(win, "new");
+  if (!wc || !(await created)) return "echec";
   const ready = await wc.executeJavaScript(`new Promise((resolve) => {
     const t0 = Date.now();
     const poll = () => {
@@ -241,27 +253,37 @@ async function sendRequest(text: string): Promise<boolean> {
     };
     poll();
   })`);
-  if (!ready) return false;
-  // Si le composer n'envoie pas (aucune IA choisie, confirmation de coût…), la demande reste
-  // écrite dans le composer de la fenêtre boby, au premier plan : elle n'est pas perdue.
+  if (!ready) return "echec";
   await wc.insertText(text);
   wc.sendInputEvent({ type: "keyDown", keyCode: "Return" });
   wc.sendInputEvent({ type: "char", keyCode: "\r" });
   wc.sendInputEvent({ type: "keyUp", keyCode: "Return" });
-  return true;
+  const emptied = await wc.executeJavaScript(`new Promise((resolve) => {
+    const t0 = Date.now();
+    const poll = () => {
+      const el = document.activeElement;
+      if (!(el instanceof HTMLTextAreaElement) || el.value === "") return resolve(true);
+      if (Date.now() - t0 > 1500) return resolve(false);
+      setTimeout(poll, 50);
+    };
+    poll();
+  })`);
+  if (emptied) return "envoyee";
+  showMain();
+  return "a-confirmer";
 }
 
 // --- Pages locales (choix de la cible, saisie rapide) ---------------------
 
-function localWindow(file: string, opts: Electron.BrowserWindowConstructorOptions): BrowserWindow {
+function localWindow(file: string, opts: Electron.BrowserWindowConstructorOptions, showWhenReady = true): BrowserWindow {
   const win = new BrowserWindow({
     ...opts,
-    backgroundColor: opts.transparent ? undefined : background(),
+    backgroundColor: opts.backgroundColor ?? background(),
     show: false,
     webPreferences: { contextIsolation: true, sandbox: true, nodeIntegration: false, preload: PRELOAD },
   });
   hardenContents(win.webContents);
-  win.once("ready-to-show", () => win.show());
+  if (showWhenReady) win.once("ready-to-show", () => win.show());
   void win.loadURL(pageUrl(file));
   return win;
 }
@@ -277,14 +299,31 @@ function toggleQuickEntry(): void {
   showQuickEntry();
 }
 
-function showQuickEntry(): void {
-  if (!quickWindow || quickWindow.isDestroyed()) {
-    quickWindow = localWindow("quick.html", {
-      frame: false, resizable: false, movable: false, alwaysOnTop: true, skipTaskbar: true, fullscreenable: false,
-      transparent: true, vibrancy: "popover", visualEffectState: "active", roundedCorners: true, hasShadow: true,
-    });
-    quickWindow.on("blur", () => quickWindow?.hide());
+/** Créée cachée au lancement : elle apparaît alors sans attendre de chargement. */
+function createQuickWindow(): BrowserWindow {
+  const win = localWindow("quick.html", {
+    frame: false, resizable: false, movable: false, alwaysOnTop: true, skipTaskbar: true, fullscreenable: false,
+    roundedCorners: true, hasShadow: true, backgroundColor: nativeTheme.shouldUseDarkColors ? "#221F1C" : "#FFFFFF",
+  }, false);
+  win.on("blur", () => win.hide());
+  return win;
+}
+
+/** IA prêtes du boby courant (GET /api/connectors), pour Nouvelle demande ; `null` si boby ne répond pas. */
+async function readyTeam(): Promise<{ ready: string[] } | null> {
+  if (!target) return null;
+  try {
+    const r = await session.defaultSession.fetch(`${target.origin}/api/connectors`, { credentials: "include", signal: AbortSignal.timeout(5000) });
+    if (!r.ok) return null;
+    const { connectors } = (await r.json()) as { connectors?: { displayName?: unknown; enabled?: unknown; request_ready?: unknown }[] };
+    return { ready: (connectors ?? []).filter((c) => c.enabled === true && c.request_ready === true && typeof c.displayName === "string").map((c) => c.displayName as string) };
+  } catch {
+    return null;
   }
+}
+
+function showQuickEntry(): void {
+  if (!quickWindow || quickWindow.isDestroyed()) quickWindow = createQuickWindow();
   quickWindow.setBounds(quickEntryBounds(screen.getDisplayNearestPoint(screen.getCursorScreenPoint()).workArea));
   quickWindow.show();
   quickWindow.focus();
@@ -421,13 +460,17 @@ function wireIpc(): void {
     return { ...(await settingsPayload()), ...(ok ? {} : { cage: "echec" }) };
   });
   ipcMain.handle("boby:quick-submit", async (e, raw: unknown) => {
-    if (!fromLocalPage(e, "quick.html")) return false;
+    if (!fromLocalPage(e, "quick.html")) return "echec";
     const text = quickEntryText(raw);
-    if (!text) return false;
-    const sent = await sendRequest(text);
-    // Échec : la saisie revient avec son texte, rien n'est perdu.
-    if (!sent) showQuickEntry();
-    return sent;
+    if (!text) return "echec";
+    // Échec : la saisie garde son texte, rien n'est perdu.
+    return sendRequest(text);
+  });
+  ipcMain.handle("boby:quick-info", (e) => (fromLocalPage(e, "quick.html") ? readyTeam() : null));
+  ipcMain.on("boby:quick-open", (e) => {
+    if (!fromLocalPage(e, "quick.html")) return;
+    quickWindow?.hide();
+    showMain();
   });
   ipcMain.on("boby:quick-close", (e) => {
     if (fromLocalPage(e, "quick.html")) quickWindow?.hide();
@@ -605,6 +648,7 @@ if (!app.requestSingleInstanceLock()) {
     const icon = nativeImage.createFromPath(join(ROOT, "assets", "trayTemplate.png"));
     icon.setTemplateImage(true);
     tray = new Tray(icon);
+    quickWindow = createQuickWindow();
     updateCounters();
     // Lancé à l'ouverture de session : boby attend dans la barre des menus, sans fenêtre.
     const atLogin = app.isPackaged && app.getLoginItemSettings().wasOpenedAtLogin === true;
