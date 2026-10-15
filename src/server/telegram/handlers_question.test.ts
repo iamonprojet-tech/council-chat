@@ -72,13 +72,14 @@ function askAttached(options: string[] = ["sobre", "punchy"]): { id: string; con
   return { id: r.question.id, conversationId: conv.id, msgId };
 }
 
-function callback(data: string, userId = USER_ID): TelegramUpdate {
+// S.6 — le bouton cliqué est sur le message de la dernière question posée.
+function callback(data: string, userId = USER_ID, msgId = nextMessageId - 1): TelegramUpdate {
   return {
     update_id: 1,
     callback_query: {
       id: "cb1",
       from: { id: userId, is_bot: false, username: "bibi" },
-      message: { message_id: QUESTION_MSG_ID, date: 0, chat: { id: CHAT_ID, type: "private" } },
+      message: { message_id: msgId, date: 0, chat: { id: CHAT_ID, type: "private" } },
       data,
     },
   };
