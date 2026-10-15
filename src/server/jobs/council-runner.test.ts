@@ -269,6 +269,31 @@ describe("runCouncilOnDiff — arrêt de la mission", () => {
     assert.equal(again.votes[0]!.error, "arrêt demandé");
   });
 
+  it("revue arrêtée après un premier PASS : aucun verdict exploitable pour l'application du patch (constat Codex P2)", async () => {
+    const pass = join(TMP, "revue-pass.sh");
+    writeFileSync(pass, `#!/bin/sh\necho '{"verdict":"PASS","findings":[],"next_action":"ok"}'\n`);
+    chmodSync(pass, 0o755);
+    const slow = join(TMP, "revue-lente-2.sh");
+    const pidFile = join(TMP, "lente-2.pid");
+    writeFileSync(slow, `#!/bin/sh\nsleep 30 &\necho $! > ${pidFile}\nwait\n`);
+    chmodSync(slow, 0o755);
+    process.env.BOBY_CLAUDE_BIN = pass;
+    process.env.BOBY_CODEX_BIN = slow;
+    const controller = new AbortController();
+    const armed = setInterval(() => {
+      let pid = "";
+      try { pid = readFileSync(pidFile, "utf8").trim(); } catch { /* pas encore écrit */ }
+      if (pid) { clearInterval(armed); controller.abort(); }
+    }, 10);
+    const { reviewPatchWithCouncil } = await import("../projects/review.ts");
+    const { getLatestCouncilVerdict } = await import("../db.ts");
+    const patch = { id: `patch-partiel-${Math.random()}`, diff_text: "x" } as Parameters<typeof reviewPatchWithCouncil>[0]["patch"];
+    const { session } = await reviewPatchWithCouncil({ patch, projectId: "p", agents: ["claude", "codex"], signal: controller.signal });
+    clearInterval(armed);
+    assert.deepEqual(session.votes.map((v) => v.verdict), ["PASS", "ERROR"]);
+    assert.equal(getLatestCouncilVerdict(patch.id), null, "la revue interrompue ne vaut pas PASS");
+  });
+
   it("un CLI déjà en timeout qui ignore SIGTERM est tué, groupe compris, par l'arrêt qui suit (constat Codex P2)", async () => {
     const bin = join(TMP, "revue-sourde.sh");
     const pidFile = join(TMP, "sourd.pid");

@@ -1973,6 +1973,9 @@ export function getLatestCouncilVerdict(jobId: string): CouncilVerdictLookup | n
          FROM council_sessions s
         WHERE s.job_id = ? AND s.finished_at IS NOT NULL
           AND EXISTS (SELECT 1 FROM council_votes v WHERE v.session_id = s.id AND v.verdict != 'ERROR')
+          -- Revue coupée par l'arrêt de la mission : jamais un verdict exploitable.
+          AND NOT EXISTS (SELECT 1 FROM audit_events a WHERE a.kind = 'patch.review.interrupted'
+                           AND json_extract(a.payload_json, '$.sessionId') = s.id)
         ORDER BY s.created_at DESC, s.rowid DESC
         LIMIT 1`,
     )
