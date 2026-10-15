@@ -186,8 +186,8 @@ describe("a_valider", () => {
       { id: "w5", status: "paused", confirm_id: "expiree", title: "Expirée", created_at: "x" },
     ] }, new Set(["cf"]));
     assert.deepEqual(items, [
-      { key: "workflow:w1", kind: "workflow", ref: "w1", title: "Classer", summary: "Workflow, étape à confirmer", at: "2026-10-14T08:00:00Z", target: null },
-      { key: "workflow:w4", kind: "workflow", ref: "w4", title: "Workflow", summary: "Workflow, étape à confirmer", at: "x", target: null },
+      { key: "workflow:w1", kind: "workflow", ref: "w1", title: "Classer", summary: "Workflow, étape à confirmer", at: "2026-10-14T08:00:00Z", target: null, version: "cf" },
+      { key: "workflow:w4", kind: "workflow", ref: "w4", title: "Workflow", summary: "Workflow, étape à confirmer", at: "x", target: null, version: "cf" },
     ]);
     assert.deepEqual(pausedWorkflowItems({ ok: false }, new Set()), []);
     // Le statut du serveur fait foi (il applique l'expiration), pas l'horloge du navigateur.

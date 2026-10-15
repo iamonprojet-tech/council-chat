@@ -474,8 +474,9 @@ export function AValiderV2({ onOpen }: AValiderV2Props): React.ReactElement {
   const visible = inTab(items ?? [], tab);
   const current = visible.find((i) => i.key === selected) ?? visible[0] ?? null;
   const currentKey = current ? current.key : null;
-  // État de l'élément vu par la liste : s'il change (proposition devenue étape en pause…), le détail est relu.
-  const currentState = current ? current.summary : null;
+  // État de l'élément vu par la liste : s'il change (proposition devenue étape en pause, nouvelle
+  // étape décidée ailleurs…), le détail est relu.
+  const currentState = current ? `${current.summary}|${current.version ?? ""}` : null;
   // Question affichée sans son texte complet : relue dès que /api/questions la fournit.
   const questionKnown = current !== null && current.kind === "question" && questions.some((q) => q.id === current.ref);
   // Élément affiché à l'instant : une réponse arrivée après un changement d'élément n'y écrit rien.

@@ -19,6 +19,8 @@ export interface InboxItem {
   at: string;
   /** Écran qui traite l'élément ; `null` : aucun écran dans le cockpit. */
   target: DayTarget | null;
+  /** Jeton d'état (confirmation d'une étape en pause) : s'il change, le détail est relu. */
+  version?: string;
 }
 
 export interface Fact {
@@ -369,7 +371,7 @@ export function pausedWorkflowItems(j: unknown, live: ReadonlySet<string>): Inbo
     .filter((w) => str(w.id) && w.status === "paused" && live.has(w.confirm_id as string) && typeof w.title === "string" && str(w.created_at))
     .map((w) => ({
       key: `workflow:${w.id as string}`, kind: "workflow" as const, ref: w.id as string, title: (w.title as string) || "Workflow",
-      summary: "Workflow, étape à confirmer", at: w.created_at as string, target: null,
+      summary: "Workflow, étape à confirmer", at: w.created_at as string, target: null, version: w.confirm_id as string,
     }));
 }
 
