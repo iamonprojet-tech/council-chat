@@ -75,6 +75,7 @@ describe("interface v2 : réponses en erreur", () => {
       const menu = page.getByRole("menu", { name: "Relancer avec" });
       assert.equal(await menu.getByRole("menuitem", { name: "Claude" }).count(), 0, "pas l'IA qui a échoué");
       await menu.getByText("Aucune autre IA disponible.").waitFor();
+      await page.keyboard.press("ArrowDown");
       // Menu vide : il a le focus, Échap le ferme quand même.
       await page.keyboard.press("Escape");
       await menu.waitFor({ state: "detached" });
@@ -95,6 +96,24 @@ describe("interface v2 : réponses en erreur", () => {
       const card = page.getByRole("region", { name: "Erreur de Claude" });
       await card.getByText("Claude est en pause jusqu'à 16:53:00.", { exact: true }).waitFor();
       await card.getByRole("button", { name: "Relancer" }).waitFor();
+    } finally {
+      await ctx.close();
+    }
+  });
+
+  it("arrêtée en direct : la réponse interrompue reste une réponse, sans carte d'erreur", async () => {
+    seed("er-4", [["Réponse précédente.", {}]], "done");
+    const { ctx, page } = await open([]);
+    try {
+      const box = page.getByRole("textbox", { name: "Message au conseil" });
+      await box.fill("E2E_STOP_PROBE à arrêter");
+      await box.press("Enter");
+      await page.getByText("Génération simulée en cours.").waitFor();
+      await page.getByRole("button", { name: "Arrêter", exact: true }).click();
+      await page.getByRole("button", { name: "Envoyer", exact: true }).waitFor();
+      await page.getByText("Réponse interrompue", { exact: false }).waitFor();
+      assert.equal(await page.locator(".v2-error").count(), 0);
+      await page.locator(".v2-turn").last().getByRole("button", { name: "Copier" }).waitFor();
     } finally {
       await ctx.close();
     }

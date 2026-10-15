@@ -769,6 +769,7 @@ export function App(): React.ReactElement {
                 ...x,
                 status: e.status,
                 thinking: e.thinking !== undefined ? e.thinking : x.thinking,
+                meta: e.meta ?? x.meta,
               }
             : x,
         ),

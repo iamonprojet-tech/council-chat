@@ -273,7 +273,8 @@ async function runConnector(
       messageId: msg.id,
       delta: content.trim().length > 0 ? `\n\n${marker}` : marker,
     });
-    emit({ type: "message.done", messageId: msg.id, status: "error", thinking: thinking || null });
+    // `meta` : l'interface distingue tout de suite une réponse interrompue d'un échec.
+    emit({ type: "message.done", messageId: msg.id, status: "error", thinking: thinking || null, meta });
     releaseProbeInFlight(c.id);
     log("orchestrator", { connector: c.id, round, status: "user_aborted", chars: content.length });
     return {
