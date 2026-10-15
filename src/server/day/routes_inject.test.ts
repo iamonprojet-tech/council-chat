@@ -41,7 +41,7 @@ function waitingRun(user_id: string, conversation_id: string, goal: string, conf
   return r;
 }
 function planToApprove(user_id: string, conversation_id: string, goal: string, confirmId = confirm(user_id)) {
-  const m = engine.createEngineRun({ conversation_id, goal });
+  const m = engine.createEngineRun({ conversation_id, goal, user_id });
   engine.updateEngineRun(m.id, { status: "awaiting_plan_approval", confirm_id: confirmId });
   return m;
 }

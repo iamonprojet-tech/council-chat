@@ -119,7 +119,7 @@ const evolve = (payload: unknown) => post("/api/engine/evolve-self", payload);
 async function waitForRunSettled(conversationId: string) {
   const deadline = Date.now() + 15_000;
   while (Date.now() < deadline) {
-    const run = listEngineRuns(conversationId, 1)[0];
+    const run = listEngineRuns(conversationId, "bibi", 1)[0];
     if (run && !["created", "planning"].includes(run.status)) return run;
     await new Promise((r) => setTimeout(r, 50));
   }

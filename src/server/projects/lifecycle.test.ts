@@ -309,7 +309,7 @@ describe("lifecycle.getProjectStatus", () => {
       inputs: { name: "Mon CLI", command_purpose: "do things" },
     });
     assert.ok(launched.ok);
-    const status = getProjectStatus(launched.project!.id);
+    const status = getProjectStatus(launched.project!.id, "bibi");
     assert.ok(status);
     assert.equal(status!.project.id, launched.project!.id);
     assert.ok(status!.last_workflow);
@@ -317,7 +317,7 @@ describe("lifecycle.getProjectStatus", () => {
   });
 
   it("retourne null pour un projet inexistant", () => {
-    assert.equal(getProjectStatus("nope"), null);
+    assert.equal(getProjectStatus("nope", "bibi"), null);
   });
 
   it("retourne la dernière Mission durable et son log borné sans inventer de workflow", () => {
@@ -330,7 +330,7 @@ describe("lifecycle.getProjectStatus", () => {
     });
     updateEngineRun(run.id, { status: "error", phase: "execute", error: "driver indisponible" });
 
-    const statusWithoutLog = getProjectStatus(project.id)!;
+    const statusWithoutLog = getProjectStatus(project.id, "bibi")!;
     assert.equal(statusWithoutLog.latest_mission?.log, null);
     assert.equal(statusWithoutLog.latest_mission?.log_truncated, false);
 
@@ -344,7 +344,7 @@ describe("lifecycle.getProjectStatus", () => {
       meta: { engine_run_id: run.id },
     });
 
-    const status = getProjectStatus(project.id)!;
+    const status = getProjectStatus(project.id, "bibi")!;
     assert.equal(status.project.status, "failed");
     assert.equal(status.last_workflow, null);
     assert.equal(status.latest_mission?.id, run.id);
