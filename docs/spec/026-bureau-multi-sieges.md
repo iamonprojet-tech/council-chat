@@ -1,0 +1,390 @@
+# 026 : Le bureau multi-sièges (voir le vrai travail de chaque salarié dans boby, et rien d'autre)
+
+- **Statut** : draft, **à valider par Bibi**, puis **à faire relire par un juriste avant la vente**
+  de l'offre Équipe. Spec seule : aucun code tant que cette spec, la note juridique (PR B0 de la
+  spec 023) et la spec 014 (comptes et sièges) ne sont pas validées.
+- **Auteur** : session 7 « Le bureau v3 », 15 octobre 2026.
+- **Date** : 2026-10-15
+- **Lien PR** : <à remplir au merge>
+- **Prolonge** : spec 023, **Partie B « Bureau d'entreprise (offre Équipe) »** (B.1 à B.8, C.3,
+  C.4, Gates, Ordre de livraison B0 à B6). Cette spec ne remplace pas la 023 : elle précise le
+  modèle de comptes et de droits, réécrit la table des niveaux de B.2 en rôles explicites comme
+  la décision D17 l'exige (023, B.2 et « Décisions de Bibi », D17), ajoute les projets partagés
+  (décision 4 du 15 octobre) et fournit les livrables juridiques pour le client. Chaque écart avec
+  la 023 est signalé par **« Écart avec la 023 »**.
+- **Dépend de** : spec 014 (non rédigée : aucun fichier `docs/spec/*014*` sur `origin/main` au
+  commit `7a66b42`, vérifié le 15/10/2026 ; le plan `docs/PLAN_ATTAQUE_BOBY_2026-2027.md` §4-E la
+  décrit comme « packaging et onboarding », multi-sièges compris), specs 011 (budgets et
+  validations par un responsable) et 017 (quotas par siège).
+- **Code lu** : `origin/main` au commit `7a66b42` (fichier:ligne plus bas, section 8).
+
+---
+
+## 1. Contexte : la décision 4 de Bibi (15 octobre 2026)
+
+Décision 4 (`DECISIONS_BIBI_V3_20261015.md`, hors dépôt), reprise telle quelle : « Vie de bureau :
+pas d'activité inventée. Elle doit être reliée à chaque projet, en temps réel, aux IA ; et pour une
+entreprise multi-sièges, chaque salarié : ce qu'il fait. » Traduction retenue : **la scène montre
+le vrai travail, projet par projet, IA et humains** ; pour une entreprise, chaque salarié abonné a
+son poste et l'on voit **ce qu'il fait dans boby**.
+
+Le même document ajoute un « point d'attention légal » : montrer ce que fait chaque salarié est un
+dispositif de suivi de l'activité des salariés ; il faut l'information préalable de chacun, la
+consultation du CSE, la proportionnalité, et pas de surveillance permanente. La conception
+proposée y est déjà : seule l'activité dans boby, jamais le poste de travail, visible par le
+salarié lui-même, réglable par l'entreprise, mention et modèle de note fournis au client.
+
+Cette spec respecte aussi la précision de Bibi du 13 octobre (023, en-tête et B.1) : « ce n'est
+pas une IA pour gérer des salariés, mais un outil où l'on peut voir où en est chaque salarié dans
+boby, et pas autre chose ».
+
+## 2. Non-goals (ce que le bureau multi-sièges ne fera jamais)
+
+- **Rien du poste de travail** : ni frappes, ni souris, ni captures d'écran, ni liste
+  d'applications ouvertes, ni navigation web hors boby, ni présence (« en ligne », « absent »,
+  « inactif depuis »), ni heures de connexion, ni temps passé, ni localisation, ni webcam, ni
+  micro. boby n'installe aucun agent de surveillance sur l'ordinateur du salarié.
+- **Aucune IA n'évalue un salarié** (023, B.1 point 1) : pas de score, de note, de classement, de
+  comparaison, de moyenne, de résumé par IA de la journée d'un salarié, de déduction d'humeur ou
+  d'émotion (023, B.2 « Jamais »). La vue d'équipe est calculée par du code déterministe.
+- **Pas d'indicateur d'inactivité ni de productivité par personne** (023, B.6, sanctions CNIL).
+- **Pas d'historique de l'activité d'un salarié dans la vue d'équipe**, pas d'export, pas de
+  webhook, pas d'accès des IA à ces données (023, B.5).
+- **Pas de nouvelle activité inventée** pour « faire vivant » (023, Non-goals ; décision 4).
+
+## 3. Modèle
+
+### 3.1 Objets
+
+| Objet | Définition | Où il est créé |
+|---|---|---|
+| **Compte d'entreprise** | l'abonnement Équipe d'une entreprise ; porte ses réglages (section 5), ses attestations (023, B.5) et la liste de ses sièges | spec 014 |
+| **Siège** | une personne nommée de l'entreprise, avec son compte de connexion personnel (jamais partagé : la CNIL a sanctionné un compte administrateur partagé, section 6), ses propres IA, clés et quotas (023, B.7 ; plan §8 : boby ne mutualise jamais un abonnement) | spec 014 |
+| **Rôle** | un ou plusieurs par siège : **salarié** (tous), **responsable**, **administrateur** | section 3.2 |
+| **Rattachement** | lien explicite « responsable → salariés », posé par un administrateur | écran Équipe (023, B.4) |
+| **Projet personnel** | projet créé par un salarié pour lui ; privé, toujours | existant (table `projects`), à rattacher à un siège |
+| **Projet partagé** | projet dont les **membres** sont désignés par un responsable ou un administrateur ; ses travaux sont visibles des membres (section 3.4) | nouveau |
+| **Travail** | une tâche lancée dans boby (run agentique, mission, workflow, ordre de travail, conversation de council), avec l'IA ou les IA qui y travaillent | existant (023, A.5) |
+
+### 3.2 Rôles
+
+- **Salarié** : son bureau complet (023, partie A), ses projets personnels, les projets partagés
+  dont il est membre, son miroir « Ce que voit mon responsable » et le journal « Qui a consulté
+  mon poste » (023, B.3).
+- **Responsable** : en plus, la vue d'équipe des **seuls** salariés qui lui sont rattachés, au
+  niveau de détail en vigueur, et les validations qui l'attendent (023, B.2). Il ne voit pas les
+  salariés d'un autre responsable.
+- **Administrateur** : réglages de l'entreprise, sièges, rattachements, membres des projets
+  partagés, attestations (023, B.4, B.5). **Il ne voit aucun poste** s'il n'est pas aussi
+  responsable (023, C.4).
+- L'éditeur de boby (Bibi) n'a accès à aucun poste d'aucune entreprise.
+
+### 3.3 Qui voit quoi (matrice ; par défaut, le plus restrictif)
+
+Cette matrice remplace la table des niveaux de 023 B.2 par des rôles explicites (décision D17).
+**Écart avec la 023** : le niveau 3 de B.2 (« un travail que le salarié a lui-même partagé ») est
+conservé, mais il n'est plus le seul moyen de rendre un travail visible : les **projets partagés**
+(section 3.4) organisent l'accès par rôle, comme D17 le demande.
+
+Légende : **oui** ; **non** ; **N1/N2** = selon le niveau de détail choisi par l'entreprise
+(section 5 ; N1 par défaut) ; **partagé** = seulement si le salarié a partagé ce travail.
+
+| Donnée | Le salarié lui-même | Membre d'un même projet partagé | Responsable rattaché | Administrateur (non responsable) | Autres salariés | Éditeur boby, IA |
+|---|---|---|---|---|---|---|
+| Nom affiché et avatar choisi par le salarié (initiales par défaut) | oui | selon réglage (défaut : « un membre du projet ») | oui | oui (liste des sièges) | non | non |
+| État présent de ses travaux, par IA (au repos, en cours, attend une validation, bloqué, terminé) | oui | oui, pour les travaux **de ce projet** | oui (N1) | non | non | non |
+| Nombre de travaux par état | oui | non | oui (N1) | non | non | non |
+| Titre du travail en cours et numéro d'étape | oui | oui, pour les travaux de ce projet | N2 seulement | non | non | non |
+| Détail d'un travail (plan, fichiers, outils, coût du run, A.5 de la 023) | oui | oui, pour les travaux de ce projet | partagé seulement | non | non | non |
+| Budget du mois utilisé / plafond, quotas par fournisseur | oui | non | oui, si l'entreprise l'affiche (023, B.4) | non | non | non |
+| Validations qui attendent le responsable | oui | non | oui, avec l'effet résolu (spec 011) | non | non | non |
+| Conversations, réponses des IA, mémoire, brouillons, fichiers personnels | oui | non | **non, jamais** | non | non | non |
+| Projets personnels | oui | non | **non, jamais** | non | non | non |
+| Horodatage de ses actions, historique de son activité | oui (dans son espace) | non | **non, jamais** (seul l'âge d'une validation en attente) | non | non | non |
+| Journal des consultations de son poste | oui | non | non | non | non | non |
+| Niveau en vigueur, notice d'information, date d'information, préavis en cours | oui | oui | oui | oui | oui | non |
+
+Règles :
+
+1. **Par défaut, le plus restrictif** : niveau N1, aucun projet partagé, aucun travail partagé,
+   quotas affichés (ils servent au coût, finalité déclarée), vue d'équipe **désactivée** tant que
+   les attestations de 023 B.5 manquent.
+2. **Ce que voit le salarié de lui-même** : toujours **au moins** tout ce que n'importe qui d'autre
+   voit de lui, au même instant, au même niveau, champ pour champ (miroir de 023 B.3, critère
+   « Miroir » de 023 B.8). Une donnée qu'il ne pourrait pas voir ne peut être montrée à personne.
+3. **Minimisation à la source** : le serveur ne calcule et n'envoie que les champs autorisés par
+   la matrice pour le destinataire (023, B.5 et C.3) ; un client web modifié n'obtient rien de plus.
+4. Les droits sont **relus à chaque émission**, pas seulement à l'abonnement (023, C.3) : un
+   rattachement retiré coupe l'accès tout de suite.
+
+### 3.4 Projets partagés (« projet par projet », décision 4)
+
+- Un projet partagé a une liste de membres ; la scène du projet montre les IA qui y travaillent et,
+  pour chaque travail, « un membre du projet » par défaut ; l'entreprise peut choisir d'afficher le
+  nom de la personne qui l'a lancé (pour savoir à qui demander), avec la même information
+  préalable et le même délai que tout élargissement (section 5).
+- Ce que voient les membres, c'est le **travail du projet**, pas l'activité d'une personne : aucune
+  vue « tout ce que fait Paul » n'est reconstruite à partir des projets partagés (pas de filtre par
+  personne, pas de compteur par personne, pas de tri par personne).
+- Un salarié voit toujours la liste des projets partagés dont il est membre et qui peut y voir
+  ses travaux.
+- Lancer un travail dans un projet partagé est un choix visible : le sélecteur de projet affiche
+  « visible par les membres de ce projet » avant l'envoi.
+- **Question ouverte** (section 11, Q2) : ce défaut prudent est-il le bon ?
+
+## 4. Périmètre : seulement l'activité dans boby
+
+**Entre dans le bureau multi-sièges** (et nulle part ailleurs) : les travaux lancés dans boby, leur
+état présent, les IA qui y travaillent et ce qu'elles font (événements réels de 023 A.3), les
+décisions en attente dans « À valider », les projets, les budgets et quotas.
+
+**N'y entre jamais** : tout ce qui est listé en section 2, et en particulier tout ce qui concerne
+le poste de travail ou la présence de la personne. Une IA « au repos » sur le poste d'un salarié
+ne dit **rien** du salarié : le libellé est celui de l'IA (« au repos »), jamais « inactif ».
+
+**Aucune IA n'évalue un salarié** (023, B.1) : le module de la vue d'équipe n'importe aucun
+connecteur, aucun pilote d'IA, ni la petite IA de la spec 020 (critère « Aucune IA » de 023 B.8).
+
+## 5. Réglages par l'entreprise, information préalable et délai
+
+Réglages (écran Équipe, administrateur seulement, 023 B.4) :
+
+| Réglage | Valeurs | Défaut |
+|---|---|---|
+| Vue d'équipe | désactivée / activée (seulement après attestations, 023 B.5) | désactivée |
+| Niveau de détail pour les responsables | N1 (états et nombres) / N2 (N1 + titre et étape) ; le détail d'un travail reste « partagé seulement » | N1 |
+| Afficher budgets et quotas aux responsables | oui / non | oui |
+| Plage horaire d'affichage (hors plage : postes « hors service », sans état) | heures de début et de fin | 8 h à 19 h (proposé, à valider) |
+| Projets partagés | membres par projet ; nom de qui a lancé un travail affiché ou non | aucun ; nom non affiché |
+| Conservation du journal des consultations | en mois | 12 mois (023 B.5, à valider) |
+
+**Écart avec la 023** : le niveau « 3 » de B.2 n'est plus un réglage de l'entreprise ; c'est
+toujours le choix du salarié, travail par travail, retirable (« Partager avec mon responsable »).
+
+**Information préalable et délai** (reprend 023 B.5, décision D18) :
+
+1. L'activation est refusée tant que l'administrateur n'a pas attesté : la date d'information des
+   salariés et la notice remise (modèle en 7.2) ; l'effectif ; au moins 50 salariés : la date de
+   consultation du CSE (éléments en 7.3) ; la mise à jour du registre (fiche en 7.4). boby
+   enregistre, horodate et audite ces déclarations, et les montre aux salariés ; il ne peut pas
+   les vérifier.
+2. **Délai avant entrée en vigueur** : l'activation, un niveau plus détaillé, l'affichage des
+   quotas ou l'élargissement de la plage ne prennent effet qu'après un délai affiché à chaque
+   salarié concerné : **15 jours proposés** (valeur de 023 B.5, à valider par le juriste). Pendant
+   ce délai, le salarié voit la date d'effet et le nouveau texte de la notice.
+3. Un réglage plus restrictif s'applique tout de suite.
+4. Chaque élargissement redemande les attestations (D18 : un préavis ne remplace pas une nouvelle
+   vérification).
+
+## 6. Cadre légal français (vérifié sur le web le 15 octobre 2026)
+
+Sources consultées le **15/10/2026** sur Légifrance et sur le site de la CNIL. Citations courtes
+et exactes ; ce qui n'a pas pu être vérifié ce jour est marqué **non vérifié**. Cette section
+complète 023 B.6 (vérifiée le 13/10/2026), qui reste valable. **Ce n'est pas un avis juridique.**
+
+| Texte | Citation exacte (source, consultée le 15/10/2026) | Conséquence pour boby |
+|---|---|---|
+| Code du travail **L1222-4** (version en vigueur depuis le 01/05/2008) | « Aucune information concernant personnellement un salarié ne peut être collectée par un dispositif qui n'a pas été porté préalablement à sa connaissance. » https://www.legifrance.gouv.fr/codes/article_lc/LEGIARTI000006900861 | activation bloquée sans attestation d'information ; notice toujours visible ; délai avant entrée en vigueur (section 5) |
+| Code du travail **L2312-38**, 3e alinéa (en vigueur depuis le 01/01/2018) | le comité est informé et consulté, préalablement à la décision de mise en œuvre, « sur les moyens ou les techniques permettant un contrôle de l'activité des salariés ». https://www.legifrance.gouv.fr/codes/article_lc/LEGIARTI000035610275 ; l'article est rangé dans la section « Attributions du comité social et économique dans les entreprises d'au moins cinquante salariés » (même page) | au moins 50 salariés : consultation du CSE attestée avant activation ; boby fournit les éléments (7.3). On traite la vue d'équipe comme un moyen de contrôle de l'activité, même sans IA (comme 023 B.6) |
+| Code du travail **L1121-1** (en vigueur depuis le 01/05/2008) | « Nul ne peut apporter aux droits des personnes et aux libertés individuelles et collectives de restrictions qui ne seraient pas justifiées par la nature de la tâche à accomplir ni proportionnées au but recherché. » https://www.legifrance.gouv.fr/codes/article_lc/LEGIARTI000006900785 | une seule finalité (suivre l'avancement des travaux boby et leurs coûts) ; N1 par défaut ; rien du poste de travail |
+| **RGPD art. 5.1.c** (minimisation) | données « adéquates, pertinentes et limitées à ce qui est nécessaire au regard des finalités pour lesquelles elles sont traitées » https://www.cnil.fr/fr/reglement-europeen-protection-donnees/chapitre2 | matrice 3.3, minimisation côté serveur |
+| **RGPD art. 5.1.e** (conservation) | conservées « pendant une durée n'excédant pas celle nécessaire au regard des finalités pour lesquelles elles sont traitées » (même page) | vue d'équipe = état présent, sans historique ; journal des consultations purgé selon le réglage |
+| **RGPD art. 6.1** (base légale) | 6.1.f : « le traitement est nécessaire aux fins des intérêts légitimes poursuivis par le responsable du traitement ou par un tiers » (même page) | base légale probable : intérêt légitime de l'employeur. **Non vérifié** : la page CNIL sur le contrôle de l'activité ne nomme pas de base légale ; à confirmer par le juriste |
+| **RGPD art. 13** (information) | informations à fournir « Lorsque des données à caractère personnel relatives à une personne concernée sont collectées auprès de cette personne », dont « la durée de conservation » (13.2.a) https://www.cnil.fr/fr/reglement-europeen-protection-donnees/chapitre3 | contenu du modèle de notice (7.2) |
+| **RGPD art. 15** (droit d'accès) | « La personne concernée a le droit d'obtenir du responsable du traitement la confirmation que des données » la concernant sont traitées (même page) | miroir et journal des consultations (023 B.3) ; la demande d'accès formelle reste à traiter par l'entreprise |
+| **RGPD art. 21.1** (opposition) | droit de « s'opposer à tout moment, pour des raisons tenant à sa situation particulière, à un traitement » fondé sur l'intérêt légitime (même page) | à mentionner dans la notice ; traitement par l'entreprise |
+| **RGPD art. 30.1** (registre) | les responsables « tiennent un registre des activités de traitement effectuées sous leur responsabilité. » https://www.cnil.fr/fr/reglement-europeen-protection-donnees/chapitre4 | fiche de registre fournie (7.4) |
+| **RGPD art. 35.1 et 35.4** (AIPD) | AIPD quand un traitement « est susceptible d'engendrer un risque élevé pour les droits et libertés des personnes physiques » ; « L'autorité de contrôle établit et publie une liste des types d'opérations de traitement » soumis à AIPD (même page) | voir ligne suivante |
+| **CNIL, liste des traitements soumis à AIPD** (délibération n° 2018-327 du 11/10/2018) | vise les « Traitements ayant pour finalité de surveiller de manière constante l'activité des employés concernés » https://www.cnil.fr/sites/cnil/files/atoms/files/liste-traitements-aipd-requise.pdf | boby ne vise pas une surveillance constante (état présent dans boby seulement, plage horaire, pas de poste de travail), mais une scène en temps réel peut être lue comme telle : **AIPD recommandée par prudence** ; boby fournit les éléments (7.4) ; à trancher par le juriste |
+| **RGPD art. 28.1** (sous-traitant) | recours seulement à « des sous-traitants qui présentent des garanties suffisantes » https://www.cnil.fr/fr/reglement-europeen-protection-donnees/chapitre4 | si boby est hébergé par l'éditeur, contrat de sous-traitance (023 B.6, spec 016) |
+| **CNIL, « Travail, ressources humaines : le contrôle de l'activité des personnes employées »** (page datée du 09/07/2026) | « Une surveillance constante est excessive » ; l'employeur doit « définir clairement l'objectif du contrôle et son périmètre » ; un outil « ne doit pas poursuivre un autre objectif caché » ; s'assurer qu'« il n'existe pas de moyen moins intrusif » ; dispositif « porté à la connaissance des personnes concernées, préalablement à sa mise en place » ; CSE consulté « dans les entreprises privées de 50 salariés et plus ». https://www.cnil.fr/fr/controle-de-lactivite-des-personnes-employees | pas de surveillance permanente : état présent, plage horaire, aucun poste de travail ; finalité unique écrite dans la notice et les CGV |
+| **CNIL, sanction de 40 000 €** (SAN-2024-021 du 19/12/2024, publiée le 04/02/2025) | logiciel servant à « mesurer nominativement les temps qu'elle considérait comme des temps « d'inactivité » des salariés » ; manquements : minimisation, base légale, information, sécurité (compte administrateur partagé), absence d'AIPD https://www.cnil.fr/fr/surveillance-excessive-des-salaries-sanction-de-40-000-euros-entreprise-secteur-immobilier | rien d'« inactivité » nulle part ; comptes nominatifs ; AIPD fournie |
+
+**Non vérifié ce jour** (à faire par le juriste) : le droit à la déconnexion et la plage horaire
+(déjà signalé par 023 B.6, point 5) ; les durées de conservation recommandées par la CNIL pour ce
+type de journal ; les règles des autres pays de l'UE ; l'analyse AI Act de 023 B.6 (non refaite ici,
+inchangée : la vue n'utilise aucune IA).
+
+## 7. Livrables pour le client
+
+Textes à relire par le juriste avant la vente. Ils s'adressent au client : vouvoiement.
+
+### 7.1 Mention dans l'écran
+
+- **Dans le bureau du salarié** (permanente, discrète, cliquable) : « Votre responsable voit l'état
+  de vos travaux dans boby (niveau 1 : états et nombres). Il ne voit ni vos conversations, ni vos
+  projets personnels, ni rien de votre ordinateur. [Ce que voit mon responsable] [Qui a consulté
+  mon poste] [Notice de l'entreprise] »
+- **Dans la vue d'équipe du responsable** (en tête) : « Vous voyez l'état présent des travaux boby
+  des personnes qui vous sont rattachées. Cette vue sert à suivre l'avancement et les coûts ; elle
+  ne doit pas servir à évaluer, noter ou sanctionner. Chaque consultation est visible par la
+  personne concernée. »
+- **Pendant un délai avant entrée en vigueur** : « À partir du {date}, votre responsable verra
+  aussi {changement}. [Lire la notice] »
+- **Dans un projet partagé**, au lancement : « Ce travail sera visible par les {n} membres de ce
+  projet. »
+
+### 7.2 Modèle de note d'information aux salariés
+
+> **Objet : information sur la vue d'équipe de boby**
+>
+> Madame, Monsieur,
+>
+> À partir du {date d'effet}, {entreprise} utilise la vue d'équipe de boby. Nous vous en informons
+> avant sa mise en place, conformément à l'article L1222-4 du Code du travail.
+>
+> **À quoi elle sert** : suivre l'avancement des travaux réalisés dans boby et leurs coûts. Elle
+> ne sert pas à évaluer, noter, classer ou sanctionner, et aucune IA n'analyse votre travail.
+>
+> **Ce que voit votre responsable ({nom ou fonction})** : {niveau 1 : l'état présent de vos
+> travaux boby (en cours, en attente, bloqué, terminé) et leur nombre / niveau 2 : en plus, le
+> titre du travail en cours et son étape} ; {votre budget et vos quotas boby} ; les validations
+> que vous lui soumettez ; le détail d'un travail seulement si vous le partagez vous-même.
+>
+> **Ce qu'il ne voit jamais** : vos conversations avec les IA, vos projets personnels, l'heure de
+> vos actions, votre historique, et rien de votre ordinateur (ni frappes, ni écran, ni
+> applications, ni navigation, ni présence).
+>
+> **Projets partagés** : les membres d'un projet partagé voient les travaux de ce projet.
+>
+> **Quand** : de {heure} à {heure} les jours ouvrés ; en dehors, votre poste apparaît « hors
+> service ».
+>
+> **Conservation** : la vue montre l'état présent, sans historique. Le journal des consultations
+> de votre poste est conservé {n} mois.
+>
+> **Vos droits** : vous voyez à tout moment, dans boby, exactement ce que voit votre responsable
+> et qui a consulté votre poste. Vous pouvez exercer vos droits d'accès, de rectification et
+> d'opposition (articles 15, 16 et 21 du RGPD) auprès de {contact / DPO}, et saisir la CNIL.
+>
+> **Base légale** : {intérêt légitime de l'entreprise : suivi des travaux et maîtrise des coûts —
+> à confirmer par votre conseil}.
+>
+> {CSE consulté le {date} / entreprise de moins de 50 salariés}.
+
+### 7.3 Éléments pour la consultation du CSE (au moins 50 salariés)
+
+Dossier fourni par boby, à compléter par l'entreprise : finalité unique (7.2) ; liste exhaustive
+des données affichées et des données jamais affichées (matrice 3.3, section 2) ; qui y accède
+(rôles 3.2, rattachements) ; plage horaire ; niveau choisi et procédure d'élargissement (délai,
+nouvelles attestations) ; garanties techniques (minimisation côté serveur, miroir, journal des
+consultations, aucune IA, pas d'export) ; durée de conservation ; hébergement et sous-traitance ;
+interdiction contractuelle d'usage évaluatif (CGV, 023 B.5) ; date prévue de mise en œuvre,
+postérieure à l'avis du CSE.
+
+### 7.4 Fiche de registre des traitements (modèle)
+
+| Champ (RGPD art. 30) | Contenu proposé |
+|---|---|
+| Nom du traitement | Vue d'équipe boby (suivi des travaux réalisés dans boby) |
+| Responsable du traitement | {entreprise cliente} |
+| Sous-traitant | {éditeur de boby, si hébergé ; sinon néant} |
+| Finalité | suivre l'avancement des travaux boby et leurs coûts ; exclut toute évaluation des personnes |
+| Base légale | {intérêt légitime, art. 6.1.f — à confirmer} |
+| Personnes concernées | salariés titulaires d'un siège boby |
+| Données | nom affiché, avatar choisi, état présent des travaux, nombre par état, {titre et étape (N2)}, budget et quotas, validations soumises, journal des consultations |
+| Destinataires | responsables rattachés ; membres des projets partagés (travaux du projet) |
+| Durées | état présent : non conservé ; journal des consultations : {n} mois ; attestations : {durée à fixer} |
+| Transferts hors UE | {selon hébergement et fournisseurs d'IA du salarié — à compléter} |
+| Sécurité | comptes nominatifs, rôles, droits relus à chaque envoi, audit chaîné, minimisation côté serveur |
+| AIPD | {réalisée le … / non requise, motif} — boby fournit description, matrice et garanties |
+
+## 8. Ce qui existe aujourd'hui (mono-utilisateur)
+
+Vérifié sur `origin/main` au commit `7a66b42` :
+
+- **Un seul secret de connexion** : un token maître dans le Keychain
+  (`src/server/auth.ts:1-3`, `ensureAuthToken` l.27), vérifié par `POST /api/auth/login`
+  (`src/server/app.ts:979-984`). Les sessions (`auth_sessions`, `src/server/db.ts:138-143`) n'ont
+  **aucune colonne utilisateur**.
+- **`user_id` présent mais figé** : des tables ont une colonne `user_id` (`tools_credentials`,
+  `workflows`, `agentic_runs`, `media_generations`…, `db.ts:528`, `636`, `721`), mais sa valeur vaut
+  `"bibi"` en dur (`src/server/orchestrator.ts:325`) ou vient d'un **en-tête envoyé par le client**
+  `x-boby-user`, avec `"bibi"` par défaut (`src/server/workflows/routes.ts:38-42` ; même patron
+  dans `day/routes.ts:215`, `broker/routes.ts:14`, `media/routes.ts:19`, `integrations/routes.ts:7`,
+  `connectors_marketplace/routes.ts:52`, `mcp/gateway/routes.ts:118`, `mcp/gateway/routes_v2.ts:109`,
+  `oauth/routes.ts:22`). **Acceptable en mono-utilisateur, inacceptable en multi-sièges** : un
+  salarié pourrait se faire passer pour un autre en changeant l'en-tête (risque R1).
+- **Projets sans propriétaire ni membres** : table `projects` (`db.ts:214-223`).
+- **Diffusion à tous** : `broadcast` écrit sur toutes les sockets (`app.ts:833-842`) ;
+  `authedSockets` relie une socket à une session, pas à une personne (`app.ts:800-810`), comme
+  023 C.3 le relevait.
+- **Écran** : le bureau ne connaît qu'un humain, « Vous » (`src/web/components/claude/Bureau.tsx:333`,
+  `src/web/components/claude/ShellV2.tsx:168`, avatar `src/web/lib/user_avatar.ts:88`).
+- **Spec 014** : non rédigée (en-tête).
+
+## 9. Découpage futur en PR (aucun code maintenant)
+
+Ordre proposé ; chaque PR ≤ 400 lignes tests compris (023, Ordre de livraison), gates OFF.
+Les PR B0 à B6 de la 023 restent valables ; les lignes « S » sont ajoutées par cette spec.
+
+| # | Contenu | Dépend de |
+|---|---|---|
+| B0 (023) | note juridique validée, notice (7.2), éléments CSE (7.3), fiche registre (7.4), AIPD type | juriste |
+| S0 | rédiger la spec 014 (comptes d'entreprise, sièges, rôles, rattachements, cycle de vie d'un siège, coffre par siège) | validation de cette spec |
+| S1 | comptes nominatifs : table des sièges, connexion par personne, session → siège | S0 |
+| S2 | `user_id` dérivé de la session sur toutes les routes listées en section 8 ; en-tête `x-boby-user` refusé en mode Équipe (test : un en-tête forgé ne change pas l'utilisateur) | S1 |
+| B1 (023) | routage WebSocket par destinataire (`sendTo`, abonnement vérifié) | S1 |
+| S3 | projets : propriétaire, projets partagés, membres, sélecteur « visible par … » | S2 |
+| B2 (023) | projection d'équipe minimisée selon la matrice 3.3, schéma strict, liste noire de champs | B1, S3 |
+| S4 | scène par projet partagé (IA et humains du projet) | B2 |
+| B3, B4, B5, B6 (023) | vue d'équipe, miroir et journal, réglages et attestations avec délai (section 5), validations et budgets | B2, B0 |
+| S5 | textes de la section 7.1 dans l'écran, notice de l'entreprise consultable | B5 |
+
+## 10. Risques
+
+- **R1, usurpation d'identité** par l'en-tête `x-boby-user` (section 8). *Parade* : S2 avant tout
+  multi-sièges.
+- **R2, fuite entre salariés** par `broadcast`. *Parade* : B1 bloquante (023), tests à trois sessions.
+- **R3, reconstitution d'une surveillance** à partir des projets partagés (compter ou filtrer par
+  personne). *Parade* : règles de 3.4, liste noire de champs (023 B.8), pas d'export.
+- **R4, glissement vers l'évaluation** (demande client de classement, de temps passé, de résumé par
+  IA). *Parade* : interdit (023 B.1, D16), CGV, toute demande passe par Bibi.
+- **R5, « temps réel » lu comme surveillance constante** (liste AIPD de la CNIL). *Parade* : état
+  présent seulement, plage horaire, N1 par défaut, AIPD fournie ; avis du juriste.
+- **R6, attestations fausses** : boby ne peut pas vérifier l'information ni le CSE. *Parade* :
+  attestations horodatées, visibles des salariés, responsabilité contractuelle du client.
+- **R7, salariés hors de France** : règles d'information et de consultation différentes. *Parade* :
+  offre Équipe vendue en France d'abord ; question au juriste.
+
+## 11. Questions ouvertes pour Bibi
+
+1. **Q1 — « ce qu'il fait »** : la décision 4 dit « chaque salarié : ce qu'il fait ». Cette spec
+   garde le niveau N1 par défaut de la 023 (états et nombres, sans titre). Voulez-vous que N2
+   (titre et étape) soit possible, et faut-il un niveau plus détaillé que N2 pour le responsable,
+   ou le détail reste-t-il « partagé par le salarié seulement » ?
+2. **Q2 — projets partagés** : par défaut « un membre du projet » (le plus restrictif), le nom de
+   qui a lancé un travail seulement si l'entreprise le choisit ; ou le nom affiché d'office, plus
+   utile pour collaborer ?
+3. **Q3 — qui crée les projets partagés** : responsable et administrateur (proposé), ou aussi un
+   salarié qui invite des collègues ?
+4. **Q4 — délai** : 15 jours avant entrée en vigueur (proposé par la 023), à confirmer avec le
+   juriste.
+5. **Q5 — plage horaire par défaut** : 8 h à 19 h proposé ; ou aucune vue hors des horaires que
+   l'entreprise déclare ?
+6. **Q6 — AIPD** : la fournir systématiquement aux clients (proposé), même si le juriste la juge
+   non obligatoire ?
+
+## 12. À faire relire par un juriste avant la vente
+
+Reprend la liste de 023 B.6 (points 1 à 8) et ajoute : (9) la matrice 3.3 et les projets
+partagés (3.4) au regard de L1121-1 ; (10) la base légale (art. 6.1.f) et le droit d'opposition
+(art. 21) ; (11) l'obligation ou non d'une AIPD au regard de la liste CNIL (« surveiller de
+manière constante ») ; (12) les quatre livrables de la section 7, mot pour mot ; (13) le délai
+avant entrée en vigueur et la plage horaire ; (14) les durées de conservation (journal,
+attestations). Aucune vente de l'offre Équipe avant cet avis écrit (décision D19 de la 023).
+
+## 13. Critères d'acceptation (de cette spec, pour la suite)
+
+S'ajoutent à 023 B.8 :
+
+- [ ] Un test d'API vérifie la matrice 3.3 ligne par ligne pour chaque rôle (salarié, membre,
+      responsable rattaché, responsable non rattaché, administrateur).
+- [ ] Le miroir du salarié contient toujours au moins les champs vus par n'importe quel autre
+      rôle sur lui (test de sur-ensemble).
+- [ ] Un en-tête `x-boby-user` forgé ne change pas l'utilisateur en mode Équipe (S2).
+- [ ] Aucun champ lié au poste de travail ou à la présence (liste noire : `idle`, `inactive`,
+      `presence`, `online`, `keystroke`, `screenshot`, `app`, `url`, `last_seen`) dans les schémas
+      de la vue d'équipe et des projets partagés.
+- [ ] Un élargissement de réglage ne prend effet qu'après le délai et de nouvelles attestations ;
+      un resserrement prend effet tout de suite.
