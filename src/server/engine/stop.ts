@@ -25,6 +25,7 @@ import { missionCost } from "../billing/task_cost.ts";
 import { appendLeaseEvent, getMissionLease } from "../continuity/lease.ts";
 import { appendRunLifecycleTransition, getRunLifecycle } from "../continuity/run-lifecycle.ts";
 import { canonicalJson } from "../continuity/canonical.ts";
+import { abandonPendingRecoveryForTerminalLocked, getRecovery } from "../continuity/recovery.ts";
 
 const TERMINAL: ReadonlySet<EngineRunStatus> = new Set(["done", "aborted", "error", "interrupted"]);
 // Statuts que la reprise Continuity refuse (recovery.ts, lease.ts) : `interrupted` reste reprenable.
@@ -163,7 +164,9 @@ type ContinuityStop = {
  *     effet incertain, que plus rien ne peut quarantiner ; le bail reste, compté.
  * Appelée AVANT de couper l'exécution d'ici : le fencing tombe tout de suite et
  * un refus ne suit jamais un arrêt déjà envoyé.
- * null = finalisation Continuity engagée : rien n'est touché.
+ *   - reprise en attente du Gate abandonnée comme Continuity le fait pour une
+ *     mission devenue terminale (run FAILED, recovery ABANDONED, tête QUARANTINED).
+ * null = finalisation Continuity engagée, ou gagnée avant le verrou : rien n'est touché.
  */
 function stopUnderContinuity(id: string): ContinuityStop | null {
   const now = new Date().toISOString();
@@ -173,7 +176,8 @@ function stopUnderContinuity(id: string): ContinuityStop | null {
     const writers = (db.prepare(
       "SELECT run_id FROM continuity_mission_runs WHERE mission_id=? AND state='ACTIVE'",
     ).all(id) as { run_id: string }[]).map((r) => r.run_id);
-    if (writers.some((w) => getRunLifecycle(w)?.to_state === "FINALIZING")) {
+    if (writers.some((w) => getRunLifecycle(w)?.to_state === "FINALIZING")
+        || (current.status === "done" && writers.length === 0)) {
       db.exec("ROLLBACK");
       return null;
     }
@@ -204,6 +208,10 @@ function stopUnderContinuity(id: string): ContinuityStop | null {
         "UPDATE tools_pending_confirm SET status='denied', decided_at=? WHERE id=? AND status='pending'",
       ).run(now, current.confirm_id);
     }
+    const pendingRecoveries = db.prepare(
+      "SELECT recovery_id FROM continuity_recoveries WHERE mission_id=? AND status='PENDING_GATE'",
+    ).all(id) as { recovery_id: string }[];
+    for (const { recovery_id } of pendingRecoveries) abandonPendingRecoveryForTerminalLocked(getRecovery(recovery_id)!, now);
     for (const runId of writers) {
       db.prepare(
         `UPDATE continuity_mission_runs
@@ -257,7 +265,9 @@ export async function stopEngineRun(id: string): Promise<StopResponse> {
     path = "continuity";
     continuity = stopUnderContinuity(id);
     if (!continuity) {
-      return { code: 409, body: { ok: false, error: "mission en cours de finalisation Continuity", status: run.status } };
+      const now = getEngineRun(id) ?? run;
+      const error = now.status === "done" ? "mission terminée avant l'arrêt" : "mission en cours de finalisation Continuity";
+      return { code: 409, body: { ok: false, error, status: now.status } };
     }
     // Puis le run/CLI d'ici, sans await entre les deux : son écriture finale reste `aborted`.
     if (execution) {

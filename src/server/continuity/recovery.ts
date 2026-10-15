@@ -111,7 +111,7 @@ function assertRecoveryMissionNonTerminal(missionId: string): void {
   }
 }
 
-function abandonPendingRecoveryForTerminalLocked(
+export function abandonPendingRecoveryForTerminalLocked(
   recovery: RecoveryRecord,
   decidedAt: string,
 ): void {

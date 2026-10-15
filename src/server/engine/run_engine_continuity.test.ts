@@ -1044,6 +1044,8 @@ test("arrêt pendant une reprise en attente du Gate : la reprise s'abandonne, é
   const begun = await beginRecoveryFixture(fixture, baseMs);
   assert.equal((await stopEngineRun(fixture.missionId)).code, 200);
   assert.equal(getEngineRun(fixture.missionId)?.status, "aborted");
+  // Close dans la transaction d'arrêt, sans attendre que le worker de reprise revienne.
+  assert.equal(getRecovery(begun.opened.recovery.recovery_id)?.status, "ABANDONED");
   assert.throws(() => completeSameCliRecovery({
     recovery_id: begun.opened.recovery.recovery_id,
     raw_comprehension: begun.opened.raw_comprehension,
