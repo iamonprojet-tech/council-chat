@@ -125,8 +125,7 @@ export function QuestionBanner(props: {
   }, [load]);
 
   if (v3) {
-    if (questions.length === 0 && answered.length === 0) return null;
-    return (
+    return questions.length === 0 && answered.length === 0 ? null : (
       <div className="mx-auto! my-3! flex w-full max-w-[720px] flex-col gap-2" data-slot="thread-decisions">
         {answered.map((a) => <DecidedLine key={a.id} line={a.line} title={a.title} />)}
         <CardStack getKey={(q) => q.id} items={questions} surfaceClassName={DECISION_SURFACE}>

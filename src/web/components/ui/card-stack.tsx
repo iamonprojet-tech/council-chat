@@ -1,9 +1,7 @@
 // Adapté de Hermes Desktop (Nous Research), apps/desktop/src/components/ui/card-stack.tsx,
 // révision d923a5eb, licence MIT. Copyright (c) 2025 Nous Research.
 // Voir THIRD_PARTY_NOTICES.md.
-// Repris : pile à une seule silhouette, carte de devant gardée quand d'autres
-// arrivent, départ vers le haut et promotion de la suivante. Retiré : le
-// glissé au doigt (aucune décision ne se prend d'un geste ici).
+// Repris : une silhouette, carte de devant gardée, départ et promotion. Retiré : le glissé au doigt.
 import { AnimatePresence, motion, useReducedMotion } from "motion/react";
 import { type ReactNode, useLayoutEffect, useRef, useState } from "react";
 
@@ -19,8 +17,7 @@ interface CardStackProps<T> {
 const GAP = 7;
 const SCALE = 0.96;
 const EASE = [0.23, 1, 0.32, 1] as const;
-// SYSTEME v3 §6 : 250 ms pour la pile (--dur-4).
-const PROMOTION = { duration: 0.25, ease: EASE };
+const PROMOTION = { duration: 0.25, ease: EASE }; // SYSTEME v3 §6 : --dur-4
 const DEPARTURE = { duration: 0.18, ease: EASE };
 
 export function CardStack<T>({ items, getKey, children, surfaceClassName }: CardStackProps<T>) {

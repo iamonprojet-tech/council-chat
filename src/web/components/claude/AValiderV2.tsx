@@ -25,7 +25,7 @@ import { canTakeOver, parseTakeovers, shownConfirmId, TAKE_CONFIRM, takenLine, t
 import { lookFor } from "../../lib/pixel_avatars.ts";
 import { AIAvatar, PixelAvatarsContext } from "../PixelAvatar.tsx";
 import { DAY_CHANGED, TOOLBAR_SLOT } from "./ShellV2.tsx";
-import { decidedLine, hourLabel, undoRoute, UNDO_MS } from "../../lib/decision_card.ts";
+import { decidedLine, stopLine, undoRoute, UNDO_MS } from "../../lib/decision_card.ts";
 import { Button } from "../ui/button.tsx";
 import { CardStack } from "../ui/card-stack.tsx";
 import { DECISION_SURFACE, DecidedLine, DecisionCard } from "../ui/decision-card.tsx";
@@ -467,12 +467,7 @@ interface AValiderV2Props {
 }
 
 /** Décision prise ici, repliée en une ligne (v3) ; `undo` tant que l'arrêt vaut encore « Annuler ». */
-interface Decided {
-  key: string;
-  title: string;
-  line: string;
-  undo: string | null;
-}
+type Decided = { key: string; title: string; line: string; undo: string | null };
 
 export function AValiderV2({ onOpen, stack = false }: AValiderV2Props): React.ReactElement {
   const v3 = useV3();
@@ -735,10 +730,9 @@ export function AValiderV2({ onOpen, stack = false }: AValiderV2Props): React.Re
   // « Annuler » = la route d'arrêt existante (contrat #286) ; la ligne dit ce qui s'est passé.
   const undo = async (x: Decided): Promise<void> => {
     if (!x.undo) return;
-    const url = x.undo;
     setDecided((list) => list.map((y) => (y.key === x.key ? { ...y, undo: null } : y)));
-    const r = await postJson(url, {}).catch(() => null);
-    const line = r && r.status < 300 ? `Approuvé puis arrêté à ${hourLabel(new Date())}` : `${x.line} · arrêt refusé${r ? ` : ${errorOf(r)}` : ""}`;
+    const r = await postJson(x.undo, {}).catch(() => null);
+    const line = stopLine(x.line, r ? r.status : 0, r ? r.body : null, new Date());
     setDecided((list) => list.map((y) => (y.key === x.key ? { ...y, line } : y)));
     void load();
   };
@@ -802,6 +796,11 @@ export function AValiderV2({ onOpen, stack = false }: AValiderV2Props): React.Re
       {detail && <><Facts facts={factsOf(detail)} /><Preview d={detail} draft={draft} editing={editing} onDraft={setDraft} onEdit={setEditing} numbered /></>}
     </DecisionCard>
   );
+
+  // Accueil : la demande devant reste celle qu'on lit quand une plus récente arrive.
+  useEffect(() => {
+    if (stack && currentKey && selected !== currentKey) setSelected(currentKey);
+  }, [stack, currentKey, selected]);
 
   if (stack) {
     // Accueil v3 : la demande courante devant, les autres en tranche derrière elle.

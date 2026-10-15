@@ -35,23 +35,18 @@ async function mock(page, sent) {
     const id = Object.keys(RUNS).find((k) => path.includes(k));
     if (path === "/api/day") {
       const day = await route.fetch().then((r) => r.json()).catch(() => null);
-      if (!day) return undefined;
       const items = Object.keys(RUNS).filter((k) => !sent.gone.includes(k)).map((k, i) => ({ id: `agentic_run:${k}`, title: RUNS[k], status: "needs_confirm",
         at: ago(5 + i), target: { nav: "agentic-runs" }, agent_ids: [] }));
-      return json(route, { ...day, to_validate: { items, total: items.length } });
+      return day && json(route, { ...day, to_validate: { items, total: items.length } });
     }
-    if (path === "/api/tools/pending") {
-      return json(route, { ok: true, pending: Object.keys(RUNS).map((k) => ({ id: `cf-${k}`, tool_id: "gmail.send", risk_level: "high", status: "pending",
-        expires_at: new Date(Date.now() + 3_600_000).toISOString(), action_sha256: k.slice(-1).repeat(64), args_json: "{}" })) });
-    }
-    if (path.startsWith("/api/day/fiche/")) {
-      const v = (valeur) => ({ valeur });
-      return json(route, { ok: true, fiche: { type: "agentic_run", id, confirm_id: `cf-${id}`, quoi: v("Envoyer un e-mail"), cible: v(null), cout: v(null),
-        reversible: v(null), prepare_par: v("claude"), apercu: v(`{ "objet": "${RUNS[id]}" }`) } });
-    }
+    if (path === "/api/tools/pending") return json(route, { ok: true, pending: Object.keys(RUNS).map((k) => ({ id: `cf-${k}`, tool_id: "gmail.send",
+      risk_level: "high", status: "pending", expires_at: new Date(Date.now() + 3_600_000).toISOString(), action_sha256: k.slice(-1).repeat(64), args_json: "{}" })) });
+    const v = (valeur) => ({ valeur });
+    if (path.startsWith("/api/day/fiche/")) return json(route, { ok: true, fiche: { type: "agentic_run", id, confirm_id: `cf-${id}`, quoi: v("Envoyer un e-mail"),
+      cible: v(null), cout: v(null), reversible: v(null), prepare_par: v("claude"), apercu: v(`{ "objet": "${RUNS[id]}" }`) } });
     if (path.endsWith("/approve") || path.endsWith("/stop")) {
       sent.posts.push([path, req.postDataJSON()]);
-      if (path.endsWith("/stop")) return json(route, { ok: true });
+      if (path.endsWith("/stop")) return json(route, { ok: true, confirmed: true });
       sent.gone.push(id);
       return json(route, { ok: true, status: "running", run_id: id, ...REPLY[id] });
     }

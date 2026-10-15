@@ -188,8 +188,7 @@ export function HomeDashboard(props: HomeDashboardProps): React.ReactElement {
           <AskBar onAsk={props.onAsk} settings={props.askSettings} />
           <WaitButton count={data ? data.to_validate : null} onClick={() => props.onNav("inbox")} />
         </div>
-        {/* v3 : on décide sur place (SYSTEME v3 §1.2), même carte qu'À valider. */}
-        {v3 && <AValiderV2 onOpen={props.onOpenDay} stack />}
+        {v3 && <AValiderV2 onOpen={props.onOpenDay} stack /> /* v3 : on décide sur place (SYSTEME v3 §1.2) */}
         {!data ? (
           <p className="v2h-muted v2h__loading" role="status">Lecture du tableau de bord…</p>
         ) : (

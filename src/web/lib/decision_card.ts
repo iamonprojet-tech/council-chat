@@ -30,6 +30,14 @@ export function undoRoute(kind: InboxKind, ref: string, verdict: Verdict, body: 
   return b !== null && typeof b === "object" && b.cancellable === true ? stop(encodeURIComponent(ref)) : null;
 }
 
+/** Après « Annuler » (`stop_report.ts`) : arrêté si confirmé, sinon arrêt demandé (202) ou refusé. */
+export function stopLine(line: string, status: number, body: unknown, at: Date): string {
+  const b = body as { confirmed?: unknown; error?: unknown } | null;
+  if (status === 200 && b?.confirmed === true) return `Approuvé puis arrêté à ${hourLabel(at)}`;
+  if (status === 200 || status === 202) return `${line} · arrêt demandé à ${hourLabel(at)}`;
+  return `${line} · arrêt refusé${typeof b?.error === "string" ? ` : ${b.error}` : ""}`;
+}
+
 /** Durée pendant laquelle « Annuler » reste offert (SYSTEME v3 §1.2). */
 export const UNDO_MS = 5_000;
 
