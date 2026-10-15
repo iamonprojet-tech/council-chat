@@ -872,6 +872,11 @@ applyContinuityMigrations(db);
 migrateAddColumn("ALTER TABLE agentic_runs ADD COLUMN agent_ids_json TEXT NOT NULL DEFAULT '[]'", "agent_ids_json");
 migrateAddColumn("ALTER TABLE engine_runs ADD COLUMN agent_ids_json TEXT NOT NULL DEFAULT '[]'", "agent_ids_json");
 migrateAddColumn("ALTER TABLE workflows ADD COLUMN agent_ids_json TEXT NOT NULL DEFAULT '[]'", "agent_ids_json");
+// S.3 — propriétaire de la mission, même identité que `agentic_runs.user_id` / `workflows.user_id`.
+// Les missions antérieures n'ont pas de propriétaire déductible (ni conversation ni projet n'en
+// portent) : elles reviennent à « bibi », l'utilisateur unique par défaut de toutes les routes.
+migrateAddColumn("ALTER TABLE engine_runs ADD COLUMN user_id TEXT NOT NULL DEFAULT 'bibi'", "user_id");
+db.exec("CREATE INDEX IF NOT EXISTS idx_engine_runs_user ON engine_runs(user_id, created_at DESC)");
 
 // ---------------------------------------------------------------------------
 // Types du modèle

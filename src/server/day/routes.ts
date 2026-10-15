@@ -137,12 +137,12 @@ export function buildDay(o: BuildDayOpts): Day {
     [o.userId, ...convParams, since, ...FAILED_RUNS], run);
   take(today, runCols, `${runs} AND updated_at >= ? AND status NOT IN ('needs_confirm', ${marks(FAILED_RUNS)})`,
     [o.userId, ...convParams, since, ...FAILED_RUNS], run);
-  // Plan de mission : l'utilisateur est celui de sa confirmation (engine_runs n'en a pas) ;
+  // Plan de mission : seulement ceux du propriétaire de la mission (S.3) ;
   // `pending` ou `expired` = décision encore due, `approved`/`denied`/`used` = déjà prise.
   take(toValidate,
     "r.id AS id, r.conversation_id AS conversation_id, r.goal AS goal, r.updated_at AS at, r.agent_ids_json AS agent_ids_json",
     `FROM engine_runs r JOIN tools_pending_confirm c ON c.id = r.confirm_id
-      WHERE r.status = 'awaiting_plan_approval' AND c.user_id = ? AND c.status IN ('pending', 'expired')${conv ? " AND r.conversation_id = ?" : ""}`,
+      WHERE r.status = 'awaiting_plan_approval' AND r.user_id = ? AND c.status IN ('pending', 'expired')${conv ? " AND r.conversation_id = ?" : ""}`,
     [o.userId, ...convParams],
     (r) => ({
       id: `engine_plan:${r.id}`, title: title(r.goal, "Mission"), status: "awaiting_plan_approval", at: r.at,
@@ -248,10 +248,9 @@ export function loadFiche(key: string, userId: string): FicheReply {
   }
   if (type === "engine_plan") {
     const run = getEngineRun(id);
-    if (!run) return { code: 404, error: "demande introuvable" };
-    // Une mission n'a pas de propriétaire propre : celui de sa confirmation fait foi.
+    // S.3 — mission d'un autre utilisateur : introuvable, son existence n'est pas révélée.
+    if (!run || run.user_id !== userId) return { code: 404, error: "demande introuvable" };
     const pending = run.confirm_id ? getPendingConfirm(run.confirm_id) : null;
-    if (pending && pending.user_id !== userId) return { code: 403, error: "demande d’un autre utilisateur" };
     if (run.status !== "awaiting_plan_approval") return { code: 409, error: "cette demande n’attend plus de décision" };
     const project = run.project_id ? getProject(run.project_id) : null;
     return { code: 200, fiche: enginePlanFiche({

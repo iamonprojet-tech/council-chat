@@ -43,7 +43,7 @@ test("listEngineRuns : filtré par conversation, ordre desc", () => {
   store.createEngineRun({ conversation_id: "A", goal: "1" });
   store.createEngineRun({ conversation_id: "A", goal: "2" });
   store.createEngineRun({ conversation_id: "B", goal: "3" });
-  const a = store.listEngineRuns("A");
+  const a = store.listEngineRuns("A", "bibi");
   assert.equal(a.length, 2);
   assert.ok(a.every((r) => r.conversation_id === "A"));
 });

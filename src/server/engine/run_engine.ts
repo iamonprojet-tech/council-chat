@@ -515,6 +515,7 @@ async function runEngineInternal(
       access_mode: accessMode,
       test_mode: opts.testMode === true,
       mode: opts.mode,
+      user_id: opts.userId,
     });
   // Arrêt ciblé (POST /api/engine/runs/:id/stop) : lié avant le premier await.
   execution.bindRun(run.id);

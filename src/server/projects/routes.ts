@@ -93,7 +93,9 @@ export function registerProjectLifecycleRoutes(app: FastifyInstance): void {
   // éviter collision avec /api/projects/:id de PR4 Memory).
   app.get("/api/projects/lifecycle/:id", async (req, reply) => {
     const { id } = req.params as { id: string };
-    const status = getProjectStatus(id);
+    // S.3 — la dernière mission montrée est celle de l'appelant (même identité que le lancement).
+    const headerUser = req.headers["x-boby-user"];
+    const status = getProjectStatus(id, typeof headerUser === "string" && headerUser.length > 0 ? headerUser : "bibi");
     if (!status) {
       return reply.status(404).send({ ok: false, error: "projet introuvable" });
     }

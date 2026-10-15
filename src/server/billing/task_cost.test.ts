@@ -105,15 +105,15 @@ test("mission : somme de ses runs mesurés (auto-fix compris), estimée ; rien d
   const wf = createWorkflow({ user_id: "bibi", title: "w", goal: "w", dag: [] });
   linkProjectWorkflow(project.id, wf.id);
   assert.deepEqual([getWorkflow(wf.id)!.cost_usd, getWorkflow(wf.id)!.cost_kind], [0, null]);
-  near(getProjectStatus(project.id)!.spent_usd, 0.03);
+  near(getProjectStatus(project.id, "bibi")!.spent_usd, 0.03);
   updateWorkflow(wf.id, { cost_usd: 0.5, cost_kind: "real" });
   near(projectCost(project.id).cost_usd, 0.53);
-  assert.equal(getProjectStatus(project.id)!.spent_kind, "estimated");
+  assert.equal(getProjectStatus(project.id, "bibi")!.spent_kind, "estimated");
 });
 
 test("projet : tout réel → réel ; rien de mesuré → null", () => {
   const empty = createProject("Vide", null);
-  assert.deepEqual([getProjectStatus(empty.id)!.spent_usd, getProjectStatus(empty.id)!.spent_kind], [null, null]);
+  assert.deepEqual([getProjectStatus(empty.id, "bibi")!.spent_usd, getProjectStatus(empty.id, "bibi")!.spent_kind], [null, null]);
   const m = createEngineRun({ conversation_id: "conv2", goal: "g", project_id: empty.id });
   const r = agentic.createRun({ user_id: "bibi", conversation_id: `engine:${m.id}`, goal: "g", model: "x" });
   setCost(r.id, 0.2, "real");

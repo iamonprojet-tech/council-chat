@@ -136,7 +136,7 @@ describe("GET /api/day/fiche/:key", () => {
       prepare_par: { valeur: "Le conseil" },
       apercu: { valeur: "1. Lire\n2. Monter" },
     });
-    assert.equal((await getFiche(`engine_plan:${run.id}`, "autre")).statusCode, 403);
+    assert.equal((await getFiche(`engine_plan:${run.id}`, "autre")).statusCode, 404);
   });
 
   it("plan de mission sans confirmation lisible : aperçu et auteur inconnus ; 409 hors attente ; 404", async () => {
