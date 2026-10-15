@@ -1,4 +1,4 @@
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { X, Folder, Brain, Trash2 } from "lucide-react";
 import type { Settings } from "../lib/api.ts";
 import { errorMessage } from "../lib/api_error.ts";
@@ -11,6 +11,9 @@ import { CodexConnectionCard } from "./CodexConnectionCard.tsx";
 import { AskHumanSettings } from "./AskHumanSettings.tsx";
 import { FeatureSettings } from "./FeatureSettings.tsx";
 import { useUIStore } from "../store/uiStore.ts";
+import { currencyOptions, fxNote, parseFxReply, type FxRates } from "../lib/money.ts";
+
+const CURRENCY_NAMES = new Intl.DisplayNames("fr", { type: "currency" });
 
 interface Props {
   connectors: ConnectorInfo[];
@@ -39,6 +42,13 @@ export function SettingsPanel(props: Props): React.ReactElement {
   // PR-UX-V2 — préférence d'affichage des thinking tokens.
   const showThinking = useUIStore((s) => s.showThinking);
   const setShowThinking = useUIStore((s) => s.setShowThinking);
+  // Devise d'affichage (décision n° 8) : choix par utilisateur, taux BCE lus ici pour la liste et la date.
+  const currency = useUIStore((s) => s.currency);
+  const setCurrency = useUIStore((s) => s.setCurrency);
+  const [fx, setFx] = useState<FxRates | null>(null);
+  useEffect(() => {
+    fetch("/api/fx/rates", { credentials: "same-origin" }).then((r) => r.json()).then((raw: unknown) => setFx(parseFxReply(raw).fx), () => {});
+  }, []);
 
   return (
     <div
@@ -199,6 +209,22 @@ export function SettingsPanel(props: Props): React.ReactElement {
             title="afficher les pensées (global)"
             onClick={() => setShowThinking(!showThinking)}
           />
+        </div>
+
+        <div className="section-title">Devise d'affichage</div>
+        <div className="connector-row">
+          <div className="connector-row__main">
+            <label className="connector-row__name" htmlFor="boby-currency">Afficher les montants en</label>
+            <div className="connector-row__detail" id="boby-currency-note">
+              {fx
+                ? `Conversion au ${fxNote(fx)} : les montants convertis sont des estimations ; le montant facturé par le fournisseur reste visible au survol ou dans le détail.`
+                : "Aucun taux BCE disponible pour le moment : les montants restent dans la devise du fournisseur."}
+            </div>
+          </div>
+          <select id="boby-currency" aria-describedby="boby-currency-note" value={currency ?? ""} onChange={(e) => setCurrency(e.target.value || null)}>
+            <option value="">Devise du fournisseur (sans conversion)</option>
+            {currencyOptions(fx, currency).map((c) => <option key={c} value={c}>{`${c} · ${CURRENCY_NAMES.of(c)}`}</option>)}
+          </select>
         </div>
 
         <PushNotificationsPanel />

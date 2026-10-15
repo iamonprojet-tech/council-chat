@@ -61,8 +61,11 @@ interface UIState {
   setShowThinking: (on: boolean) => void;
   shareThinking: boolean;
   setShareThinking: (on: boolean) => void;
+  /** Devise d'affichage choisie (code ISO) ; null : devise du fournisseur, sans conversion. Persistée serveur, par utilisateur. */
+  currency: string | null;
+  setCurrency: (code: string | null) => void;
   /** Applique les préférences persistées côté serveur (P1 #23). */
-  hydrateUiPrefs: (prefs: { showThinking?: boolean; shareThinking?: boolean }) => void;
+  hydrateUiPrefs: (prefs: { showThinking?: boolean; shareThinking?: boolean; currency?: string | null }) => void;
 }
 
 export const useUIStore = create<UIState>((set) => ({
@@ -128,11 +131,17 @@ export const useUIStore = create<UIState>((set) => ({
     void pushUiPref({ shareThinking: on });
     set({ shareThinking: on });
   },
+  currency: null,
+  setCurrency: (currency) => {
+    void pushUiPref({ currency });
+    set({ currency });
+  },
   /** Applique les préférences reçues du serveur (hydratation au boot). */
   hydrateUiPrefs: (prefs) =>
     set((s) => ({
       showThinking: prefs.showThinking ?? s.showThinking,
       shareThinking: prefs.shareThinking ?? s.shareThinking,
+      currency: prefs.currency === undefined ? s.currency : prefs.currency,
     })),
 }));
 
@@ -155,7 +164,7 @@ function writeLocalPref(key: string, on: boolean): void {
 }
 
 /** Pousse la préférence côté serveur. Best-effort : ne casse jamais l'UI. */
-async function pushUiPref(patch: { showThinking?: boolean; shareThinking?: boolean }): Promise<void> {
+async function pushUiPref(patch: { showThinking?: boolean; shareThinking?: boolean; currency?: string | null }): Promise<void> {
   try {
     await fetch("/api/settings/ui-prefs", {
       method: "POST",
