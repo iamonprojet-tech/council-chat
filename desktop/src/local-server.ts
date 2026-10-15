@@ -50,6 +50,8 @@ export function serverEnv(base: Record<string, string | undefined>, opts: { data
   env.BOBY_DATA_ROOT = opts.dataRoot;
   // Défaut serveur Linux (/var/lib/boby/projects) inaccessible sur un Mac : les projets vont avec les données.
   env.BOBY_PROJECTS_ROOT ??= `${opts.dataRoot}/projects`;
+  // Sans elle, le connecteur fichiers écrit dans `./data/workspaces` du bundle : perdu à chaque mise à jour.
+  env.BOBY_WORKSPACES_ROOT ??= `${opts.dataRoot}/workspaces`;
   env.COUNCIL_PORT = String(LOCAL_PORT);
   return env;
 }
