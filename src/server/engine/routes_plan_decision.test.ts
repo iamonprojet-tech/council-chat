@@ -1053,7 +1053,9 @@ test("extinction pendant l'approbation : la mission reprise est aborted, pas en 
   const { closeEngineAdmissions } = await import("./runtime.ts");
   const { id } = seedAwaitingRun();
   closeEngineAdmissions();
-  assert.equal((await post(id, "approved")).statusCode, 202);
+  const res = await post(id, "approved");
+  assert.equal(res.statusCode, 202);
+  assert.equal(res.json().cancellable, false, "rien ne démarrera : pas d'« Annuler »");
   for (let i = 0; i < 50 && getEngineRun(id)!.status !== "aborted"; i++) await new Promise((r) => setTimeout(r, 20));
   assert.equal(getEngineRun(id)!.status, "aborted");
   assert.match(getEngineRun(id)!.error ?? "", /admissions fermées/);
