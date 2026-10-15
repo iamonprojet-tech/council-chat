@@ -8,6 +8,8 @@
 //                                         needs_confirm et REPREND la boucle.
 //   POST /api/agentic/runs/:id/stop    → arrête un run (en vol, en pause ou
 //                                         orphelin) ; compte rendu commun.
+//   POST /api/agentic/runs/:id/reissue-confirm → S.1 : réémet une confirmation
+//                                         expirée (nouvel id), sans reprendre.
 //
 // Gated par le setting `agentic.loop.enabled` (défaut OFF) pour le lancement
 // live. Tant qu'OFF, seul `test_mode=true` est accepté (dry-run, zéro side-effect).
@@ -34,12 +36,13 @@ import {
   listRuns,
   listDoneActions,
   listEvents,
+  rebindPausedRunConfirm,
   updateRun,
   type AgenticRunRow,
 } from "./store.ts";
 import { dbRecorder } from "./run_recorder.ts";
 import { getGuardSettings } from "../guard/config.ts";
-import { confirmActionSha256, decideConfirm, getPendingConfirm, revokeConfirm } from "../mcp/gateway/human_confirm.ts";
+import { confirmActionSha256, decideConfirm, getPendingConfirm, reissueExpiredConfirm, revokeConfirm } from "../mcp/gateway/human_confirm.ts";
 import { normalizeApprovalDecision } from "../approval_decision.ts";
 import { bindRunToolResults } from "./tool_result_store.ts";
 import { abortActiveRun, isRunActive } from "./active_runs.ts";
@@ -74,10 +77,14 @@ const mockDispatch: LoopDispatchFn = async (tool_id, args) => ({
  */
 function pendingAction(confirm_id: string | null): Record<string, unknown> {
   const c = confirm_id ? getPendingConfirm(confirm_id) : null;
-  if (!c || c.status !== "pending") return { action_sha256: null, pending_action: null };
+  // S.1 : expirée = à renouveler (POST …/reissue-confirm), plus décidable telle quelle.
+  if (!c || c.status !== "pending") {
+    return { action_sha256: null, pending_action: null, confirm_reissue_available: c?.status === "expired" };
+  }
   return {
     action_sha256: confirmActionSha256(c),
     pending_action: { tool_id: c.tool_id, args_json: c.args_json, server: c.server ?? null },
+    confirm_reissue_available: false,
   };
 }
 
@@ -261,6 +268,31 @@ export function registerAgenticRoutes(app: FastifyInstance): void {
       ok: true, kind: "agentic_run", id, status, confirmed, done_actions: listDoneActions(id), cost_usd,
     };
     return reply.code(confirmed ? 200 : 202).send(body);
+  });
+
+  // S.1 — réémet la confirmation expirée d'un run en pause, à l'identique et
+  // sous un nouvel identifiant. Ne reprend rien : la nouvelle confirmation
+  // attend un accord explicite (…/approve avec son confirm_id et son empreinte).
+  app.post("/api/agentic/runs/:id/reissue-confirm", async (req: FastifyRequest, reply: FastifyReply) => {
+    const id = (req.params as { id?: string }).id ?? "";
+    const b = (req.body ?? {}) as { confirm_id?: unknown };
+    const user_id = userIdFromReq(req);
+    const run = getRun(id);
+    if (!run) return reply.code(404).send({ ok: false, error: "run introuvable" });
+    if (run.user_id !== user_id) {
+      return reply.code(403).send({ ok: false, error: "run appartient à un autre utilisateur" });
+    }
+    if (run.status !== "needs_confirm" || !run.confirm_id) {
+      return reply.code(400).send({ ok: false, code: "RUN_NOT_PAUSED", error: `run status=${run.status} sans pause à renouveler` });
+    }
+    const previous = run.confirm_id;
+    if (b.confirm_id !== previous) {
+      return reply.code(409).send({ ok: false, code: "CONFIRM_STALE", error: "La confirmation affichée n'est plus celle du run : relisez l'action." });
+    }
+    const r = reissueExpiredConfirm(previous, user_id, run.pending_tool_id, (fresh) => rebindPausedRunConfirm(id, previous, fresh.id));
+    if (!r.ok) return reply.code(409).send({ ok: false, code: r.code, error: r.error });
+    insertAuditEvent("agentic.confirm_reissued", "agentic", { run_id: id, previous_confirm_id: previous, confirm_id: r.confirm.id });
+    return reply.send({ ok: true, previous_confirm_id: previous, run: toSummary(getRun(id) ?? run) });
   });
 
   // L1.2 — approuve/refuse une pause needs_confirm et REPREND la boucle.
