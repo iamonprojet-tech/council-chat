@@ -472,7 +472,10 @@ export function AValiderV2({ onOpen }: AValiderV2Props): React.ReactElement {
   }, [currentKey, reread]);
 
   const done = (key: string): void => {
-    setSelected(nextKey(visible, key));
+    const next = nextKey(visible, key);
+    setSelected(next);
+    // Plus rien dans l'onglet : au mobile, retour à la liste (et à ses onglets) plutôt qu'un détail vide.
+    if (next === null) setOpen(false);
     setItems((list) => (list ?? []).filter((i) => i.key !== key));
     window.dispatchEvent(new Event(DAY_CHANGED));
     // Liste plafonnée par /api/day : relue pour que les demandes masquées remontent.

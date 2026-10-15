@@ -430,6 +430,13 @@ describe("interface v2, À valider", () => {
       assert.equal(await page.locator(".v2av-self").innerText(), "Moi-même");
       await page.locator(".v2av-back").click();
       await page.locator(".v2av-list").waitFor();
+      // Dernière question de l'onglet traitée : retour à la liste, pas un détail vide.
+      await page.locator(".v2av-seg--list").getByRole("tab", { name: /^Questions/ }).click();
+      await row(page, "Quel jour").click();
+      await page.getByLabel("Votre réponse", { exact: true }).fill("Jeudi matin");
+      await primary(page).click();
+      await page.locator(".v2av-list").waitFor();
+      await page.locator(".v2av-note", { hasText: "Aucune question en attente." }).waitFor();
     } finally {
       await ctx.close();
     }
@@ -517,7 +524,7 @@ describe("interface v2, À valider", () => {
         return json(route, { ok: false, error: "conflit", message: "La proposition a changé, relisez-la." }, 409);
       });
       await page.evaluate(() => window.dispatchEvent(new Event("focus")));
-      await row(page, "Quel jour").click();
+      await row(page, "note de version").click();
       await page.locator(".v2av-row", { hasText: "Action externe, à trancher" }).click();
       await page.locator(".v2av-decide__note", { hasText: "refaire peut créer un doublon" }).waitFor();
       assert.equal(await page.locator(".v2av-deny, .v2av-edit").count(), 0);
