@@ -210,8 +210,8 @@ export function SettingsPanel(props: Props): React.ReactElement {
         </div>
 
         <div className="section-title">Devise d'affichage</div>
-        <div className="connector-row">
-          <div className="connector-row__main">
+        <div className="connector-row" style={{ flexWrap: "wrap" }}>
+          <div className="connector-row__main" style={{ flex: "1 1 260px" }}>
             <label className="connector-row__name" htmlFor="boby-currency">Afficher les montants en</label>
             <div className="connector-row__detail" id="boby-currency-note">
               {fx
@@ -219,7 +219,7 @@ export function SettingsPanel(props: Props): React.ReactElement {
                 : "Aucun taux BCE disponible pour le moment : les montants restent dans la devise du fournisseur."}
             </div>
           </div>
-          <select id="boby-currency" aria-describedby="boby-currency-note" value={currency ?? ""} onChange={(e) => setCurrency(e.target.value || null)}>
+          <select id="boby-currency" aria-describedby="boby-currency-note" style={{ minHeight: 44, maxWidth: "100%" }} value={currency ?? ""} onChange={(e) => setCurrency(e.target.value || null)}>
             <option value="">Devise du fournisseur (sans conversion)</option>
             {currencyOptions(fx, currency).map((c) => <option key={c} value={c}>{`${c} · ${CURRENCY_NAMES.of(c)}`}</option>)}
           </select>

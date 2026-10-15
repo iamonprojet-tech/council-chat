@@ -42,7 +42,7 @@ test("parseEcbDaily : date et taux du flux officiel ; tout écart rend le flux i
   assert.deepEqual(parseEcbDaily(XML), { date: "2026-10-14", rates: RATES });
   const broken = [
     XML.replace("2026-10-14", "14/10/2026"), XML.replace("2026-10-14", "2026-13-45"), XML.replace("2026-10-14", "2026-02-31"),
-    XML.replace("'1.1195'", "'-1'"), XML.replace("'1.1195'", "'0'"), XML.replace("'USD'", "'usd'"), XML.replace("'USD'", "'EUR'"),
+    XML.replace("'1.1195'", "'-1'"), XML.replace("'1.1195'", "'0'"), XML.replace("'USD'", "'usd'"), XML.replace("'USD'", "'EUR'"), XML.replace("'GBP'", "'ABC'"),
     XML.replace(/<Cube currency[^>]*>/g, ""), XML + " ".repeat(16_384), "<html>maintenance</html>",
     XML.slice(0, XML.indexOf("<Cube currency='GBP'")), XML.replace("<Cube currency='USD' rate='1.1195'/>", ""),
   ];
@@ -84,8 +84,8 @@ test("sans aucun taux : réponse explicite ; flux trop gros, illisible ou injoig
     assert.deepEqual(await getFxRates(T0), { ok: false, error: "Aucun taux de change BCE disponible pour le moment." });
   }
   assert.equal(getSetting("fx.ecb.last"), null);
-  // Valeur en base corrompue : ignorée.
-  db.prepare("INSERT INTO settings (key, value) VALUES ('fx.ecb.last', ?)").run(JSON.stringify({ date: "x", rates: {}, read_at: "y" }));
+  // Valeur en base corrompue ou sans USD (même fraîche) : ignorée.
+  db.prepare("INSERT INTO settings (key, value) VALUES ('fx.ecb.last', ?)").run(JSON.stringify({ date: "2026-10-14", rates: { GBP: 0.8 }, read_at: new Date(T0).toISOString() }));
   serve(() => new Response("", { status: 500 }));
   assert.equal((await getFxRates(T0)).ok, false);
 });

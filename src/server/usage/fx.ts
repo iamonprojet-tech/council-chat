@@ -11,7 +11,7 @@ const HTTP_TIMEOUT_MS = 5_000;
 const MAX_BYTES = 16_384;
 const KEY = "fx.ecb.last";
 const DATE = /^\d{4}-\d{2}-\d{2}$/;
-const CODE = /^[A-Z]{3}$/;
+const ISO = new Set(Intl.supportedValuesOf("currency")); // taux admis : codes ISO 4217 (hors EUR), USD présent
 
 /** Identifiant de connecteur (comme `ProviderQuota.id`, `daily_agent_calls.agent`) ou de média → nom, devise de facturation
  * (vérifiée le 15/10/2026). null : selon le compte (Google : compte Cloud Billing ; DeepSeek : CNY ou USD, ou OpenRouter). */
@@ -58,7 +58,7 @@ function realDate(d: string): boolean {
 }
 
 const validRates = (r: Record<string, number>): boolean =>
-  Object.entries(r).length > 0 && Object.entries(r).every(([c, v]) => CODE.test(c) && c !== "EUR" && Number.isFinite(v) && v > 0);
+  typeof r.USD === "number" && Object.entries(r).every(([c, v]) => ISO.has(c) && c !== "EUR" && Number.isFinite(v) && v > 0);
 
 /** Flux XML gesmes de la BCE : date `YYYY-MM-DD` et taux finis > 0 par code à trois lettres ; null sinon. */
 export function parseEcbDaily(xml: string): { date: string; rates: Record<string, number> } | null {
@@ -71,7 +71,7 @@ export function parseEcbDaily(xml: string): { date: string; rates: Record<string
     if (!/^\d+(\.\d+)?$/.test(m[2]!)) return null;
     rates[m[1]!] = Number(m[2]);
   }
-  return validRates(rates) && rates.USD ? { date, rates } : null;
+  return validRates(rates) ? { date, rates } : null;
 }
 
 function stored(): EcbReading | null {
