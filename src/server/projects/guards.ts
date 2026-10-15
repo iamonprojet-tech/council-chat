@@ -26,7 +26,7 @@
 
 import { spawnSync } from "node:child_process";
 import { realpathSync } from "node:fs";
-import { isDockerAvailable } from "../jobs/docker-sandbox.ts";
+import { isDockerAvailable, isDockerRootless } from "../jobs/docker-sandbox.ts";
 import { isSandboxLifecycleAbsent, isSandboxLifecycleReady, SANDBOX_ABSENT_MESSAGE } from "../jobs/sandbox_lifecycle.ts";
 import {
   assertUnderProjectsRoot,
@@ -242,16 +242,16 @@ export function isWriteEnabled(): boolean {
 }
 
 /**
- * Sniff rootless : on inspecte le context default. Rootless = socket
- * sous `/run/user/<uid>/...` ou `~/.docker/run/docker.sock`. Tout autre
- * endpoint (notamment `/var/run/docker.sock`) est considéré rootful et
- * refusé par PR5 (audit Bibi : pas de sudo, pas de rootful pour le write).
+ * Rootless = ce que dit le daemon lui-même (`SecurityOptions` contient `name=rootless`), la
+ * même preuve que le runner et l'executor. Le chemin du socket ne prouve rien : celui de
+ * Docker Desktop (`~/.docker/run/docker.sock`) passait pour rootless alors que ses
+ * conteneurs tournent en root dans sa VM. L'endpoint reste lu pour le diagnostic.
  */
 function detectRootless(): { rootless: boolean; endpoint?: string } {
   // Si DOCKER_HOST est défini, on regarde sa valeur directement.
   const envHost = process.env.DOCKER_HOST;
   if (envHost && envHost.length > 0) {
-    return { rootless: isRootlessEndpoint(envHost), endpoint: envHost };
+    return { rootless: isDockerRootless(), endpoint: envHost };
   }
   // Sinon : inspect default context. `docker context inspect default` → JSON.
   const r = spawnSync(
@@ -263,18 +263,7 @@ function detectRootless(): { rootless: boolean; endpoint?: string } {
     return { rootless: false, endpoint: undefined };
   }
   const endpoint = (r.stdout ?? "").trim();
-  return { rootless: isRootlessEndpoint(endpoint), endpoint };
-}
-
-function isRootlessEndpoint(endpoint: string): boolean {
-  if (!endpoint) return false;
-  // unix:///run/user/<uid>/docker.sock (XDG_RUNTIME_DIR par défaut)
-  if (/^unix:\/\/\/run\/user\/\d+\//.test(endpoint)) return true;
-  // unix:///home/<user>/.docker/run/docker.sock (override courant)
-  if (/^unix:\/\/.*\/\.docker\/run\/docker\.sock$/.test(endpoint)) return true;
-  // tcp://localhost:... avec preuve rootless serait nécessaire (rare) →
-  // on refuse pour fail-closed.
-  return false;
+  return { rootless: isDockerRootless(), endpoint };
 }
 
 /**

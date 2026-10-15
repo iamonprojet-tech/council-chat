@@ -18,8 +18,8 @@ import {
   resetSandboxLifecycleForTests,
   strictCleanupSandboxRun,
 } from "./sandbox_lifecycle.ts";
-import { linuxOnly } from "../test_helpers/linux_only.ts";
-const LINUX_FLOCK = linuxOnly("flock(1) util-linux — verrou runtime du lifecycle sandbox");
+// Verrou runtime : flock(1) sous Linux, perl du système sous macOS (runtimeLockCommand).
+const LINUX_FLOCK = { skip: process.platform === "linux" || process.platform === "darwin" ? false : "flock(2) : Linux ou macOS requis" };
 
 afterEach(async () => {
   await releaseSandboxLifecycleRuntimeLock();
