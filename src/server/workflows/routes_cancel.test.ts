@@ -164,16 +164,24 @@ describe("POST /api/workflows/:id/cancel — workflow en cours", () => {
     seedTwoWaves("wf-stop-retry");
     let calls = 0;
     let markStarted!: () => void;
+    let release!: () => void;
     const started = new Promise<void>((r) => { markStarted = r; });
+    const gate = new Promise<void>((r) => { release = r; });
+    // Erreur transitoire (normalement rejouée après 1 s) rendue APRÈS l'arrêt.
     exec._setDispatchForTest(async () => {
       calls++;
       markStarted();
+      await gate;
       return { ok: false, error: "HTTP 503" };
     });
     const run = exec.execute("wf-stop-retry");
     await started;
     await withApp(async (app) => {
-      const res = await cancelReq(app, "wf-stop-retry");
+      const t0 = Date.now();
+      const pending = cancelReq(app, "wf-stop-retry");
+      setTimeout(release, 20);
+      const res = await pending;
+      assert.ok(Date.now() - t0 < 500, "aucune attente de nouvelle tentative");
       assert.equal(res.statusCode, 200);
       const body = res.json();
       assert.deepEqual(body.done_actions.map((a: { label: string; ok: boolean }) => [a.label, a.ok]), [["Chercher les prix", false]]);
@@ -198,6 +206,20 @@ describe("POST /api/workflows/:id/cancel — workflow en cours", () => {
 });
 
 describe("POST /api/workflows/:id/cancel — pause, garde et erreurs", () => {
+  it("révoque aussi une validation déjà accordée mais pas encore utilisée", async () => {
+    seedTwoWaves("wf-stop-approved");
+    const pending = hc.createPendingConfirm({
+      user_id: "bibi", tool_id: "tavily.search", args: {}, risk_level: "high", reason: "checkpoint",
+    });
+    assert.equal(hc.decideConfirm(pending.id, "bibi", "approved").ok, true);
+    store.updateWorkflow("wf-stop-approved", { status: "paused", confirm_id: pending.id });
+    await withApp(async (app) => {
+      assert.equal((await cancelReq(app, "wf-stop-approved")).statusCode, 200);
+    });
+    assert.equal(hc.getPendingConfirm(pending.id)?.status, "denied");
+    assert.equal(hc.consumeApprovedConfirm(pending.id, "bibi").ok, false);
+  });
+
   it("refuse la validation pendante : elle ne peut plus être approuvée", async () => {
     seedTwoWaves("wf-stop-paused");
     const pending = hc.createPendingConfirm({

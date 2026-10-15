@@ -169,6 +169,23 @@ describe("POST /api/agentic/runs/:id/stop", () => {
     });
   });
 
+  it("run en pause dont l'accord a déjà été donné ailleurs : accord révoqué", async () => {
+    const id = newRun();
+    const pending = hc.createPendingConfirm({
+      user_id: "bibi", tool_id: "tavily.search", args: {}, risk_level: "high", reason: "checkpoint",
+    });
+    assert.equal(hc.decideConfirm(pending.id, "bibi", "approved").ok, true);
+    store.updateRun(id, {
+      status: "needs_confirm", confirm_id: pending.id, pending_tool_id: "tavily.search",
+      pending: { queue: [{ id: "c2", name: "tavily__search", arguments: "{}" }], iteration: 1, total_tool_calls: 1 },
+    });
+    await withApp(async (app) => {
+      assert.equal((await stopReq(app, id)).statusCode, 200);
+    });
+    assert.equal(hc.getPendingConfirm(pending.id)?.status, "denied");
+    assert.equal(hc.consumeApprovedConfirm(pending.id, "bibi").ok, false);
+  });
+
   it("run `running` orphelin : arrêté avec une erreur explicite", async () => {
     const id = newRun();
     await withApp(async (app) => {

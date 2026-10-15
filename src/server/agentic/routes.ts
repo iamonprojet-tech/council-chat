@@ -39,7 +39,7 @@ import {
 } from "./store.ts";
 import { dbRecorder } from "./run_recorder.ts";
 import { getGuardSettings } from "../guard/config.ts";
-import { confirmActionSha256, decideConfirm, getPendingConfirm } from "../mcp/gateway/human_confirm.ts";
+import { confirmActionSha256, decideConfirm, getPendingConfirm, revokeConfirm } from "../mcp/gateway/human_confirm.ts";
 import { normalizeApprovalDecision } from "../approval_decision.ts";
 import { bindRunToolResults } from "./tool_result_store.ts";
 import { abortActiveRun, isRunActive } from "./active_runs.ts";
@@ -245,7 +245,7 @@ export function registerAgenticRoutes(app: FastifyInstance): void {
       if (current.status === "needs_confirm") {
         if (current.pending) cost_usd = current.pending.cost_usd ?? null;
         const stopped = abortRunIfStatus(id, "needs_confirm", "arrêté par l'utilisateur pendant l'attente de validation");
-        if (stopped && current.confirm_id) decideConfirm(current.confirm_id, current.user_id, "denied");
+        if (stopped && current.confirm_id) revokeConfirm(current.confirm_id, current.user_id);
       } else if (current.status === "running") {
         abortRunIfStatus(id, "running", "aucune exécution en cours trouvée : run arrêté sans reprise possible");
       }

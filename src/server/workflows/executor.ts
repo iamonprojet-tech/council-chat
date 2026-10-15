@@ -16,7 +16,7 @@ import { handleMissingTool } from "./discovery.ts";
 import { evaluateCheckpoint, isDecided } from "./checkpoints.ts";
 import {
   consumeApprovedConfirm,
-  decideConfirm,
+  revokeConfirm,
   type ApprovedDispatchReceipt,
 } from "../mcp/gateway/human_confirm.ts";
 import { toolRequiresHumanConfirm } from "../mcp/gateway/tool_confirm_gate.ts";
@@ -260,7 +260,8 @@ async function invokeStepWithSafety(opts: {
 
     lastError = result.error ?? "step failed";
 
-    if (attempt < MAX_RETRIES && isTransientError(lastError)) {
+    // Arrêté pendant la tentative : pas d'attente de nouvelle tentative.
+    if (attempt < MAX_RETRIES && isTransientError(lastError) && !isCancelled(workflow_id)) {
       const jitter = 0.8 + Math.random() * 0.4; // ±20 %
       const delay = Math.round(BASE_DELAYS_MS[attempt]! * jitter);
       appendAudit({
@@ -658,8 +659,8 @@ export function cancel(workflow_id: string): boolean {
     status: "cancelled",
     finished_at: new Date().toISOString(),
   });
-  // Validation pendante refusée : elle ne peut plus être approuvée ensuite.
-  const confirmDenied = wf.confirm_id ? decideConfirm(wf.confirm_id, wf.user_id, "denied").ok : false;
+  // Validation pendante (ou accordée non consommée) révoquée : plus utilisable ensuite.
+  const confirmDenied = wf.confirm_id ? revokeConfirm(wf.confirm_id, wf.user_id) : false;
   appendAudit({
     ts: new Date().toISOString(),
     workflow_id,
