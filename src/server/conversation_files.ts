@@ -7,7 +7,7 @@
 // fil de l'eau. Le fichier reste `pending` (message_id NULL) jusqu'à l'envoi
 // qui le désigne ; un fichier en attente peut être retiré.
 import { randomUUID } from "node:crypto";
-import { constants, lstatSync, mkdirSync, realpathSync, unlinkSync } from "node:fs";
+import { closeSync, constants, lstatSync, mkdirSync, openSync, readSync, realpathSync, unlinkSync } from "node:fs";
 import { open } from "node:fs/promises";
 import { join, sep } from "node:path";
 import type { Readable } from "node:stream";
@@ -15,12 +15,18 @@ import { pipeline } from "node:stream/promises";
 import type { FastifyInstance, FastifyReply } from "fastify";
 import { dataRoot } from "./data_root.ts";
 import { db, getConversation } from "./db.ts";
+import { redact } from "./redact.ts";
+import { neutralizeToolOutput, UNTRUSTED_TOOL_OUTPUT_GUARD } from "./security/tool_output_guard.ts";
 
 export const MAX_FILE_BYTES = 20 * 1024 * 1024;
 export const MAX_PENDING_FILES = 10;
 const MAX_CONVERSATION_BYTES = 200 * 1024 * 1024; // quotas de docs/AUDIT_CODEX_ATTACHMENTS.md Q3
 const MAX_TOTAL_BYTES = 5 * 1024 * 1024 * 1024;
 const MAX_NAME_CHARS = 120;
+const MAX_ANNOUNCED_TEXT_CHARS = 20_000; // par fichier
+const MAX_ANNOUNCED_TOTAL_CHARS = 40_000; // pour tout le tour
+/** En-tête du bloc d'annonce : tout ce qui suit est une pièce jointe, jamais le texte de Bibi. */
+export const FILES_BLOCK_HEADER = "\n\n[Fichiers joints à ce message]\n";
 const TEXT_EXTS = new Set(["txt", "md", "csv"]);
 const MIME: Record<string, string> = {
   pdf: "application/pdf",
@@ -234,4 +240,45 @@ export function registerConversationFileRoutes(app: FastifyInstance): void {
       return { ok: true };
     });
   });
+}
+
+/** Les `maxChars` premiers caractères d'un fichier texte, sans lire au-delà. */
+function readPrefix(path: string, maxChars: number): string {
+  const buf = Buffer.alloc(maxChars * 4 + 4);
+  const fd = openSync(path, constants.O_RDONLY | constants.O_NOFOLLOW);
+  try {
+    return buf.subarray(0, readSync(fd, buf, 0, buf.length, 0)).toString("utf8");
+  } finally { closeSync(fd); }
+}
+
+/**
+ * Rattache au message les fichiers en attente désignés par l'envoi (de cette
+ * discussion seulement) et renvoie le bloc qui les annonce aux IA, à coller
+ * après le texte de Bibi (null s'il n'y en a pas). Jamais réannoncés ensuite.
+ */
+export function claimPendingFiles(conversationId: string, messageId: string, fileIds: string[]): string | null {
+  const ids = [...new Set(fileIds)].slice(0, MAX_PENDING_FILES);
+  if (ids.length === 0) return null;
+  const rows = db.prepare(
+    `UPDATE conversation_files SET message_id = ? WHERE conversation_id = ? AND message_id IS NULL AND id IN (${ids.map(() => "?").join(",")}) RETURNING *`,
+  ).all(messageId, conversationId, ...ids) as unknown as FileRow[];
+  if (rows.length === 0) return null;
+  rows.sort((a, b) => a.created_at.localeCompare(b.created_at) || a.id.localeCompare(b.id));
+  let budget = MAX_ANNOUNCED_TOTAL_CHARS;
+  const parts = rows.map((r) => {
+    const name = neutralizeToolOutput(redact(r.original_name).text);
+    const head = `- ${name} (${r.mime}, ${r.size} octets)`;
+    const ext = r.storage_name.slice(r.storage_name.lastIndexOf(".") + 1);
+    if (!TEXT_EXTS.has(ext)) return `${head} : contenu non extrait.`;
+    const max = Math.min(MAX_ANNOUNCED_TEXT_CHARS, budget);
+    if (max === 0) return `${head} : contenu non inclus (limite du tour atteinte).`;
+    let text: string;
+    try { text = readPrefix(join(dataRoot(), "conversation-files", conversationId, r.storage_name), max + 1); } catch { return `${head} : illisible.`; }
+    budget -= Math.min(text.length, max);
+    const cut = text.length > max;
+    const clean = redact(text.slice(0, max)); // jamais un secret reconnu vers les IA
+    const notes = [cut ? `${max} premiers caractères` : "", clean.hits ? "secrets masqués" : ""].filter(Boolean).join(", ");
+    return `${head}${notes ? ` — ${notes}` : ""} :\n<fichier nom="${name}">\n${neutralizeToolOutput(clean.text).replace(/<\/fichier/gi, "<\\/fichier")}\n</fichier>`;
+  });
+  return `${FILES_BLOCK_HEADER}${UNTRUSTED_TOOL_OUTPUT_GUARD}\n${parts.join("\n")}`;
 }

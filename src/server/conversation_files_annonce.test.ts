@@ -1,0 +1,117 @@
+// Plan v3 2.5 (2e PR) — annonce aux IA des pièces jointes désignées par l'envoi :
+// une seule fois, contenu masqué et neutralisé, jamais vers le routage, la
+// mémoire ou les propositions d'outils.
+import "./test_helpers/force_test_db.ts";
+
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import Fastify from "fastify";
+
+import { parseSendCommand } from "./app.ts";
+import { getConnector } from "./connectors/registry.ts";
+import type { AskRequest, ReplyChunk, ReplyHandle } from "./connectors/types.ts";
+import { registerConversationFileRoutes } from "./conversation_files.ts";
+import { createConversation, listMessages } from "./db.ts";
+import { upsertEntry } from "./mcp/gateway/tools_registry.ts";
+import { runTurn } from "./orchestrator.ts";
+
+const app = Fastify();
+registerConversationFileRoutes(app);
+await app.ready();
+
+function upload(convId: string, name: string, body: Buffer) {
+  return app.inject({
+    method: "POST",
+    url: `/api/conversations/${convId}/files`,
+    headers: { "content-type": "application/octet-stream", "x-file-name": encodeURIComponent(name) },
+    payload: body,
+  });
+}
+function list(convId: string) {
+  return app.inject({ method: "GET", url: `/api/conversations/${convId}/files` });
+}
+const PDF = Buffer.from("%PDF-1.7\n1 0 obj\n<<>>\nendobj\n");
+
+test("parseSendCommand : fileIds facultatif, tableau de 10 chaînes au plus", () => {
+  const cmd = { type: "send", conversationId: "c", mode: "direct", text: "t", participantIds: ["mock"] };
+  assert.deepEqual((parseSendCommand({ ...cmd, fileIds: ["f1"] }) as { fileIds?: string[] }).fileIds, ["f1"]);
+  for (const fileIds of ["f1", [1], Array(11).fill("f")]) assert.equal(parseSendCommand({ ...cmd, fileIds }), "fileIds invalide");
+});
+
+test("une pièce jointe ne déclenche aucune proposition d'outil", async () => {
+  upsertEntry({ tool_id: "pj.test_tool", server_id: "pj", description: "t", category: "comms", risk_level: "low", requires_confirm: true });
+  const mock = getConnector("mock")!;
+  const originalSend = mock.sendMessage;
+  const originalFetch = mock.fetchReply;
+  const block = "```workflow\n" + JSON.stringify({ goal: "x", summary: "y", steps: [{ step: 1, tool_id: "pj.test_tool", args: {}, depends_on: [] }] }) + "\n```";
+  mock.sendMessage = async (req: AskRequest): Promise<ReplyHandle> => ({ connectorId: mock.id, internal: req });
+  mock.fetchReply = async function* (): AsyncGenerator<ReplyChunk> { yield { delta: block }; };
+  try {
+    const run = async (fileIds?: string[]) => {
+      const conv = createConversation("proposition", "direct");
+      const ids = fileIds ? [(await upload(conv.id, "n.txt", Buffer.from("note"))).json().file.id] : undefined;
+      await runTurn({ type: "send", conversationId: conv.id, mode: "direct", text: "fais", participantIds: ["mock"], fileIds: ids }, () => {});
+      return listMessages(conv.id).find((m) => m.role === "assistant")!.meta?.workflow_id;
+    };
+    assert.ok(await run(), "sans pièce jointe, la proposition est créée (témoin)");
+    assert.equal(await run([""]), undefined);
+  } finally {
+    mock.sendMessage = originalSend;
+    mock.fetchReply = originalFetch;
+  }
+});
+
+test("annonce dans le tour : fichiers désignés seulement, rattachés au message, jamais réannoncés", async () => {
+  const mock = getConnector("mock")!;
+  const originalSend = mock.sendMessage;
+  const originalFetch = mock.fetchReply;
+  const prompts: string[] = [];
+  mock.sendMessage = async (req: AskRequest): Promise<ReplyHandle> => { prompts.push(req.prompt); return { connectorId: mock.id, internal: req }; };
+  mock.fetchReply = async function* (): AsyncGenerator<ReplyChunk> { yield { delta: "ok" }; };
+  try {
+    const conv = createConversation("annonce", "direct");
+    const other = createConversation("autre", "direct");
+    const id = async (c: string, n: string, b: Buffer) => (await upload(c, n, b)).json().file.id as string;
+    const fakeSecret = `sess-${"x".repeat(24)}`; // construit à l'exécution : rien de réel
+    const ids = [await id(conv.id, "prix.csv", Buffer.from(`article;prix\nvis;3\n${fakeSecret}\n`)), await id(conv.id, "plan.pdf", PDF)];
+    const abandoned = await id(conv.id, "brouillon.txt", Buffer.from("abandonné"));
+    const foreign = await id(other.id, "ailleurs.txt", Buffer.from("autre discussion"));
+    const send = (text: string, fileIds?: string[]) =>
+      runTurn({ type: "send", conversationId: conv.id, mode: "direct", text, participantIds: ["mock"], fileIds }, () => {});
+    await send("compare les prix", [...ids, foreign]);
+    assert.ok(prompts[0]!.startsWith("compare les prix"));
+    assert.match(prompts[0]!, /prix\.csv \(text\/csv, 49 octets\) — secrets masqués/);
+    assert.ok(!prompts[0]!.includes(fakeSecret));
+    assert.ok(prompts[0]!.includes("article;prix\nvis;3"));
+    assert.match(prompts[0]!, /plan\.pdf \(application\/pdf, \d+ octets\)/);
+    assert.ok(!prompts[0]!.includes("brouillon.txt") && !prompts[0]!.includes("ailleurs.txt"));
+    const userMsg = listMessages(conv.id).find((m) => m.role === "user")!;
+    assert.equal(userMsg.content, "compare les prix");
+    const files = (await list(conv.id)).json().files as Array<{ id: string; message_id: string | null }>;
+    assert.deepEqual(files.map((f) => f.message_id), [userMsg.id, userMsg.id, null]);
+    assert.equal((await list(other.id)).json().files[0].message_id, null);
+
+    await send("et ensuite ?", ids);
+    assert.equal(prompts[1], "et ensuite ?");
+
+    // Mode outillé : refus avant tout message, le fichier reste en attente.
+    const events: Array<{ type: string; message?: unknown }> = [];
+    await runTurn({ type: "send", conversationId: conv.id, mode: "agentique", text: "agis", participantIds: ["mock"], fileIds: [abandoned] }, (e) => events.push(e));
+    assert.match(String(events.find((e) => e.type === "error")?.message), /Pièces jointes non lues/);
+    assert.equal(listMessages(conv.id).filter((m) => m.role === "user").length, 2);
+
+    // Mode délégué (débat) : l'annonce arrive aussi, le texte total reste borné.
+    const debate = createConversation("débat", "debate");
+    const big = [];
+    for (const n of ["a", "b", "c"]) big.push(await id(debate.id, `${n}.txt`, Buffer.from(n.repeat(30_000))));
+    await runTurn({ type: "send", conversationId: debate.id, mode: "debate", text: "lis", participantIds: ["mock"], fileIds: big }, () => {});
+    assert.ok(!prompts.some((p) => p.includes("brouillon.txt")));
+    assert.ok(files.some((f) => f.id === abandoned && f.message_id === null));
+    const first = prompts[2]!;
+    assert.ok(first.includes("a.txt") && first.includes("c.txt"), first.slice(0, 300));
+    assert.ok(first.length < 45_000, `bloc borné : ${first.length}`);
+  } finally {
+    mock.sendMessage = originalSend;
+    mock.fetchReply = originalFetch;
+  }
+});

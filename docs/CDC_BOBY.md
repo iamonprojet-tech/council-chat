@@ -82,6 +82,10 @@ Budget : eval cost-stop $10, Spheron $0.88/h, H24 ≥60M tokens/mois 30j.
 
 ## 7. JOURNAL
 
+### 2026-10-15 — Pièces jointes, serveur : annonce aux IA (plan v3 2.5, 2e PR)
+Quoi : la commande `send` porte `fileIds` (10 au plus) ; seuls ces fichiers, en attente et de la discussion du tour, sont rattachés au message de Bibi et annoncés une seule fois (nom, type, taille ; txt/md/csv : contenu passé par `redact()` puis neutralisé, 20 000 caractères par fichier, 40 000 par tour ; autres types : mention seule, aucun extracteur). L'annonce ne rejoint que le prompt des réponses : titre, ASI01, routage, recherche web, requête mémoire, moteur et propositions d'outils gardent le texte de Bibi ; boby n'aiguille pas vers le moteur, agentique et projet refusent les fichiers.
+Pourquoi : docs/AUDIT_CODEX_ATTACHMENTS.md P2-P4 (secrets, pas d'outil sur la base d'une pièce jointe, pas de contamination des tours suivants). Dépend de la 1re PR (dépôt) et de la spec 028.
+
 ### 2026-10-15 — Pièces jointes, serveur : dépôt, liste, retrait (plan v3 2.5, 1re PR)
 Quoi : `POST /api/conversations/:id/files` (un fichier par requête, corps brut `application/octet-stream` écrit en flux, nom dans `X-File-Name` encodé) : 20 Mo maximum (refus sur `Content-Length`, sinon au passage), liste blanche pdf/txt/md/csv/png/jpg/docx/xlsx vérifiée par extension ET signature (jamais le type client), nom nettoyé gardé en métadonnée, stockage `BOBY_DATA_ROOT/conversation-files/<id>/<uuid>.<ext>` (aucun lien symbolique sur le chemin, `O_EXCL|O_NOFOLLOW`), 10 fichiers en attente, quotas 200 Mo par discussion et 5 Go en tout. `GET` liste, `DELETE …/files/:fileId` retire un fichier encore en attente. Lib `src/web/lib/send_with_files.ts` : rien n'est envoyé si un dépôt échoue.
 Pourquoi : remplacer le chemin serveur et l'`alert()` du compositeur (LibreChat 4). Spec 028 (PR #278). L'annonce aux IA (fichiers désignés par `fileIds` à l'envoi) passe dans une 2e PR : la PR unique dépassait 600 lignes une fois les revues traitées. Les discussions n'ont pas de propriétaire en base : contrôle identique aux autres routes (session + existence) ; question posée à Bibi.
