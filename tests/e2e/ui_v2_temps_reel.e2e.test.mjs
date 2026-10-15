@@ -41,6 +41,15 @@ after(async () => {
   if (harness) await harness.close();
 });
 
+/** Attend une trame WebSocket reçue par la page. */
+async function waitFrame(frames, match) {
+  const end = Date.now() + LIVE_MS;
+  while (!frames.some(match)) {
+    assert.ok(Date.now() < end, "trame attendue non reçue");
+    await new Promise((resolve) => setTimeout(resolve, 50));
+  }
+}
+
 const post = (page, url) => page.evaluate(async (u) => (await fetch(u, { method: "POST", credentials: "same-origin" })).json(), url);
 
 /** Annule côté serveur et mesure le temps jusqu'à la disparition de `gone` (et l'arrivée de la trame). */
@@ -50,8 +59,8 @@ async function cancelAndWait(page, frames, id, gone) {
   await gone.waitFor({ state: "detached", timeout: LIVE_MS });
   const elapsed = Date.now() - t0;
   assert.ok(elapsed < LIVE_MS, `${id} : ${elapsed} ms`);
-  assert.ok(frames.some((f) => f.type === "workflow.update" && f.workflowId === id && f.status === "cancelled"), `trame workflow.update ${id}`);
-  assert.ok(frames.some((f) => f.type === "to_validate.changed"), "trame to_validate.changed");
+  await waitFrame(frames, (f) => f.type === "workflow.update" && f.workflowId === id && f.status === "cancelled");
+  await waitFrame(frames, (f) => f.type === "to_validate.changed");
 }
 
 describe("interface v2, temps réel", () => {
@@ -79,6 +88,24 @@ describe("interface v2, temps réel", () => {
       const home = page.locator(".v2h-run", { hasText: WORKFLOWS[0][1] });
       await home.waitFor();
       await count.filter({ hasText: "3" }).waitFor();
+
+      // Routine exécutée côté serveur : l'Accueil relit ses routines sur l'événement.
+      const send = (url, body) => page.evaluate(async ([u, b]) => (await fetch(u, {
+        method: "POST", credentials: "same-origin", headers: { "content-type": "application/json" }, body: JSON.stringify(b),
+      })).json(), [url, body]);
+      assert.equal((await send("/api/routines/enabled", { enabled: true })).ok, true);
+      const created = await send("/api/routines", {
+        name: "Point du soir", cron: "0 18 * * *", tz: "Europe/Paris", action: { kind: "notify", text: "Bonsoir" }, deliver: { telegram: false, push: false }, enabled: false,
+      });
+      assert.equal(created.ok, true, JSON.stringify(created));
+      const reread = page.waitForRequest((q) => new URL(q.url()).pathname === "/api/routines" && q.method() === "GET", { timeout: LIVE_MS });
+      frames.length = 0;
+      assert.equal((await send(`/api/routines/${created.routine.id}/run`, {})).ok, true);
+      await reread;
+      // Trames et réponse HTTP arrivent par des connexions distinctes : on attend la trame de fin.
+      await waitFrame(frames, (f) => f.type === "routine.run" && f.status === "ok");
+      assert.deepEqual(frames.filter((f) => f.type === "routine.run").map((f) => f.status), ["running", "ok"]);
+
       frames.length = 0;
       await cancelAndWait(page, frames, "rt-home", home);
       await count.filter({ hasText: "2" }).waitFor({ timeout: LIVE_MS });

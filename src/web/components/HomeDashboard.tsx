@@ -59,13 +59,17 @@ function useDashboard(event: HomeEvent | null): Loaded {
     // Relectures séparées : une lecture lente bloquée ne fige pas la relecture des tâches.
     let fast: FastReads | null = null;
     let tick = 0;
+    // Début de la lecture de la journée appliquée en dernier : une lecture lente partie avant ne la défait pas.
+    let dayReadAt = 0;
     const show = (): void => {
       if (!fast) return;
       last.data = assemble(fast, last.slow ?? PENDING_SLOW, Date.now());
       if (alive) setData(last.data);
     };
     const runSlow = coalesce(async () => {
-      last.slow = await readSlow(api);
+      const started = Date.now();
+      const slow = await readSlow(api);
+      last.slow = last.slow && dayReadAt > started ? { ...slow, day: last.slow.day } : slow;
       last.slowAt = Date.now();
       show();
       if (alive) setPending(false);
@@ -80,8 +84,12 @@ function useDashboard(event: HomeEvent | null): Loaded {
     };
     // La journée (demandes à valider) seule, sans refaire toutes les lectures lentes.
     const runDay = coalesce(async () => {
+      const started = Date.now();
       const day = await api.day().catch(() => null);
-      if (last.slow && day !== null) last.slow = { ...last.slow, day };
+      if (last.slow && day !== null) {
+        last.slow = { ...last.slow, day };
+        dayReadAt = started;
+      }
       show();
     });
     reloadRef.current = () => run(true);

@@ -369,7 +369,8 @@ describe("interface v2 : accueil en tableau de bord", () => {
       const panel = page.getByRole("dialog", { name: "Poser la crédence" });
       await panel.locator(".v2h-steps li").first().waitFor();
       await page.route(/\/api\/workflows\?limit=/, (route) => route.fulfill({ status: 500, json: { ok: false, error: "panne" } }));
-      await page.locator(".v2h-note", { hasText: /workflows/ }).waitFor({ timeout: 15_000 });
+      // Rien ne bouge côté serveur : seule la relecture périodique (filet, 30 s) voit la panne.
+      await page.locator(".v2h-note", { hasText: /workflows/ }).waitFor({ timeout: 35_000 });
       assert.equal(await panel.getByText("Cette tâche n’est plus en cours.").count(), 0);
       await page.unroute(/\/api\/workflows\?limit=/);
       await panel.getByRole("button", { name: "Fermer le détail" }).click();
