@@ -240,7 +240,7 @@ describe("À valider : seulement les décisions humaines, une fois chacune", () 
 
   it("workflow en pause : compté si sa confirmation est vivante, sinon non", () => {
     const pause = (title: string, confirmId: string | null) => {
-      const wf = createWorkflow({ user_id: "wfp", title, goal: "g", dag: [] });
+      const wf = createWorkflow({ user_id: "wfp", title, goal: "g", dag: [], agent_ids: ["kimi"] });
       updateWorkflow(wf.id, { status: "paused", confirm_id: confirmId });
       return wf;
     };
@@ -249,8 +249,8 @@ describe("À valider : seulement les décisions humaines, une fois chacune", () 
     const bare = pause("Pause sans confirmation", null);
     const day = buildDay({ userId: "wfp", now: new Date() });
     const item = day.to_validate.items.find((i) => i.id === `workflow:${live.id}`);
-    assert.deepEqual(item && { status: item.status, title: item.title, target: item.target },
-      { status: "paused", title: "Classer les factures", target: { nav: "inbox" } });
+    assert.deepEqual(item && { status: item.status, title: item.title, target: item.target, agent_ids: item.agent_ids },
+      { status: "paused", title: "Classer les factures", target: { nav: "inbox" }, agent_ids: ["kimi"] });
     // Date de la demande d'étape, pas celle du workflow.
     db.prepare("UPDATE tools_pending_confirm SET created_at = '2026-01-02T00:00:00.000Z' WHERE id = ?").run(getWorkflowConfirm(live.id));
     assert.equal(buildDay({ userId: "wfp", now: new Date() }).to_validate.items.find((i) => i.id === `workflow:${live.id}`)!.at, "2026-01-02T00:00:00.000Z");
