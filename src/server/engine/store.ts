@@ -282,8 +282,9 @@ export function updateEngineRun(
   vals.push(id);
   const before = patch.status ? statusOf("engine_runs", id) : null;
   db.prepare(`UPDATE engine_runs SET ${sets.join(", ")} WHERE id=?`).run(...vals);
-  // Temps réel : statut de mission changé (dont l'entrée en attente d'accord de son plan, ou la sortie).
-  if (patch.status && patch.status !== before) {
+  // Temps réel : statut de mission changé (dont l'entrée en attente d'accord de son plan, ou la sortie),
+  // ou demande d'accord réémise au même statut.
+  if (patch.status && (patch.status !== before || patch.confirm_id !== undefined)) {
     emitLive({ type: "engine.run", runId: id, status: patch.status });
     emitIfToValidate(["awaiting_plan_approval"], before, patch.status);
   }

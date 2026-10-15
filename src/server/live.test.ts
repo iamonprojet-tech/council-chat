@@ -106,8 +106,9 @@ test("mission : attente d'accord du plan, entrée et sortie", () => {
   engine.updateEngineRun(r.id, { status: "awaiting_plan_approval" });
   engine.updateEngineRun(r.id, { phase: "plan" });
   engine.updateEngineRun(r.id, { status: "awaiting_plan_approval" });
+  engine.updateEngineRun(r.id, { status: "awaiting_plan_approval", confirm_id: "k2" });
   engine.updateEngineRun(r.id, { status: "executing" });
-  assert.deepEqual(got, [run("awaiting_plan_approval"), CHANGED, run("executing"), CHANGED]);
+  assert.deepEqual(got, [run("awaiting_plan_approval"), CHANGED, run("awaiting_plan_approval"), CHANGED, run("executing"), CHANGED]);
 });
 
 test("approvals : création, décision, réponse, expirations", () => {
