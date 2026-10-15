@@ -424,6 +424,7 @@ interface AValiderV2Props {
 export function AValiderV2({ onOpen }: AValiderV2Props): React.ReactElement {
   const [items, setItems] = useState<InboxItem[] | null>(null);
   const [more, setMore] = useState(0);
+  const [total, setTotal] = useState(0);
   const [questions, setQuestions] = useState<HumanQuestion[]>([]);
   const [err, setErr] = useState<string | null>(null);
   // Sources secondaires en panne : leurs demandes manquent, on le dit (seul le 404 de la gate courtier est attendu).
@@ -484,6 +485,7 @@ export function AValiderV2({ onOpen }: AValiderV2Props): React.ReactElement {
       const kept = stick.current;
       setItems(kept && !merged.some((i) => i.key === kept.key) ? mergeItems(merged, [kept]) : merged);
       setMore(Math.max(0, tv.total - tv.items.length));
+      setTotal(tv.total);
       setErr(null);
     } catch {
       if (mine === generation.current) setErr("serveur injoignable");
@@ -591,7 +593,7 @@ export function AValiderV2({ onOpen }: AValiderV2Props): React.ReactElement {
     }
   };
 
-  const counts = tabCounts(items ?? [], more);
+  const counts = tabCounts(items ?? [], total);
   const pick = (t: InboxTab): void => {
     // Changer d'onglet, c'est quitter l'élément : son refus affiché ne le retient plus.
     stick.current = null;

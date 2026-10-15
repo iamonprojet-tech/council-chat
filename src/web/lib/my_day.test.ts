@@ -31,8 +31,8 @@ describe("my_day", () => {
     assert.equal(targetLabel({ nav: "telegram" }), "Suivi sur Telegram");
     assert.equal(isOpenable({ nav: "routines" }), true);
     assert.equal(isOpenable({ nav: "telegram" }), false);
-    assert.equal(targetLabel({ nav: "inbox" }), "À décider dans À valider");
-    assert.equal(isOpenable({ nav: "inbox" }), false);
+    assert.equal(targetLabel({ nav: "inbox" }), "Ouvrir À valider");
+    assert.equal(isOpenable({ nav: "inbox" }), true);
   });
 
   it("budgetLine : montants en euros-format français, dollars", () => {

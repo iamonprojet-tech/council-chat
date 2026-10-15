@@ -61,7 +61,7 @@ describe("a_valider", () => {
     assert.deepEqual(all.map((i) => i.key), ["q", "b", "w"]);
     assert.deepEqual(tabCounts(all), { all: 3, actions: 2, questions: 1 });
     // « Tout » = total du serveur, demandes plus anciennes non listées comprises.
-    assert.deepEqual(tabCounts(all, 4), { all: 7, actions: 2, questions: 1 });
+    assert.deepEqual(tabCounts(all, 7), { all: 7, actions: 2, questions: 1 });
     assert.equal(inTab(all, "all"), all);
     assert.deepEqual(inTab(all, "questions").map((i) => i.key), ["q"]);
     assert.deepEqual(inTab(all, "actions").map((i) => i.key), ["b", "w"]);

@@ -81,10 +81,10 @@ export function mergeItems(a: InboxItem[], b: InboxItem[]): InboxItem[] {
   return [...a, ...b].sort((x, y) => y.at.localeCompare(x.at));
 }
 
-/** « Tout » = le total du serveur : liste affichée et demandes plus anciennes non listées (`more`). */
-export function tabCounts(items: InboxItem[], more = 0): Record<InboxTab, number> {
+/** « Tout » = le total du serveur (`/api/day`, celui du badge), demandes plus anciennes non listées comprises. */
+export function tabCounts(items: InboxItem[], total = items.length): Record<InboxTab, number> {
   const questions = items.filter((i) => i.kind === "question").length;
-  return { all: items.length + more, actions: items.length - questions, questions };
+  return { all: total, actions: items.length - questions, questions };
 }
 
 export function inTab(items: InboxItem[], tab: InboxTab): InboxItem[] {

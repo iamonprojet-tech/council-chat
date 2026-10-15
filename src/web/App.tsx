@@ -199,7 +199,8 @@ export function App(): React.ReactElement {
     };
   }, [authState, inSettings]);
   const openDayTarget = (t: DayTarget): void => {
-    if (t.nav === "telegram") return;
+    // « À valider » n'existe qu'en interface v2.
+    if (t.nav === "telegram" || (t.nav === "inbox" && !uiV2)) return;
     if (t.conversation_id) void handleSelectConversation(t.conversation_id);
     setActiveNav(t.nav);
   };
