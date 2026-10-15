@@ -213,7 +213,8 @@ export function ClaudeShell(props: ClaudeShellProps): React.ReactElement {
     try { return localStorage.getItem("boby.claudeSys.v2") === "1"; } catch { return false; }
   });
   const v2 = props.uiV2 === true;
-  const sysOpen = v2 ? sysOpenV2 : sysOpenLegacy;
+  // v3 en mode Simple : pas de panneau système (son bouton n'y est pas), même s'il était resté ouvert.
+  const sysOpen = (v2 ? sysOpenV2 : sysOpenLegacy) && !(props.uiV2 === true && props.uiV3 === true && props.uiExpert !== true);
   const setSysOpen = v2 ? setSysOpenV2 : setSysOpenLegacy;
   const [projOpen, setProjOpen] = useState(false);
   const projBtn = useRef<HTMLButtonElement>(null);

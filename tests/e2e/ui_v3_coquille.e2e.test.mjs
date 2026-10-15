@@ -133,11 +133,13 @@ describe("interface v3 : coquille", () => {
   it("barres 48 et 24 px ; arrêt d'urgence rangé : menu du pied, ⌘⇧., palette, bandeau seulement quand il est actif", async () => {
     const { ctx, page } = await harness.newPage();
     try {
+      await page.evaluate(() => localStorage.setItem("boby.claudeSys.v2", "1"));
       await openV3(page, false);
       assert.equal(Math.round((await page.locator(".bclaude__top").boundingBox()).height), 48);
       assert.equal(Math.round((await page.locator(".v2-sbar").boundingBox()).height), 24);
       assert.equal(await page.locator(".bclaude__top .bclaude__halt-btn").count(), 0, "plus d'arrêt d'urgence dans la barre d'outils");
       assert.equal(await page.getByRole("button", { name: /panneau système/ }).count(), 0, "panneau système en Expert seulement");
+      assert.equal(await page.locator(".bclaude__sys").count(), 0, "resté ouvert en Expert, il ne s'affiche pas en Simple");
 
       // ⌘⇧. : confirmation ; Échap annule sans rien arrêter.
       await page.keyboard.press("ControlOrMeta+Shift+Period");
@@ -146,6 +148,17 @@ describe("interface v3 : coquille", () => {
       await page.keyboard.press("Escape");
       await dialog.waitFor({ state: "detached" });
       assert.equal(await page.getByText("Arrêt d’urgence actif").count(), 0);
+
+      // Refus du serveur : l'erreur s'écrit dans le dialogue, qui reste ouvert ; rien n'est arrêté.
+      await page.route("**/api/autonomy/halt", (route) => route.fulfill({ status: 503, contentType: "application/json", body: JSON.stringify({ error: "Serveur occupé" }) }));
+      await page.keyboard.press("ControlOrMeta+Shift+Period");
+      await dialog.waitFor();
+      await dialog.getByRole("button", { name: "Tout arrêter" }).click();
+      await dialog.getByRole("alert").waitFor();
+      assert.equal(await page.getByText("Arrêt d’urgence actif").count(), 0);
+      await dialog.getByRole("button", { name: "Annuler" }).click();
+      await dialog.waitFor({ state: "detached" });
+      await page.unroute("**/api/autonomy/halt");
 
       // Menu du pied : Tout arrêter → confirmé → bandeau.
       await page.getByRole("button", { name: "Plus d’actions" }).click();
