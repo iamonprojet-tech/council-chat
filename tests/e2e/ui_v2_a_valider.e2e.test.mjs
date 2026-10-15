@@ -564,12 +564,18 @@ describe("interface v2, À valider", () => {
       await ctx.close();
     }
 
-    // Courtier en panne (500, pas le 404 de la gate) : la liste se dit incomplète.
-    const partial = await harness.newPage({ beforeGoto: (p) => p.route(/\/api\/broker\/effects$/, (route) => json(route, { ok: false, error: "boom" }, 500)) });
+    // Courtier en panne (500, pas le 404 de la gate) et questions illisibles : la liste se dit incomplète,
+    // et une question dont le texte complet manque ne se répond pas ici.
+    const partial = await harness.newPage({ beforeGoto: async (p) => {
+      await p.route(/\/api\/broker\/effects$/, (route) => json(route, { ok: false, error: "boom" }, 500));
+      await p.route(/\/api\/questions\?/, (route) => json(route, { ok: false, error: "boom" }, 500));
+    } });
     try {
       await partial.page.locator(".v2-side").getByRole("button", { name: /^À valider/ }).click();
-      await partial.page.locator(".v2av-alert", { hasText: "Source indisponible, liste incomplète : les actions externes du courtier." }).waitFor();
-      await partial.page.locator(".v2av-row").first().waitFor();
+      await partial.page.locator(".v2av-alert", { hasText: "Source indisponible, liste incomplète : les actions externes du courtier, le détail des questions." }).waitFor();
+      await row(partial.page, "prévenir M. Garnier").click();
+      await partial.page.locator(".v2av-decide__note", { hasText: "Question illisible pour l’instant" }).waitFor();
+      assert.equal(await partial.page.locator(".v2av-go").count(), 0);
     } finally {
       await partial.ctx.close();
     }

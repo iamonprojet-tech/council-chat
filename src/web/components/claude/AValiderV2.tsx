@@ -238,7 +238,8 @@ function deniable(d: Detail): boolean {
 
 /** Libellé de l'action principale, `null` quand rien ne se décide ici. */
 function primaryOf(d: Detail): string | null {
-  if (d.kind === "question") return "Répondre";
+  // Sans le texte complet de la question (titre /api/day tronqué), pas de réponse.
+  if (d.kind === "question") return d.q ? "Répondre" : null;
   // Sans l'appel exact (outil, arguments, risque) affiché, pas d'approbation.
   if (d.kind === "agentic_run") return d.pending ? "Approuver et reprendre" : null;
   if (d.kind === "engine_plan") return d.run.legacy_plan_upgrade_available ? "Sécuriser ce plan historique" : "Approuver le plan";
@@ -250,6 +251,7 @@ function primaryOf(d: Detail): string | null {
 
 function noteOf(d: Detail): string {
   if (d.kind === "approval") return "Se décide sur Telegram";
+  if (d.kind === "question" && !d.q) return "Question illisible pour l’instant : réponse impossible ici";
   if (d.kind === "agentic_run") return d.pending ? validUntil(d.pending.expires_at) : "";
   if (d.kind === "workflow") {
     if (d.wf.checkpoint) return "Le workflow est en pause sur cette étape";
