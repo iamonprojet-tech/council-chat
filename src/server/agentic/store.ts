@@ -390,6 +390,26 @@ export function runIdForConfirm(confirm_id: string): string | null {
   return row?.id ?? null;
 }
 
+/**
+ * Arrêt atomique d'un run qui n'a plus d'exécution : la transition n'a lieu que
+ * si le run est ENCORE au statut `from` (même idiome que decideConfirm). Vide
+ * l'état de pause pour qu'aucune reprise ne reste possible.
+ */
+export function abortRunIfStatus(
+  id: string,
+  from: "running" | "needs_confirm",
+  error: string,
+): boolean {
+  const now = new Date().toISOString();
+  const res = db.prepare(
+    `UPDATE agentic_runs
+        SET status='aborted', error=?, pending_json=NULL, confirm_id=NULL, pending_tool_id=NULL,
+            finished_at=?, updated_at=?
+      WHERE id=? AND status=?`,
+  ).run(error, now, now, id, from);
+  return Number(res.changes ?? 0) === 1;
+}
+
 export interface AppendEventInput {
   iteration: number;
   fn_name: string;
@@ -469,6 +489,18 @@ export function listEvents(run_id: string): AgenticRunEventRow[] {
     .prepare("SELECT * FROM agentic_run_events WHERE run_id=? ORDER BY seq")
     .all(run_id) as unknown as DbEvent[];
   return rows.map(rowToEvent);
+}
+
+/**
+ * Appels d'outils réellement exécutés : seuls ceux-là portent un aperçu de
+ * résultat (succès ou erreur de l'outil). Les refus (sécurité, garde-fou,
+ * validation refusée, outil inconnu, arguments invalides) n'en ont pas, et les
+ * décisions humaines ne sont pas des actions.
+ */
+export function listDoneActions(run_id: string): Array<{ label: string; at: string | null; ok: boolean }> {
+  return listEvents(run_id)
+    .filter((e) => e.fn_name !== APPROVAL_EVENT_FN && e.result_preview !== null)
+    .map((e) => ({ label: e.tool_id ?? e.fn_name, at: e.created_at, ok: e.ok }));
 }
 
 export function _resetForTest(): void {

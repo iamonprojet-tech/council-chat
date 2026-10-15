@@ -333,6 +333,28 @@ export function decideConfirm(
 }
 
 /**
+ * Révoque une validation encore utilisable (pending OU approved non consommée)
+ * quand la tâche qui l'attendait est arrêtée : sinon un accord déjà donné
+ * resterait consommable (/api/tools/invoke) après le compte rendu d'arrêt.
+ * Atomique : une validation consommée entre-temps (`used`) n'est pas touchée.
+ */
+export function revokeConfirm(id: string, user_id: string): boolean {
+  const current = getPendingConfirm(id);
+  const res = db.prepare(
+    "UPDATE tools_pending_confirm SET status='denied', decided_at=? WHERE id=? AND user_id=? AND status IN ('pending','approved')",
+  ).run(new Date().toISOString(), id, user_id);
+  if (res.changes === 0) return false;
+  insertAuditEvent("mcp.tool.confirm.deny", "mcp.gateway", {
+    confirm_id: id,
+    user_id,
+    tool_id: current?.tool_id ?? null,
+    risk_level: current?.risk_level ?? null,
+    revoked_from: current?.status ?? null,
+  });
+  return true;
+}
+
+/**
  * CONSOMME atomiquement un confirm approuvé (transition approved → used) au
  * moment où /api/tools/invoke s'en sert (fix audit replay). Single-use : seul le
  * 1er invoke gagne (UPDATE ... WHERE status='approved'), tout rejeu obtient

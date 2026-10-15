@@ -51,6 +51,7 @@ import { redactText } from "../redact.ts";
 import type { RunToolResults } from "./tool_result_store.ts";
 import { RunGuard, runCostLedger, type GuardLevel } from "../guard/run_guard.ts";
 import { getGuardSettings } from "../guard/config.ts";
+import { trackActiveRun } from "./active_runs.ts";
 import { agentNameForModel, getDailyBudgetUsd, getDailyCostUsd, recordAgentCall } from "../billing/budget.ts";
 
 export type AgenticStatus =
@@ -780,6 +781,11 @@ async function driveLoop(state: LoopState, deps: DriveDeps): Promise<AgenticResu
           });
         }
       } catch { /* accounting best-effort */ }
+      // Arrêt demandé pendant le tour : un modèle qui répond malgré l'abort ne
+      // conclut pas le run et ne fait partir aucun outil (coût du tour compté).
+      if (deps.signal?.aborted) {
+        return terminal(deps, state, "aborted", null, { error: "aborted by user" });
+      }
       if (resp.tool_calls.length === 0) {
         insertAuditEvent("agentic.done", "agentic", {
           iterations: state.iteration, tool_calls: state.totalToolCalls, final_chars: resp.content.length,
@@ -812,9 +818,12 @@ async function driveLoop(state: LoopState, deps: DriveDeps): Promise<AgenticResu
         error: 'autonomie suspendue (kill-switch global "autonomy.halt" actif) — dispatch annulé',
       });
     }
-
     // Traite la tête de queue.
     const head = await processQueueHead(state, deps);
+    // Arrêt demandé pendant l'outil : l'arrêt prime sur un échec qui suivrait.
+    if (deps.signal?.aborted && head.kind !== "pause") {
+      return terminal(deps, state, "aborted", null, { error: "aborted by user" });
+    }
 
     if (head.kind === "terminal") {
       return terminal(deps, state, "error", null, { error: head.error });
@@ -996,6 +1005,17 @@ function buildDeps(opts: RunAgenticLoopOptions | ResumeOptions): DriveDeps {
  * d'outil (self-healing) ; ne lève que sur erreur driver irrécupérable.
  */
 export async function runAgenticLoop(opts: RunAgenticLoopOptions): Promise<AgenticResult> {
+  // Inscrit le run dès que son id est connu : la route d'arrêt l'interrompt
+  // via ce signal, quel que soit le lanceur (route, chat, moteur).
+  const tracked = trackActiveRun(opts.recorder?.run_id, opts.signal);
+  try {
+    return await startLoop({ ...opts, signal: tracked.signal });
+  } finally {
+    tracked.release();
+  }
+}
+
+async function startLoop(opts: RunAgenticLoopOptions): Promise<AgenticResult> {
   const deps = buildDeps(opts);
   insertAuditEvent("agentic.start", "agentic", {
     user_id: opts.user_id,
@@ -1034,6 +1054,15 @@ export async function runAgenticLoop(opts: RunAgenticLoopOptions): Promise<Agent
  * puis CONTINUE la boucle (queue restante + tours modèle suivants).
  */
 export async function resumeAgenticLoop(opts: ResumeOptions): Promise<AgenticResult> {
+  const tracked = trackActiveRun(opts.recorder?.run_id, opts.signal);
+  try {
+    return await continueLoop({ ...opts, signal: tracked.signal });
+  } finally {
+    tracked.release();
+  }
+}
+
+async function continueLoop(opts: ResumeOptions): Promise<AgenticResult> {
   const deps = buildDeps(opts);
   const state: LoopState = {
     messages: opts.messages.slice(),
@@ -1079,6 +1108,7 @@ export async function resumeAgenticLoop(opts: ResumeOptions): Promise<AgenticRes
       }
       // Déjà décompté à la pause → dispatch direct (avec re-check ASI01).
       const terminalError = await executeApprovedCall(head, state, deps, consumed.receipt);
+      if (deps.signal?.aborted) return terminal(deps, state, "aborted", null, { error: "aborted by user" });
       if (terminalError !== null) {
         return terminal(deps, state, "error", null, { error: terminalError });
       }

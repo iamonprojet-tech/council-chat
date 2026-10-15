@@ -16,6 +16,7 @@ import { handleMissingTool } from "./discovery.ts";
 import { evaluateCheckpoint, isDecided } from "./checkpoints.ts";
 import {
   consumeApprovedConfirm,
+  revokeConfirm,
   type ApprovedDispatchReceipt,
 } from "../mcp/gateway/human_confirm.ts";
 import { toolRequiresHumanConfirm } from "../mcp/gateway/tool_confirm_gate.ts";
@@ -153,6 +154,25 @@ function sleep(ms: number): Promise<void> {
   return new Promise((res) => setTimeout(res, ms));
 }
 
+// Arrêt : cancel() écrit `cancelled` en base ; l'exécution le relit à chaque
+// frontière (tête de vague, avant chaque tentative, après la vague). Une étape
+// déjà partie vers son outil n'est pas interrompue : l'arrêt est effectif à la
+// fin de la vague en cours.
+const STOPPED_ERROR = "workflow arrêté par l'utilisateur";
+
+function isCancelled(workflow_id: string): boolean {
+  return getWorkflow(workflow_id)?.status === "cancelled";
+}
+
+// Exécutions en cours DANS CE PROCESSUS. Un workflow `running` absent d'ici
+// n'a plus d'exécution (état périmé) : son arrêt est immédiat.
+const inFlight = new Map<string, Promise<ExecuteResult>>();
+
+/** Fin de l'exécution en cours de ce workflow dans ce processus, sinon null. */
+export function workflowInFlight(workflow_id: string): Promise<ExecuteResult> | null {
+  return inFlight.get(workflow_id) ?? null;
+}
+
 // PR-PERF v0.94.0 — Phase d'invocation isolée pour pouvoir paralléliser
 // les steps indépendants via Promise.all. Inclut le safety hook ASI01 +
 // l'appel dispatcher + la persistance du résultat. NE touche PAS au status
@@ -167,6 +187,8 @@ async function invokeStepWithSafety(opts: {
   confirmation_receipt?: ApprovedDispatchReceipt;
 }): Promise<{ ok: true; data: unknown } | { ok: false; error: string; safety_blocked?: boolean }> {
   const { workflow_id, s, spec, priorResults, user_id, test_mode, confirmation_receipt } = opts;
+  // Arrêté avant le départ de l'étape : elle n'a pas été exécutée, elle reste en attente.
+  if (isCancelled(workflow_id)) return { ok: false, error: STOPPED_ERROR };
   const args = resolveArgs(spec.args, priorResults);
 
   // Safety hook ASI01 — defense-in-depth après approve (cf. Brief 3 bloquant #1).
@@ -211,6 +233,11 @@ async function invokeStepWithSafety(opts: {
       lastError = 'autonomie suspendue (autonomy.halt actif)';
       break;
     }
+    // Pas de nouvelle tentative après un arrêt (l'étape a déjà été tentée : échec).
+    if (attempt > 0 && isCancelled(workflow_id)) {
+      lastError = STOPPED_ERROR;
+      break;
+    }
     const result = await invokeTool(s.tool_id, args, {
       user_id,
       conversation_id: `workflow:${workflow_id}`,
@@ -233,7 +260,8 @@ async function invokeStepWithSafety(opts: {
 
     lastError = result.error ?? "step failed";
 
-    if (attempt < MAX_RETRIES && isTransientError(lastError)) {
+    // Arrêté pendant la tentative : pas d'attente de nouvelle tentative.
+    if (attempt < MAX_RETRIES && isTransientError(lastError) && !isCancelled(workflow_id)) {
       const jitter = 0.8 + Math.random() * 0.4; // ±20 %
       const delay = Math.round(BASE_DELAYS_MS[attempt]! * jitter);
       appendAudit({
@@ -264,7 +292,20 @@ async function invokeStepWithSafety(opts: {
   return { ok: false, error: lastError ?? "step failed" };
 }
 
-export async function execute(workflow_id: string): Promise<ExecuteResult> {
+export function execute(workflow_id: string): Promise<ExecuteResult> {
+  // Une exécution déjà en cours ici est rendue telle quelle : un 2e appel
+  // (reprise après pause, double /execute) ne relance jamais une étape.
+  const current = inFlight.get(workflow_id);
+  if (current) return current;
+  const run = executeInner(workflow_id);
+  // Inscription synchrone, avant toute attente.
+  inFlight.set(workflow_id, run);
+  const done = (): void => { if (inFlight.get(workflow_id) === run) inFlight.delete(workflow_id); };
+  run.then(done, done);
+  return run;
+}
+
+async function executeInner(workflow_id: string): Promise<ExecuteResult> {
   let wf = getWorkflow(workflow_id);
   if (!wf) return { ok: false, workflow: null as unknown as WorkflowRow, error: "workflow not found" };
   if (wf.status === "done") return { ok: true, workflow: wf };
@@ -356,6 +397,9 @@ export async function execute(workflow_id: string): Promise<ExecuteResult> {
         workflow: getWorkflow(workflow_id)!,
         error: 'autonomie suspendue (autonomy.halt actif) — workflow figé entre vagues',
       };
+    }
+    if (isCancelled(workflow_id)) {
+      return { ok: false, workflow: getWorkflow(workflow_id)!, error: STOPPED_ERROR };
     }
     const stepsNow = listSteps(workflow_id);
 
@@ -562,7 +606,27 @@ export async function execute(workflow_id: string): Promise<ExecuteResult> {
         confirmation_receipt: v.confirmation_receipt,
       }),
     );
-    const results = await Promise.all(invocations);
+    // Toute la vague est terminée avant de rendre la main, même si une étape
+    // lève : l'exécution (et son entrée au registre) ne finit qu'ensuite.
+    const settled = await Promise.allSettled(invocations);
+    const rejected = settled.find((r): r is PromiseRejectedResult => r.status === "rejected");
+    if (rejected) {
+      // L'étape qui a levé a démarré : elle est close en échec (compte rendu exact).
+      settled.forEach((r, i) => {
+        if (r.status !== "rejected") return;
+        updateStep(workflow_id, validated[i]!.s.step_index, {
+          status: "failed",
+          error: r.reason instanceof Error ? r.reason.message : String(r.reason),
+          finished_at: new Date().toISOString(),
+        });
+      });
+      throw rejected.reason;
+    }
+    const results = settled.map((r) => (r as PromiseFulfilledResult<Awaited<(typeof invocations)[number]>>).value);
+    // Arrêt pendant la vague : ses résultats sont gardés, rien d'autre n'est écrit.
+    if (isCancelled(workflow_id)) {
+      return { ok: false, workflow: getWorkflow(workflow_id)!, error: STOPPED_ERROR };
+    }
 
     for (let i = 0; i < results.length; i++) {
       const r = results[i]!;
@@ -611,11 +675,13 @@ export function cancel(workflow_id: string): boolean {
     status: "cancelled",
     finished_at: new Date().toISOString(),
   });
+  // Validation pendante (ou accordée non consommée) révoquée : plus utilisable ensuite.
+  const confirmDenied = wf.confirm_id ? revokeConfirm(wf.confirm_id, wf.user_id) : false;
   appendAudit({
     ts: new Date().toISOString(),
     workflow_id,
     kind: "workflow.cancelled",
-    payload: {},
+    payload: { previous_status: wf.status, in_flight: inFlight.has(workflow_id), confirm_denied: confirmDenied },
   });
   return true;
 }
