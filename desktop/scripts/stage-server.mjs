@@ -28,7 +28,9 @@ function stageServer() {
   const skipTests = (src) => !/\.test\.(ts|mjs)$/.test(src) && !src.includes("/test_helpers/");
   // Tout src/ : le serveur importe aussi du code partagé de src/web/lib (prix, etc.).
   cpSync(join(REPO, "src"), join(SERVER, "src"), { recursive: true, filter: skipTests });
-  for (const dir of ["docs", "security", "deploy"]) cpSync(join(REPO, dir), join(SERVER, dir), { recursive: true });
+  for (const dir of ["docs", "security", "deploy", "classroom/scripts", "classroom/configs"]) {
+    cpSync(join(REPO, dir), join(SERVER, dir), { recursive: true });
+  }
   cpSync(join(REPO, "dist", "web"), join(SERVER, "dist", "web"), { recursive: true });
   // Lus par le serveur depuis son répertoire courant (constitution et règles des prompts, contexte boby).
   for (const f of ["package.json", "package-lock.json", "constitution.md", "AGENTS.md", "BOBY_AGENT_CONTEXT.md"]) {

@@ -7,7 +7,8 @@
 import { app, BrowserWindow, globalShortcut, ipcMain, Menu, nativeImage, Notification, protocol, screen, session, shell, systemPreferences, Tray, type MenuItemConstructorOptions, type WebContents } from "electron";
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { readFile } from "node:fs/promises";
-import { extname, join, normalize, sep } from "node:path";
+import { join } from "node:path";
+import { isPage, PAGE_ORIGIN, pageUrl, resolvePage } from "./pages.ts";
 import { badgeText, freshItems, parseDay, type Inbox } from "./inbox.ts";
 import { navigationAllowed, permissionAllowed, windowOpenDecision } from "./policy.ts";
 import { QUICK_ENTRY_SHORTCUT, quickEntryBounds, quickEntryText, registerQuickEntry } from "./quick-entry.ts";
@@ -30,24 +31,14 @@ let inbox: Inbox | null = null;
 let seen: Set<string> | null = null;
 let shortcutOk = false;
 
-// Pages de l'app servies par boby://app/… et non file:// : le fusible GrantFileProtocolExtraPrivileges
-// est coupé dans l'app empaquetée, et une origine propre se vérifie mieux (IPC, CSP 'self').
-const PAGE_ORIGIN = "boby://app";
-const PAGE_TYPES: Record<string, string> = { ".html": "text/html; charset=utf-8", ".js": "text/javascript", ".css": "text/css", ".woff2": "font/woff2" };
 protocol.registerSchemesAsPrivileged([{ scheme: "boby", privileges: { standard: true, secure: true } }]);
-
-function pageUrl(file: string, query?: Record<string, string>): string {
-  return `${PAGE_ORIGIN}/${file}${query ? `?${new URLSearchParams(query)}` : ""}`;
-}
 
 function servePages(): void {
   protocol.handle("boby", async (req) => {
-    const u = new URL(req.url);
-    const file = normalize(join(PAGES, decodeURIComponent(u.pathname)));
-    const type = PAGE_TYPES[extname(file)];
-    if (u.host !== "app" || !file.startsWith(PAGES + sep) || !type) return new Response("", { status: 404 });
+    const page = resolvePage(PAGES, req.url);
+    if (!page) return new Response("", { status: 404 });
     try {
-      return new Response(await readFile(file), { headers: { "content-type": type } });
+      return new Response(await readFile(page.file), { headers: { "content-type": page.type } });
     } catch {
       return new Response("", { status: 404 });
     }
@@ -295,8 +286,7 @@ function showQuickEntry(): void {
 
 /** Seules nos pages locales (boby://app/…) parlent au processus principal. */
 function fromLocalPage(event: Electron.IpcMainEvent | Electron.IpcMainInvokeEvent, page: string): boolean {
-  const url = event.senderFrame?.url ?? "";
-  return url.split("?")[0] === pageUrl(page);
+  return isPage(event.senderFrame?.url ?? "", page);
 }
 
 function wireIpc(): void {
