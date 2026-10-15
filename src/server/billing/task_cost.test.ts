@@ -9,7 +9,7 @@ import Fastify from "fastify";
 
 process.env.BOBY_DB_PATH = join(mkdtempSync(join(tmpdir(), "boby-task-cost-")), "test.sqlite");
 
-const { createProject, linkProjectWorkflow } = await import("../db.ts");
+const { createProject, linkProjectWorkflow, backfillPausedRunCosts } = await import("../db.ts");
 const agentic = await import("../agentic/store.ts");
 const { runAgenticLoop } = await import("../agentic/loop.ts");
 const { dbRecorder } = await import("../agentic/run_recorder.ts");
@@ -118,4 +118,21 @@ test("projet : tout réel → réel ; rien de mesuré → null", () => {
   const r = agentic.createRun({ user_id: "bibi", conversation_id: `engine:${m.id}`, goal: "g", model: "x" });
   setCost(r.id, 0.2, "real");
   assert.deepEqual(projectCost(empty.id), { cost_usd: 0.2, cost_kind: "real" });
+});
+
+test("mise à niveau : un run déjà en pause reprend le cumul de son pending_json, une seule fois", () => {
+  const pending = (cost: unknown) => ({ queue: [], iteration: 1, total_tool_calls: 0, cost_usd: cost }) as never;
+  const paused = agentic.createRun({ user_id: "bibi", conversation_id: "c", goal: "g", model: "x" });
+  agentic.updateRun(paused.id, { status: "needs_confirm", pending: pending(0.07) });
+  const zero = agentic.createRun({ user_id: "bibi", conversation_id: "c", goal: "g", model: "x" });
+  agentic.updateRun(zero.id, { status: "needs_confirm", pending: pending(0) });
+  const odd = agentic.createRun({ user_id: "bibi", conversation_id: "c", goal: "g", model: "x" });
+  agentic.updateRun(odd.id, { status: "needs_confirm", pending: pending("0.5") });
+  backfillPausedRunCosts();
+  assert.deepEqual([agentic.getRun(paused.id)!.cost_usd, agentic.getRun(paused.id)!.cost_kind], [0.07, "estimated"]);
+  assert.equal(agentic.getRun(zero.id)!.cost_usd, null);
+  assert.equal(agentic.getRun(odd.id)!.cost_usd, null);
+  setCost(paused.id, 0.09, "estimated");
+  backfillPausedRunCosts();
+  assert.equal(agentic.getRun(paused.id)!.cost_usd, 0.09, "jamais réécrit");
 });
