@@ -843,7 +843,7 @@ export function App(): React.ReactElement {
       playErrorSound();
       pushActivity({ kind: "error", text: e.message });
     } else if (e.type === "cooldown") {
-      pushAlert(`${e.connectorName} en cooldown (${e.reason}).`);
+      pushAlert(`${e.connectorName} est en pause (${e.reason}).`);
       playCooldownSound();
       pushActivity({
         kind: "error",

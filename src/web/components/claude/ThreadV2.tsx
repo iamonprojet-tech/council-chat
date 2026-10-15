@@ -260,6 +260,8 @@ interface RelaunchMenuProps {
   choices: RelaunchChoice[];
   /** Coût estimé d'une relance avec ce choix. */
   cost: (over: RelaunchChoice["over"]) => string | null;
+  /** Texte du menu sans choix. */
+  empty?: string;
   onPick: (over: RelaunchChoice["over"]) => void;
   onClose: () => void;
 }
@@ -269,7 +271,7 @@ interface RelaunchMenuProps {
  * pressé), un clic dehors ou le focus qui le quitte le ferment. Chaque choix
  * dit ce qu'il coûtera avant d'être pris.
  */
-function RelaunchMenu({ choices, cost, onPick, onClose }: RelaunchMenuProps): React.ReactElement {
+function RelaunchMenu({ choices, cost, empty = "Aucune IA disponible.", onPick, onClose }: RelaunchMenuProps): React.ReactElement {
   const box = useRef<HTMLDivElement>(null);
   useEffect(() => {
     // Menu vide : c'est lui qui prend le focus, pour qu'Échap le ferme.
@@ -304,7 +306,7 @@ function RelaunchMenu({ choices, cost, onPick, onClose }: RelaunchMenuProps): Re
   };
   return (
     <div ref={box} className="v2-menu" role="menu" aria-label="Relancer avec" tabIndex={-1} onKeyDown={onKey} onBlur={onBlur}>
-      {choices.length === 0 && <p className="v2-menu__empty">Aucune IA disponible.</p>}
+      {choices.length === 0 && <p className="v2-menu__empty">{empty}</p>}
       {choices.map((c) => (
         <button key={c.label} type="button" role="menuitem" className="v2-menu__item" tabIndex={-1} onClick={() => onPick(c.over)}>
           {c.label} <span className="v2-menu__cost">{cost(c.over)}</span>
@@ -314,8 +316,9 @@ function RelaunchMenu({ choices, cost, onPick, onClose }: RelaunchMenuProps): Re
   );
 }
 
-/** Échec réel ; une réponse interrompue par vous (même statut) reste une réponse. */
-const failed = (m: Message): boolean => m.status === "error" && m.meta?.user_aborted !== true;
+const interrupted = (m: Message): boolean => m.status === "error" && m.meta?.user_aborted === true;
+/** Échec réel ou IA en pause ; une réponse interrompue par vous (même statut) reste une réponse. */
+const failed = (m: Message): boolean => (m.status === "error" && !interrupted(m)) || m.status === "cooldown";
 
 /**
  * Réponse en erreur : distincte d'une réponse, la cause en une phrase (le
@@ -325,7 +328,12 @@ const failed = (m: Message): boolean => m.status === "error" && m.meta?.user_abo
 function ErrorCard({ m, ask, acts }: MessageActionsProps): React.ReactElement {
   const [menu, setMenu] = useState(false);
   const { cause, detail } = errorCause(m.content);
-  const others = (): RelaunchChoice[] => acts.choices().filter((c) => !(c.over.mode === "direct" && c.over.participantIds[0] === m.author_id));
+  // Sans l'IA qui a échoué : ni seule, ni dans le débat (qui n'a de sens qu'à deux au moins).
+  const others = (): RelaunchChoice[] => acts.choices().flatMap((c): RelaunchChoice[] => {
+    const ids = c.over.participantIds.filter((id) => id !== m.author_id);
+    if (ids.length === 0 || (c.over.mode === "debate" && ids.length < 2)) return [];
+    return [c.over.mode === "debate" ? { label: `Le débat (${ids.length} IA)`, over: { mode: "debate", participantIds: ids } } : c];
+  });
   return (
     <section className="v2-error" aria-label={`Erreur de ${m.author_name}`}>
       <p className="v2-error__head"><AlertTriangle aria-hidden="true" />{m.author_name} n’a pas pu répondre</p>
@@ -345,7 +353,7 @@ function ErrorCard({ m, ask, acts }: MessageActionsProps): React.ReactElement {
             <button type="button" className="v2-btn" aria-haspopup="menu" aria-expanded={menu} onClick={() => setMenu((v) => !v)}>
               Demander à une autre IA
             </button>
-            {menu && <RelaunchMenu choices={others()} onPick={(over) => { setMenu(false); acts.relaunch!(ask, false, over); }} onClose={() => setMenu(false)} />}
+            {menu && <RelaunchMenu choices={others()} cost={(over) => acts.cost(ask, over)} empty="Aucune autre IA disponible." onPick={(over) => { setMenu(false); acts.relaunch!(ask, false, over); }} onClose={() => setMenu(false)} />}
           </span>
         </div>
       )}

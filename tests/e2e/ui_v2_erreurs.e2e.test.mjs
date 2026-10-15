@@ -20,7 +20,7 @@ after(async () => {
   if (harness) await harness.close();
 });
 
-function seed(id, replies) {
+function seed(id, replies, status = "error") {
   const db = new DatabaseSync(harness.dbPath, { timeout: 5_000 });
   try {
     const now = Date.now();
@@ -30,7 +30,7 @@ function seed(id, replies) {
       (id,conversation_id,role,author_id,author_name,tier,round,content,status,meta,created_at,thinking)
       VALUES(?,?,?,?,?,?,?,?,?,?,?,?)`);
     msg.run(`${id}-u`, id, "user", "user", "Vous", 1, 0, "Calcule la TVA sur 4 260 € HT.", "done", "{}", new Date(now - 50_000).toISOString(), null);
-    replies.forEach(([content, meta], i) => msg.run(`${id}-a${i}`, id, "assistant", "claude", "Claude", 1, 1, content, "error", JSON.stringify(meta), new Date(now - 40_000 + i).toISOString(), null));
+    replies.forEach(([content, meta], i) => msg.run(`${id}-a${i}`, id, "assistant", "claude", "Claude", 1, 1, content, status, JSON.stringify(meta), new Date(now - 40_000 + i).toISOString(), null));
   } finally {
     db.close();
   }
@@ -74,6 +74,8 @@ describe("interface v2 : réponses en erreur", () => {
       await card.getByRole("button", { name: "Demander à une autre IA" }).click();
       const menu = page.getByRole("menu", { name: "Relancer avec" });
       assert.equal(await menu.getByRole("menuitem", { name: "Claude" }).count(), 0, "pas l'IA qui a échoué");
+      await menu.getByText("Aucune autre IA disponible.").waitFor();
+      // Menu vide : il a le focus, Échap le ferme quand même.
       await page.keyboard.press("Escape");
       await menu.waitFor({ state: "detached" });
 
@@ -81,6 +83,18 @@ describe("interface v2 : réponses en erreur", () => {
       await page.getByText("Réponse locale du fournisseur simulé.").waitFor();
       assert.equal(sends(commands).length, 1);
       assert.equal(sends(commands)[0].text, "Calcule la TVA sur 4 260 € HT.");
+    } finally {
+      await ctx.close();
+    }
+  });
+
+  it("une IA en pause (statut cooldown) : même carte d'erreur", async () => {
+    seed("er-3", [["⚠️ Claude est en pause jusqu'à 16:53:00.", {}]], "cooldown");
+    const { ctx, page } = await open([]);
+    try {
+      const card = page.getByRole("region", { name: "Erreur de Claude" });
+      await card.getByText("Claude est en pause jusqu'à 16:53:00.", { exact: true }).waitFor();
+      await card.getByRole("button", { name: "Relancer" }).waitFor();
     } finally {
       await ctx.close();
     }

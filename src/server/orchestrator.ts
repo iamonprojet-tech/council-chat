@@ -215,7 +215,7 @@ async function runConnector(
   // Connecteur Tier 2 déjà en cooldown : on n'essaie même pas.
   const cd = getCooldown(c.id);
   if (cd > 0) {
-    const note = `⚠️ ${c.displayName} en cooldown jusqu'à ${new Date(cd).toLocaleTimeString("fr-FR")}.`;
+    const note = `⚠️ ${c.displayName} est en pause jusqu'à ${new Date(cd).toLocaleTimeString("fr-FR")}.`;
     updateMessage(msg.id, { content: note, status: "cooldown" });
     emit({ type: "message.chunk", messageId: msg.id, delta: note });
     emit({ type: "message.done", messageId: msg.id, status: "cooldown" });
@@ -482,8 +482,8 @@ async function runConnector(
       markConnectorInferenceFailure(c, err);
       setCooldown(err.connectorId, err.cooldownUntil);
       const note =
-        `⚠️ ${c.displayName} : ${err.reason} détecté. Connecteur basculé en ` +
-        `cooldown — aucune nouvelle tentative automatique.`;
+        `⚠️ ${c.displayName} : ${err.reason} détecté. ${c.displayName} est mis en pause, ` +
+        `sans nouvelle tentative automatique.`;
       updateMessage(msg.id, { content: note, status: "cooldown" });
       emit({ type: "message.chunk", messageId: msg.id, delta: note });
       emit({ type: "message.done", messageId: msg.id, status: "cooldown" });
