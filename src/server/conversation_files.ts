@@ -94,19 +94,22 @@ function checked(ext: string, size: { n: number }) {
     let head = Buffer.alloc(0);
     let tail = Buffer.alloc(0);
     let markerSeen = marker === "";
+    // Après un refus, on draine sans écrire : couper le flux fermerait la
+    // connexion avant la réponse codée. Au-delà de 4 fois la limite, on coupe.
+    let refused: Refused | null = null;
     for await (const chunk of source) {
       size.n += chunk.length;
-      // Au-delà de la limite, on draine sans écrire (la réponse 413 peut encore
-      // partir) ; on ne coupe la connexion qu'au-delà de 4 fois la limite.
-      if (size.n > 4 * MAX_FILE_BYTES) throw tooLarge();
-      if (size.n > MAX_FILE_BYTES) continue;
+      if (size.n > 4 * MAX_FILE_BYTES) throw refused ?? tooLarge();
+      if (size.n > MAX_FILE_BYTES) refused ??= tooLarge();
+      if (refused) continue;
       if (head.length < sig.length) {
         head = Buffer.concat([head, chunk.subarray(0, sig.length - head.length)]);
-        if (head.length === sig.length && !sig.every((b, i) => head[i] === b)) throw typeRefused();
+        if (head.length === sig.length && !sig.every((b, i) => head[i] === b)) { refused = typeRefused(); continue; }
       }
       if (decoder) {
-        if (chunk.includes(0)) throw typeRefused();
-        try { decoder.decode(chunk, { stream: true }); } catch { throw typeRefused(); }
+        let valid = !chunk.includes(0);
+        try { decoder.decode(chunk, { stream: true }); } catch { valid = false; }
+        if (!valid) { refused = typeRefused(); continue; }
       }
       if (!markerSeen) {
         const window = Buffer.concat([tail, chunk]);
@@ -115,7 +118,7 @@ function checked(ext: string, size: { n: number }) {
       }
       yield chunk;
     }
-    if (size.n > MAX_FILE_BYTES) throw tooLarge();
+    if (refused) throw refused;
     if (size.n === 0) throw new Refused(400, "FILE_EMPTY", "Fichier vide");
     if (head.length < sig.length || !markerSeen) throw typeRefused();
     if (decoder) try { decoder.decode(); } catch { throw typeRefused(); }

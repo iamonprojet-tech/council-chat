@@ -107,6 +107,27 @@ test("types refusés : extension hors liste, .exe renommé .pdf, binaire renomm�
   assert.equal((await upload(conv.id, "devis.docx", zip("word/"))).statusCode, 201);
 });
 
+test("vraie connexion HTTP : un refus en cours de flux renvoie quand même le code", async () => {
+  const conv = createConversation("http", "direct");
+  const server = Fastify();
+  registerConversationFileRoutes(server);
+  const base = await server.listen({ port: 0, host: "127.0.0.1" });
+  try {
+    for (const [name, body, code] of [["gros.exe.pdf", Buffer.concat([EXE, Buffer.alloc(8 * 1024 * 1024)]), "FILE_TYPE_REFUSED"], ["flux.txt", Buffer.alloc(21 * 1024 * 1024, 0x41), "FILE_TOO_LARGE"]] as const) {
+      const res = await fetch(`${base}/api/conversations/${conv.id}/files`, {
+        method: "POST",
+        headers: { "content-type": "application/octet-stream", "x-file-name": name },
+        body: Readable.toWeb(Readable.from([body])) as ReadableStream, // sans Content-Length
+        duplex: "half",
+      } as RequestInit);
+      assert.equal(((await res.json()) as { code: string }).code, code, name);
+    }
+  } finally {
+    await server.close();
+  }
+  assert.deepEqual(stored(conv.id), []);
+});
+
 test("taille > 20 Mo : 413 FILE_TOO_LARGE ; corps vide refusé", async () => {
   const conv = createConversation("taille", "direct");
   const big = Buffer.alloc(20 * 1024 * 1024 + 1, 0x41);
