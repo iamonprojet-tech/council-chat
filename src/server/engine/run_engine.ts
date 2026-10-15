@@ -1254,7 +1254,9 @@ async function runEngineInternal(
     //    l'exécution a réussi. testMode = pas de diff/patch réel. ──
     let patchId: string | null = null;
     let deliveryError: string | null = null;
-    if (accessMode === "WRITE" && !continuityExecution && !opts.testMode && execOk) {
+    // Arrêt demandé : aucune collecte, aucun patch, aucune revue ni livraison ensuite.
+    const stopped = (): boolean => opts.signal?.aborted === true;
+    if (accessMode === "WRITE" && !continuityExecution && !opts.testMode && execOk && !stopped()) {
       let diff = "";
       let diffFailed = false;
       try {
@@ -1270,6 +1272,8 @@ async function runEngineInternal(
       }
       if (diffFailed) {
         push("\n\n❌ Livraison impossible : le diff n'a pas pu être figé sans modifier le workspace. Le run est en erreur ; aucune livraison n'est annoncée.");
+      } else if (stopped()) {
+        push("\n\n⏹️ Interrompu avant la livraison. Aucun patch créé.");
       } else if (diff.trim().length === 0) {
         push("\n\n📦 Aucune modification de fichier — rien à livrer.");
       } else {
@@ -1325,7 +1329,7 @@ async function runEngineInternal(
           push("\n   _(revue non exécutée : " +
             (!isEngineReviewEnabled() ? "désactivée par réglage" : "aucun participant council") + ".)_");
         }
-        if (isEngineReviewEnabled() && conns.length > 0) {
+        if (isEngineReviewEnabled() && conns.length > 0 && !stopped()) {
           opts.emit({ type: "engine.phase", runId: run.id, phase: "review", status: "started" });
           push("\n🔬 Revue croisée du council…");
           try {
@@ -1357,13 +1361,17 @@ async function runEngineInternal(
           }
         }
 
-        opts.emit({ type: "engine.phase", runId: run.id, phase: "deliver", status: "started" });
-        push(
-          `\n\n✅ **Livrable prêt** — patch \`${patch.id.slice(0, 8)}\` dans le projet \`${ws.slug}\`. ` +
-            `Tu restes seul à décider : approuve puis applique ` +
-            `(POST /api/patches/${patch.id}/approve → /apply, ou via l'UI projets).`,
-        );
-        opts.emit({ type: "engine.phase", runId: run.id, phase: "deliver", status: "done" });
+        if (stopped()) {
+          push("\n\n⏹️ Interrompu : le patch reste à revoir, il n'est pas annoncé comme livrable.");
+        } else {
+          opts.emit({ type: "engine.phase", runId: run.id, phase: "deliver", status: "started" });
+          push(
+            `\n\n✅ **Livrable prêt** — patch \`${patch.id.slice(0, 8)}\` dans le projet \`${ws.slug}\`. ` +
+              `Tu restes seul à décider : approuve puis applique ` +
+              `(POST /api/patches/${patch.id}/approve → /apply, ou via l'UI projets).`,
+          );
+          opts.emit({ type: "engine.phase", runId: run.id, phase: "deliver", status: "done" });
+        }
       }
     }
 
@@ -1376,7 +1384,7 @@ async function runEngineInternal(
     const finalStatus: "done" | "error" = completed ? "done" : "error";
     // Un arrêt demandé (signal) reste `aborted` : ne pas l'écraser en done/error.
     const finalDbStatus: EngineRunStatus = opts.signal?.aborted ? "aborted" : finalStatus;
-    const finalPhase: EnginePhase = completed && patchId ? "deliver" : "execute";
+    const finalPhase: EnginePhase = completed && patchId ? (stopped() ? "review" : "deliver") : "execute";
     let finalError: string | null = null;
     if (deliveryError !== null) finalError = deliveryError.slice(0, 500);
     else if (!execOk) finalError = String(result.error ?? result.status).slice(0, 500);
@@ -1388,7 +1396,7 @@ async function runEngineInternal(
       finished_at: new Date().toISOString(),
     });
     log("engine", { run_id: run.id, status: finalDbStatus, phase: finalPhase, patch: patchId });
-    return finish(finalStatus);
+    return finish(finalDbStatus === "aborted" ? "error" : finalStatus);
   } catch (err) {
     const m = err instanceof Error ? err.message : String(err);
     try { insertAuditEvent("engine.error", "engine", { run_id: run.id, error: m.slice(0, 300) }); } catch { /* best-effort */ }

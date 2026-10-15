@@ -292,3 +292,31 @@ test("done_actions : tiré des données (audit, outils des runs liés, patch), s
   assert.equal(actions.length, 6);
   assert.ok(actions.every((a, i) => i === 0 || (actions[i - 1]!.at ?? "") <= (a.at ?? "")), "ordre chronologique");
 });
+
+test("arrêt pendant la collecte du diff : ni patch ni livraison, statut aborted", async () => {
+  const conv = createConversation("arrêt livraison", "projet", null);
+  const controller = new AbortController();
+  const events: Array<Record<string, unknown>> = [];
+  const final = await runEngine({
+    goal: "écris puis livre",
+    conversationId: conv.id,
+    signal: controller.signal,
+    emit: (e) => events.push(e as unknown as Record<string, unknown>),
+    participants: [],
+    driver: {
+      model: "mock-deliver",
+      complete: async () => ({ content: "fait", thinking: "", tool_calls: [], finish_reason: "stop" }),
+    },
+    workspaceProvider: async () => ({
+      projectId: "stop-ws", slug: "stop-ws", repoPath: TMP, targetRepoPath: TMP, baseRef: "HEAD", created: false,
+    }),
+    diffCollector: async () => {
+      controller.abort();
+      return "diff --git a/a.txt b/a.txt\nnew file mode 100644\n--- /dev/null\n+++ b/a.txt\n@@ -0,0 +1 @@\n+a\n";
+    },
+  });
+  assert.equal(final.status, "aborted");
+  assert.equal(final.patch_proposal_id, null, "aucun patch créé après l'arrêt");
+  assert.equal(events.some((e) => e.type === "engine.phase" && e.phase === "deliver"), false);
+  assert.equal(events.some((e) => e.type === "message.done" && e.status === "done"), false);
+});
