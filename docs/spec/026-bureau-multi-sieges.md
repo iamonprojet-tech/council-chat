@@ -110,7 +110,7 @@ Légende : **oui** ; **non** ; **N1/N2** = selon le niveau de détail choisi par
 |---|---|---|---|---|---|---|
 | Nom affiché et avatar choisi par le salarié (initiales par défaut) | oui | selon réglage (défaut : « un membre du projet ») | oui | oui (liste des sièges) | non | non |
 | État présent de ses travaux, par IA (au repos, en cours, attend une validation, bloqué, terminé) | oui | oui, pour les travaux **de ce projet** | oui (N1) | non | non | non |
-| Nombre de travaux par état (un travail « terminé » sort de la vue d'équipe à la fin de la plage horaire du jour : aucun cumul) | oui | non | oui (N1) | non | non | non |
+| Nombre de travaux par état (un travail « terminé » sort de la vue d'équipe à la fin de la plage horaire du jour, dans le fuseau du compte : aucun cumul) | oui | non | oui (N1) | non | non | non |
 | Titre du travail en cours et numéro d'étape | oui | oui, pour les travaux de ce projet | N2 seulement | non | non | non |
 | Détail d'**un** travail (plan, étapes, fichiers et outils, coût de ce run) | oui | oui, pour les travaux de ce projet seulement | partagé seulement | non | non | non |
 | Reste du panneau A.5 de la 023 (historique des 20 dernières tâches de l'IA, quota et solde globaux, liens vers les autres surfaces) | oui | **non** | **non** | non | non | non |
@@ -161,6 +161,9 @@ Règles :
   personne, pas de compteur par personne, pas de tri par personne).
 - Un salarié voit toujours la liste des projets partagés dont il est membre et qui peut y voir
   ses travaux.
+- **Retrait d'un membre** : il perd tout de suite l'accès aux travaux des autres ; tant que ses
+  propres travaux restent visibles des membres, il garde sur eux une vue en lecture seule (règle 2
+  de 3.3 : il voit toujours au moins ce que les autres voient de lui).
 - Lancer un travail dans un projet partagé est un choix visible : le sélecteur de projet affiche
   « visible par les membres de ce projet » avant l'envoi.
 - **Question ouverte** (section 11, Q2) : ce défaut prudent est-il le bon ?
@@ -187,7 +190,7 @@ Réglages (écran Équipe, administrateur seulement, 023 B.4) :
 | Vue d'équipe | désactivée / activée (seulement après attestations, 023 B.5) | désactivée |
 | Niveau de détail pour les responsables | N1 (états et nombres) / N2 (N1 + titre et étape) ; le détail d'un travail reste « partagé seulement » | N1 |
 | Afficher budgets et quotas aux responsables | oui / non | oui |
-| Plage horaire d'affichage (hors plage : postes « hors service », sans état) | heures de début et de fin | 8 h à 19 h (proposé, à valider) |
+| Plage horaire d'affichage (hors plage : postes « hors service », sans état) | fuseau IANA du compte (ex. `Europe/Paris`), jours ouvrés (jours de la semaine choisis, jours fériés déclarés par l'entreprise), heures de début et de fin le même jour (plage à cheval sur minuit refusée) ; tout est calculé dans ce fuseau, jamais celui du serveur ; tests aux changements d'heure | `Europe/Paris`, lundi à vendredi, 8 h à 19 h (proposé, à valider) |
 | Projets partagés | membres par projet ; nom de qui a lancé un travail affiché ou non | aucun ; nom non affiché |
 | Conservation du journal des consultations | en mois | 12 mois (023 B.5, à valider) |
 
@@ -200,9 +203,14 @@ reçoit qu'un événement **sans aucune donnée personnelle** : acteur technique
 (« bureau.team »), type, niveau et jour. **Intégrité du journal nominatif pendant sa
 conservation** : chaque ligne de la table est chaînée par HMAC avec une **clé propre à la
 période** de conservation ; l'audit chaîné enregistre la tête de cette chaîne **dans la même transaction que chaque ajout**
-(valeur de HMAC, non recalculable sans la clé). Toute réécriture ou suppression d'une ligne, y
-compris de la dernière, avant l'échéance casse la vérification (test : suppression de la ligne
-de queue détectée). À la purge d'une période, ses lignes **et sa clé** sont
+(valeur de HMAC, non recalculable sans la clé). Garantie, **limitée** : la modification ou la
+suppression d'une ligne au milieu du journal casse la vérification ; une troncature de la fin du
+journal **et** de l'audit (réécriture complète de la base) n'est détectable qu'en deçà du dernier
+ancrage externe de l'audit (point de contrôle WORM horaire décrit par `AGENTS.md`, module
+`src/server/audit_worm_anchor.ts`, livré désactivé). Les consultations postérieures au dernier
+ancrage peuvent disparaître sans trace : fenêtre de détection documentée, pas de promesse
+au-delà. Tests : modification d'une ligne détectée ; troncature d'une ligne déjà ancrée
+détectée. À la purge d'une période, ses lignes **et sa clé** sont
 détruites : les têtes restées dans l'audit ne permettent plus de retrouver qui a vu qui.
 
 **Écart avec la 023** : le niveau « 3 » de B.2 n'est plus un réglage de l'entreprise ; c'est
@@ -325,13 +333,15 @@ activée.
 > responsable », « Ce qu'il ne voit jamais » et « Quand », et ne garder que les variantes
 > « projets partagés » des paragraphes suivants.}
 >
-> **Quand** : de {heure} à {heure} les jours ouvrés ; en dehors, votre poste apparaît « hors
+> **Quand** : de {heure} à {heure} (heure de {fuseau}), les {jours ouvrés retenus}, hors jours
+> fériés déclarés ; en dehors, votre poste apparaît « hors
 > service ».
 >
 > **Conservation** : {si vue d'équipe : la vue montre l'état présent, sans historique ; le
 > journal des consultations de votre poste est conservé {n} mois, puis effacé.} {si projets
 > partagés : les travaux d'un projet partagé restent visibles des membres tant qu'ils font partie
-> du projet (un membre retiré n'y a plus accès) ; ils sont conservés tant que le projet existe,
+> du projet ; si vous êtes retiré d'un projet, vous n'avez plus accès au travail des autres, mais
+> vous gardez une vue en lecture seule de vos propres travaux restés visibles des membres ; ils sont conservés tant que le projet existe,
 > puis {n} mois après son archivage ou sa suppression.}
 >
 > **Vos droits** : {si vue d'équipe : vous voyez à tout moment, dans boby, exactement ce que voit
