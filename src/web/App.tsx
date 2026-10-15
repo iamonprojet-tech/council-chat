@@ -221,7 +221,8 @@ export function App(): React.ReactElement {
     const expectedProjectId = currentProject?.id ?? null;
     const created = await handleCreateConversation(cancelled);
     if (!created) return false;
-    if (!created.ready || selected.length === 0) {
+    // Envoi fait dans le composer pendant la préparation : la demande attend au lieu de doubler le tour.
+    if (!created.ready || selected.length === 0 || busyRef.current) {
       setComposerDraft(text);
       pushAlert("Demande non envoyée : elle attend dans le composer.");
     } else sendTo(created.id, text, mode === "projet" ? { conversationId: created.id, expectedProjectId } : undefined);
@@ -275,6 +276,9 @@ export function App(): React.ReactElement {
   // Lecture synchrone par les callbacks async : un event A ne doit jamais
   // réappliquer le projet A après que l'utilisateur a ouvert B.
   conversationIdRef.current = conversationId;
+  // État du tour au moment où l'envoi de l'Accueil, asynchrone, reprend.
+  const busyRef = useRef(busy);
+  busyRef.current = busy;
 
   const pushAlert = (text: string): void => {
     const id = Date.now() + Math.random();
