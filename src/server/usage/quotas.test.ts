@@ -59,6 +59,8 @@ process.env.CODEX_HOME = TMP; // empreinte de connexion Codex : jamais le vrai ~
 
 // Le grand livre horaire reprend, à sa création, la dépense déjà comptée par jour UTC.
 const { db, DB_PATH } = await import("../db.ts");
+// Base partagée par dossier (test-all.mjs) : un autre fichier a pu créer la table avant.
+db.exec("DROP TABLE IF EXISTS agent_spend_hourly");
 db.prepare("INSERT INTO daily_agent_calls (day_key, agent, kind, count, estimated_usd) VALUES (?, ?, ?, 1, ?)").run("2026-10-02", "gemini", "council", 0.4);
 const budget = await import("../billing/budget.ts");
 const quotas = await import("./quotas.ts");

@@ -4,6 +4,7 @@ import { getDailyBudgetUsd, getDailyCostUsd } from "../billing/budget.ts";
 import { getSevenDayUsage } from "../billing/usage.ts";
 import { getEnabledConnectors } from "../connectors/registry.ts";
 import type { ServerEvent } from "../protocol.ts";
+import { BILLING, getFxRates } from "../usage/fx.ts";
 import { configureQuotas, getUsageQuotas, type QuotaConnector } from "../usage/quotas.ts";
 
 export interface RegisterUsageRoutesOpts {
@@ -43,5 +44,13 @@ export function registerUsageRoutes(
     }
     reply.header("Cache-Control", "no-store");
     return getUsageQuotas();
+  });
+  // Taux BCE du jour (base EUR), repli daté sur le dernier taux connu, et devise de facturation par fournisseur.
+  app.get("/api/fx/rates", async (req, reply) => {
+    if (!(await opts.isAuthed(req))) {
+      return reply.code(401).send({ error: "unauthorized" });
+    }
+    reply.header("Cache-Control", "no-store");
+    return { ...(await getFxRates()), billing: BILLING };
   });
 }

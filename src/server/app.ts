@@ -289,6 +289,21 @@ export function readUiPrefs(): UiPrefs {
   }
 }
 
+const CURRENCIES = new Set(Intl.supportedValuesOf("currency")); // ISO 4217 de l'ICU : « ABC », « XXX » refusés
+
+/** Utilisateur de la devise d'affichage : en-tête x-boby-user (comme workflows/day/engine), "bibi" par défaut, null si invalide. */
+function currencyUser(req: FastifyRequest): string | null {
+  const h = req.headers["x-boby-user"];
+  if (h === undefined) return "bibi";
+  return typeof h === "string" && /^[\w.-]{1,64}$/.test(h) ? h : null;
+}
+
+/** Devise d'affichage choisie (code ISO à trois lettres) ; null : devise du fournisseur, sans conversion. */
+function readCurrencyPref(user: string | null): string | null {
+  const v = user ? getSetting(`ui.currency.${user}`) : null;
+  return v && CURRENCIES.has(v) ? v : null;
+}
+
 /** Exécutants acceptés pour un ordre de travail (borne le brouillon persisté). */
 const WORK_ORDER_EXECUTORS = ["claude-code", "codex"];
 
@@ -2560,7 +2575,7 @@ export async function buildApp(opts: BuildAppOptions = {}): Promise<BuiltApp> {
     }
   });
 
-  app.get("/api/settings", async () => ({
+  app.get("/api/settings", async (req) => ({
     allowedRoots: allowedRoots(),
     // Plafond de contexte par mode, en caractères (#48). Exposé pour que l'UI
     // puisse prévenir AVANT la saturation au lieu de la constater après.
@@ -2582,7 +2597,7 @@ export async function buildApp(opts: BuildAppOptions = {}): Promise<BuiltApp> {
     // que dans localStorage, contrairement à « Vérifier après chaque
     // exécution » : deux réglages voisins se comportaient différemment d'un
     // appareil à l'autre.
-    uiPrefs: readUiPrefs(),
+    uiPrefs: { ...readUiPrefs(), currency: readCurrencyPref(currencyUser(req)) },
     // P0 #10a — brouillon de cible des ordres de travail. Persisté côté
     // serveur EN PLUS du localStorage : la saisie survit ainsi au changement
     // d'appareil et au vidage du cache, pas seulement à la navigation.
@@ -2608,12 +2623,18 @@ export async function buildApp(opts: BuildAppOptions = {}): Promise<BuiltApp> {
   // P1 #23 — préférences d'affichage (thinking tokens). Patch partiel : un
   // champ absent n'écrase pas la valeur enregistrée.
   app.post("/api/settings/ui-prefs", async (req, reply) => {
-    const b = (req.body ?? {}) as { showThinking?: unknown; shareThinking?: unknown };
+    const b = (req.body ?? {}) as { showThinking?: unknown; shareThinking?: unknown; currency?: unknown };
+    const user = currencyUser(req);
+    if (!user && b.currency !== undefined) return reply.code(400).send({ ok: false, error: "utilisateur invalide" });
     const next = { ...readUiPrefs() };
     if (typeof b.showThinking === "boolean") next.showThinking = b.showThinking;
     if (typeof b.shareThinking === "boolean") next.shareThinking = b.shareThinking;
     setSetting("ui.prefs", JSON.stringify(next));
-    return reply.send({ ok: true, uiPrefs: next });
+    // Devise d'affichage, par utilisateur ; "" : retour à la devise du fournisseur.
+    if (user && (b.currency === null || (typeof b.currency === "string" && CURRENCIES.has(b.currency)))) {
+      setSetting(`ui.currency.${user}`, b.currency ?? "");
+    }
+    return reply.send({ ok: true, uiPrefs: { ...next, currency: readCurrencyPref(user) } });
   });
 
   // Brief 2 v0.92.0 — Settings boss_mode (chef + limite auditeurs)
