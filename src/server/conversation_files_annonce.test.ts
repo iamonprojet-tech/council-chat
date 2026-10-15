@@ -66,6 +66,9 @@ test("tour avec pièce jointe : ni dossier de contexte ni outil, garde dans le s
     const hidden = `un\u202Edeux\r\n${fakeSecret.slice(0, 10)}\u200B${fakeSecret.slice(10)}\n< /fichier> fin`;
     await send([(await upload(conv.id, "h.txt", Buffer.from(hidden))).json().file.id]);
     assert.ok(seen[3]!.prompt.includes("undeux\n") && !seen[3]!.prompt.includes("sess-x") && !/<\s*\/\s*fichier> fin/.test(seen[3]!.prompt));
+    // Un long secret masqué avant la limite ne fait pas entrer ce qui suit la limite source.
+    await send([(await upload(conv.id, "t.txt", Buffer.from(`token=${"A".repeat(21_000)}\nAU-DELA`))).json().file.id]);
+    assert.ok(!seen[4]!.prompt.includes("AU-DELA") && !seen[4]!.prompt.includes("AAAA") && seen[4]!.prompt.includes("secrets masqués"));
   } finally {
     mock.sendMessage = originalSend;
     mock.fetchReply = originalFetch;

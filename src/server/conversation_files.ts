@@ -280,9 +280,15 @@ export function claimPendingFiles(conversationId: string, messageId: string, fil
     text = text.replace(/(?![\n\t])[\p{Cc}\p{Cf}\u2028\u2029]/gu, "");
     budget -= Math.min(text.length, max);
     const cut = text.length > max;
-    const redacted = redact(text);
+    // Coupure en positions source : on masque les `max` premiers caractères ; si le masquage
+    // du texte avec sa marge diverge, un secret chevauche la coupure et tout est retiré à partir de là.
+    const full = redact(text).text;
+    const pre = redact(text.slice(0, max));
+    let same = 0;
+    while (same < pre.text.length && pre.text[same] === full[same]) same++;
+    const redacted = same === pre.text.length ? pre : { text: `${pre.text.slice(0, same)}[REDACTED]`, hits: pre.hits + 1 };
     // Une clé PEM ouverte avant la coupure mais fermée au-delà de la marge est masquée jusqu'au bout.
-    const kept = redacted.text.slice(0, max);
+    const kept = redacted.text;
     const open = kept.search(/-----BEGIN [A-Z ]*PRIVATE KEY-----(?![\s\S]*-----END)/);
     const clean = open < 0 ? { text: kept, hits: redacted.hits } : { text: `${kept.slice(0, open)}[REDACTED:pem-private]`, hits: redacted.hits + 1 };
     const notes = [cut ? `${max} premiers caractères` : "", clean.hits ? "secrets masqués" : ""].filter(Boolean).join(", ");
