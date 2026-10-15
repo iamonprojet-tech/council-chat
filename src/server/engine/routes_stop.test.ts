@@ -277,7 +277,7 @@ test("mission déjà terminée : 409 ; mission inconnue : 404", async () => {
   assert.equal((await stop("inconnue")).statusCode, 404);
 });
 
-test("mission avec un run Continuity actif : 409, rien n'est terminalisé", async () => {
+test("mission avec un run Continuity actif : l'arrêt passe par Continuity (writer FAILED), plus de 409", async () => {
   const conv = createConversation("continuity", "projet", null);
   const run = createEngineRun({ conversation_id: conv.id, goal: "gouvernée" });
   updateEngineRun(run.id, { status: "executing" });
@@ -288,10 +288,14 @@ test("mission avec un run Continuity actif : 409, rien n'est terminalisé", asyn
      VALUES (?,?,?,?,?,?,?,?,?,?,?)`,
   ).run(`cr-${run.id}`, run.id, "p", "c", "ACTIVE", "READ_ONLY", "w", 1, "t", now, now);
   const res = await stop(run.id);
-  assert.equal(res.statusCode, 409);
-  assert.equal(res.json().status, "executing");
-  assert.match(res.json().error, /Continuity/);
-  assert.equal(getEngineRun(run.id)!.status, "executing");
+  assert.equal(res.statusCode, 200);
+  assert.equal(res.json().status, "aborted");
+  assert.equal(getEngineRun(run.id)!.status, "aborted");
+  const writer = db.prepare("SELECT state, interruption_reason FROM continuity_mission_runs WHERE run_id=?")
+    .get(`cr-${run.id}`) as { state: string; interruption_reason: string };
+  assert.deepEqual({ ...writer }, { state: "FAILED", interruption_reason: "arrêt demandé" });
+  assert.deepEqual(auditKinds(run.id, "engine.stop")[0]!.continuity,
+    { stopped_runs: [`cr-${run.id}`], lease_released: false, uncertain_effects: 0 });
 });
 
 test("done_actions : tiré des données (audit, outils des runs liés, patch), sans les refus", () => {

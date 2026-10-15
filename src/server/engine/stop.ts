@@ -7,7 +7,9 @@
 //   - plan en attente d'approbation → confirmation refusée et mission `aborted`
 //     dans une même transaction, conditionnée au statut lu ;
 //   - statut actif sans exécution ici (orphelin) → `aborted`, erreur explicite ;
-//   - mission déjà finie mais run agentique encore ouvert → seul celui-ci est arrêté.
+//   - mission déjà finie mais run agentique encore ouvert → seul celui-ci est arrêté ;
+//   - mission sous Continuity (un writer l'a détenue) → l'arrêt passe par Continuity
+//     (cf. stopUnderContinuity) : plus aucune reprise ne peut la relancer.
 // Dans tous les cas, ses runs agentiques ne restent ni en vol ni reprenables.
 // Le compte rendu ne contient que ce que les données prouvent.
 
@@ -20,8 +22,12 @@ import { waitAtMost, type DoneAction, type StopReport } from "../stop_report.ts"
 import { abortEngineRunIfStatus, getEngineRun, type EngineRunRow, type EngineRunStatus } from "./store.ts";
 import { findEngineExecution } from "./runtime.ts";
 import { missionCost } from "../billing/task_cost.ts";
+import { appendLeaseEvent, getMissionLease } from "../continuity/lease.ts";
+import { appendRunLifecycleTransition, getRunLifecycle } from "../continuity/run-lifecycle.ts";
 
 const TERMINAL: ReadonlySet<EngineRunStatus> = new Set(["done", "aborted", "error", "interrupted"]);
+// Statuts que la reprise Continuity refuse (recovery.ts, lease.ts) : `interrupted` reste reprenable.
+const CONTINUITY_TERMINAL: ReadonlySet<EngineRunStatus> = new Set(["done", "aborted", "error"]);
 
 export type StopResponse =
   | { code: 404; body: { ok: false; error: string } }
@@ -126,28 +132,109 @@ function cancelPlan(run: EngineRunRow): string | null {
   return run.confirm_id;
 }
 
+/** Un writer Continuity a détenu la mission et la reprise ne la refuse pas encore. */
+function underContinuity(id: string, status: EngineRunStatus): boolean {
+  return !CONTINUITY_TERMINAL.has(status)
+    && db.prepare("SELECT 1 FROM continuity_mission_runs WHERE mission_id=? LIMIT 1").get(id) !== undefined;
+}
+
+type ContinuityStop = { stopped_runs: string[]; lease_released: boolean; uncertain_effects: number };
+
+/**
+ * Arrêt par Continuity, en une transaction (sérialisée avec claim, Gate et bail) :
+ *   - mission `aborted` (plan en attente : confirmation refusée) : toute reprise
+ *     Continuity refuse désormais une mission terminale ;
+ *   - writer ACTIVE → FAILED « arrêt demandé », lecture seule, sans jeton : son
+ *     fencing tombe et aucune reprise ne peut partir de lui, même si le statut
+ *     moteur était réécrit ensuite ;
+ *   - bail rendu (événement RELEASED) seulement sans effet incertain (reçu
+ *     PREPARED, opération intermédiaire) : sinon il reste, preuve à réconcilier.
+ * null = finalisation Continuity engagée ou mission finie d'elle-même : rien n'est touché.
+ */
+function stopUnderContinuity(id: string): ContinuityStop | null {
+  const now = new Date().toISOString();
+  db.exec("BEGIN IMMEDIATE");
+  try {
+    const current = getEngineRun(id)!;
+    const writers = (db.prepare(
+      "SELECT run_id FROM continuity_mission_runs WHERE mission_id=? AND state='ACTIVE'",
+    ).all(id) as { run_id: string }[]).map((r) => r.run_id);
+    if (current.status === "done" || writers.some((w) => getRunLifecycle(w)?.to_state === "FINALIZING")) {
+      db.exec("ROLLBACK");
+      return null;
+    }
+    if (!CONTINUITY_TERMINAL.has(current.status)
+        && abortEngineRunIfStatus(id, current.status, "arrêt demandé : mission sous Continuity")
+        && current.status === "awaiting_plan_approval" && current.confirm_id) {
+      db.prepare(
+        "UPDATE tools_pending_confirm SET status='denied', decided_at=? WHERE id=? AND status='pending'",
+      ).run(now, current.confirm_id);
+    }
+    for (const runId of writers) {
+      db.prepare(
+        `UPDATE continuity_mission_runs
+         SET state='FAILED', access_mode='READ_ONLY', fencing_token=NULL,
+             finished_at=COALESCE(finished_at, ?), last_heartbeat_at=?, interruption_reason='arrêt demandé'
+         WHERE run_id=? AND state='ACTIVE'`,
+      ).run(now, now, runId);
+      if (getRunLifecycle(runId)?.to_state === "ACTIVE_WRITE") {
+        appendRunLifecycleTransition({
+          mission_id: id, run_id: runId, to_state: "ACTIVE_READ_ONLY",
+          evidence: { reason: "STOP_REQUESTED" }, created_at: now,
+        });
+      }
+    }
+    const uncertain = (db.prepare(
+      `SELECT (SELECT COUNT(*) FROM continuity_action_receipts WHERE mission_id=? AND status='PREPARED')
+            + (SELECT COUNT(*) FROM continuity_operations WHERE mission_id=?
+                 AND state IN ('PREPARED','STARTED','EFFECT_OBSERVED','UNCERTAIN')) AS n`,
+    ).get(id, id) as { n: number }).n;
+    const lease = getMissionLease(id);
+    const release = lease !== null && writers.includes(lease.run_id) && uncertain === 0;
+    if (release) {
+      db.prepare(
+        `UPDATE continuity_mission_leases SET lease_id=NULL, holder_run_id=NULL, expires_at_ms=NULL, renewed_at=?
+         WHERE mission_id=? AND holder_run_id=? AND lease_id=? AND fencing_token=?`,
+      ).run(now, id, lease.run_id, lease.lease_id, lease.fencing_token);
+      appendLeaseEvent(db, lease, "RELEASED", now);
+    }
+    db.exec("COMMIT");
+    return { stopped_runs: writers, lease_released: release, uncertain_effects: uncertain };
+  } catch (e) {
+    db.exec("ROLLBACK");
+    throw e;
+  }
+}
+
 export async function stopEngineRun(id: string): Promise<StopResponse> {
   const run = getEngineRun(id);
   if (!run) return { code: 404, body: { ok: false, error: "engine run introuvable" } };
   const execution = findEngineExecution(id);
   // Statut final écrit mais exécution encore enregistrée (nettoyage) : on la suit.
   // Mission finie mais run agentique encore ouvert (pause reprenable, outil en vol) : on l'arrête.
-  const finished = TERMINAL.has(run.status) && !execution;
+  // Sous Continuity, `interrupted` (coupée par l'extinction) reste reprenable : elle s'arrête aussi.
+  const governed = underContinuity(id, run.status);
+  const finished = TERMINAL.has(run.status) && !execution && !governed;
   if (finished && openChildRunIds(id).length === 0) {
     return { code: 409, body: { ok: false, error: "mission déjà terminée", status: run.status } };
   }
-  // Continuity : une mission avec un run gouverné actif se termine par sa reprise
-  // canonique (run writer, lease) ; la terminaliser ici bloquerait cet état.
-  if (db.prepare("SELECT 1 FROM continuity_mission_runs WHERE mission_id=? AND state='ACTIVE'").get(id)) {
-    return {
-      code: 409,
-      body: { ok: false, error: "mission sous Continuity : arrêt non pris en charge par cette route", status: run.status },
-    };
-  }
-  let path: "execution" | "plan" | "orphan" | "children";
+  let path: "execution" | "plan" | "orphan" | "children" | "continuity";
   let planConfirmId: string | null = null;
+  let continuity: ContinuityStop | null = null;
   if (finished) {
     path = "children";
+  } else if (governed) {
+    path = "continuity";
+    // Le run/CLI d'ici est coupé d'abord (son reçu en vol peut se clore), puis Continuity.
+    if (execution) {
+      execution.controller.abort();
+      await waitAtMost(execution.done);
+    }
+    continuity = stopUnderContinuity(id);
+    if (!continuity) {
+      const now = getEngineRun(id) ?? run;
+      return { code: 409, body: { ok: false, error: "mission en cours de finalisation Continuity", status: now.status } };
+    }
   } else if (execution) {
     path = "execution";
     execution.controller.abort();
@@ -175,6 +262,7 @@ export async function stopEngineRun(id: string): Promise<StopResponse> {
   insertAuditEvent("engine.stop", "engine", {
     run_id: id, previous_status: run.status, path, status: after.status, confirmed,
     ...(planConfirmId !== null ? { confirm_id: planConfirmId } : {}),
+    ...(continuity ? { continuity } : {}),
   });
   return {
     code: confirmed ? 200 : 202,
