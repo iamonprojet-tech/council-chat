@@ -1,6 +1,6 @@
 import { strict as assert } from "node:assert";
 import { describe, it } from "node:test";
-import { budgetLine, emptyMessage, formatAge, isOpenable, statusLabel, targetLabel } from "./my_day.ts";
+import { budgetLine, emptyMessage, formatAge, isOpenable, stateLabel, statusLabel, targetLabel } from "./my_day.ts";
 
 const NOW = new Date("2026-10-13T10:00:00.000Z");
 
@@ -12,6 +12,11 @@ describe("my_day", () => {
     assert.equal(formatAge("2026-10-11T10:00:00.000Z", NOW), "il y a 2 j");
     assert.equal(formatAge("2026-10-13T10:00:30.000Z", NOW), "à l'instant");
     assert.equal(formatAge("pas une date", NOW), "");
+  });
+
+  it("stateLabel (S.7) : libellés recommandés", () => {
+    assert.equal(stateLabel("ready"), "Prête à approuver");
+    assert.equal(stateLabel("to_renew"), "À renouveler");
   });
 
   it("statusLabel : statuts connus en clair, inconnu rendu tel quel", () => {

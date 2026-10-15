@@ -3,7 +3,7 @@
 // détail des routes existantes de chaque type. Une ligne du tableau des faits
 // n'existe que si l'information existe : rien n'est deviné.
 
-import { formatAge, type DayItem, type DayTarget } from "./my_day.ts";
+import { formatAge, type DayItem, type DayState, type DayTarget } from "./my_day.ts";
 import type { HumanQuestion } from "./ask_human.ts";
 
 export type InboxKind = "question" | "agentic_run" | "engine_plan" | "approval" | "workflow" | "broker";
@@ -21,6 +21,8 @@ export interface InboxItem {
   target: DayTarget | null;
   /** Jeton d'état (confirmation d'une étape en pause) : s'il change, le détail est relu. */
   version?: string;
+  /** S.7, de `/api/day` : prête à approuver ou à renouveler. */
+  state?: DayState;
 }
 
 export interface Fact {
@@ -63,6 +65,7 @@ export function itemsFromDay(items: DayItem[], questions: HumanQuestion[]): Inbo
       summary: k === "question" ? questionSummary(questions.find((q) => q.id === ref))
         : k === "workflow" && it.status === "paused" ? PAUSED_SUMMARY : SUMMARY[k],
       target: it.target.nav === "telegram" || it.target.nav === "inbox" ? null : it.target,
+      ...(it.state ? { state: it.state } : {}),
     });
   }
   return out;
@@ -76,7 +79,7 @@ export function itemsFromDay(items: DayItem[], questions: HumanQuestion[]): Inbo
 export function withDetails(fromDay: InboxItem[], detailed: InboxItem[]): InboxItem[] {
   return fromDay.map((i) => {
     const d = detailed.find((x) => x.key === i.key);
-    return d ? { ...d, at: i.at } : i;
+    return d ? { ...d, at: i.at, ...(i.state ? { state: i.state } : {}) } : i;
   });
 }
 
@@ -343,19 +346,24 @@ export function prettyArgs(json: string): string {
 
 const NAVS: ReadonlySet<unknown> = new Set<DayTarget["nav"]>(["chats", "engine-runs", "agentic-runs", "proposals", "routines", "telegram", "inbox"]);
 
+const STATES: ReadonlySet<unknown> = new Set<DayState>(["ready", "to_renew"]);
+const count = (v: unknown): v is number => typeof v === "number" && Number.isFinite(v);
+
 /** Bloc `to_validate` de `/api/day`, validé ; `null` si la réponse est inexploitable. Un élément mal formé est écarté. */
-export function parseToValidate(j: unknown): { items: DayItem[]; total: number } | null {
+export function parseToValidate(j: unknown): { items: DayItem[]; total: number; ready: number; to_renew: number } | null {
   const tv = isObj(j) && j.ok === true ? j.to_validate : null;
-  if (!isObj(tv) || !Array.isArray(tv.items) || typeof tv.total !== "number" || !Number.isFinite(tv.total)) return null;
+  if (!isObj(tv) || !Array.isArray(tv.items) || !count(tv.total) || !count(tv.ready) || !count(tv.to_renew)) return null;
   const items: DayItem[] = [];
   for (const i of tv.items) {
     const t = isObj(i) ? i.target : null;
     if (!isObj(i) || !str(i.id) || typeof i.title !== "string" || !str(i.at) || !isObj(t) || !NAVS.has(t.nav)) continue;
     const target: DayTarget = { nav: t.nav as DayTarget["nav"] };
     if (str(t.conversation_id)) target.conversation_id = t.conversation_id as string;
-    items.push({ id: i.id as string, title: i.title, status: str(i.status) ?? "", at: i.at as string, target });
+    const item: DayItem = { id: i.id as string, title: i.title, status: str(i.status) ?? "", at: i.at as string, target };
+    if (STATES.has(i.state)) item.state = i.state as DayState;
+    items.push(item);
   }
-  return { items, total: tv.total };
+  return { items, total: tv.total, ready: tv.ready, to_renew: tv.to_renew };
 }
 
 /** Questions en attente de `/api/questions`, validées ; une réponse illisible vaut liste vide. */
