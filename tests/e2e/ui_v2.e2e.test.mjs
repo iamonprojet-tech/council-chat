@@ -176,7 +176,7 @@ describe("interface v2", () => {
       await page.getByRole("heading", { name: "Ma journée", level: 1 }).waitFor();
 
       const groups = [
-        ["Travaux", ["Projets", "Missions", "Runs agentiques", "Ordres de travail", "Routines", "Studio"]],
+        ["Travaux", ["Projets", "Le bureau", "Missions", "Runs agentiques", "Ordres de travail", "Routines", "Studio"]],
         ["Bibliothèque", ["Catalogue", "Connecteurs", "Mémoire", "Atelier"]],
       ];
       for (const [label, subs] of groups) {

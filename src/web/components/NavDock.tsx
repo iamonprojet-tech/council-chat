@@ -24,6 +24,8 @@ export type NavId =
   | "inbox"
   /** Interface v2 : « Accueil », le tableau de bord. */
   | "home"
+  /** Interface v2 : « Le bureau », vue de Travaux (spec 023). */
+  | "bureau"
   | "settings";
 
 const ITEMS: Array<{ id: NavId; icon: string; label: string }> = [

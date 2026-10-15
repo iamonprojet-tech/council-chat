@@ -30,6 +30,7 @@ export const SPACES: readonly Space[] = [
     label: "Travaux",
     entries: [
       { nav: "projects", label: "Projets" },
+      { nav: "bureau", label: "Le bureau" },
       { nav: "engine-runs", label: "Missions" },
       { nav: "agentic-runs", label: "Runs agentiques" },
       { nav: "workorders", label: "Ordres de travail" },
@@ -82,6 +83,7 @@ export function screenHeading(nav: NavId, ctx: HeadingContext): { title: string;
   if (nav === "settings") return { title: "Réglages", sub: "" };
   if (nav === "chats") return { title: ctx.conversationTitle ?? "Discuter", sub: ctx.modeLabel };
   if (nav === "home") return { title: "Accueil", sub: longDate(ctx.now) };
+  if (nav === "bureau") return { title: "Le bureau", sub: `${longDate(ctx.now)}, ${ctx.now.getHours()} h ${String(ctx.now.getMinutes()).padStart(2, "0")}` };
   if (nav === "inbox") {
     const n = ctx.inboxTotal;
     if (n === null) return { title: "À valider", sub: "" };
@@ -171,9 +173,9 @@ export function keepKnown(next: unknown, prev: boolean | null): boolean | null {
   return typeof next === "boolean" ? next : prev;
 }
 
-/** Retour à l'interface actuelle : ses menus n'ont ni « À valider », ni tableau de bord, ni, gate éteinte, « Ma journée ». */
+/** Retour à l'interface actuelle : ses menus n'ont ni « À valider », ni tableau de bord, ni « Le bureau », ni, gate éteinte, « Ma journée ». */
 export function navWithoutV2(nav: NavId, dayEnabled: boolean): NavId {
-  return nav === "inbox" || nav === "home" || (nav === "day" && !dayEnabled) ? "chats" : nav;
+  return nav === "inbox" || nav === "home" || nav === "bureau" || (nav === "day" && !dayEnabled) ? "chats" : nav;
 }
 
 export function conversationTitle(conversations: Array<{ id: string; title: string }>, id: string | null): string | null {

@@ -208,7 +208,7 @@ export function V2Toolbar(props: ToolbarProps): React.ReactElement {
         {sub && <span className="v2-tbar__sub">{sub}</span>}
       </div>
       <div className="v2-tbar__end">
-        {/* Commandes propres à l'écran (onglets de « À valider »), rendues par portail. */}
+        {/* Commandes propres à l'écran (onglets de « À valider », actions du bureau), rendues par portail. */}
         <div id={TOOLBAR_SLOT} className="v2-tbar__slot" />
         {props.meta && <span className="v2-tbar__meta" data-warn={props.metaWarn}>{props.meta}</span>}
         <AutonomyHaltButton onChange={props.onHaltChange} />

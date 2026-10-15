@@ -10,7 +10,7 @@ export type Frame = 0 | 1 | 2 | 3 | 4;
 
 export const OUT = "#2a2320";
 
-type Style = "bun" | "short" | "twobuns" | "curly" | "bob" | "beanie";
+export type Style = "bun" | "short" | "twobuns" | "curly" | "bob" | "beanie" | "curlylong" | "pixie";
 type Accessory = "glasses" | "headphones" | "beard" | "overalls";
 
 export interface Look {
@@ -91,12 +91,29 @@ function hair(g: Grid, L: Look, back: boolean): void {
       if (back) { rect(g, 4, 5, 8, 5, H); rect(g, 11, 5, 1, 5, S); break; }
       px(g, 4, 5, H); px(g, 11, 5, S);
       break;
+    case "curlylong":
+      if (back) { rect(g, 2, 1, 12, 12, H); rect(g, 12, 2, 2, 11, S); [3, 6, 9].forEach((x) => px(g, x, 12, null)); px(g, 5, 4, S); px(g, 9, 7, S); break; }
+      rect(g, 3, 1, 10, 3, H); rect(g, 12, 1, 1, 3, S); px(g, 2, 2, H); px(g, 13, 2, S);
+      rect(g, 2, 3, 2, 10, H); rect(g, 12, 3, 2, 10, S); rect(g, 4, 4, 3, 1, H); px(g, 9, 4, H); px(g, 10, 4, S); px(g, 11, 4, S);
+      [2, 13].forEach((x) => px(g, x, 12, null));
+      break;
+    case "pixie":
+      if (back) { rect(g, 4, 2, 8, 8, H); rect(g, 11, 3, 1, 7, S); break; }
+      rect(g, 4, 2, 8, 2, H); rect(g, 4, 4, 4, 1, H); rect(g, 4, 5, 1, 2, H); rect(g, 11, 3, 1, 3, S); px(g, 10, 4, S);
+      break;
   }
 }
 
 /** Personnage entier, contour compris. */
 export function person(key: LookKey, pose: Pose, frame: Frame): Grid {
-  const L: Look = LOOKS[key];
+  return figure(LOOKS[key], pose, frame, (g) => {
+    if (key === "claude") { px(g, 7, 12, "#efe3cf"); px(g, 8, 12, "#efe3cf"); rect(g, 7, 13, 2, 4, "#efe3cf"); }
+    if (key === "kimi") { px(g, 7, 12, "#f2e6dc"); px(g, 8, 12, "#f2e6dc"); }
+  });
+}
+
+/** Personnage d'après une apparence ; `detail` dessine le col, de face seulement. */
+export function figure(L: Look, pose: Pose, frame: Frame, detail?: (g: Grid) => void): Grid {
   const g = grid(16, 24);
   const back = pose === "back";
   // tête
@@ -109,8 +126,7 @@ export function person(key: LookKey, pose: Pose, frame: Frame): Grid {
   const typing = frame === 4;
   if (!typing) { px(g, 4, 17, L.skin); px(g, 11, 17, L.skinS); }
   if (L.acc.includes("overalls") && !back) { rect(g, 6, 13, 4, 5, L.pants); px(g, 6, 12, L.pants); px(g, 9, 12, L.pants); px(g, 7, 14, "#c9a46a"); }
-  if (key === "claude" && !back) { px(g, 7, 12, "#efe3cf"); px(g, 8, 12, "#efe3cf"); rect(g, 7, 13, 2, 4, "#efe3cf"); }
-  if (key === "kimi" && !back) { px(g, 7, 12, "#f2e6dc"); px(g, 8, 12, "#f2e6dc"); }
+  if (detail && !back) detail(g);
   if (frame !== 3 && frame !== 4) {
     rect(g, 5, 18, 6, 1, L.pants);
     const lift = frame === 1 ? [0, 1] : frame === 2 ? [1, 0] : [0, 0];

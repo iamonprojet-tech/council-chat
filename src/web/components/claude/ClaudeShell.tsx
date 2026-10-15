@@ -550,7 +550,7 @@ export function ClaudeShell(props: ClaudeShellProps): React.ReactElement {
             </div>
           </PixelAvatarsContext.Provider>
         ) : (
-          <div className={`bclaude__panel-wrap${props.activeNav === "editor" || props.activeNav === "inbox" ? " bclaude__panel-wrap--full" : (props.activeNav === "projects" || props.activeNav === "marketplace") ? " bclaude__panel-wrap--wide" : ""}`}>{props.legacyPanel}</div>
+          <div className={`bclaude__panel-wrap${props.activeNav === "editor" || props.activeNav === "inbox" || props.activeNav === "bureau" ? " bclaude__panel-wrap--full" : (props.activeNav === "projects" || props.activeNav === "marketplace") ? " bclaude__panel-wrap--wide" : ""}`}>{props.legacyPanel}</div>
         )}
 
         {/* Région live PERMANENTE : une région insérée en même temps que son

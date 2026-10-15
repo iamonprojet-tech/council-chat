@@ -7,6 +7,25 @@ export interface WsClient {
   close: () => void;
 }
 
+const listeners = new Set<(e: ServerEvent) => void>();
+const reconnects = new Set<() => void>();
+
+/** Écoute en plus les événements du serveur (le bureau) ; renvoie le désabonnement. */
+export function onServerEvent(fn: (e: ServerEvent) => void): () => void {
+  listeners.add(fn);
+  return () => {
+    listeners.delete(fn);
+  };
+}
+
+/** Prévenu quand la socket se rouvre après une coupure (événements perdus entre-temps). */
+export function onServerReconnect(fn: () => void): () => void {
+  reconnects.add(fn);
+  return () => {
+    reconnects.delete(fn);
+  };
+}
+
 export function connectWs(
   onEvent: (e: ServerEvent) => void,
   onStatus?: (connected: boolean) => void,
@@ -31,13 +50,18 @@ export function connectWs(
     ws = new WebSocket(`${scheme}://${location.host}/ws`);
     ws.onopen = () => {
       onStatus?.(true);
-      if (everConnected) onReconnect?.();
+      if (everConnected) {
+        onReconnect?.();
+        reconnects.forEach((fn) => fn());
+      }
       everConnected = true;
       while (queue.length && ws) ws.send(queue.shift()!);
     };
     ws.onmessage = (ev: MessageEvent) => {
       try {
-        onEvent(JSON.parse(String(ev.data)) as ServerEvent);
+        const e = JSON.parse(String(ev.data)) as ServerEvent;
+        onEvent(e);
+        listeners.forEach((fn) => fn(e));
       } catch {
         /* trame illisible : ignorée */
       }

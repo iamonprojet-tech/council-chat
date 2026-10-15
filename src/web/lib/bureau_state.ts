@@ -1,0 +1,461 @@
+// Le bureau (spec 023) : état de chaque IA déduit des vraies données, jamais
+// deviné. Sources : connecteurs, runs agentiques, missions, workflows, « À
+// valider », quotas (lus toutes les 8 s) et événements WebSocket (discussions,
+// limites). Un travail que rien ne rattache à une IA reste « sans IA
+// identifiée » au lieu d'être posé sur un personnage au hasard.
+
+import { lookFor, type LookKey } from "./pixel_avatars.ts";
+import type { DayTarget } from "./my_day.ts";
+import type { Place } from "./office_scene.ts";
+import type { ServerEvent } from "./types.ts";
+
+export type AgentStatus = "working" | "meeting" | "waiting" | "cooldown" | "idle" | "unknown";
+export type Surface = "agentic" | "engine" | "workflow" | "discussion";
+
+export interface Step {
+  label: string;
+  state: "done" | "now" | "todo";
+}
+
+export interface Task {
+  id: string;
+  surface: Surface;
+  title: string;
+  /** État lisible (« en cours », « attend votre accord »…). */
+  status: string;
+  /** Écran existant qui montre ce travail ; `null` si aucun ne le montre. */
+  target: DayTarget | null;
+  steps: Step[];
+  detail: string | null;
+  costUsd: number | null;
+  /**
+   * Workflow arrêtable par sa route existante (`POST /api/workflows/:id/cancel`) : seulement en
+   * pause, car cette route n'interrompt pas une exécution déjà lancée.
+   */
+  cancelId: string | null;
+  /** Dernières nouvelles (ms), si la source les date. */
+  at: number | null;
+}
+
+export interface AgentView {
+  /** Personnage s'il y en a un, sinon l'id du connecteur. */
+  key: string;
+  look: LookKey | null;
+  name: string;
+  connectorId: string;
+  status: AgentStatus;
+  place: Place;
+  bubble: string;
+  /** Texte de la ligne « Qui fait quoi ». */
+  line: string;
+  tasks: Task[];
+  /** Fin de la pause connue (ms), sinon `null`. */
+  resumeAt: number | null;
+  /** Au travail mais sans nouvelles depuis `STALE_MS` : on ne l'anime plus. */
+  stale: boolean;
+}
+
+export interface BureauView {
+  /** La liste des connecteurs a été lue au moins une fois. */
+  known: boolean;
+  agents: AgentView[];
+  offline: Array<{ id: string; name: string; look: LookKey | null }>;
+  unattributed: Task[];
+  /** Demandes à valider qu'aucune donnée ne rattache à une IA. */
+  pendingOther: number;
+  pendingTotal: number;
+}
+
+// ── Lecture prudente des réponses du serveur ─────────────────────────────
+
+const isStr = (v: unknown): v is string => typeof v === "string";
+const isNum = (v: unknown): v is number => typeof v === "number" && Number.isFinite(v);
+const obj = (v: unknown): Record<string, unknown> | null => (v && typeof v === "object" && !Array.isArray(v) ? v as Record<string, unknown> : null);
+/** Tableau `key` d'une réponse, `null` si la réponse est inexploitable. */
+function list(res: unknown, key: string): Record<string, unknown>[] | null {
+  const o = obj(res);
+  const arr = o ? o[key] : null;
+  return Array.isArray(arr) ? arr.map(obj).filter((x): x is Record<string, unknown> => x !== null) : null;
+}
+
+export interface ConnectorLite { id: string; name: string; enabled: boolean; ready: boolean; checked: boolean; cooldownUntil: number | null }
+export function parseConnectors(res: unknown): ConnectorLite[] | null {
+  const rows = list(res, "connectors");
+  if (!rows) return null;
+  return rows.filter((c) => isStr(c.id)).map((c) => {
+    const h = obj(c.health);
+    return {
+      id: c.id as string,
+      name: isStr(c.displayName) ? c.displayName : (c.id as string),
+      enabled: c.enabled === true,
+      ready: c.request_ready === true,
+      checked: h !== null,
+      cooldownUntil: h && isNum(h.cooldownUntil) ? h.cooldownUntil : null,
+    };
+  });
+}
+
+const time = (v: unknown): number | null => {
+  const t = isStr(v) ? Date.parse(v) : NaN;
+  return Number.isNaN(t) ? null : t;
+};
+
+export interface AgenticLite { id: string; goal: string; model: string; status: string; iterations: number; toolCalls: number; updatedAt: number | null }
+export function parseAgentic(res: unknown): AgenticLite[] | null {
+  const rows = list(res, "runs");
+  if (!rows) return null;
+  return rows.filter((r) => isStr(r.id) && isStr(r.status)).map((r) => ({
+    id: r.id as string, goal: isStr(r.goal) ? r.goal : "", model: isStr(r.model) ? r.model : "", status: r.status as string,
+    iterations: isNum(r.iterations) ? r.iterations : 0, toolCalls: isNum(r.tool_calls) ? r.tool_calls : 0, updatedAt: time(r.updated_at),
+  }));
+}
+
+/** Un run lu seul (`GET /api/agentic/runs/:id`). */
+export function parseAgenticOne(res: unknown): AgenticLite | null {
+  const o = obj(res);
+  const runs = parseAgentic({ runs: o ? [o.run] : [] });
+  return runs && runs.length ? runs[0] : null;
+}
+
+/** Runs pilotés par une mission active mais absents des listes actives (déjà terminés) : à lire un par un. */
+export function missingRuns(engine: EngineLite[] | null, agentic: AgenticLite[] | null): string[] {
+  const have = new Set((agentic ?? []).map((r) => r.id));
+  return (engine ?? []).filter((r) => ACTIVE_ENGINE.has(r.status) && r.agenticRunId !== null && !have.has(r.agenticRunId)).map((r) => r.agenticRunId as string);
+}
+
+export interface EngineLite { id: string; goal: string; status: string; phase: string | null; agenticRunId: string | null; updatedAt: number | null }
+export function parseEngine(res: unknown): EngineLite[] | null {
+  const rows = list(res, "runs");
+  if (!rows) return null;
+  return rows.filter((r) => isStr(r.id) && isStr(r.status)).map((r) => ({
+    id: r.id as string, goal: isStr(r.goal) ? r.goal : "", status: r.status as string,
+    phase: isStr(r.phase) ? r.phase : null, agenticRunId: isStr(r.agentic_run_id) ? r.agentic_run_id : null, updatedAt: time(r.updated_at),
+  }));
+}
+
+export interface WorkflowLite { id: string; title: string; status: string; steps: string[]; current: number; costUsd: number | null }
+export function parseWorkflows(res: unknown): WorkflowLite[] | null {
+  const rows = list(res, "workflows");
+  if (!rows) return null;
+  return rows.filter((w) => isStr(w.id) && isStr(w.status)).map((w) => ({
+    id: w.id as string,
+    title: isStr(w.title) && w.title ? w.title : isStr(w.goal) ? w.goal : "",
+    status: w.status as string,
+    steps: Array.isArray(w.dag) ? w.dag.map((s) => { const o = obj(s); return o && isStr(o.description) && o.description ? o.description : o && isStr(o.tool_id) ? o.tool_id : "étape"; }) : [],
+    current: isNum(w.current_step) ? w.current_step : 0,
+    costUsd: isNum(w.cost_usd) ? w.cost_usd : null,
+  }));
+}
+
+export interface DayLite { ids: string[]; total: number }
+export function parseDay(res: unknown): DayLite | null {
+  const o = obj(res);
+  const tv = o && o.ok === true ? obj(o.to_validate) : null;
+  const items = tv ? list(tv, "items") : null;
+  if (!tv || !items || !isNum(tv.total)) return null;
+  return { ids: items.map((i) => i.id).filter(isStr), total: tv.total };
+}
+
+export interface QuotaLite { id: string; full: boolean; resetsAt: number | null }
+export function parseQuota(p: unknown): QuotaLite | null {
+  const o = obj(p);
+  if (!o || !isStr(o.id) || !Array.isArray(o.windows)) return null;
+  const full = o.windows.map(obj).filter((w) => w && isNum(w.used_pct) && w.used_pct >= 100) as Record<string, unknown>[];
+  const resets = full.map((w) => (isStr(w.resets_at) ? Date.parse(w.resets_at) : NaN)).filter((t) => !Number.isNaN(t));
+  return { id: o.id, full: full.length > 0, resetsAt: resets.length ? Math.max(...resets) : null };
+}
+export function parseQuotas(res: unknown): QuotaLite[] | null {
+  const rows = list(res, "providers");
+  return rows ? rows.map(parseQuota).filter((q): q is QuotaLite => q !== null) : null;
+}
+
+// ── Événements temps réel ────────────────────────────────────────────────
+
+export interface Speaker { round: number; at: number; active: boolean }
+export interface LiveState {
+  /** Discussions en cours : conversation → IA qui y parlent. */
+  convs: Record<string, { at: number; authors: Record<string, Speaker> }>;
+  msgConv: Record<string, { conv: string; author: string }>;
+  cooldowns: Record<string, number>;
+  quotas: Record<string, QuotaLite>;
+}
+
+export const EMPTY_LIVE: LiveState = { convs: {}, msgConv: {}, cooldowns: {}, quotas: {} };
+
+/** Oubli des discussions suivies (montage, reconnexion) avant leur relecture. */
+export type LiveAction = ServerEvent | { type: "bureau.reset" } | { type: "bureau.quotas" };
+
+/** Applique un événement ; renvoie le même objet s'il ne concerne pas le bureau. */
+export function reduceLive(s: LiveState, e: LiveAction, now: number): LiveState {
+  switch (e.type) {
+    case "bureau.reset":
+      return { ...s, convs: {}, msgConv: {}, quotas: {} };
+    case "bureau.quotas":
+      return { ...s, quotas: {} };
+    case "message.created": {
+      const m = e.message;
+      if (m.role !== "assistant" && m.role !== "judge") return s;
+      const conv = s.convs[m.conversation_id] ?? { at: now, authors: {} };
+      const active = m.status === "pending" || m.status === "streaming";
+      return {
+        ...s,
+        convs: { ...s.convs, [m.conversation_id]: { at: now, authors: { ...conv.authors, [m.author_id]: { round: m.round, at: now, active } } } },
+        msgConv: { ...s.msgConv, [m.id]: { conv: m.conversation_id, author: m.author_id } },
+      };
+    }
+    case "message.chunk":
+    case "message.chunk.batch":
+    case "message.thinking":
+    case "message.done": {
+      const ref = s.msgConv[e.messageId];
+      const conv = ref ? s.convs[ref.conv] : undefined;
+      const sp = conv && ref ? conv.authors[ref.author] : undefined;
+      if (!ref || !conv || !sp) return s;
+      const active = e.type !== "message.done";
+      const msgConv = { ...s.msgConv };
+      // Réponse terminée : sa référence ne sert plus (pas d'accumulation sur un onglet ouvert longtemps).
+      if (!active) delete msgConv[e.messageId];
+      return { ...s, msgConv, convs: { ...s.convs, [ref.conv]: { at: now, authors: { ...conv.authors, [ref.author]: { ...sp, at: now, active } } } } };
+    }
+    case "turn.complete":
+    case "discussion.stopped": {
+      if (!s.convs[e.conversationId]) return s;
+      const convs = { ...s.convs };
+      delete convs[e.conversationId];
+      const msgConv = Object.fromEntries(Object.entries(s.msgConv).filter(([, r]) => r.conv !== e.conversationId));
+      return { ...s, convs, msgConv };
+    }
+    case "cooldown":
+      return { ...s, cooldowns: { ...s.cooldowns, [e.connectorId]: e.until } };
+    case "quota.update": {
+      const q = parseQuota(e.provider);
+      return q ? { ...s, quotas: { ...s.quotas, [q.id]: q } } : s;
+    }
+    default:
+      return s;
+  }
+}
+
+/** Conversations touchées depuis moins de 15 min, toutes : où une réponse peut être en cours. */
+export function recentConversations(res: unknown, now: number): string[] {
+  return (list(res, "conversations") ?? [])
+    .filter((c) => isStr(c.id) && now - (time(c.updated_at) ?? 0) < FORGET_MS)
+    .map((c) => c.id as string);
+}
+
+/** Réponses encore en cours d'une conversation relue, rejouées comme leurs événements de création. */
+export function liveMessages(res: unknown): ServerEvent[] {
+  return (list(res, "messages") ?? [])
+    .filter((m) => isStr(m.id) && isStr(m.conversation_id) && isStr(m.author_id) && (m.status === "pending" || m.status === "streaming"))
+    .map((m) => ({ type: "message.created", message: { ...m, round: isNum(m.round) ? m.round : 0 } }) as unknown as ServerEvent);
+}
+
+// ── Dérivation ───────────────────────────────────────────────────────────
+
+/** Délai sans nouvelles avant de le dire (spec 023, `bureau.stale_after_s`). */
+export const STALE_MS = 120_000;
+/** Une discussion muette depuis 15 min n'est plus montrée en cours. */
+export const FORGET_MS = 15 * 60_000;
+
+/** IA d'un run agentique d'après son modèle ; `null` si le nom ne la désigne pas. */
+export function modelLook(model: string): LookKey | null {
+  const m = model.toLowerCase();
+  if (/claude|opus|sonnet|haiku|anthropic/.test(m)) return "claude";
+  if (/codex|gpt|openai/.test(m)) return "codex";
+  if (/gemini|google/.test(m)) return "gemini";
+  if (/deepseek/.test(m)) return "deepseek";
+  if (/kimi|moonshot/.test(m)) return "kimi";
+  if (/grok|x-ai|xai/.test(m)) return "grok";
+  return null;
+}
+
+const PHASES: Array<[string, string]> = [["plan", "Préparer le plan"], ["execute", "Exécuter"], ["verify", "Vérifier"], ["review", "Relecture croisée"], ["deliver", "Livrer"]];
+
+function engineSteps(phase: string | null): Step[] {
+  const at = PHASES.findIndex(([p]) => p === phase);
+  if (at < 0) return [];
+  return PHASES.map(([, label], i) => ({ label, state: i < at ? "done" : i === at ? "now" : "todo" }));
+}
+
+const ACTIVE_ENGINE = new Set(["planning", "executing", "reviewing", "delivering", "awaiting_plan_approval"]);
+const ACTIVE_WORKFLOW = new Set(["running", "paused", "pending_approval"]);
+
+export function parisTime(ms: number): string {
+  const d = new Intl.DateTimeFormat("fr-FR", { timeZone: "Europe/Paris", hour: "numeric", minute: "2-digit", hourCycle: "h23" }).formatToParts(new Date(ms));
+  const get = (t: string): string => (d.find((p) => p.type === t) as Intl.DateTimeFormatPart).value;
+  return `${Number(get("hour"))} h ${get("minute")}`;
+}
+
+/** Titre court pour une bulle (texte de l'utilisateur, jamais du modèle). */
+export function shortTitle(s: string, max = 28): string {
+  const t = s.replace(/\s+/g, " ").trim();
+  return t.length > max ? `${t.slice(0, max - 1).trimEnd()}…` : t;
+}
+
+export interface Sources {
+  connectors: ConnectorLite[] | null;
+  agentic: AgenticLite[] | null;
+  engine: EngineLite[] | null;
+  workflows: WorkflowLite[] | null;
+  day: DayLite | null;
+  quotas: QuotaLite[] | null;
+  live: LiveState;
+  now: number;
+}
+
+const PLACE_OF: Record<AgentStatus, Place> = { working: "desk", meeting: "meeting", waiting: "waiting", cooldown: "kitchen", idle: "desk", unknown: "desk" };
+
+/** Ordre d'affichage : qui vous attend d'abord, puis la priorité de la spec 023 (A.3). */
+const RANK: Record<AgentStatus, number> = { waiting: 0, cooldown: 1, meeting: 2, working: 3, idle: 4, unknown: 5 };
+
+export function deriveBureau(src: Sources): BureauView {
+  const { now, live } = src;
+  const agentic = src.agentic ?? [];
+  const byLook = new Map<string, Task[]>();
+  const waitingFor = new Set<string>();
+  const unattributed: Task[] = [];
+  const add = (look: LookKey | null, t: Task): void => {
+    if (!look) { unattributed.push(t); return; }
+    byLook.set(look, [...(byLook.get(look) ?? []), t]);
+  };
+
+  const engine = (src.engine ?? []).filter((r) => ACTIVE_ENGINE.has(r.status));
+  const piloted = new Set(engine.map((r) => r.agenticRunId));
+  const steps = (r: AgenticLite): string => `${r.iterations} itération${r.iterations > 1 ? "s" : ""}, ${r.toolCalls} appel${r.toolCalls > 1 ? "s" : ""} d'outils`;
+
+  // Runs agentiques : l'IA vient du modèle du run ; un run piloté par une mission est montré avec elle.
+  for (const r of agentic) {
+    if (r.status !== "running" && r.status !== "needs_confirm") continue;
+    if (piloted.has(r.id)) continue;
+    const look = modelLook(r.model);
+    const waiting = r.status === "needs_confirm";
+    if (waiting && look) waitingFor.add(look);
+    add(look, {
+      id: `agentic:${r.id}`, surface: "agentic", title: r.goal || "Run agentique", status: waiting ? "attend votre accord" : "en cours",
+      target: { nav: "agentic-runs" }, steps: [], detail: steps(r), costUsd: null, cancelId: null, at: r.updatedAt,
+    });
+  }
+  // Missions : l'IA est celle du run agentique qu'elles pilotent, s'il est connu.
+  for (const r of engine) {
+    const run = agentic.find((a) => a.id === r.agenticRunId);
+    const look = run ? modelLook(run.model) : null;
+    const waiting = r.status === "awaiting_plan_approval" || (run !== undefined && run.status === "needs_confirm");
+    if (waiting && look) waitingFor.add(look);
+    const at = Math.max(r.updatedAt ?? 0, run && run.updatedAt ? run.updatedAt : 0);
+    add(look, {
+      id: `engine:${r.id}`, surface: "engine", title: r.goal || "Mission", status: waiting ? "attend votre accord" : "en cours",
+      target: { nav: "engine-runs" }, steps: engineSteps(r.phase), detail: run ? steps(run) : null, costUsd: null, cancelId: null, at: at || null,
+    });
+  }
+  // Workflows : aucun champ ne dit quelle IA les fait.
+  for (const w of src.workflows ?? []) {
+    if (!ACTIVE_WORKFLOW.has(w.status)) continue;
+    unattributed.push({
+      id: `workflow:${w.id}`, surface: "workflow", title: w.title || "Workflow",
+      status: w.status === "running" ? "en cours" : w.status === "paused" ? "en pause" : "attend votre accord",
+      // Seules les propositions en attente ont un écran (Propositions).
+      target: w.status === "pending_approval" ? { nav: "proposals" } : null,
+      steps: w.steps.map((label, i) => ({ label, state: i < w.current ? "done" : i === w.current ? "now" : "todo" })),
+      detail: null, costUsd: w.costUsd, cancelId: w.status === "paused" ? w.id : null, at: null,
+    });
+  }
+
+  // Discussions vues sur le WebSocket.
+  const meeting = new Map<string, { round: number; at: number; conv: string }>();
+  const talking = new Map<string, { at: number; conv: string }>();
+  for (const [conv, c] of Object.entries(live.convs)) {
+    if (now - c.at > FORGET_MS) continue;
+    const authors = Object.entries(c.authors);
+    const many = authors.length > 1;
+    for (const [author, sp] of authors) {
+      const look = lookFor(author) ?? author;
+      if (many) meeting.set(look, { round: sp.round, at: c.at, conv });
+      else if (sp.active) talking.set(look, { at: sp.at, conv });
+    }
+  }
+
+  const agents: AgentView[] = [];
+  const offline: BureauView["offline"] = [];
+  const seen = new Set<string>();
+  const sourcesOk = src.agentic !== null && src.engine !== null;
+  for (const c of src.connectors ?? []) {
+    const look = lookFor(c.id);
+    const key = look ?? c.id;
+    if (seen.has(key)) continue;
+    const quota = live.quotas[c.id] ?? (src.quotas ?? []).find((q) => q.id === c.id);
+    const cdLive = live.cooldowns[c.id];
+    const cooldown = [c.cooldownUntil, cdLive].filter((u): u is number => isNum(u) && u > now);
+    const inCooldown = cooldown.length > 0 || (quota !== undefined && quota.full);
+    if (!c.enabled || (!c.ready && c.checked && !inCooldown)) {
+      if (!agents.some((a) => a.key === key) && !offline.some((o) => o.id === key)) offline.push({ id: key, name: look ? c.name.replace(/ \(API\)$/, "") : c.name, look });
+      continue;
+    }
+    seen.add(key);
+    const name = c.name.replace(/ \(API\)$/, "");
+    const tasks = [...(byLook.get(key) ?? [])];
+    const meet = meeting.get(key);
+    const talk = talking.get(key);
+    if (meet || talk) {
+      const conv = (meet ?? talk) as { conv: string };
+      tasks.push({
+        id: `discussion:${conv.conv}`, surface: "discussion", title: meet ? `Discussion, tour ${meet.round}` : "Répond dans une discussion",
+        status: "en cours", target: { nav: "chats", conversation_id: conv.conv }, steps: [], detail: null, costUsd: null, cancelId: null, at: null,
+      });
+    }
+    const resumeAt = cooldown.length ? Math.max(...cooldown) : quota && quota.full ? quota.resetsAt : null;
+    let status: AgentStatus;
+    if (waitingFor.has(key)) status = "waiting";
+    else if (inCooldown) status = "cooldown";
+    else if (meet) status = "meeting";
+    else if (tasks.length) status = "working";
+    else if (!c.checked || !sourcesOk) status = "unknown";
+    else status = "idle";
+
+    const first = tasks.find((t) => (status === "waiting" ? t.status !== "en cours" : true));
+    const staleMin = (at: number): string | null => (now - at > STALE_MS ? `pas de nouvelles depuis ${Math.floor((now - at) / 60_000)} min` : null);
+    let bubble: string, line: string;
+    let stale = false;
+    switch (status) {
+      case "waiting":
+        bubble = "en attente de votre accord";
+        line = `${(first as Task).title} : attend votre accord`;
+        break;
+      case "cooldown":
+        bubble = resumeAt ? `en pause, reprise à ${parisTime(resumeAt)}` : "en pause : limite atteinte";
+        line = resumeAt ? `Limite atteinte, reprise à ${parisTime(resumeAt)}` : "Limite atteinte, heure de reprise inconnue";
+        break;
+      case "meeting": {
+        const m = meet as { round: number; at: number };
+        bubble = staleMin(m.at) ?? (m.round > 0 ? `tour ${m.round}` : "en réunion");
+        line = m.round > 0 ? `Discussion en cours, tour ${m.round}` : "Discussion en cours";
+        break;
+      }
+      case "working": {
+        const t = first as Task;
+        const at = t.surface === "discussion" ? (talk as { at: number }).at : t.at;
+        stale = at !== null && staleMin(at) !== null;
+        bubble = (at === null ? null : staleMin(at)) ?? (t.surface === "discussion" ? "répond" : shortTitle(t.title));
+        line = t.title;
+        break;
+      }
+      case "idle":
+        bubble = "disponible";
+        // Connectée et prête à recevoir une demande ; seules les tâches que boby suit sont connues.
+        line = "Disponible : prête pour une demande, aucune tâche suivie par le bureau";
+        break;
+      default:
+        bubble = "état inconnu";
+        line = "État inconnu : aucune donnée fiable pour le moment";
+    }
+    agents.push({ key, look, name, connectorId: c.id, status, place: PLACE_OF[status], bubble, line, tasks, resumeAt, stale });
+  }
+  agents.sort((a, b) => RANK[a.status] - RANK[b.status] || a.name.localeCompare(b.name, "fr"));
+  // Travail actif d'une IA absente du bureau (non connectée, désactivée) : montré quand même.
+  for (const [key, tasks] of byLook) if (!seen.has(key)) unattributed.push(...tasks);
+  // Demandes à valider déjà montrées par leur travail : comptées une seule fois, depuis le
+  // total non plafonné de « À valider » (sa liste s'arrête à 20).
+  const shownWaiting = [...agents.flatMap((a) => a.tasks), ...unattributed].filter((t) => t.status === "attend votre accord").length;
+  const pendingTotal = src.day ? src.day.total : 0;
+  const pendingOther = Math.max(0, pendingTotal - shownWaiting);
+  return { known: src.connectors !== null, agents, offline: offline.filter((o) => !seen.has(o.id)), unattributed, pendingOther, pendingTotal };
+}

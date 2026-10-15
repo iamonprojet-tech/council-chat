@@ -30,6 +30,7 @@ const SettingsPanel = lazy(() => import("./components/SettingsPanel.tsx").then((
 const ClassroomPanel = lazy(() => import("./components/ClassroomPanel.tsx").then((m) => ({ default: m.ClassroomPanel })));
 const TerminalPanel = lazy(() => import("./components/TerminalPanel.tsx").then((m) => ({ default: m.TerminalPanel })));
 const AutonomyProposalsPanel = lazy(() => import("./components/AutonomyProposalsPanel.tsx").then((m) => ({ default: m.AutonomyProposalsPanel })));
+const Bureau = lazy(() => import("./components/claude/Bureau.tsx"));
 const AgenticRunsPanel = lazy(() => import("./components/AgenticRunsPanel.tsx").then((m) => ({ default: m.AgenticRunsPanel })));
 const EngineRunsPanel = lazy(() => import("./components/EngineRunsPanel.tsx").then((m) => ({ default: m.EngineRunsPanel })));
 const EditorPanel = lazy(() => import("./components/EditorPanel.tsx").then((m) => ({ default: m.EditorPanel })));
@@ -1448,6 +1449,7 @@ export function App(): React.ReactElement {
           </Suspense>
         )
       : activeNav === "inbox" && uiV2 ? <Suspense key="inbox" fallback={<LazyFallback />}><AValiderV2 onOpen={openDayTarget} /></Suspense>
+      : activeNav === "bureau" && uiV2 ? <Suspense fallback={<LazyFallback />}><Bureau connectors={connectors} onOpen={openDayTarget} onInbox={() => setActiveNav("inbox")} /></Suspense>
       : activeNav === "packs" && packsEnabled ? <Suspense fallback={<LazyFallback />}><PacksPanel onOpenMemory={() => setActiveNav("memory")} /></Suspense>
       : activeNav === "agentic-runs" ? <Suspense fallback={<LazyFallback />}><AgenticRunsPanel onClose={() => setActiveNav("chats")} /></Suspense>
       : activeNav === "engine-runs" ? <Suspense fallback={<LazyFallback />}><EngineRunsPanel onClose={() => setActiveNav("chats")} conversationId={conversationId} refreshTick={engineTick} onStarted={(cid) => void handleSelectConversation(cid)} /></Suspense>
