@@ -294,7 +294,7 @@ test("un circuit déjà ouvert remplit la carte avant son événement terminal",
   const [message] = dbMod.listMessages(conversation.id);
   assert.equal(message?.status, "error");
   assert.ok(message?.content);
-  assert.ok(events.some((event) => event.type === "message.chunk" && /cooldown auto/iu.test(String(event.delta))));
+  assert.ok(events.some((event) => event.type === "message.chunk" && /en pause après \d+ échecs consécutifs : nouvel essai possible dans \d+ s\./u.test(String(event.delta))));
   assert.ok(events.some((event) => event.type === "message.done" && event.status === "error"));
 });
 

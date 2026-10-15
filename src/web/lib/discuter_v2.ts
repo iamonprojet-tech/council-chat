@@ -210,3 +210,16 @@ export function spokenElapsed(seconds: number): string {
   const m = Math.floor(seconds / 60) % 60;
   return `${unit(Math.floor(seconds / 3600), "heure")}${m ? ` ${unit(m, "minute")}` : ""}`;
 }
+
+/**
+ * Cause d'une réponse en erreur, telle que le serveur l'a écrite
+ * (connectors/user_messages.ts) : sans le pictogramme de tête, et le
+ * « Détail technique » mis à part pour être replié.
+ */
+export function errorCause(content: string): { cause: string; detail: string | null } {
+  const text = content.replace(/^[^\p{L}\p{N}]+/u, "").trim();
+  if (!text) return { cause: "La réponse n’a pas abouti.", detail: null };
+  const at = text.indexOf(" Détail technique : ");
+  if (at < 0) return { cause: text, detail: null };
+  return { cause: text.slice(0, at), detail: text.slice(at + " Détail technique : ".length) };
+}

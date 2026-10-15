@@ -82,6 +82,10 @@ Budget : eval cost-stop $10, Spheron $0.88/h, H24 ≥60M tokens/mois 30j.
 
 ## 7. JOURNAL
 
+### 2026-10-15 soir — Discuter v2 : erreurs visibles (vague 0.4 du plan v3)
+Quoi : une réponse en erreur devient une carte distincte (« Claude n'a pas pu répondre », la cause en une phrase, le détail technique replié) avec « Relancer » et « Demander à une autre IA » (sans l'IA qui a échoué) ; une réponse interrompue par vous reste une réponse. Messages serveur traduits : pause automatique d'une IA (« nouvel essai possible dans 30 s » au lieu de « cooldown auto… retry »), échec de tour (sans « Error: »), limite de débit (« Trop de demandes d'affilée »).
+Pourquoi : une erreur ressemblait à une réponse (P0 de l'étude LibreChat, capture B23). Empilée sur 0.3.
+
 ### 2026-10-15 soir — Discuter v2 : Relancer et Corriger la demande (vague 0.3 du plan v3)
 Quoi : `POST /api/conversations/:id/fork` accepte `before: true` (copie jusqu'au message exclu ; booléen exigé). Barre d'actions : « Relancer » (variante coupée avant la demande, même demande renvoyée), « Relancer avec… » (une autre IA seule, ou le débat de l'équipe choisie), « Corriger la demande » (variante + texte pré-rempli, rien d'envoyé). Une relance qui demanderait une confirmation de coût attend dans la zone de saisie.
 Pourquoi : impossible auparavant (la bifurcation copiait le message visé inclus). Empilée sur 0.2.

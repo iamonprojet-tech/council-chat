@@ -987,7 +987,7 @@ export async function buildApp(opts: BuildAppOptions = {}): Promise<BuiltApp> {
       }
       if (!checkRate(`ws:${wsSid}`, WS_RATE_MAX)) {
         insertAuditEvent("ratelimit.hit", "system", { key: `ws:${wsSid}`, path: "/ws" });
-        refused("Trop de commandes (rate-limit WS)");
+        refused("Trop de demandes d’affilée : patientez quelques secondes.");
         return;
       }
       // One active turn per conversation, including Direct and Agentique.

@@ -228,7 +228,7 @@ async function runConnector(
   if (!canCall(c.id)) {
     const breakerState = getBreakerState(c.id);
     const sec = Math.ceil(breakerState.cooldownRemainingMs / 1000);
-    const note = `⏸️ ${c.displayName} en cooldown auto (${breakerState.consecutiveFailures} échecs consécutifs, retry dans ${sec}s)`;
+    const note = `⏸️ ${c.displayName} est en pause après ${breakerState.consecutiveFailures} échecs consécutifs : nouvel essai possible dans ${sec} s.`;
     updateMessage(msg.id, {
       content: note,
       status: "error",
@@ -925,7 +925,7 @@ async function runTurnInner(input: SendCommand, emit: Emit, signal?: AbortSignal
   } catch (err) {
     if (!signal?.aborted) {
       log("error", { scope: "runTurn", error: String(err) });
-      emit({ type: "error", message: `Échec du tour : ${String(err)}` });
+      emit({ type: "error", message: `Le tour a échoué : ${err instanceof Error ? err.message : String(err)}` });
     }
     emit({ type: "turn.complete", conversationId });
   }

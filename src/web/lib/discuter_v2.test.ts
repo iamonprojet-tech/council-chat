@@ -2,7 +2,7 @@ import { strict as assert } from "node:assert";
 import { test } from "node:test";
 
 import type { ConsensusCard } from "./consensus_card.ts";
-import { councilView, consensusView, formatElapsed, groupTurns, recordedCast, spokenElapsed, judgeName, messageTime, progressText, relaunchCost, roundBreak, routeCost, routeLabel } from "./discuter_v2.ts";
+import { councilView, consensusView, errorCause, formatElapsed, groupTurns, recordedCast, spokenElapsed, judgeName, messageTime, progressText, relaunchCost, roundBreak, routeCost, routeLabel } from "./discuter_v2.ts";
 import type { Message } from "./types.ts";
 
 let seq = 0;
@@ -185,4 +185,13 @@ test("relaunchCost : la demande et l'historique qui la précède seulement, au p
   const debate = { mode: "debate" as const, participantIds: ["claude", "gemini", "codex"] };
   assert.notEqual(relaunchCost(all, u2, debate), relaunchCost(all, u2, solo));
   assert.equal(relaunchCost(all, u2, { mode: "direct", participantIds: [] }), null);
+});
+
+test("errorCause : la cause en clair, le détail technique à part, sans pictogramme", () => {
+  assert.deepEqual(errorCause("⚠️ Claude n'a pas répondu à temps. Réessayez."), { cause: "Claude n'a pas répondu à temps. Réessayez.", detail: null });
+  assert.deepEqual(errorCause("⚠️ Codex a renvoyé une erreur. Réessayez. Détail technique : spawn EACCES"),
+    { cause: "Codex a renvoyé une erreur. Réessayez.", detail: "spawn EACCES" });
+  assert.deepEqual(errorCause("⏸️ Kimi est en pause après 3 échecs consécutifs : nouvel essai possible dans 30 s."),
+    { cause: "Kimi est en pause après 3 échecs consécutifs : nouvel essai possible dans 30 s.", detail: null });
+  assert.deepEqual(errorCause(""), { cause: "La réponse n’a pas abouti.", detail: null });
 });

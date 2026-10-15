@@ -1,0 +1,100 @@
+// Interface v2, réponses en erreur dans Discuter, contre le vrai serveur de labo
+// (fournisseur simulé, aucune clé) : une erreur ne ressemble plus à une réponse
+// (carte distincte, cause en une phrase, détail replié) et propose « Relancer »
+// et « Demander à une autre IA », qui marchent ; une réponse interrompue par
+// vous reste une réponse.
+
+import { strict as assert } from "node:assert";
+import { DatabaseSync } from "node:sqlite";
+import { after, before, describe, it } from "node:test";
+
+import { startHarness } from "./harness.mjs";
+
+let harness;
+
+before(async () => {
+  harness = await startHarness({ port: 8965, fixtureConnector: true });
+}, { timeout: 120_000 });
+
+after(async () => {
+  if (harness) await harness.close();
+});
+
+function seed(id, replies) {
+  const db = new DatabaseSync(harness.dbPath, { timeout: 5_000 });
+  try {
+    const now = Date.now();
+    db.prepare("INSERT INTO conversations(id,title,mode,created_at,updated_at) VALUES(?,?,?,?,?)")
+      .run(id, `Calcul de TVA ${id}`, "direct", new Date(now - 60_000).toISOString(), new Date(now).toISOString());
+    const msg = db.prepare(`INSERT INTO messages
+      (id,conversation_id,role,author_id,author_name,tier,round,content,status,meta,created_at,thinking)
+      VALUES(?,?,?,?,?,?,?,?,?,?,?,?)`);
+    msg.run(`${id}-u`, id, "user", "user", "Vous", 1, 0, "Calcule la TVA sur 4 260 € HT.", "done", "{}", new Date(now - 50_000).toISOString(), null);
+    replies.forEach(([content, meta], i) => msg.run(`${id}-a${i}`, id, "assistant", "claude", "Claude", 1, 1, content, "error", JSON.stringify(meta), new Date(now - 40_000 + i).toISOString(), null));
+  } finally {
+    db.close();
+  }
+}
+
+let v2On = false;
+async function open(commands) {
+  const opened = await harness.newPage({
+    beforeGoto: (p) => p.on("websocket", (socket) => socket.on("framesent", (frame) => commands.push(JSON.parse(String(frame.payload))))),
+  });
+  const { page } = opened;
+  if (!v2On) {
+    const r = await page.evaluate(async () => (await fetch("/api/settings/features", {
+      method: "POST", credentials: "same-origin", headers: { "content-type": "application/json" },
+      body: JSON.stringify({ key: "ui.v2.enabled", value: true }),
+    })).json());
+    assert.equal(r.ok, true, JSON.stringify(r));
+    v2On = true;
+    await page.reload({ waitUntil: "networkidle" });
+  }
+  await page.waitForSelector(".bclaude.bclaude--v2 .bclaude__top");
+  await page.locator(".v2-side").getByRole("button", { name: "Discuter", exact: true }).click();
+  return opened;
+}
+
+const sends = (commands) => commands.filter((c) => c.type === "send");
+
+describe("interface v2 : réponses en erreur", () => {
+  it("carte d'erreur distincte, détail replié ; Relancer et Demander à une autre IA marchent", async () => {
+    seed("er-1", [["⚠️ Claude a renvoyé une erreur. Réessayez. Détail technique : spawn EACCES", {}]]);
+    const commands = [];
+    const { ctx, page } = await open(commands);
+    try {
+      const card = page.getByRole("region", { name: "Erreur de Claude" });
+      await card.getByText("Claude n’a pas pu répondre").waitFor();
+      await card.getByText("Claude a renvoyé une erreur. Réessayez.", { exact: true }).waitFor();
+      assert.equal(await card.getByText("spawn EACCES").isVisible(), false, "détail replié");
+      assert.notEqual(await card.evaluate((el) => getComputedStyle(el).backgroundColor), await page.locator(".bclaude__main, main").first().evaluate((el) => getComputedStyle(el).backgroundColor));
+      assert.equal(await page.locator(".v2-actions[role=group]").count(), 0, "pas de barre « Copier » sous une erreur");
+
+      await card.getByRole("button", { name: "Demander à une autre IA" }).click();
+      const menu = page.getByRole("menu", { name: "Relancer avec" });
+      assert.equal(await menu.getByRole("menuitem", { name: "Claude" }).count(), 0, "pas l'IA qui a échoué");
+      await page.keyboard.press("Escape");
+      await menu.waitFor({ state: "detached" });
+
+      await card.getByRole("button", { name: "Relancer" }).click();
+      await page.getByText("Réponse locale du fournisseur simulé.").waitFor();
+      assert.equal(sends(commands).length, 1);
+      assert.equal(sends(commands)[0].text, "Calcule la TVA sur 4 260 € HT.");
+    } finally {
+      await ctx.close();
+    }
+  });
+
+  it("une réponse interrompue par vous reste une réponse, avec sa barre d'actions", async () => {
+    seed("er-2", [["Début de calcul.\n\n⏹️ Réponse interrompue par l’utilisateur.", { user_aborted: true }]]);
+    const { ctx, page } = await open([]);
+    try {
+      await page.getByText("Début de calcul.").waitFor();
+      assert.equal(await page.getByRole("region", { name: "Erreur de Claude" }).count(), 0);
+      await page.getByRole("group", { name: "Actions sur la réponse de Claude" }).getByRole("button", { name: "Copier" }).waitFor();
+    } finally {
+      await ctx.close();
+    }
+  });
+});

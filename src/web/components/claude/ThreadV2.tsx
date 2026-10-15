@@ -8,10 +8,10 @@
 
 import { Fragment, memo, useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent } from "react";
 import { useVirtualizer } from "@tanstack/react-virtual";
-import { Check, CheckCheck, ChevronDown, Copy, GitBranch, Pencil, RotateCcw, Split, CircleHelp } from "lucide-react";
+import { AlertTriangle, Check, CheckCheck, ChevronDown, Copy, GitBranch, Pencil, RotateCcw, Split, CircleHelp } from "lucide-react";
 import type { Message, Mode } from "../../lib/types.ts";
 import { consensusCardFromMessage, type ConsensusCard } from "../../lib/consensus_card.ts";
-import { councilView, consensusView, groupTurns, judgeName, messageTime, progressText, relaunchCost, roundBreak, type CouncilView, type RoundProgress, type Turn } from "../../lib/discuter_v2.ts";
+import { councilView, consensusView, errorCause, groupTurns, judgeName, messageTime, progressText, relaunchCost, roundBreak, type CouncilView, type RoundProgress, type Turn } from "../../lib/discuter_v2.ts";
 import { useUIStore } from "../../store/uiStore.ts";
 import { AIAvatar } from "../PixelAvatar.tsx";
 import { QuestionBanner } from "../QuestionBanner.tsx";
@@ -177,8 +177,8 @@ function TurnV2({ turn, last, showThinking, acts }: TurnProps): React.ReactEleme
         turn.replies.map((m, i) => (
           <Fragment key={m.id}>
             {roundBreak(turn.replies, i) && <div className="round-sep">{roundLabel(m.round)}</div>}
-            <Reply m={m} showThinking={showThinking} />
-            {m.role !== "system" && <MessageActions m={m} ask={turn.user} acts={acts} />}
+            {failed(m) ? <ErrorCard m={m} ask={turn.user} acts={acts} /> : <Reply m={m} showThinking={showThinking} />}
+            {m.role !== "system" && !failed(m) && <MessageActions m={m} ask={turn.user} acts={acts} />}
           </Fragment>
         ))
       )}
@@ -314,6 +314,45 @@ function RelaunchMenu({ choices, cost, onPick, onClose }: RelaunchMenuProps): Re
   );
 }
 
+/** Échec réel ; une réponse interrompue par vous (même statut) reste une réponse. */
+const failed = (m: Message): boolean => m.status === "error" && m.meta?.user_aborted !== true;
+
+/**
+ * Réponse en erreur : distincte d'une réponse, la cause en une phrase (le
+ * détail technique replié), et deux reprises : Relancer la demande, ou la
+ * demander à une autre IA.
+ */
+function ErrorCard({ m, ask, acts }: MessageActionsProps): React.ReactElement {
+  const [menu, setMenu] = useState(false);
+  const { cause, detail } = errorCause(m.content);
+  const others = (): RelaunchChoice[] => acts.choices().filter((c) => !(c.over.mode === "direct" && c.over.participantIds[0] === m.author_id));
+  return (
+    <section className="v2-error" aria-label={`Erreur de ${m.author_name}`}>
+      <p className="v2-error__head"><AlertTriangle aria-hidden="true" />{m.author_name} n’a pas pu répondre</p>
+      <p className="v2-error__cause">{cause}</p>
+      {detail && (
+        <details className="v2-error__detail">
+          <summary>Détail technique</summary>
+          <code>{detail}</code>
+        </details>
+      )}
+      {acts.relaunch && ask && (
+        <div className="v2-error__acts">
+          <button type="button" className="v2-btn" onClick={() => acts.relaunch!(ask, false)}>
+            <RotateCcw aria-hidden="true" /> Relancer
+          </button>
+          <span className="v2-actions__more">
+            <button type="button" className="v2-btn" aria-haspopup="menu" aria-expanded={menu} onClick={() => setMenu((v) => !v)}>
+              Demander à une autre IA
+            </button>
+            {menu && <RelaunchMenu choices={others()} onPick={(over) => { setMenu(false); acts.relaunch!(ask, false, over); }} onClose={() => setMenu(false)} />}
+          </span>
+        </div>
+      )}
+    </section>
+  );
+}
+
 interface ReplyProps {
   m: Message;
   showThinking: boolean;
@@ -377,7 +416,7 @@ function CouncilAnswer({ view, ask, showThinking, acts }: CouncilProps): React.R
             </span>
           </div>
           <div className="v2-answer__lead">
-            <SafeMessageBubble m={synthesis} showThinking={showThinking} />
+            {failed(synthesis) ? <ErrorCard m={synthesis} ask={ask} acts={acts} /> : <SafeMessageBubble m={synthesis} showThinking={showThinking} />}
           </div>
         </>
       )}
@@ -411,7 +450,7 @@ function CouncilAnswer({ view, ask, showThinking, acts }: CouncilProps): React.R
             {current.messages.map((m) => (
               <Fragment key={m.id}>
                 {current.messages.length > 1 && <p className="v2-opinion__round">{roundLabel(m.round)}</p>}
-                <SafeMessageBubble m={m} showThinking={showThinking} />
+                {failed(m) ? <ErrorCard m={m} ask={ask} acts={acts} /> : <SafeMessageBubble m={m} showThinking={showThinking} />}
               </Fragment>
             ))}
             {/* Sans synthèse (débat arrêté avant le juge), la barre suit l'avis affiché. */}
