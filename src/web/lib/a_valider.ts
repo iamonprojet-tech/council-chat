@@ -28,6 +28,8 @@ export interface Fact {
   value: string;
   detail?: string;
   tone?: "rev" | "irrev";
+  /** Texte long (aperçu) : affiché en bloc, retours à la ligne gardés. */
+  block?: boolean;
 }
 
 const KINDS: ReadonlySet<string> = new Set(["question", "agentic_run", "engine_plan", "approval", "workflow"]);
@@ -233,26 +235,6 @@ export function parseWorkflow(j: unknown): Workflow | null {
 }
 
 // ── Tableau des faits par type ──────────────────────────────────────────────
-
-export function agenticFacts(run: AgenticRun, pending: PendingTool | null): Fact[] {
-  const facts: Fact[] = [];
-  const tool = pending ? pending.tool_id : run.pending_tool_id;
-  if (tool) {
-    const what: Fact = { label: "Ce qui va se passer", value: `Appeler l’outil ${tool}, puis reprendre le run` };
-    if (pending && pending.reason) what.detail = pending.reason;
-    facts.push(what);
-  }
-  if (pending && pending.estimated_cost) facts.push({ label: "Coût", value: pending.estimated_cost, detail: "estimation" });
-  return facts;
-}
-
-export function engineFacts(run: EngineRun): Fact[] {
-  const target = run.project_id ? run.project_name ?? "le projet existant" : "un nouveau projet créé automatiquement";
-  const what: Fact = { label: "Ce qui va se passer", value: `Exécuter le plan ci-dessous sur ${target}` };
-  if (run.access_mode === "READ_ONLY") what.detail = "Lecture seule";
-  else if (run.access_mode === "WRITE") what.detail = "Écriture autorisée";
-  return [what];
-}
 
 export function workflowFacts(wf: Workflow): Fact[] {
   const n = wf.steps.length;

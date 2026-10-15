@@ -9,7 +9,7 @@ import { api } from "../../lib/api.ts";
 import { ANSWER_MAX_CHARS, answerDraftError, type HumanQuestion } from "../../lib/ask_human.ts";
 import { emptyMessage, formatAge, type DayTarget } from "../../lib/my_day.ts";
 import {
-  agenticFacts, engineFacts, findPendingTool, inTab, itemsFromDay, listReply, liveConfirmIds, mergeItems, nextKey, parseAgenticRun, parseEngineRun,
+  findPendingTool, inTab, itemsFromDay, listReply, liveConfirmIds, mergeItems, nextKey, parseAgenticRun, parseEngineRun,
   parseQuestions, parseToValidate, parseWorkflow, pausedWorkflowItems, planApprovable, planDecisionBody, planPending, prettyArgs, riskLabel, shortAge, tabCounts, validUntil,
   verifyCheckpoint, workflowDecisionBody, workflowFacts,
   type AgenticRun, type EngineRun, type Fact, type InboxItem, type InboxTab, type PendingTool, type Workflow,
@@ -18,14 +18,15 @@ import {
   alertLabel, brokerApprovable, brokerDecidable, brokerDecisionBody, brokerStateLabel, brokerEditable, brokerError, brokerFacts, brokerItems, brokerRetryable, parseBrokerEffect,
   type BrokerEffect,
 } from "../../lib/broker_effects.ts";
+import { ficheFacts, ficheReady, parseFiche, type Fiche } from "../../lib/fiche.ts";
 import { lookFor } from "../../lib/pixel_avatars.ts";
 import { AIAvatar, PixelAvatarsContext } from "../PixelAvatar.tsx";
 import { DAY_CHANGED, TOOLBAR_SLOT } from "./ShellV2.tsx";
 
 type Detail =
   | { kind: "question"; q: HumanQuestion | null }
-  | { kind: "agentic_run"; run: AgenticRun; pending: PendingTool | null }
-  | { kind: "engine_plan"; run: EngineRun }
+  | { kind: "agentic_run"; run: AgenticRun; pending: PendingTool | null; fiche: Fiche | null }
+  | { kind: "engine_plan"; run: EngineRun; fiche: Fiche | null }
   | { kind: "workflow"; wf: Workflow }
   | { kind: "approval" }
   | { kind: "broker"; effect: BrokerEffect };
@@ -54,6 +55,12 @@ const errorOf = (r: Reply): string => {
 
 const unreadable = (what: string): Error => new Error(`${what} illisible ou introuvable`);
 
+/** Fiche serveur de la demande ; `null` si illisible : l'approbation reste alors bloquée. */
+async function loadFiche(item: InboxItem): Promise<Fiche | null> {
+  const r = await getJson(`/api/day/fiche/${encodeURIComponent(item.key)}`).catch(() => null);
+  return r && r.status === 200 ? parseFiche(r.body, item.key) : null;
+}
+
 async function loadDetail(item: InboxItem, questions: HumanQuestion[]): Promise<Detail> {
   const id = encodeURIComponent(item.ref);
   if (item.kind === "question") return { kind: "question", q: questions.find((q) => q.id === item.ref) ?? null };
@@ -65,12 +72,12 @@ async function loadDetail(item: InboxItem, questions: HumanQuestion[]): Promise<
     const list = await getJson("/api/tools/pending");
     if (list.status !== 200 || !listReply(list.body, "pending")) throw new Error(`Confirmations d’outils illisibles (HTTP ${list.status})`);
     const pending = findPendingTool(list.body, run.confirm_id);
-    return { kind: "agentic_run", run, pending };
+    return { kind: "agentic_run", run, pending, fiche: await loadFiche(item) };
   }
   if (item.kind === "engine_plan") {
     const run = parseEngineRun((await getJson(`/api/engine/runs/${id}`)).body);
     if (!run) throw unreadable("Mission");
-    return { kind: "engine_plan", run };
+    return { kind: "engine_plan", run, fiche: await loadFiche(item) };
   }
   if (item.kind === "workflow") {
     const wf = parseWorkflow((await getJson(`/api/workflows/${id}`)).body);
@@ -118,7 +125,7 @@ async function sendDecision(item: InboxItem, d: Detail, decision: "approved" | "
     if (b && b.ok === true) return ok;
     // Confirmation réémise ou sécurisée : le serveur renvoie le run à jour, à relire avant un second clic.
     const fresh = parseEngineRun(r.body);
-    if (fresh) return { done: false, error: errorOf(r), detail: { kind: "engine_plan", run: fresh } };
+    if (fresh) return { done: false, error: errorOf(r), detail: { kind: "engine_plan", run: fresh, fiche: await loadFiche(item) } };
     if (b && b.code === "PLAN_CONFIRM_STALE") return { done: false, error: errorOf(r), detail: await loadDetail(item, []) };
     return { done: false, error: errorOf(r), detail: null };
   }
@@ -174,6 +181,7 @@ function Facts({ facts }: FactsProps): React.ReactElement | null {
           <dd>
             {f.tone === "rev" ? <span className="v2av-rev"><Undo2 aria-hidden="true" />{f.value}</span>
               : f.tone === "irrev" ? <span className="v2av-irrev"><TriangleAlert aria-hidden="true" />{f.value}</span>
+              : f.block ? <pre className="v2av-code v2av-apercu">{f.value}</pre>
               : f.value}
             {f.detail && <small>{f.detail}</small>}
           </dd>
@@ -219,8 +227,7 @@ function crumbOf(item: InboxItem, d: Detail, now: Date): CrumbProps {
 }
 
 function factsOf(d: Detail): Fact[] {
-  if (d.kind === "agentic_run") return agenticFacts(d.run, d.pending);
-  if (d.kind === "engine_plan") return engineFacts(d.run);
+  if (d.kind === "agentic_run" || d.kind === "engine_plan") return d.fiche ? ficheFacts(d.fiche) : [];
   if (d.kind === "workflow") return workflowFacts(d.wf);
   if (d.kind === "broker") return brokerFacts(d.effect);
   return [];
@@ -252,6 +259,7 @@ function primaryOf(d: Detail): string | null {
 
 function noteOf(d: Detail): string {
   if (d.kind === "approval") return "Se décide sur Telegram";
+  if ((d.kind === "agentic_run" || d.kind === "engine_plan") && !ficheReady(d.fiche, d.run.confirm_id)) return "Fiche indisponible : approbation impossible ici";
   if (d.kind === "question" && !d.q) return "Question illisible pour l’instant : réponse impossible ici";
   if (d.kind === "agentic_run") return "Se décide dans Runs agentiques";
   if (d.kind === "engine_plan" && !planPending(d.run)) return "Cette mission ne se décide plus ici";
@@ -302,7 +310,6 @@ function Preview({ d, draft, editing, onDraft, onEdit }: PreviewProps): React.Re
               <span>Outil</span><span className="v2av-mono">{d.pending.tool_id}</span>
               <span>Risque</span><span>{riskLabel(d.pending.risk_level)}</span>
             </div>
-            <pre className="v2av-code">{prettyArgs(d.pending.args_json)}</pre>
           </div>
         ) : (
           <p className="v2av-alert" role="alert">La confirmation de cet appel n’est plus en attente : expirée ou déjà traitée.</p>
@@ -311,13 +318,13 @@ function Preview({ d, draft, editing, onDraft, onEdit }: PreviewProps): React.Re
     );
   }
   if (d.kind === "engine_plan") {
+    // Plan lisible : il figure dans la fiche, à la ligne « Aperçu ».
+    if (!d.run.legacy_plan_upgrade_available && d.run.plan_preview) return <></>;
     return (
       <div className="v2av-preview">
         <div className="v2av-sec"><h3>Le plan à juger</h3></div>
         {d.run.legacy_plan_upgrade_available ? (
           <p className="v2av-alert">Plan historique signé : sécurisez d’abord sa cible, sans nouvel appel IA. Son contenu sera visible ensuite.</p>
-        ) : d.run.plan_preview ? (
-          <div className="v2av-box"><div className="v2av-box__body v2av-plan">{d.run.plan_preview}</div></div>
         ) : (
           <p className="v2av-alert" role="alert">Plan illisible : approbation bloquée. Refusez ou ouvrez la mission.</p>
         )}
@@ -569,6 +576,8 @@ export function AValiderV2({ onOpen }: AValiderV2Props): React.ReactElement {
   const primary = detail ? primaryOf(detail) : null;
   const blocked = detail !== null && (
     (detail.kind === "question" && answerDraftError(draft) !== null) || (detail.kind === "engine_plan" && !planApprovable(detail.run))
+    // Fiche obligatoire avant toute approbation, et celle de la confirmation affichée.
+    || ((detail.kind === "agentic_run" || detail.kind === "engine_plan") && !ficheReady(detail.fiche, detail.run.confirm_id))
   );
   const canDeny = detail !== null && deniable(detail);
   const canEdit = detail !== null && detail.kind === "broker" && brokerEditable(detail.effect);
