@@ -128,13 +128,20 @@ async function start() {
   // Raccourci improbable : jamais celui d'un boby installé sur ce Mac.
   writeFileSync(join(userData, "settings.json"), JSON.stringify({ shortcut: "Control+Alt+Shift+F19", notifications: false }));
 
-  app = await electron.launch({
-    executablePath: ELECTRON,
-    // Trousseau simulé : sinon macOS demande l'accès à « boby Safe Storage » et l'app attend.
-    args: [appDir, `--user-data-dir=${userData}`, "--use-mock-keychain"],
-    env: { HOME: process.env.HOME, PATH: "/usr/bin:/bin", TMPDIR: "/tmp", SHELL: "/usr/bin/false" },
-    timeout: 60_000,
-  });
+  // shortcut: le lancement par Playwright reste parfois bloqué après la connexion au débogueur
+  // (environ 1 fois sur 5 sur ce Mac, cause non trouvée) : relancé, 3 essais au plus.
+  for (let attempt = 1; !app; attempt++) {
+    app = await electron.launch({
+      executablePath: ELECTRON,
+      // Trousseau simulé : sinon macOS demande l'accès à « boby Safe Storage » et l'app attend.
+      args: [appDir, `--user-data-dir=${userData}`, "--use-mock-keychain"],
+      env: { HOME: process.env.HOME, PATH: "/usr/bin:/bin", TMPDIR: "/tmp", SHELL: "/usr/bin/false" },
+      timeout: 20_000,
+    }).catch((err) => {
+      if (attempt === 3) throw err;
+      return undefined;
+    });
+  }
   assert.equal(await app.evaluate(({ app: a }) => a.getPath("userData")), userData);
   const session = cookies.find((c) => c.name === "hermes_session");
   assert.ok(session, "cookie de session du labo");
