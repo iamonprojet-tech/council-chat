@@ -697,7 +697,8 @@ export function registerEngineRoutes(app: FastifyInstance, broadcast: Emit): voi
       // instantané (peut être transitoire) ; le live arrive par la WS, l'état final par
       // le polling du panneau. `resumed:true` distingue ce cas du `denied` synchrone.
       const resumed = getEngineRun(id);
-      const open = resumed !== null && !["done", "aborted", "error", "interrupted"].includes(resumed.status);
+      const open = resumed !== null && !isEngineShuttingDown()
+        && !["done", "aborted", "error", "interrupted"].includes(resumed.status);
       return reply.code(202).send({
         ok: true,
         decision,
