@@ -163,13 +163,22 @@ describe("rejeu d'un callback_data valide depuis un autre chat", () => {
     assert.equal(unauthorizedAudits()[0]?.context, "callback_chat_mismatch");
   });
 
-  it("/approvals ne propose pas de boutons dans un autre chat que celui de l'approbation", async () => {
+  it("/approvals déplace l'origine des boutons vers le chat qui le demande", async () => {
     const a = createApproval({ kind: "test", subject: "ailleurs" });
     attachTelegramMessage(a.id, PRIVATE, 302);
     await handleUpdate(text("/approvals", GROUP, PRIVATE), client);
-    const line = sent.find((m) => m.text.includes(a.id));
-    assert.ok(line);
-    assert.equal(line.reply_markup, undefined);
+    assert.ok(sent.find((m) => m.text.includes(a.id))?.reply_markup);
+    assert.equal(getApproval(a.id)?.tg_chat_id, GROUP);
+    await handleUpdate(click(`approval:${a.id}:defer`, PRIVATE, PRIVATE, 302), client);
+    assert.equal(getApproval(a.id)?.status, "pending");
+    assert.deepEqual(answers, ["Non autorisé"]);
+  });
+
+  it("bouton d'une approbation jamais attachée : refusé", async () => {
+    const a = createApproval({ kind: "test", subject: "orpheline" });
+    await handleUpdate(click(`approval:${a.id}:approve`, PRIVATE, PRIVATE, 303), client);
+    assert.equal(getApproval(a.id)?.status, "pending");
+    assert.deepEqual(answers, ["Non autorisé"]);
   });
 });
 

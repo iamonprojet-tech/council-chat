@@ -14,7 +14,8 @@ TELEGRAM_ALLOWED_USER_IDS=<id utilisateur>     # optionnel
 Sans liste blanche de chats, le bot refuse de démarrer. Chaque message, commande, réponse
 ou bouton vérifie l'expéditeur avant d'agir : sans `TELEGRAM_ALLOWED_USER_IDS`, seul le
 titulaire d'un chat privé autorisé est écouté (rien dans un groupe). Un inconnu n'obtient
-aucune réponse ; un bouton ne vaut que dans le chat où il a été envoyé. Pour connaître l'id du chat : envoyer `/start` au
+aucune réponse ; un bouton ne vaut que dans le chat où il a été envoyé en dernier
+(`/approvals` renvoie les boutons dans le chat courant, les anciens ne valent plus). Pour connaître l'id du chat : envoyer `/start` au
 bot, il le donne dans sa réponse (si le chat est déjà autorisé), ou passer par l'API
 `getUpdates` de Telegram.
 
