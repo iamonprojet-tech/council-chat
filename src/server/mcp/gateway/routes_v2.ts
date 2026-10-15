@@ -390,7 +390,8 @@ export function registerToolsV2Routes(app: FastifyInstance): void {
         return reply.code(403).send({ ok: false, error: continuityCheck.error });
       }
       let effectStarted = false;
-      const effect = trackEffect({ conversation_id: invocationConversationId, tool: b.tool_id });
+      // Conversation fournie par le client : jamais attribuée à une mission ou un workflow (`engine:`/`workflow:`).
+      const effect = trackEffect({ conversation_id: `tools-invoke:${invocationConversationId}`, tool: b.tool_id });
       try {
         const r = await invokeIntegrationTool({
           user_id: identity.user_id,
