@@ -99,6 +99,23 @@ async function stopChildRuns(missionId: string): Promise<boolean> {
   return stillActive;
 }
 
+/** Plan en attente : mission `aborted` et confirmation refusée dans une même transaction. */
+function cancelPlan(run: EngineRunRow): string | null {
+  db.exec("BEGIN IMMEDIATE");
+  try {
+    if (abortEngineRunIfStatus(run.id, run.status, "arrêt demandé : plan non approuvé") && run.confirm_id) {
+      db.prepare(
+        "UPDATE tools_pending_confirm SET status='denied', decided_at=? WHERE id=? AND status='pending'",
+      ).run(new Date().toISOString(), run.confirm_id);
+    }
+    db.exec("COMMIT");
+  } catch (e) {
+    db.exec("ROLLBACK");
+    throw e;
+  }
+  return run.confirm_id;
+}
+
 export async function stopEngineRun(id: string): Promise<StopResponse> {
   const run = getEngineRun(id);
   if (!run) return { code: 404, body: { ok: false, error: "engine run introuvable" } };
@@ -116,24 +133,17 @@ export async function stopEngineRun(id: string): Promise<StopResponse> {
     };
   }
   let path: "execution" | "plan" | "orphan";
+  let planConfirmId: string | null = null;
   if (execution) {
     path = "execution";
     execution.controller.abort();
     await waitAtMost(execution.done);
+    // Arrêt arrivé pendant le nettoyage qui suit la pause d'approbation : le plan est à annuler.
+    const paused = getEngineRun(id);
+    if (paused?.status === "awaiting_plan_approval") planConfirmId = cancelPlan(paused);
   } else if (run.status === "awaiting_plan_approval") {
     path = "plan";
-    db.exec("BEGIN IMMEDIATE");
-    try {
-      if (abortEngineRunIfStatus(id, run.status, "arrêt demandé : plan non approuvé") && run.confirm_id) {
-        db.prepare(
-          "UPDATE tools_pending_confirm SET status='denied', decided_at=? WHERE id=? AND status='pending'",
-        ).run(new Date().toISOString(), run.confirm_id);
-      }
-      db.exec("COMMIT");
-    } catch (e) {
-      db.exec("ROLLBACK");
-      throw e;
-    }
+    planConfirmId = cancelPlan(run);
   } else {
     path = "orphan";
     abortEngineRunIfStatus(id, run.status, "arrêt demandé : aucune exécution en cours trouvée");
@@ -148,7 +158,7 @@ export async function stopEngineRun(id: string): Promise<StopResponse> {
   const confirmed = after.status === "aborted" && findEngineExecution(id) === null && !childActive;
   insertAuditEvent("engine.stop", "engine", {
     run_id: id, previous_status: run.status, path, status: after.status, confirmed,
-    ...(path === "plan" ? { confirm_id: run.confirm_id } : {}),
+    ...(planConfirmId !== null ? { confirm_id: planConfirmId } : {}),
   });
   return {
     code: confirmed ? 200 : 202,

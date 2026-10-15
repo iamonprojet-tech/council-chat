@@ -468,6 +468,40 @@ test("statut aborted écrit mais exécution encore dans le registre : 202, non c
   }
 });
 
+test("arrêt pendant le nettoyage après la pause d'approbation : plan annulé, confirmation refusée (constat Codex P2)", async () => {
+  setSetting("engine.enabled", "true");
+  const conv = createConversation("pause puis nettoyage", "projet", null);
+  const run = createEngineRun({ conversation_id: conv.id, goal: "pause puis nettoyage", test_mode: true });
+  const execution = beginEngineExecution();
+  execution.bindRun(run.id);
+  // Comme runEngine après finishPaused() : statut awaiting_plan_approval, exécution encore enregistrée.
+  const confirmId = createPlanConfirm(getEngineRun(run.id)!, "PLAN: 1) lire", run.goal, "bibi");
+  execution.signal.addEventListener("abort", () => execution.release(), { once: true });
+  try {
+    const r = await stopEngineRun(run.id);
+    assert.equal(r.code, 200);
+    assert.equal(r.body.ok, true);
+    if (r.body.ok) {
+      assert.equal(r.body.status, "aborted");
+      assert.equal(r.body.confirmed, true);
+    }
+    assert.equal(getPendingConfirm(confirmId)!.status, "denied");
+    const approve = await app.inject({
+      method: "POST",
+      url: `/api/engine/runs/${run.id}/approve-plan`,
+      headers: { "content-type": "application/json" },
+      payload: { decision: "approved", confirm_id: confirmId },
+    });
+    assert.equal(approve.json().ok, false);
+    assert.equal(getEngineRun(run.id)!.status, "aborted");
+    const audit = auditKinds(run.id, "engine.stop")[0]!;
+    assert.equal(audit.path, "execution");
+    assert.equal(audit.confirm_id, confirmId);
+  } finally {
+    execution.release();
+  }
+});
+
 test("runs agentiques de la mission : pause close et accord révoqué, run encore en vol arrêté (constat Codex P1)", async () => {
   const conv = createConversation("enfants", "projet", null);
   const run = createEngineRun({ conversation_id: conv.id, goal: "enfants" });
