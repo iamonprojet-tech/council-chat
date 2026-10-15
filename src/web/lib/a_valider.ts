@@ -44,6 +44,12 @@ const SUMMARY: Record<Exclude<InboxKind, "question">, string> = {
   broker: "Action externe",
 };
 
+/** S.7 : seuls un run agentique et un plan de mission peuvent être à renouveler. */
+const RENEW_SUMMARY: Partial<Record<InboxKind, string>> = {
+  agentic_run: "Run agentique, confirmation expirée, à renouveler",
+  engine_plan: "Mission, plan à renouveler",
+};
+
 function questionSummary(q: HumanQuestion | undefined): string {
   if (!q) return "Question";
   const n = q.options.length;
@@ -62,7 +68,8 @@ export function itemsFromDay(items: DayItem[], questions: HumanQuestion[]): Inbo
     const k = kind as InboxKind;
     out.push({
       key: it.id, kind: k, ref, title: it.title, at: it.at,
-      summary: k === "question" ? questionSummary(questions.find((q) => q.id === ref))
+      summary: it.state === "to_renew" && RENEW_SUMMARY[k] ? RENEW_SUMMARY[k]
+        : k === "question" ? questionSummary(questions.find((q) => q.id === ref))
         : k === "workflow" && it.status === "paused" ? PAUSED_SUMMARY : SUMMARY[k],
       target: it.target.nav === "telegram" || it.target.nav === "inbox" ? null : it.target,
       ...(it.state ? { state: it.state } : {}),
