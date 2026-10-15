@@ -477,11 +477,13 @@ export function AValiderV2({ onOpen }: AValiderV2Props): React.ReactElement {
     // Relu à chaque changement d'élément, pas à chaque rendu de la liste.
   }, [currentKey, reread, questionKnown]);
 
+  // Au mobile, un onglet vidé (dernière demande traitée ici ou ailleurs) ramène à la liste et à ses onglets.
+  useEffect(() => {
+    if (current === null && open) setOpen(false);
+  }, [current, open]);
+
   const done = (key: string): void => {
-    const next = nextKey(visible, key);
-    setSelected(next);
-    // Plus rien dans l'onglet : au mobile, retour à la liste (et à ses onglets) plutôt qu'un détail vide.
-    if (next === null) setOpen(false);
+    setSelected(nextKey(visible, key));
     setItems((list) => (list ?? []).filter((i) => i.key !== key));
     window.dispatchEvent(new Event(DAY_CHANGED));
     // Liste plafonnée par /api/day : relue pour que les demandes masquées remontent.
