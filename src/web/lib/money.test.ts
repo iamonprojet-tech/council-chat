@@ -17,11 +17,11 @@ test("formatMoney : fr-FR, symbole après le nombre, milliers, jamais « 0,00 »
 
 test("parseFxReply : réponse de /api/fx/rates validée ; devises de facturation gardées même sans taux", () => {
   const billing = { claude: ANTHROPIC, deepseek: DEEPSEEK, bad: { label: "x", currency: "usd" }, nul: null };
-  const reply = { ok: true, base: "EUR", source: "BCE", date: "2026-10-14", rates: { USD: 1.1195, bad: 2, GBP: -1, CHF: "0.9", EUR: 1 }, read_at: "x", last_known: true, billing };
+  const reply = { ok: true, base: "EUR", source: "BCE", date: "2026-10-14", rates: { USD: 1.1195, bad: 2, ABC: 3, GBP: -1, CHF: "0.9", EUR: 1 }, read_at: "x", last_known: true, billing };
   assert.deepEqual(parseFxReply(reply), { fx: { date: "2026-10-14", rates: { USD: 1.1195 }, last_known: true }, billing: { claude: ANTHROPIC, deepseek: DEEPSEEK } });
   assert.deepEqual(parseFxReply({ ok: false, error: "Aucun taux", billing }), { fx: null, billing: { claude: ANTHROPIC, deepseek: DEEPSEEK } });
   assert.deepEqual(parseFxReply(null), { fx: null, billing: {} });
-  for (const bad of [{ base: "USD" }, { source: "autre" }, { date: "14/10/2026" }, { date: "2026-02-31" }, { rates: null }, { last_known: "non" }, { rates: { usd: 1 } }]) {
+  for (const bad of [{ base: "USD" }, { source: "autre" }, { date: "14/10/2026" }, { date: "2026-02-31" }, { rates: null }, { last_known: "non" }, { rates: { usd: 1 } }, { rates: { GBP: 0.8 } }, { rates: { ABC: 1, GBP: 0.8 } }]) {
     assert.equal(parseFxReply({ ...reply, ...bad }).fx, null, JSON.stringify(bad));
   }
 });

@@ -22,7 +22,7 @@ export interface FxRates { date: string; rates: Record<string, number>; last_kno
 export type Billing = Record<string, { label: string; currency: string | null }>;
 
 const DATE = /^(\d{4})-(\d{2})-(\d{2})$/;
-const CODE = /^[A-Z]{3}$/;
+const ISO = new Set(Intl.supportedValuesOf("currency"));
 
 /** Réponse de `/api/fx/rates` validée : taux (null sans taux) et devises de facturation. */
 export function parseFxReply(raw: unknown): { fx: FxRates | null; billing: Billing } {
@@ -30,7 +30,7 @@ export function parseFxReply(raw: unknown): { fx: FxRates | null; billing: Billi
   const billing: Billing = {};
   for (const [k, v] of Object.entries((r.billing && typeof r.billing === "object" ? r.billing : {}) as Record<string, unknown>)) {
     const b = v as { label?: unknown; currency?: unknown } | null;
-    if (b && typeof b.label === "string" && (b.currency === null || (typeof b.currency === "string" && CODE.test(b.currency)))) {
+    if (b && typeof b.label === "string" && (b.currency === null || (typeof b.currency === "string" && ISO.has(b.currency)))) {
       billing[k] = { label: b.label, currency: b.currency };
     }
   }
@@ -41,9 +41,9 @@ export function parseFxReply(raw: unknown): { fx: FxRates | null; billing: Billi
   }
   const rates: Record<string, number> = {};
   for (const [c, v] of Object.entries(r.rates)) {
-    if (CODE.test(c) && c !== "EUR" && typeof v === "number" && Number.isFinite(v) && v > 0) rates[c] = v;
+    if (ISO.has(c) && c !== "EUR" && typeof v === "number" && Number.isFinite(v) && v > 0) rates[c] = v;
   }
-  return { fx: Object.keys(rates).length ? { date: r.date as string, rates, last_known: r.last_known } : null, billing };
+  return { fx: rates.USD ? { date: r.date as string, rates, last_known: r.last_known } : null, billing };
 }
 
 /** Devises proposées : EUR, USD et celles du flux BCE, plus le choix enregistré. */
