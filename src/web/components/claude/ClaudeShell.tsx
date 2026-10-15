@@ -514,8 +514,8 @@ export function ClaudeShell(props: ClaudeShellProps): React.ReactElement {
                         title={v3 ? undefined : c.title}
                       >
                         {/* Colonne de marque réservée même vide (§5.10) : la pastille dit qu'une réponse s'écrit. */}
-                        {/* Dans un bouton, une image n'est pas lue : l'état est aussi dit en texte masqué, avant le titre. */}
-                        {v3 && <span className="v3-conv__mark">{live.running.has(c.id) ? <><V3StatusDot status="running" /><span className="sr-only">en cours, </span></> : live.unseen.has(c.id) && <><V3StatusDot status="unread" /><span className="sr-only">fini, non lu, </span></>}</span>}
+                        {/* La pastille porte l'état dans le nom du bouton (« en cours Chantier Garnier »). */}
+                        {v3 && <span className="v3-conv__mark">{live.running.has(c.id) ? <V3StatusDot status="running" /> : live.unseen.has(c.id) && <V3StatusDot status="unread" />}</span>}
                         <div className="bclaude__conv-title">{c.title}</div>
                         <div className="bclaude__conv-meta">
                           <span className="mono">{MODE_LABEL[c.mode] ?? c.mode}</span>

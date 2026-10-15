@@ -184,8 +184,11 @@ export function App(): React.ReactElement {
   const [uiV3, setUiV3] = useState(false);
   const [uiExpert, setUiExpert] = useState(false);
   const [liveHistory, setLiveHistory] = useState<LiveHistory>(EMPTY_HISTORY);
-  // Ouvrir une discussion la marque lue.
-  useEffect(() => { setLiveHistory((h) => markSeen(h, conversationId)); }, [conversationId]);
+  // Ouvrir une discussion (ou revenir à son fil) la marque lue.
+  const activeNavRef = useRef(activeNav);
+  activeNavRef.current = activeNav;
+  const listedFor = useRef(new Set<string>());
+  useEffect(() => { if (activeNav === "chats") setLiveHistory((h) => markSeen(h, conversationId)); }, [conversationId, activeNav]);
   // Interface v2 : on arrive sur l'accueil, une seule fois, à la première lecture des réglages,
   // sauf si l'utilisateur a déjà choisi où aller (écran, discussion, nouvelle demande).
   const landedRef = useRef(false);
@@ -709,6 +712,8 @@ export function App(): React.ReactElement {
   // manuel de la page (audit ticket unique 2026-08-10, P0 #4).
   useEffect(() => {
     resyncAfterReconnectRef.current = async () => {
+      // Des fins de tour ont pu être manquées pendant la coupure : « en cours » n'est plus sûr, on l'oublie.
+      setLiveHistory((h) => ({ ...h, running: new Set() }));
       if (!conversationId) return;
       try {
         const res = await api.conversation(conversationId);
@@ -785,7 +790,12 @@ export function App(): React.ReactElement {
   // --- Événements temps réel ---
   function onEvent(e: ServerEvent): void {
     // v3 : historique vivant (en cours, terminées non lues), lu dans les événements de toutes les discussions.
-    setLiveHistory((h) => trackTurns(h, e, conversationIdRef.current));
+    // « Vue » seulement si le fil est à l'écran ; une discussion encore inconnue de la liste la fait relire.
+    setLiveHistory((h) => trackTurns(h, e, activeNavRef.current === "chats" ? conversationIdRef.current : null));
+    if (uiV3 && e.type === "message.created" && !conversations.some((c) => c.id === e.message.conversation_id) && !listedFor.current.has(e.message.conversation_id)) {
+      listedFor.current.add(e.message.conversation_id);
+      void reloadConversations();
+    }
     if (e.type === "message.created") {
       setMessages((m) => (m.some((x) => x.id === e.message.id) ? m : [...m, e.message]));
       pushActivity({

@@ -157,12 +157,12 @@ describe("interface v3 : composer unique", () => {
 
       await side.getByText("En cours · 1").waitFor();
       const row = side.locator(".bclaude__conv", { hasText: "Chantier Garnier" });
-      await side.getByRole("button", { name: "en cours, Chantier Garnier" }).waitFor();
+      await side.getByRole("button", { name: /^en cours\s*Chantier Garnier/ }).waitFor();
       assert.equal(await row.locator('[data-slot="status-dot"]').count(), 1);
 
       await writer.page.getByRole("button", { name: "Arrêter", exact: true }).click();
       await side.getByText("Terminées, non lues · 1").waitFor();
-      await side.getByRole("button", { name: "fini, non lu, Chantier Garnier" }).waitFor();
+      await side.getByRole("button", { name: /^fini, non lu\s*Chantier Garnier/ }).waitFor();
       assert.equal(await side.getByText(/^En cours/).count(), 0);
 
       await row.click();
