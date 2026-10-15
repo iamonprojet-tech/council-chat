@@ -27,6 +27,7 @@ import { Button } from "../ui/button.tsx";
 import { Tip } from "../ui/tooltip.tsx";
 import { ConfirmHost } from "../ui/confirm-dialog.tsx";
 import { draftStoreKey, loadDraft, saveDraft } from "../../lib/draft_store.ts";
+import { EMPTY_HISTORY, groupByStatus, type LiveHistory } from "../../lib/live_history.ts";
 import { StatusDot as V3StatusDot } from "../ui/status-dot.tsx";
 import type { RoundProgress } from "../../lib/discuter_v2.ts";
 import { Composer, type ComposerSendBinding } from "../Composer.tsx";
@@ -104,6 +105,8 @@ export interface ClaudeShellProps {
   onAskNew?: (text: string) => Promise<boolean>;
   /** v3 : une nouvelle demande est en cours de création ; aucun envoi avant son départ. */
   holdSend?: boolean;
+  /** v3 : discussions en cours et terminées non lues (lib/live_history.ts). */
+  liveHistory?: LiveHistory;
   /** Spec 019 — entrée « Ma journée », affichée seulement si la gate est allumée. */
   showDay?: boolean;
   /** Spec 019 — entrée « Packs », affichée seulement si `packs.enabled` est allumée. */
@@ -298,7 +301,10 @@ export function ClaudeShell(props: ClaudeShellProps): React.ReactElement {
   // Calcul peu coûteux NON mémoïsé : recompute à chaque render → les buckets
   // "Aujourd'hui/Hier" ne deviennent pas stale si l'app reste ouverte (fix Codex).
   const convList = filterByTitle(showArchived ? archivedForProject : convForProject, v3 ? convQuery : "");
-  const convGroups = v2 ? groupRecents(convList, new Date()) : groupConversations(convList);
+  const recents = v2 ? groupRecents(convList, new Date()) : groupConversations(convList);
+  // v3 : « En cours · N » et « Terminées, non lues · N » en tête de la liste.
+  const live = v3 ? props.liveHistory ?? EMPTY_HISTORY : EMPTY_HISTORY;
+  const convGroups = v3 && !showArchived ? groupByStatus(recents, live) : recents;
 
   const currentConvTitle =
     props.conversations.find((c) => c.id === props.conversationId)?.title ?? "Discussion";
@@ -508,7 +514,8 @@ export function ClaudeShell(props: ClaudeShellProps): React.ReactElement {
                         title={v3 ? undefined : c.title}
                       >
                         {/* Colonne de marque réservée même vide (§5.10) : la pastille dit qu'une réponse s'écrit. */}
-                        {v3 && <span className="v3-conv__mark">{props.generating && props.conversationId === c.id && <V3StatusDot status="running" />}</span>}
+                        {/* Dans un bouton, une image n'est pas lue : l'état est aussi dit en texte masqué, avant le titre. */}
+                        {v3 && <span className="v3-conv__mark">{live.running.has(c.id) ? <><V3StatusDot status="running" /><span className="sr-only">en cours, </span></> : live.unseen.has(c.id) && <><V3StatusDot status="unread" /><span className="sr-only">fini, non lu, </span></>}</span>}
                         <div className="bclaude__conv-title">{c.title}</div>
                         <div className="bclaude__conv-meta">
                           <span className="mono">{MODE_LABEL[c.mode] ?? c.mode}</span>

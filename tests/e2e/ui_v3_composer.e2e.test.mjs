@@ -2,7 +2,8 @@
 // de labo (fournisseur simulé) : « Nouvelle demande » ne crée rien avant le
 // premier envoi ; la discussion naît à cet envoi, titrée par la demande ; le
 // brouillon reste après un rechargement ; l'Accueil envoie par le même composer
-// que le fil, et l'on peut écrire pendant qu'une IA répond (l'envoi attend).
+// que le fil, et l'on peut écrire pendant qu'une IA répond (l'envoi attend) ;
+// la liste montre les discussions en cours et celles terminées non lues.
 
 import { strict as assert } from "node:assert";
 import { after, before, describe, it } from "node:test";
@@ -129,6 +130,52 @@ describe("interface v3 : composer unique", () => {
       assert.equal(await dock.inputValue(), "La suite pendant qu'elle répond", "le brouillon survit à l'arrêt");
     } finally {
       await ctx.close();
+    }
+  });
+  it("historique vivant : « En cours · 1 » pendant une réponse ailleurs, puis « Terminées, non lues · 1 » jusqu'à l'ouverture", async () => {
+    const watcher = await harness.newPage();
+    const writer = await harness.newPage();
+    try {
+      const make = (page, title) => page.evaluate(async (t) => (await fetch("/api/conversations", {
+        method: "POST", credentials: "same-origin", headers: { "content-type": "application/json" },
+        body: JSON.stringify({ title: t, mode: "direct" }),
+      })).json(), title);
+      const a = await make(watcher.page, "Chantier Garnier");
+      await make(watcher.page, "Facture Perrin");
+      await openV3(watcher.page);
+      await openV3(writer.page);
+      const side = watcher.page.locator(".bclaude__side");
+      await side.getByText("Facture Perrin").click();
+
+      // L'autre onglet lance une longue réponse dans « Chantier Garnier » (ouverte par la palette).
+      await writer.page.keyboard.press("ControlOrMeta+k");
+      await writer.page.keyboard.type("Chantier Garnier");
+      await writer.page.getByRole("dialog", { name: "Palette de commandes" }).getByText("Chantier Garnier").first().click();
+      await writer.page.locator(".bclaude__dock textarea").first().fill("E2E_STOP_PROBE chantier");
+      await writer.page.getByRole("button", { name: "Envoyer", exact: true }).click();
+      await writer.page.getByText("Génération simulée en cours.", { exact: true }).waitFor();
+
+      await side.getByText("En cours · 1").waitFor();
+      const row = side.locator(".bclaude__conv", { hasText: "Chantier Garnier" });
+      await side.getByRole("button", { name: "en cours, Chantier Garnier" }).waitFor();
+      assert.equal(await row.locator('[data-slot="status-dot"]').count(), 1);
+
+      await writer.page.getByRole("button", { name: "Arrêter", exact: true }).click();
+      await side.getByText("Terminées, non lues · 1").waitFor();
+      await side.getByRole("button", { name: "fini, non lu, Chantier Garnier" }).waitFor();
+      assert.equal(await side.getByText(/^En cours/).count(), 0);
+
+      await row.click();
+      await side.getByText(/^Terminées, non lues/).waitFor({ state: "detached" });
+      assert.equal(await row.locator('[data-slot="status-dot"]').count(), 0, "lue : plus de pastille");
+      assert.ok(a.id);
+    } catch (e) {
+      await watcher.page.screenshot({ path: "/tmp/e2e-v3-watcher.png" });
+      await writer.page.screenshot({ path: "/tmp/e2e-v3-writer.png" });
+      throw e;
+    } finally {
+      await watcher.ctx.close();
+      await writer.ctx.close();
     }
   });
 });

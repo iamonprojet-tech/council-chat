@@ -66,6 +66,7 @@ import { ClaudeShell } from "./components/claude/ClaudeShell.tsx";
 import { HALT_ALL } from "./components/claude/ShellV3.tsx";
 import { requestTitle } from "./lib/shell_v3.ts";
 import { draftStoreKey, saveDraft } from "./lib/draft_store.ts";
+import { EMPTY_HISTORY, markSeen, trackTurns, type LiveHistory } from "./lib/live_history.ts";
 import { classifyWhoami, resolveClassroomAuthGate, resolveV3AuthGate } from "./lib/v3_auth_gate.ts";
 import { takeNavLink, type NavLink } from "./lib/nav_link.ts";
 import { previewAsk } from "./lib/home_ask.ts";
@@ -182,6 +183,9 @@ export function App(): React.ReactElement {
   // Interface v3 (réglage `ui.v3.enabled`), seulement par-dessus la v2.
   const [uiV3, setUiV3] = useState(false);
   const [uiExpert, setUiExpert] = useState(false);
+  const [liveHistory, setLiveHistory] = useState<LiveHistory>(EMPTY_HISTORY);
+  // Ouvrir une discussion la marque lue.
+  useEffect(() => { setLiveHistory((h) => markSeen(h, conversationId)); }, [conversationId]);
   // Interface v2 : on arrive sur l'accueil, une seule fois, à la première lecture des réglages,
   // sauf si l'utilisateur a déjà choisi où aller (écran, discussion, nouvelle demande).
   const landedRef = useRef(false);
@@ -780,6 +784,8 @@ export function App(): React.ReactElement {
 
   // --- Événements temps réel ---
   function onEvent(e: ServerEvent): void {
+    // v3 : historique vivant (en cours, terminées non lues), lu dans les événements de toutes les discussions.
+    setLiveHistory((h) => trackTurns(h, e, conversationIdRef.current));
     if (e.type === "message.created") {
       setMessages((m) => (m.some((x) => x.id === e.message.id) ? m : [...m, e.message]));
       pushActivity({
@@ -1780,6 +1786,7 @@ export function App(): React.ReactElement {
           uiV2={uiV2}
           uiV3={uiV3}
           uiExpert={uiExpert}
+          liveHistory={liveHistory}
           // Bascule du pied : l'écran suit tout de suite, le réglage est retenu ; un refus revient en arrière.
           // v3 : « Nouvelle demande » ouvre une zone vide ; la discussion n'est créée qu'au premier envoi.
           // Annulée si une autre discussion est ouverte pendant la création.
