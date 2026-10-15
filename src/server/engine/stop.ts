@@ -10,26 +10,18 @@
 // Le compte rendu ne contient que ce que les données prouvent.
 
 import { db, getPatchProposal, insertAuditEvent } from "../db.ts";
-import { listEvents } from "../agentic/store.ts";
+import { listDoneActions } from "../agentic/store.ts";
+import { waitAtMost, type DoneAction, type StopReport } from "../stop_report.ts";
 import { abortEngineRunIfStatus, getEngineRun, type EngineRunRow, type EngineRunStatus } from "./store.ts";
 import { findEngineExecution } from "./runtime.ts";
 import { runCostLedger } from "../guard/run_guard.ts";
 
 const TERMINAL: ReadonlySet<EngineRunStatus> = new Set(["done", "aborted", "error", "interrupted"]);
-const STOP_WAIT_MS = 5000;
-
-export interface DoneAction { label: string; at: string | null; ok: boolean }
 
 export type StopResponse =
   | { code: 404; body: { ok: false; error: string } }
   | { code: 409; body: { ok: false; error: string; status: EngineRunStatus } }
-  | {
-    code: 200 | 202;
-    body: {
-      ok: true; kind: "mission"; id: string; status: EngineRunStatus; confirmed: boolean;
-      done_actions: DoneAction[]; cost_usd: number | null;
-    };
-  };
+  | { code: 200 | 202; body: StopReport };
 
 // Étapes du journal d'audit de la mission qui attestent une action RÉELLEMENT faite.
 const AUDIT_LABELS: Record<string, (p: Record<string, unknown>) => DoneAction["label"]> = {
@@ -60,19 +52,14 @@ export function missionDoneActions(run: EngineRunRow): DoneAction[] {
     }
     actions.push({ label: AUDIT_LABELS[row.kind]!(p), at: row.ts, ok });
   }
-  // Appels d'outils des runs agentiques liés, sans les refus de sécurité.
-  for (const agenticRunId of agenticRunIds) {
-    for (const e of listEvents(agenticRunId)) {
-      if (e.blocked_by_safety) continue;
-      actions.push({ label: `Outil : ${e.tool_id ?? e.fn_name}`, at: e.created_at, ok: e.ok });
-    }
-  }
+  // Appels d'outils des runs agentiques liés : même définition que l'arrêt d'un run agentique.
+  for (const agenticRunId of agenticRunIds) actions.push(...listDoneActions(agenticRunId));
   const patch = run.patch_proposal_id ? getPatchProposal(run.patch_proposal_id) : null;
   if (patch) actions.push({ label: "Patch proposé (à approuver)", at: patch.created_at, ok: true });
   return actions.sort((a, b) => (a.at ?? "").localeCompare(b.at ?? ""));
 }
 
-export async function stopEngineRun(id: string, waitMs = STOP_WAIT_MS): Promise<StopResponse> {
+export async function stopEngineRun(id: string): Promise<StopResponse> {
   const run = getEngineRun(id);
   if (!run) return { code: 404, body: { ok: false, error: "engine run introuvable" } };
   if (TERMINAL.has(run.status)) {
@@ -92,12 +79,7 @@ export async function stopEngineRun(id: string, waitMs = STOP_WAIT_MS): Promise<
   if (execution) {
     path = "execution";
     execution.controller.abort();
-    let timer: NodeJS.Timeout | undefined;
-    await Promise.race([
-      execution.done,
-      new Promise<void>((r) => { timer = setTimeout(r, waitMs); }),
-    ]);
-    clearTimeout(timer);
+    await waitAtMost(execution.done);
     // Relevé avant la sortie du registre de coût si la mission est finie, sinon en direct.
     costUsd = execution.finalCostUsd ?? runCostLedger.missionSpendUsd(id);
   } else if (run.status === "awaiting_plan_approval") {
