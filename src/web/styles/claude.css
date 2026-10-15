@@ -2162,7 +2162,8 @@
 .bclaude--v2 .cc-terminal { left: 236px; bottom: calc(var(--v2-sbar-h) + env(safe-area-inset-bottom)); padding-bottom: 0; box-shadow: none; }
 .bclaude--v2 .cc-terminal--collapsed { max-height: 28px; background: var(--bg); border-top: 1px solid var(--border); }
 .bclaude--v2 .cc-terminal__toggle { height: 28px; padding: 0 16px 0 28px; font: 500 12px/1 var(--sans); text-transform: none; letter-spacing: normal; }
-.bclaude--v2 .alerts { bottom: calc(var(--boby-terminal-h, 32px) + var(--v2-sbar-h) + 16px + env(safe-area-inset-bottom)); }
+/* En haut, sous la barre d'outils : en bas, ils recouvraient Envoyer et Arrêter. */
+.bclaude--v2 .alerts { top: 60px; bottom: auto; left: 16px; right: 16px; transform: none; align-items: center; }
 body:has(.bclaude--v2) .pwa-bar { bottom: calc(var(--boby-terminal-h, 32px) + 28px + 16px + env(safe-area-inset-bottom)); }
 @media (min-width: 1201px) {
   .bclaude--v2.bclaude--sys .cc-terminal { right: 332px; }

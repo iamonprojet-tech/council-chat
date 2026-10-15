@@ -9,11 +9,13 @@ import { useVirtualizer } from "@tanstack/react-virtual";
 import { CheckCheck, Split, CircleHelp } from "lucide-react";
 import type { Message } from "../../lib/types.ts";
 import { consensusCardFromMessage, type ConsensusCard } from "../../lib/consensus_card.ts";
-import { councilView, consensusView, groupTurns, judgeName, messageTime, roundBreak, type CouncilView, type Turn } from "../../lib/discuter_v2.ts";
+import { councilView, consensusView, groupTurns, judgeName, messageTime, progressText, roundBreak, type CouncilView, type RoundProgress, type Turn } from "../../lib/discuter_v2.ts";
 import { useUIStore } from "../../store/uiStore.ts";
 import { AIAvatar } from "../PixelAvatar.tsx";
 import { QuestionBanner } from "../QuestionBanner.tsx";
 import { ROUND_LABELS, SafeMessageBubble } from "../ChatThread.tsx";
+import { Elapsed } from "./Elapsed.tsx";
+import { ScrollToEnd } from "./ScrollToEnd.tsx";
 
 type Fork = ((messageId: string) => void) | undefined;
 
@@ -27,11 +29,16 @@ export interface ThreadV2Props {
   /** Jamais vide : l'état vide a son propre écran. */
   messages: Message[];
   onFork?: (messageId: string) => void;
+  /** Un tour tourne : ligne d'avancement sous la réponse en cours. */
+  busy?: boolean;
+  /** Dernier `round.start` du débat en cours, `null` hors débat. */
+  progress?: RoundProgress | null;
 }
 
-export function ThreadV2({ messages, onFork }: ThreadV2Props): React.ReactElement {
+export function ThreadV2({ messages, onFork, busy, progress }: ThreadV2Props): React.ReactElement {
   const showThinking = useUIStore((s) => s.showThinking);
   const ref = useRef<HTMLDivElement>(null);
+  const end = useRef<HTMLDivElement>(null);
   // Référence stable, comme dans ChatThread : le parent recrée `onFork` à
   // chaque chunk, ce qui cassait la mémoïsation de toutes les bulles.
   const forkRef = useRef(onFork);
@@ -108,7 +115,16 @@ export function ThreadV2({ messages, onFork }: ThreadV2Props): React.ReactElemen
       ) : (
         turns.map((turn) => <MemoTurn key={turn.key} turn={turn} showThinking={showThinking} onFork={fork} />)
       )}
+      {busy && (
+        // Seul le texte s'annonce ; le décompte, chaque seconde, se tait.
+        <p className="v2-progress">
+          <span className="v2-live" aria-hidden="true" />
+          <span><span role="status">{progressText(progress ?? null, turns[turns.length - 1].replies)}</span> · <Elapsed key={lastTurn} /></span>
+        </p>
+      )}
       <QuestionBanner key={last.conversation_id} conversationId={last.conversation_id} refreshKey={`${messages.length}:${last.status}`} />
+      <div ref={end} className="v2-thread__end" />
+      <ScrollToEnd end={end} />
     </div>
   );
 }

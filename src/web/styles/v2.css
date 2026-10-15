@@ -57,7 +57,8 @@
 .bclaude--v2 .v2-send:hover { background: var(--primary-hover); }
 .bclaude--v2 .v2-send:disabled { opacity: 0.5; cursor: not-allowed; }
 .v2-send svg { width: 16px; height: 16px; }
-.bclaude--v2 .v2-composer .btn--danger { height: 32px; padding: 0 12px; margin-left: 4px; border-radius: 7px; font-size: 12.5px; }
+/* Arrêter prend la place d'Envoyer, même taille, même endroit. */
+.v2-send--stop svg { width: 12px; height: 12px; fill: currentColor; }
 .bclaude--v2 .v2-composer__feedback .composer__hint { margin: 6px 2px 0; font-size: 12px; color: var(--fg-muted); }
 
 /* Barre de réponse sous le fil (.dock__in) : une ligne, les IA, l'envoi. */
@@ -226,14 +227,35 @@
 .v2-opinion__round { margin: 0 0 6px; font-size: 12px; color: var(--fg-muted); }
 .v2-opinion * + .v2-opinion__round { margin-top: 18px; }
 
+/* ── Réponse en cours : avancement, temps écoulé, « aller en bas » ─────── */
+.v2-progress { display: flex; align-items: center; gap: 8px; margin: 12px 0 0; font-size: 13px; color: var(--fg-muted); }
+/* Marque « en cours » : pastille de 6 px, anneau qui tourne (fil, barre d'état, Arrêter). */
+.v2-live {
+  flex: none; box-sizing: border-box; width: 6px; height: 6px; border-radius: 50%;
+  border: 1.5px solid var(--fg-muted); border-top-color: transparent; animation: v2-live-spin 900ms linear infinite;
+}
+.v2-live--on-accent { width: 12px; height: 12px; border-color: var(--primary-fg); border-top-color: transparent; }
+@keyframes v2-live-spin { to { transform: rotate(1turn); } }
+.bclaude--v2 .v2-send--stop:disabled { opacity: 1; cursor: progress; }
+.v2-elapsed { font-variant-numeric: tabular-nums; }
+.v2-thread__end { height: 1px; }
+.v2-toend { position: sticky; bottom: 16px; height: 0; display: flex; justify-content: center; pointer-events: none; }
+.v2-toend__btn {
+  width: 32px; height: 32px; display: grid; place-items: center; transform: translateY(-100%);
+  border: 1px solid var(--border-strong); border-radius: 8px; background: var(--surface); color: var(--fg);
+  box-shadow: var(--shadow-panel); opacity: 0; visibility: hidden; transition: opacity 150ms cubic-bezier(.4, 0, .2, 1), visibility 0s linear 150ms;
+}
+.v2-toend[data-shown="true"] .v2-toend__btn { opacity: 1; visibility: visible; pointer-events: auto; transition: opacity 200ms cubic-bezier(.22, 1, .36, 1); }
+.v2-toend__btn svg { width: 16px; height: 16px; }
+.bclaude--v2 .v2-toend__btn:hover { background: var(--row-hover); }
+
 /* ── Mobile < 900 px : cibles de 44 px, une colonne ──────────────────────── */
 @media (max-width: 900px) {
   .bclaude--v2 .v2-quiet, .bclaude--v2 .v2-route, .bclaude--v2 .v2-aipick, .bclaude--v2 .v2-tab,
   .bclaude--v2 .v2-btn, .bclaude--v2 .v2-link, .bclaude--v2 .v2-adv__mode, .bclaude--v2 .v2-adv__ai,
   .bclaude--v2 .v2-thread .msg .btn--xs { min-height: 44px; }
   .bclaude--v2 .v2-adv__fields .cc-share-thinking, .bclaude--v2 .v2-adv__fields select { height: 44px; }
-  .bclaude--v2 .v2-send, .bclaude--v2 .v2-ibtn, .bclaude--v2 .v2-composer--reply .v2-quiet { width: 44px; height: 44px; }
-  .bclaude--v2 .v2-composer .btn--danger { height: 44px; }
+  .bclaude--v2 .v2-send, .bclaude--v2 .v2-ibtn, .bclaude--v2 .v2-composer--reply .v2-quiet, .v2-toend__btn { width: 44px; height: 44px; }
   .bclaude--v2 .v2-composer--reply { padding: 4px 4px 4px 12px; }
   .bclaude--v2 .v2-composer--reply .composer__input { padding: 12px 0; }
 }
@@ -246,4 +268,8 @@
   .v2-adv__modes, .v2-adv__ais { grid-template-columns: minmax(0, 1fr); }
   .v2-umsg { max-width: 92%; }
   .v2-aipick .v2-avs { display: none; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .v2-toend__btn, .v2-toend[data-shown="true"] .v2-toend__btn { transition: none; }
+  .v2-live { animation: none; }
 }

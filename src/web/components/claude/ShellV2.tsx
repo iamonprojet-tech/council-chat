@@ -242,6 +242,8 @@ export function V2Toolbar(props: ToolbarProps): React.ReactElement {
 
 interface StatusBarProps {
   health: ShellHealth;
+  /** Un tour tourne : « boby répond… » plutôt que « prêt ». */
+  busy: boolean;
   ready: number;
   total: number;
   budget: ShellStatus["budget"];
@@ -251,13 +253,14 @@ interface StatusBarProps {
 }
 
 export function V2StatusBar(props: StatusBarProps): React.ReactElement {
-  const state = statusLine(props.health);
+  const state = statusLine(props.health, props.busy);
   const [aiStrong, aiRest] = aiAvailability(props.ready, props.total);
   const StateIcon = state.ok ? CircleCheck : CircleAlert;
   return (
     <footer className="v2-sbar" aria-label="État de boby">
       <span className={`v2-sbar__item ${state.ok ? "v2-sbar__ok" : "v2-sbar__warn"}`} role="status">
-        <StateIcon aria-hidden="true" /><span className="v2-sbar__text">{state.text}</span>
+        {state.live ? <span className="v2-live" aria-hidden="true" /> : <StateIcon aria-hidden="true" />}
+        <span className="v2-sbar__text">{state.text}</span>
       </span>
       <span className="v2-sbar__item">
         <Users aria-hidden="true" /><span><b>{aiStrong}</b><span className="v2-sbar__long">{aiRest}</span></span>
