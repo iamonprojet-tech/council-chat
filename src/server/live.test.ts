@@ -46,6 +46,21 @@ test("run agentique : création, changement de statut, pause et reprise", () => 
   got = [];
   agentic.updateRun(r.id, { status: "error" });
   assert.deepEqual(types(), ["agentic.run"], "ni avant ni après en attente : À valider inchangé");
+
+  // Transitions conditionnelles hors updateRun (reprise réclamée, arrêt) : diffusées seulement si appliquées.
+  const p = agentic.createRun({ user_id: "bibi", conversation_id: "c", goal: "g", model: "m" });
+  agentic.updateRun(p.id, { status: "needs_confirm", confirm_id: "cp" });
+  got = [];
+  assert.equal(agentic.claimPausedRun(p.id, "autre"), false);
+  assert.deepEqual(got, []);
+  assert.equal(agentic.claimPausedRun(p.id, "cp"), true);
+  assert.deepEqual(got, [{ type: "agentic.run", runId: p.id, status: "running" }, CHANGED]);
+  agentic.updateRun(p.id, { status: "needs_confirm", confirm_id: "cp2" });
+  got = [];
+  assert.equal(agentic.abortRunIfStatus(p.id, "running", "x"), false);
+  assert.deepEqual(got, []);
+  assert.equal(agentic.abortRunIfStatus(p.id, "needs_confirm", "arrêt"), true);
+  assert.deepEqual(got, [{ type: "agentic.run", runId: p.id, status: "aborted" }, CHANGED]);
 });
 
 test("workflow : proposition, pause, fin, expiration", () => {
@@ -68,6 +83,10 @@ test("workflow : proposition, pause, fin, expiration", () => {
   got = [];
   workflows.updateWorkflow(wf.id, { status: "done" });
   assert.deepEqual(got, [{ type: "workflow.update", workflowId: wf.id, status: "done" }, CHANGED]);
+  got = [];
+  workflows.updateWorkflow(wf.id, { status: "cancelled" });
+  workflows.updateWorkflow(wf.id, { status: "done", current_step: 2 });
+  assert.deepEqual(types(), ["workflow.update"], "un workflow arrêté le reste : l'écriture ignorée n'est pas diffusée");
 
   const planned = workflows.createWorkflow({ user_id: "bibi", title: "t", goal: "g", dag: [] });
   assert.equal(got.at(-1)?.type, "workflow.update");

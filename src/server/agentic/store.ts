@@ -387,9 +387,17 @@ export function updateRun(
  * à `running`, et seulement pour la confirmation attendue.
  */
 export function claimPausedRun(id: string, confirm_id: string): boolean {
-  return db.prepare(
+  const claimed = db.prepare(
     "UPDATE agentic_runs SET status='running', updated_at=? WHERE id=? AND status='needs_confirm' AND confirm_id=?",
   ).run(new Date().toISOString(), id, confirm_id).changes === 1;
+  if (claimed) runStatusChanged(id, "needs_confirm", "running");
+  return claimed;
+}
+
+/** Temps réel des transitions conditionnelles écrites hors updateRun. */
+function runStatusChanged(id: string, before: string, status: AgenticRunStatus): void {
+  emitLive({ type: "agentic.run", runId: id, status });
+  emitIfToValidate(["needs_confirm"], before, status);
 }
 
 /** Run en pause sur cette confirmation, s'il existe. */
@@ -415,7 +423,9 @@ export function abortRunIfStatus(
             finished_at=?, updated_at=?
       WHERE id=? AND status=?`,
   ).run(error, now, now, id, from);
-  return Number(res.changes ?? 0) === 1;
+  const aborted = Number(res.changes ?? 0) === 1;
+  if (aborted) runStatusChanged(id, from, "aborted");
+  return aborted;
 }
 
 export interface AppendEventInput {
