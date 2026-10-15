@@ -78,7 +78,8 @@ export interface AgenticFicheInput {
 export function agenticFiche(i: AgenticFicheInput): Fiche {
   const tool = i.pending ? i.pending.tool_id : i.run.pending_tool_id;
   const args = i.pending ? parseArgs(i.pending.args_json) : null;
-  const target = tool && args ? TARGETS[tool] : undefined;
+  // Clés propres seulement : un identifiant d'outil vient de l'extérieur (`toString`, `__proto__`…).
+  const target = tool && args && Object.hasOwn(TARGETS, tool) ? TARGETS[tool] : undefined;
   return {
     type: "agentic_run",
     id: i.run.id,

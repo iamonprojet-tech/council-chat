@@ -56,6 +56,7 @@ describe("agenticFiche", () => {
   it("cible : seulement pour un schéma connu, jamais devinée d'un nom d'outil", () => {
     const cible = (tool: string, args: unknown) => agenticFiche({ run, pending: pending(tool, args), capabilities: null }).cible.valeur;
     assert.equal(cible("gmail.send", { to: "a@b.fr" }), null);
+    for (const t of ["toString", "constructor", "__proto__", "hasOwnProperty"]) assert.equal(cible(t, { path: "/x" }), null, t);
     assert.equal(cible("filesystem.write_file", { path: "" }), null);
     assert.equal(cible("npm.test", { cwd: "/w" }), "Dossier /w");
     assert.equal(cible("gh.issue", { cwd: "/w", title: "t" }), "Dépôt Git du dossier /w");
