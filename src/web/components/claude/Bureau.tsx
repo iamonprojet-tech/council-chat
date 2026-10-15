@@ -15,7 +15,7 @@ import { avatarFigure, avatarPortrait, loadAvatar, randomAvatar, saveAvatar, HAI
 import { CHEF_SPOT, SEASON_LABEL, assignSpots, isWalking, moveTo, pct, poseAt, seasonOf, spriteBox, SCENE_H, SCENE_W, type Motion, type Place, type Spot } from "../../lib/office_scene.ts";
 import { drawScene, type DrawAgent, type MakeLayer, type SceneConfig } from "../../lib/office_draw.ts";
 import {
-  EMPTY_LIVE, deriveBureau, liveMessages, parseAgentic, parseConnectors, parseDay, parseEngine, parseQuotas, parseWorkflows, recentConversations, reduceLive,
+  EMPTY_LIVE, deriveBureau, liveMessages, missingRuns, parseAgentic, parseAgenticOne, parseConnectors, parseDay, parseEngine, parseQuotas, parseWorkflows, recentConversations, reduceLive,
   type AgentView, type BureauView, type Sources, type Task,
 } from "../../lib/bureau_state.ts";
 import type { DayTarget } from "../../lib/my_day.ts";
@@ -95,13 +95,20 @@ function useBureauData(): { view: BureauView; reload: () => void } {
           .then(([a, b]) => (a && b ? [...a, ...b] : null)),
         settle(api.bureau.engineRuns(), parseEngine), settle(api.bureau.workflows(), parseWorkflows), settle(api.day(), parseDay),
       ]);
+      // Une mission qui vérifie ou livre garde l'IA de son run agentique, même terminé.
+      const linkedRuns = [];
+      for (const id of missingRuns(engine, agentic)) linkedRuns.push(await settle(api.bureau.agenticRun(id), parseAgenticOne));
       if (!alive) return;
-      setSnap((s) => ({ ...s, connectors, agentic, engine, workflows, day }));
+      const runs = agentic ? [...agentic, ...linkedRuns.filter((r): r is NonNullable<typeof r> => r !== null)] : null;
+      setSnap((s) => ({ ...s, connectors, agentic: runs, engine, workflows, day }));
       setNow(Date.now());
     };
     const loadQuotas = async (): Promise<void> => {
       const quotas = await settle(api.usageQuotas(), parseQuotas);
-      if (alive) setSnap((s) => ({ ...s, quotas }));
+      if (!alive) return;
+      setSnap((s) => ({ ...s, quotas }));
+      // Un relevé frais remplace les mises à jour reçues avant lui.
+      if (quotas) dispatch({ type: "bureau.quotas" });
     };
     void load();
     void loadQuotas();
@@ -223,7 +230,7 @@ function OfficeScene(props: SceneProps): React.ReactElement {
       const look = a.look;
       const m = look ? motions.current.get(look) : undefined;
       if (!look || !m) continue;
-      const working = a.status === "working";
+      const working = a.status === "working" && !a.stale;
       const pose = poseAt(m, working, t);
       const s = m.spot;
       if (!pose.walking && s.desk !== undefined) {

@@ -47,6 +47,8 @@ export interface AgentView {
   tasks: Task[];
   /** Fin de la pause connue (ms), sinon `null`. */
   resumeAt: number | null;
+  /** Au travail mais sans nouvelles depuis `STALE_MS` : on ne l'anime plus. */
+  stale: boolean;
 }
 
 export interface BureauView {
@@ -100,6 +102,19 @@ export function parseAgentic(res: unknown): AgenticLite[] | null {
     id: r.id as string, goal: isStr(r.goal) ? r.goal : "", model: isStr(r.model) ? r.model : "", status: r.status as string,
     iterations: isNum(r.iterations) ? r.iterations : 0, toolCalls: isNum(r.tool_calls) ? r.tool_calls : 0, updatedAt: time(r.updated_at),
   }));
+}
+
+/** Un run lu seul (`GET /api/agentic/runs/:id`). */
+export function parseAgenticOne(res: unknown): AgenticLite | null {
+  const o = obj(res);
+  const runs = parseAgentic({ runs: o ? [o.run] : [] });
+  return runs && runs.length ? runs[0] : null;
+}
+
+/** Runs pilotés par une mission active mais absents des listes actives (déjà terminés) : à lire un par un. */
+export function missingRuns(engine: EngineLite[] | null, agentic: AgenticLite[] | null): string[] {
+  const have = new Set((agentic ?? []).map((r) => r.id));
+  return (engine ?? []).filter((r) => ACTIVE_ENGINE.has(r.status) && r.agenticRunId !== null && !have.has(r.agenticRunId)).map((r) => r.agenticRunId as string);
 }
 
 export interface EngineLite { id: string; goal: string; status: string; phase: string | null; agenticRunId: string | null; updatedAt: number | null }
@@ -162,13 +177,15 @@ export interface LiveState {
 export const EMPTY_LIVE: LiveState = { convs: {}, msgConv: {}, cooldowns: {}, quotas: {} };
 
 /** Oubli des discussions suivies (montage, reconnexion) avant leur relecture. */
-export type LiveAction = ServerEvent | { type: "bureau.reset" };
+export type LiveAction = ServerEvent | { type: "bureau.reset" } | { type: "bureau.quotas" };
 
 /** Applique un événement ; renvoie le même objet s'il ne concerne pas le bureau. */
 export function reduceLive(s: LiveState, e: LiveAction, now: number): LiveState {
   switch (e.type) {
     case "bureau.reset":
-      return { ...s, convs: {}, msgConv: {} };
+      return { ...s, convs: {}, msgConv: {}, quotas: {} };
+    case "bureau.quotas":
+      return { ...s, quotas: {} };
     case "message.created": {
       const m = e.message;
       if (m.role !== "assistant" && m.role !== "judge") return s;
@@ -297,10 +314,8 @@ export function deriveBureau(src: Sources): BureauView {
   const steps = (r: AgenticLite): string => `${r.iterations} itération${r.iterations > 1 ? "s" : ""}, ${r.toolCalls} appel${r.toolCalls > 1 ? "s" : ""} d'outils`;
 
   // Runs agentiques : l'IA vient du modèle du run ; un run piloté par une mission est montré avec elle.
-  let linked = 0;
   for (const r of agentic) {
     if (r.status !== "running" && r.status !== "needs_confirm") continue;
-    if (r.status === "needs_confirm" && src.day && src.day.ids.includes(`agentic_run:${r.id}`) && modelLook(r.model)) linked += 1;
     if (piloted.has(r.id)) continue;
     const look = modelLook(r.model);
     const waiting = r.status === "needs_confirm";
@@ -388,6 +403,7 @@ export function deriveBureau(src: Sources): BureauView {
     const first = tasks.find((t) => (status === "waiting" ? t.status !== "en cours" : true));
     const staleMin = (at: number): string | null => (now - at > STALE_MS ? `pas de nouvelles depuis ${Math.floor((now - at) / 60_000)} min` : null);
     let bubble: string, line: string;
+    let stale = false;
     switch (status) {
       case "waiting":
         bubble = "en attente de votre accord";
@@ -406,6 +422,7 @@ export function deriveBureau(src: Sources): BureauView {
       case "working": {
         const t = first as Task;
         const at = t.surface === "discussion" ? (talk as { at: number }).at : t.at;
+        stale = at !== null && staleMin(at) !== null;
         bubble = (at === null ? null : staleMin(at)) ?? (t.surface === "discussion" ? "répond" : shortTitle(t.title));
         line = t.title;
         break;
@@ -419,9 +436,17 @@ export function deriveBureau(src: Sources): BureauView {
         bubble = "état inconnu";
         line = "État inconnu : aucune donnée fiable pour le moment";
     }
-    agents.push({ key, look, name, connectorId: c.id, status, place: PLACE_OF[status], bubble, line, tasks, resumeAt });
+    agents.push({ key, look, name, connectorId: c.id, status, place: PLACE_OF[status], bubble, line, tasks, resumeAt, stale });
   }
   agents.sort((a, b) => RANK[a.status] - RANK[b.status] || a.name.localeCompare(b.name, "fr"));
+  // Travail actif d'une IA absente du bureau (non connectée, désactivée) : montré quand même.
+  for (const [key, tasks] of byLook) if (!seen.has(key)) unattributed.push(...tasks);
+  // Demandes à valider déjà montrées par leur travail : comptées une seule fois.
+  const shown = new Set([...agents.flatMap((a) => a.tasks), ...unattributed].map((t) => t.id
+    .replace(/^agentic:/, "agentic_run:").replace(/^engine:/, "engine_plan:")));
+  for (const r of engine) if (r.agenticRunId) shown.add(`agentic_run:${r.agenticRunId}`);
+  const ids = src.day ? src.day.ids : [];
   const pendingTotal = src.day ? src.day.total : 0;
-  return { agents, offline: offline.filter((o) => !seen.has(o.id)), unattributed, pendingOther: Math.max(0, pendingTotal - linked), pendingTotal };
+  const pendingOther = Math.max(0, pendingTotal - ids.filter((id) => shown.has(id)).length);
+  return { agents, offline: offline.filter((o) => !seen.has(o.id)), unattributed, pendingOther, pendingTotal };
 }

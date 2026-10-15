@@ -57,6 +57,7 @@ function seed() {
     db.prepare("INSERT INTO conversations(id,title,mode,created_at,updated_at) VALUES(?,?,?,?,?)").run("b-solo", "Relance Lefèvre", "direct", at(30_000), new Date(Date.now() + 3_600_000).toISOString());
     db.prepare(`INSERT INTO messages (id,conversation_id,role,author_id,author_name,tier,round,content,status,meta,created_at)
       VALUES(?,?,?,?,?,?,?,?,?,?,?)`).run("b-solo-1", "b-solo", "assistant", "kimi", "Kimi", 1, 1, "", "streaming", "{}", at(20_000));
+    run.run("b-done", "bibi", "agentic:b3", "Migrer le cache", "openai/gpt-5", "done", 5, 12, at(900_000), at(600_000));
     run.run("b-gemini", "bibi", "agentic:b2", "Trier les e-mails du matin", "google/gemini-2.5-pro", "needs_confirm", 2, 3, at(3_600_000), at(60_000));
   } finally {
     db.close();
@@ -247,12 +248,18 @@ describe("interface v2 — Le bureau", () => {
   });
 
   it("détail d'une IA : tâche, ouvrir le travail ; workflow sans IA : étapes, coût, arrêt confirmé", async () => {
-    const { ctx, page, errors, box } = await openBureau();
+    // Mission en relecture : son run agentique est terminé, il est relu pour garder l'IA (Codex).
+    const mission = { id: "e-cache", goal: "Migrer le cache", status: "reviewing", phase: "review", agentic_run_id: "b-done", updated_at: new Date().toISOString() };
+    const { ctx, page, errors, box } = await openBureau({ before: (p) => p.route(/\/api\/engine\/runs\?scope=active/, (r) => json(r, { ok: true, runs: [mission] })) });
     try {
       // Par défaut, le détail de l'IA au travail est ouvert.
       assert.equal(await row(page, "claude").getAttribute("aria-expanded"), "true");
       const focus = page.locator(".v2-focus", { hasText: "Rédiger le devis Perrin" });
       assert.match(await focus.innerText(), /3 itérations, 7 appels d'outils/);
+      await tag(page, "codex").and(page.locator("[data-status='working']")).waitFor();
+      await row(page, "codex").click();
+      const missionFocus = page.locator(".v2-focus", { hasText: "Migrer le cache" });
+      assert.match(await missionFocus.innerText(), /Relecture croisée[\s\S]*5 itérations, 12 appels d'outils/);
       // Clic sur un personnage de la scène : son détail.
       await tag(page, "gemini").click();
       assert.equal(await row(page, "gemini").getAttribute("aria-expanded"), "true");

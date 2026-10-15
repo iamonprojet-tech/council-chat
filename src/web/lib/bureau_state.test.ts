@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import {
-  EMPTY_LIVE, FORGET_MS, STALE_MS, deriveBureau, liveMessages, modelLook, recentConversations, parisTime, parseAgentic, parseConnectors, parseDay, parseEngine,
+  EMPTY_LIVE, FORGET_MS, STALE_MS, deriveBureau, liveMessages, missingRuns, modelLook, parseAgenticOne, recentConversations, parisTime, parseAgentic, parseConnectors, parseDay, parseEngine,
   parseQuota, parseQuotas, parseWorkflows, reduceLive, shortTitle, type LiveState, type Sources,
 } from "./bureau_state.ts";
 import type { Message, ServerEvent } from "./types.ts";
@@ -272,4 +272,54 @@ test("relecture à l'ouverture : conversations récentes, réponses encore en co
   for (const e of events) s = reduceLive(s, e, NOW);
   const v = deriveBureau(base({ live: s, connectors: parseConnectors({ connectors: [conn("codex", "Codex"), conn("kimi", "Kimi")] }) }));
   assert.deepEqual(v.agents.map((a) => a.status), ["meeting", "meeting"]);
+});
+
+test("travail d'une IA absente du bureau : montré sans IA, jamais masqué", () => {
+  const v = deriveBureau(base({
+    connectors: parseConnectors({ connectors: [conn("claude", "Claude"), conn("grok_api", "Grok (API)", { enabled: false })] }),
+    agentic: [{ id: "g", goal: "Veille X", model: "x-ai/grok-4", status: "running", iterations: 1, toolCalls: 0, updatedAt: NOW }],
+  }));
+  assert.deepEqual(v.unattributed.map((t) => t.title), ["Veille X"]);
+  assert.deepEqual(v.offline.map((o) => o.id), ["grok"]);
+});
+
+test("demandes à valider déjà montrées par leur travail : comptées une fois", () => {
+  const v = deriveBureau(base({
+    agentic: [{ id: "s", goal: "", model: "simulation:local", status: "needs_confirm", iterations: 0, toolCalls: 0, updatedAt: NOW }],
+    engine: [{ id: "e", goal: "Plan", status: "awaiting_plan_approval", phase: "plan", agenticRunId: null, updatedAt: NOW }],
+    workflows: [{ id: "w", title: "Prop", status: "pending_approval", steps: [], current: 0, costUsd: null }],
+    day: { ids: ["agentic_run:s", "engine_plan:e", "workflow:w", "question:q"], total: 4 },
+  }));
+  assert.equal(v.pendingOther, 1);
+});
+
+test("au travail mais périmé : marqué pour ne plus être animé", () => {
+  const fresh = deriveBureau(base({ agentic: [{ id: "r", goal: "x", model: "opus", status: "running", iterations: 0, toolCalls: 0, updatedAt: NOW }] }));
+  assert.equal(fresh.agents.find((a) => a.key === "claude")!.stale, false);
+  const old = deriveBureau(base({ agentic: [{ id: "r", goal: "x", model: "opus", status: "running", iterations: 0, toolCalls: 0, updatedAt: NOW - STALE_MS - 1 }] }));
+  assert.equal(old.agents.find((a) => a.key === "claude")!.stale, true);
+});
+
+test("relevé de quotas frais : remplace les mises à jour reçues avant lui", () => {
+  const s = reduceLive(EMPTY_LIVE, { type: "quota.update", provider: { id: "codex", windows: [{ used_pct: 100 }] } } as unknown as ServerEvent, NOW);
+  assert.deepEqual(reduceLive(s, { type: "bureau.quotas" }, NOW).quotas, {});
+  assert.deepEqual(reduceLive(s, { type: "bureau.reset" }, NOW).quotas, {});
+});
+
+test("mission qui vérifie après la fin de son run : le run est relu pour garder l'IA", () => {
+  const engine = [
+    { id: "e1", goal: "", status: "reviewing", phase: "review", agenticRunId: "done-run", updatedAt: NOW },
+    { id: "e2", goal: "", status: "executing", phase: "execute", agenticRunId: "live", updatedAt: NOW },
+    { id: "e3", goal: "", status: "done", phase: null, agenticRunId: "old", updatedAt: NOW },
+    { id: "e4", goal: "", status: "planning", phase: "plan", agenticRunId: null, updatedAt: NOW },
+  ];
+  const live = [{ id: "live", goal: "", model: "opus", status: "running", iterations: 0, toolCalls: 0, updatedAt: NOW }];
+  assert.deepEqual(missingRuns(engine, live), ["done-run"]);
+  assert.deepEqual(missingRuns(null, null), []);
+  assert.deepEqual(parseAgenticOne({ ok: true, run: { id: "done-run", status: "done", model: "openai/gpt-5" } })?.model, "openai/gpt-5");
+  assert.equal(parseAgenticOne({ ok: false }), null);
+  assert.equal(parseAgenticOne(null), null);
+  const done = parseAgenticOne({ ok: true, run: { id: "done-run", status: "done", model: "openai/gpt-5" } })!;
+  const v = deriveBureau(base({ engine, agentic: [...live, done] }));
+  assert.deepEqual(v.agents.find((a) => a.key === "codex")!.tasks.map((t) => t.id), ["engine:e1"]);
 });
