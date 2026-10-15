@@ -399,8 +399,16 @@ function drawAgent(ctx: Ctx, R: R, cache: SceneCache, a: DrawAgent, t: number | 
     }), cx - 14, cy - 14);
   }
   if (a.dim) {
+    // silhouette estompée : un remplissage par couleur (les plages ne se chevauchent pas)
+    const byColor = new Map<string, Array<{ x: number; y: number; w: number }>>();
+    for (const r of runs(a.sprite(a.pose, a.frame).slice(0, a.h))) byColor.set(r.fill, [...(byColor.get(r.fill) ?? []), r]);
     ctx.globalAlpha = 0.45;
-    blit(R, a.sprite(a.pose, a.frame), x, y, a.h);
+    for (const [fill, rs] of byColor) {
+      ctx.fillStyle = fill;
+      ctx.beginPath();
+      for (const r of rs) ctx.rect(x + r.x, y + r.y, r.w, 1);
+      ctx.fill();
+    }
     ctx.globalAlpha = 1;
   } else ctx.drawImage(stamp(cache, `${a.id}|${a.pose}|${a.frame}|${a.h}`, 16, a.h, (r) => blit(r, a.sprite(a.pose, a.frame), 0, 0, a.h)), x, y);
   if (a.chairBack) ctx.drawImage(stamp(cache, "chair", 16, 30, (r) => chairBack(r, 0, 13)), x, y);

@@ -145,7 +145,8 @@ test("par image : au plus 300 appels de dessin, fond pré-rendu une seule fois, 
   frame(main, c, lab(), 1000);
   const bg = c.bg?.layer.ctx as unknown as Fake;
   assert.ok(bg.calls > 3000, `fond : ${bg.calls} rectangles`);
-  for (const [config, t] of [[lab(), 1300], [lab({ night: true }), 1400], [lab({ season: "noel" }), 2000]] as const) {
+  const unknown = lab({ agents: lab().agents.map((a) => ({ ...a, dim: true })) });
+  for (const [config, t] of [[lab(), 1300], [unknown, 1350], [lab({ night: true }), 1400], [lab({ season: "noel" }), 2000]] as const) {
     const before = main.calls;
     frame(main, c, config, t);
     assert.ok(main.calls - before <= 300, `${main.calls - before} appels`);
