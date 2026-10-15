@@ -171,7 +171,7 @@ describe("a_valider", () => {
       { ...good, id: "engine_plan:p", state: "to_renew" }, { ...good, state: "bogus" }] } });
     assert.deepEqual(states?.items.map((i) => i.state), ["to_renew", undefined]);
     const inbox = itemsFromDay(states!.items, []);
-    assert.deepEqual(inbox.map((i) => i.state), ["to_renew", undefined]);
+    assert.deepEqual(inbox.map((i) => [i.state, i.summary]), [["to_renew", "Mission, plan à renouveler"], [undefined, "Question"]]);
     assert.equal(withDetails(inbox, [{ ...inbox[0], summary: "détail", state: undefined }])[0].state, "to_renew");
     for (const bad of [null, { ok: false, error: "e" }, { ok: true }, { ok: true, to_validate: { items: {}, total: 1, ready: 1, to_renew: 0 } },
       { ok: true, to_validate: { items: [], total: "1", ready: 1, to_renew: 0 } }, { ok: true, to_validate: { items: [], total: 1 } }]) {

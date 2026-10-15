@@ -126,7 +126,8 @@ async function mockSources(page, sent, opts = {}) {
       const items = [...(opts.extraDay ?? []), ...broker, ...day.to_validate.items].filter((i) => !sent.gone.includes(i.id))
         .map((i) => (i.id === "workflow:va-wf-pause" && sent.workflow.length === 1 ? { ...i, status: "paused", target: { nav: "inbox" } } : i))
         .sort((x, y) => y.at.localeCompare(x.at));
-      return json(route, { ...day, to_validate: { items, total: day.to_validate.total + items.length - day.to_validate.items.length } });
+      const extra = items.length - day.to_validate.items.length;
+      return json(route, { ...day, to_validate: { ...day.to_validate, items, total: day.to_validate.total + extra, ready: day.to_validate.ready + extra } });
     }
     // Le workflow en pause apparaît dans GET /api/workflows, comme sur le vrai serveur.
     if (path === "/api/workflows") {
@@ -542,7 +543,7 @@ describe("interface v2, À valider", () => {
       beforeGoto: (p) => p.route(/\/api\/day$/, async (route) => {
         const day = await route.fetch().then((r) => r.json()).catch(() => null);
         if (!day) return undefined;
-        return json(route, { ...day, to_validate: { items: [], total: 0 } });
+        return json(route, { ...day, to_validate: { items: [], total: 0, ready: 0, to_renew: 0 } });
       }),
     });
     try {
