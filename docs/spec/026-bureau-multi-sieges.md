@@ -312,14 +312,16 @@ activée.
 > **Quand** : de {heure} à {heure} les jours ouvrés ; en dehors, votre poste apparaît « hors
 > service ».
 >
-> **Conservation** {si vue d'équipe} : la vue montre l'état présent, sans historique. Le journal
-> des consultations de votre poste est conservé {n} mois, puis effacé.
-> {si projets partagés seuls} : les travaux d'un projet partagé restent visibles des membres tant
-> qu'ils font partie du projet ; un membre retiré n'y a plus accès.
+> **Conservation** : {si vue d'équipe : la vue montre l'état présent, sans historique ; le
+> journal des consultations de votre poste est conservé {n} mois, puis effacé.} {si projets
+> partagés : les travaux d'un projet partagé restent visibles des membres tant qu'ils font partie
+> du projet (un membre retiré n'y a plus accès) ; ils sont conservés tant que le projet existe,
+> puis {n} mois après son archivage ou sa suppression.}
 >
 > **Vos droits** : {si vue d'équipe : vous voyez à tout moment, dans boby, exactement ce que voit
-> votre responsable et qui a consulté votre poste. | si projets partagés : vous voyez dans boby
-> la liste des projets partagés dont vous êtes membre et qui peut y voir vos travaux.} Vous
+> votre responsable et qui a consulté votre poste.} {si projets partagés : vous voyez dans boby
+> la liste des projets partagés dont vous êtes membre et qui peut y voir vos travaux.} (Les deux
+> phrases figurent si les deux fonctions sont activées.) Vous
 > pouvez exercer vos droits d'accès, de rectification et
 > d'opposition (articles 15, 16 et 21 du RGPD) auprès de {contact / DPO}, et saisir la CNIL.
 >
