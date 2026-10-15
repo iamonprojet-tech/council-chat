@@ -55,7 +55,7 @@ const KEY = /^([A-Z0-9]|F([1-9]|1[0-9]|2[0-4])|Space|Up|Down|Left|Right)$/;
  */
 export function acceleratorFromKey(e: { code: string; layoutKey?: string; ctrlKey: boolean; altKey: boolean; shiftKey: boolean; metaKey: boolean }): string | null {
   const layout = typeof e.layoutKey === "string" && /^[a-z0-9]$/i.test(e.layoutKey) ? e.layoutKey.toUpperCase() : null;
-  const key = /^(Key[A-Z]|Digit[0-9])$/.test(e.code) && layout ? layout
+  const key = layout ? layout
     : /^Key[A-Z]$/.test(e.code) ? e.code.slice(3)
     : /^Digit[0-9]$/.test(e.code) ? e.code.slice(5)
     : e.code.startsWith("Arrow") ? e.code.slice(5)

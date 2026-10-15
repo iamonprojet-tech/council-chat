@@ -42,6 +42,7 @@ test("raccourci tapé : touche physique, modificateur obligatoire, ordre du Mac"
   assert.equal(k("ControlLeft", { ctrlKey: true }), null, "un modificateur seul n'est pas un raccourci");
   // AZERTY : la touche physique Q porte A ; la rangée des chiffres donne « & », on garde le chiffre.
   assert.equal(acceleratorFromKey({ code: "KeyQ", layoutKey: "a", ctrlKey: true, altKey: false, shiftKey: false, metaKey: false }), "Control+A");
+  assert.equal(acceleratorFromKey({ code: "Semicolon", layoutKey: "m", ctrlKey: true, altKey: false, shiftKey: false, metaKey: false }), "Control+M", "AZERTY : M est sur la touche ;");
   assert.equal(acceleratorFromKey({ code: "Digit1", layoutKey: "&", ctrlKey: false, altKey: true, shiftKey: false, metaKey: false }), "Alt+1");
   assert.equal(acceleratorFromKey({ code: "Space", layoutKey: " ", ctrlKey: true, altKey: true, shiftKey: false, metaKey: false }), "Control+Alt+Space");
 });
