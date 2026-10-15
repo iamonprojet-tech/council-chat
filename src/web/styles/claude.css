@@ -2329,6 +2329,8 @@ body:has(.bclaude--v2) .pwa-bar { bottom: calc(var(--boby-terminal-h, 32px) + 28
 .v2h-ask__go { width: 36px; height: 36px; flex: none; display: grid; place-items: center; border: 0; border-radius: 8px; background: var(--primary); color: var(--primary-fg); }
 .v2h-ask__go:disabled { background: none; color: var(--fg-muted); }
 .v2h-ask__go svg { width: 16px; height: 16px; }
+.v2h-ask__cost { flex: none; font-size: 12px; white-space: nowrap; }
+.v2h-ask__cancel { flex: none; height: 36px; padding: 0 12px; border: 1px solid var(--border-strong); border-radius: 8px; background: var(--surface); color: var(--fg); font: 500 13px/1 var(--sans); }
 .v2h-wait {
   flex: none; display: inline-flex; align-items: center; gap: 9px; height: 44px; padding: 0 14px 0 12px;
   border: 1px solid var(--border-strong); border-radius: 10px; background: var(--surface); color: var(--fg); font: 500 13.5px/1 var(--sans); white-space: nowrap;
