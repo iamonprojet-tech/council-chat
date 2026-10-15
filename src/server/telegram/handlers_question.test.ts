@@ -198,7 +198,7 @@ describe("texte en reply", () => {
     assert.match(recorded.sent.at(-1)!.text, /^Réponse refusée : réponse : texte de 1 à 2000/);
     assert.equal(store.getQuestion(id)?.status, "pending");
     await handleUpdate({ update_id: 5, message: message("ok", msgId, 123) }, makeClient());
-    assert.equal(recorded.sent.at(-1)!.text, "Réponse non autorisée.");
+    assert.equal(recorded.sent.length, 1, "S.6 : refus silencieux");
     assert.equal(store.getQuestion(id)?.status, "pending");
   });
 
