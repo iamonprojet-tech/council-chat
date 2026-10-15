@@ -33,7 +33,7 @@ legacy.close();
 
 const { buildApp, SESSION_COOKIE, SESSION_TTL } = await import("./app.ts");
 const {
-  createAuthSession, createConversation, db, ensureMessageSearchIndex, insertMessage,
+  createAuthSession, createConversation, db, ensureMessageSearchIndex, insertMessage, isMessageSearchReady,
   setConversationArchived, updateMessage,
 } = await import("./db.ts");
 const { searchMessages } = await import("./message_search.ts");
@@ -100,6 +100,7 @@ describe("index FTS5 des messages", () => {
     const id = say(conv.id, "La facture d'Électricité a doublé");
     assert.deepEqual(searchMessages("electricite").map((h) => h.messageId), [id]);
     assert.deepEqual(searchMessages("électri").map((h) => h.messageId), [id], "préfixe");
+    assert.equal(searchMessages("é").length, 0, "pas de préfixe d'une seule lettre");
   });
 });
 
@@ -161,6 +162,14 @@ describe("GET /api/search", () => {
     }
   });
 
+  it("répond 503 sans FTS5 dans la build SQLite, sans empêcher le démarrage", async () => {
+    assert.equal(ensureMessageSearchIndex(false), false);
+    assert.equal(isMessageSearchReady(), false);
+    assert.equal((await search("q=Perrin")).status, 503);
+    assert.equal(ensureMessageSearchIndex(), true);
+    assert.equal((await search("q=Perrin")).status, 200);
+  });
+
   it("exige une session comme les autres routes de lecture", async () => {
     const res = await app.inject({ method: "GET", url: "/api/search?q=Perrin" });
     assert.equal(res.statusCode, 401);
@@ -176,7 +185,8 @@ describe("GET /api/search", () => {
       "\"", "'", ")", "(", "NEAR(", "NEAR(ornithorynque content)", "*", "ornithorynque*", "content:ornithorynque",
       "{content}:x", "OR", "ornithorynque OR content", "AND", "NOT", "--", ";DROP TABLE messages;--",
       "' OR 1=1 --", "\" OR \"\"=\"", "^ornithorynque", "a\u0000b", "\u0001\u001f\u007f", "x:y:z", "+", "-ornithorynque",
-      "ornithorynque ".repeat(14).trim(),
+      "ornithorynque ".repeat(14).trim(), "\uFDD0ornithorynque\uFDD1", "«ornithorynque»", "“ornithorynque”",
+      "\u{10D50}", "ornithorynque \u{1FAE8}",
     ];
     for (const attack of attacks) {
       const { status, body } = await search(`q=${encodeURIComponent(attack)}`);
@@ -186,6 +196,7 @@ describe("GET /api/search", () => {
         assert.equal(hit.messageId, visible);
       }
     }
+    assert.equal((await search("q=%ED%A0%80ornithorynque")).status < 500, true, "UTF-8 invalide");
     assert.ok(db.prepare("SELECT count(*) AS n FROM messages").get(), "la table existe toujours");
     integrityOk();
   });
