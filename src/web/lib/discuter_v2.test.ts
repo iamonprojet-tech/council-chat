@@ -2,7 +2,7 @@ import { strict as assert } from "node:assert";
 import { test } from "node:test";
 
 import type { ConsensusCard } from "./consensus_card.ts";
-import { councilView, consensusView, formatElapsed, groupTurns, recordedCast, spokenElapsed, judgeName, messageTime, progressText, roundBreak, routeCost, routeLabel } from "./discuter_v2.ts";
+import { councilView, consensusView, formatElapsed, groupTurns, recordedCast, spokenElapsed, judgeName, messageTime, progressText, relaunchCost, roundBreak, routeCost, routeLabel } from "./discuter_v2.ts";
 import type { Message } from "./types.ts";
 
 let seq = 0;
@@ -170,4 +170,19 @@ test("recordedCast : rejoue l'équipe et le juge enregistrés, refuse une IA dev
   const odd = recordedCast(msg({ role: "user", meta: { participant_ids: ["claude"], mode: "inconnu", max_rounds: "6" } }), up);
   assert.equal(odd?.mode, undefined);
   assert.equal(odd?.maxRounds, undefined);
+});
+
+test("relaunchCost : la demande et l'historique qui la précède seulement, au prix du choix", () => {
+  const u1 = msg({ role: "user", content: "a".repeat(4_000) });
+  const a1 = msg({ content: "b".repeat(4_000) });
+  const u2 = msg({ role: "user", content: "Quel délai ?" });
+  const a2 = msg({ content: "c".repeat(400_000) });
+  const all = [u1, a1, u2, a2];
+  const solo = { mode: "direct" as const, participantIds: ["claude"] };
+  assert.equal(relaunchCost(all, u2, solo), routeCost({ ...solo, maxRounds: 0, promptChars: u2.content.length, historyChars: 8_000 }));
+  // Ce qui suit la demande (a2) ne compte pas : la variante est coupée avant elle.
+  assert.equal(relaunchCost(all, u2, solo), relaunchCost([u1, a1, u2], u2, solo));
+  const debate = { mode: "debate" as const, participantIds: ["claude", "gemini", "codex"] };
+  assert.notEqual(relaunchCost(all, u2, debate), relaunchCost(all, u2, solo));
+  assert.equal(relaunchCost(all, u2, { mode: "direct", participantIds: [] }), null);
 });

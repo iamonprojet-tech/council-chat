@@ -189,7 +189,17 @@
 .v2-actions { display: flex; flex-wrap: wrap; gap: 2px; min-height: 28px; margin: 8px 0 0 -8px; opacity: 0; transition: opacity 100ms cubic-bezier(.4, 0, .2, 1); }
 .v2-turn:hover .v2-actions, .v2-actions:focus-within, .v2-turn[data-last] .v2-actions { opacity: 1; }
 @media (hover: none) { .v2-actions { opacity: 1; } }
-.bclaude--v2 .v2-actions__more .v2-quiet { width: 24px; margin-left: -4px; padding: 0; justify-content: center; }
+.bclaude--v2 .v2-actions__more .v2-quiet { width: 28px; padding: 0; justify-content: center; }
+.bclaude--v2 .v2-actions__more .v2-quiet[aria-expanded="true"] { background: var(--row-active); color: var(--fg); }
+/* Infobulle d'un bouton-icône (en attendant la primitive Tip) : bulle inversée, 200 ms. */
+.v2-tip { position: relative; }
+.v2-tip::after {
+  content: attr(data-tip); position: absolute; z-index: 20; bottom: calc(100% + 4px); left: 50%; transform: translateX(-50%);
+  padding: 4px 8px; border-radius: 4px; background: var(--fg); color: var(--surface); font: 400 12px/1.3 var(--sans);
+  white-space: nowrap; pointer-events: none; opacity: 0; transition: opacity 100ms cubic-bezier(.4, 0, .2, 1);
+}
+.v2-tip:hover::after, .v2-tip:focus-visible::after { opacity: 1; transition-delay: 200ms; }
+.v2-tip[aria-expanded="true"]::after { display: none; }
 .v2-actions__more { position: relative; }
 .v2-menu {
   position: absolute; z-index: 20; top: calc(100% + 4px); left: 0; min-width: 200px; padding: 4px;
@@ -199,7 +209,9 @@
   display: flex; align-items: center; width: 100%; height: 30px; padding: 0 8px; border: 0; border-radius: 6px;
   background: none; color: var(--fg-2); font: 400 13px/1 var(--sans); text-align: left;
 }
-.bclaude--v2 .v2-menu__item:hover, .bclaude--v2 .v2-menu__item:focus-visible { background: var(--row-hover); color: var(--fg); outline: none; }
+.bclaude--v2 .v2-menu__item:hover { background: var(--row-hover); color: var(--fg); }
+.bclaude--v2 .v2-menu__item:focus-visible { background: var(--row-active); color: var(--fg); outline: none; }
+.v2-menu__cost { margin-left: auto; padding-left: 16px; font-size: 12px; color: var(--fg-muted); }
 .v2-menu__empty { margin: 0; padding: 6px 8px; font-size: 12px; color: var(--fg-muted); }
 /* Tableaux des réponses (.tbl) : filets, chiffres tabulaires. */
 .bclaude--v2 .v2-thread .msg__body table { width: 100%; border-collapse: collapse; font: 400 13.5px/1.45 var(--sans); font-variant-numeric: tabular-nums; }

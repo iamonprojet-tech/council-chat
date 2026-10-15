@@ -11,7 +11,7 @@ import { useVirtualizer } from "@tanstack/react-virtual";
 import { Check, CheckCheck, ChevronDown, Copy, GitBranch, Pencil, RotateCcw, Split, CircleHelp } from "lucide-react";
 import type { Message, Mode } from "../../lib/types.ts";
 import { consensusCardFromMessage, type ConsensusCard } from "../../lib/consensus_card.ts";
-import { councilView, consensusView, groupTurns, judgeName, messageTime, progressText, roundBreak, type CouncilView, type RoundProgress, type Turn } from "../../lib/discuter_v2.ts";
+import { councilView, consensusView, groupTurns, judgeName, messageTime, progressText, relaunchCost, roundBreak, type CouncilView, type RoundProgress, type Turn } from "../../lib/discuter_v2.ts";
 import { useUIStore } from "../../store/uiStore.ts";
 import { AIAvatar } from "../PixelAvatar.tsx";
 import { QuestionBanner } from "../QuestionBanner.tsx";
@@ -30,6 +30,8 @@ interface Acts {
   fork?: (messageId: string) => void;
   relaunch?: (ask: Message, edit: boolean, over?: RelaunchChoice["over"]) => void;
   choices: () => RelaunchChoice[];
+  /** Coût estimé de la relance de `ask` avec ce choix. */
+  cost: (ask: Message, over: RelaunchChoice["over"]) => string | null;
 }
 
 const roundLabel = (round: number): string => ROUND_LABELS[round] ?? `Round ${round}`;
@@ -57,14 +59,15 @@ export function ThreadV2({ messages, onFork, onRelaunch, relaunchWith, busy, pro
   const end = useRef<HTMLDivElement>(null);
   // Références stables, comme dans ChatThread : le parent recrée ses rappels à
   // chaque chunk, ce qui cassait la mémoïsation de toutes les bulles.
-  const latest = useRef({ onFork, onRelaunch, relaunchWith });
-  latest.current = { onFork, onRelaunch, relaunchWith };
+  const latest = useRef({ onFork, onRelaunch, relaunchWith, messages });
+  latest.current = { onFork, onRelaunch, relaunchWith, messages };
   const canFork = onFork !== undefined;
   const canRelaunch = onRelaunch !== undefined;
   const acts = useMemo<Acts>(() => ({
     fork: canFork ? (id) => latest.current.onFork!(id) : undefined,
     relaunch: canRelaunch ? (ask, edit, over) => latest.current.onRelaunch!(ask.id, ask.content, edit, over) : undefined,
     choices: () => latest.current.relaunchWith ?? [],
+    cost: (ask, over) => relaunchCost(latest.current.messages, ask, over),
   }), [canFork, canRelaunch]);
   const last = messages[messages.length - 1];
   const turns = groupTurns(messages);
@@ -234,10 +237,10 @@ function MessageActions({ m, ask, acts }: MessageActionsProps): React.ReactEleme
             <RotateCcw aria-hidden="true" /><span>Relancer</span>
           </button>
           <span className="v2-actions__more">
-            <button type="button" className="v2-quiet v2-quiet--sm" aria-haspopup="menu" aria-expanded={menu} aria-label="Relancer avec…" onClick={() => setMenu((v) => !v)}>
+            <button type="button" className="v2-quiet v2-quiet--sm v2-tip" data-tip="Relancer avec…" aria-haspopup="menu" aria-expanded={menu} aria-label="Relancer avec…" onClick={() => setMenu((v) => !v)}>
               <ChevronDown aria-hidden="true" />
             </button>
-            {menu && <RelaunchMenu choices={acts.choices()} onPick={(over) => { setMenu(false); acts.relaunch!(ask, false, over); }} onClose={() => setMenu(false)} />}
+            {menu && <RelaunchMenu choices={acts.choices()} cost={(over) => acts.cost(ask, over)} onPick={(over) => { setMenu(false); acts.relaunch!(ask, false, over); }} onClose={() => setMenu(false)} />}
           </span>
           <button type="button" className="v2-quiet v2-quiet--sm" onClick={() => acts.relaunch!(ask, true)}>
             <Pencil aria-hidden="true" /><span>Corriger la demande</span>
@@ -255,39 +258,56 @@ function MessageActions({ m, ask, acts }: MessageActionsProps): React.ReactEleme
 
 interface RelaunchMenuProps {
   choices: RelaunchChoice[];
+  /** Coût estimé d'une relance avec ce choix. */
+  cost: (over: RelaunchChoice["over"]) => string | null;
   onPick: (over: RelaunchChoice["over"]) => void;
   onClose: () => void;
 }
 
-/** Menu « Relancer avec… » : flèches pour se déplacer, Échap ou un clic dehors le ferme. */
-function RelaunchMenu({ choices, onPick, onClose }: RelaunchMenuProps): React.ReactElement {
+/**
+ * Menu « Relancer avec… » : flèches pour se déplacer ; Échap (où qu'il soit
+ * pressé), un clic dehors ou le focus qui le quitte le ferment. Chaque choix
+ * dit ce qu'il coûtera avant d'être pris.
+ */
+function RelaunchMenu({ choices, cost, onPick, onClose }: RelaunchMenuProps): React.ReactElement {
   const box = useRef<HTMLDivElement>(null);
   useEffect(() => {
-    const items = (): HTMLElement[] => [...box.current!.querySelectorAll<HTMLElement>("[role=menuitem]")];
-    items()[0]?.focus();
+    // Menu vide : c'est lui qui prend le focus, pour qu'Échap le ferme.
+    (box.current!.querySelector<HTMLElement>("[role=menuitem]") ?? box.current!).focus();
     const onDown = (e: MouseEvent): void => {
       if (!box.current!.parentElement!.contains(e.target as Node)) onClose();
     };
+    // Au niveau du document : tant que le menu est là, la zone de saisie ignore Échap.
+    const onEsc = (e: globalThis.KeyboardEvent): void => {
+      if (e.key !== "Escape") return;
+      onClose();
+      (box.current!.previousElementSibling as HTMLElement).focus();
+    };
     document.addEventListener("mousedown", onDown);
-    return () => document.removeEventListener("mousedown", onDown);
+    document.addEventListener("keydown", onEsc);
+    return () => {
+      document.removeEventListener("mousedown", onDown);
+      document.removeEventListener("keydown", onEsc);
+    };
   }, []);
   const onKey = (e: KeyboardEvent<HTMLDivElement>): void => {
     const items = [...box.current!.querySelectorAll<HTMLElement>("[role=menuitem]")];
     const at = items.indexOf(document.activeElement as HTMLElement);
-    if (e.key === "Escape") {
-      onClose();
-      (box.current!.previousElementSibling as HTMLElement).focus();
-    } else if (e.key === "ArrowDown" || e.key === "ArrowUp") {
+    if ((e.key === "ArrowDown" || e.key === "ArrowUp") && items.length > 0) {
       e.preventDefault();
       items[(at + (e.key === "ArrowDown" ? 1 : items.length - 1)) % items.length].focus();
     }
   };
+  // Tab ou un clic ailleurs : le menu se ferme (son bouton, lui, le referme au clic).
+  const onBlur = (e: React.FocusEvent<HTMLDivElement>): void => {
+    if (!box.current!.parentElement!.contains(e.relatedTarget as Node | null)) onClose();
+  };
   return (
-    <div ref={box} className="v2-menu" role="menu" aria-label="Relancer avec" onKeyDown={onKey}>
-      {choices.length === 0 && <p className="v2-menu__empty">Aucune autre IA disponible.</p>}
+    <div ref={box} className="v2-menu" role="menu" aria-label="Relancer avec" tabIndex={-1} onKeyDown={onKey} onBlur={onBlur}>
+      {choices.length === 0 && <p className="v2-menu__empty">Aucune IA disponible.</p>}
       {choices.map((c) => (
         <button key={c.label} type="button" role="menuitem" className="v2-menu__item" tabIndex={-1} onClick={() => onPick(c.over)}>
-          {c.label}
+          {c.label} <span className="v2-menu__cost">{cost(c.over)}</span>
         </button>
       ))}
     </div>

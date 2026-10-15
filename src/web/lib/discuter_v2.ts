@@ -160,6 +160,18 @@ export function routeCost(input: TurnEstimateInput): string | null {
   return `environ ${usd.toLocaleString("fr-FR", { minimumFractionDigits: 2, maximumFractionDigits: 2 })} $`;
 }
 
+/**
+ * Coût estimé de la relance d'une demande avec un autre choix d'IA : la
+ * demande, renvoyée avec l'historique qui la précède (comme à l'envoi).
+ */
+export function relaunchCost(messages: Message[], ask: Message, over: { mode: Mode; participantIds: string[] }): string | null {
+  const before = messages.slice(0, Math.max(0, messages.findIndex((m) => m.id === ask.id)));
+  return routeCost({
+    mode: over.mode, participantIds: over.participantIds, maxRounds: 0,
+    promptChars: ask.content.length, historyChars: before.reduce((n, m) => n + m.content.length, 0),
+  });
+}
+
 /** Avancement d'un débat, lu dans `round.start` ; `total` vaut 0 hors débat. */
 export interface RoundProgress {
   round: number;

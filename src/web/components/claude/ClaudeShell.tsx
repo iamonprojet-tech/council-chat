@@ -244,7 +244,7 @@ export function ClaudeShell(props: ClaudeShellProps): React.ReactElement {
   const { ready: okCount, total, ratio: health } = systemHealth(props.connectors);
   // « Relancer avec… » : chaque IA disponible seule, puis le débat de l'équipe choisie.
   const relaunchWith: RelaunchChoice[] = props.connectors.filter(isConnectorSelectable)
-    .map((c): RelaunchChoice => ({ label: c.displayName, over: { mode: "direct", participantIds: [c.id] } }))
+    .map((c): RelaunchChoice => ({ label: `${c.displayName} seul`, over: { mode: "direct", participantIds: [c.id] } }))
     .concat(props.selected.length > 1 ? [{ label: `Le débat (${props.selected.length} IA)`, over: { mode: "debate", participantIds: props.selected } }] : []);
   const recent = props.activityEvents.slice(-6).reverse();
   const usageCosts = props.historicalCosts ?? [];

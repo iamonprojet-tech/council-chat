@@ -105,11 +105,19 @@ describe("interface v2 : relancer et corriger la demande", () => {
       const menu = page.getByRole("menu", { name: "Relancer avec" });
       await menu.waitFor();
       assert.equal(await menu.getByRole("menuitem").first().evaluate((el) => el === document.activeElement), true);
+      // Chaque choix dit ce qu'il coûtera, avant d'être pris.
+      assert.match(await menu.getByRole("menuitem").first().textContent(), /^Claude seul\s+(moins de 0,01|environ \d+,\d+)\s\$$/u);
       await page.keyboard.press("Escape");
       await menu.waitFor({ state: "detached" });
       assert.equal(await more.evaluate((el) => el === document.activeElement), true);
+      assert.equal(sends(commands).length, 0);
+      // Tab quitte le menu : il se ferme, il ne reste pas ouvert derrière le focus.
       await more.click();
-      await menu.getByRole("menuitem", { name: "Claude" }).click();
+      await menu.waitFor();
+      await page.keyboard.press("Tab");
+      await menu.waitFor({ state: "detached" });
+      await more.click();
+      await menu.getByRole("menuitem", { name: /^Claude seul/ }).click();
       await page.getByText("Réponse locale du fournisseur simulé.").waitFor();
       const sent = sends(commands)[0];
       assert.deepEqual([sent.mode, sent.participantIds, sent.text], ["direct", ["claude"], "Quel délai pour la pose ?"]);
@@ -134,6 +142,29 @@ describe("interface v2 : relancer et corriger la demande", () => {
       await page.getByText("Un tour est en cours : attendez sa fin ou arrêtez-le.").first().waitFor();
       assert.equal(forks, 0);
       await page.getByRole("button", { name: "Arrêter", exact: true }).click();
+    } finally {
+      await ctx.close();
+    }
+  });
+
+  it("clavier : Tab jusqu'à Arrêter, Échap arrête, la zone de saisie revient", async () => {
+    const commands = [];
+    const { ctx, page } = await open("rl-5", commands);
+    try {
+      await page.locator(".v2-side").getByRole("button", { name: "Nouvelle demande" }).click();
+      const box = page.getByRole("textbox", { name: "Message au conseil" });
+      await box.focus();
+      await page.keyboard.type("E2E_STOP_PROBE au clavier");
+      await page.keyboard.press("Enter");
+      await page.getByText("Génération simulée en cours.").waitFor();
+      const stop = page.getByRole("button", { name: "Arrêter", exact: true });
+      for (let i = 0; i < 8 && !(await stop.evaluate((el) => el === document.activeElement)); i += 1) await page.keyboard.press("Tab");
+      assert.equal(await stop.evaluate((el) => el === document.activeElement), true, "Arrêter atteint au clavier");
+      await page.keyboard.press("Escape");
+      await page.getByRole("button", { name: "Envoyer", exact: true }).waitFor();
+      assert.equal(commands.filter((c) => c.type === "stop").length, 1);
+      assert.equal(await page.getByText("Erreur d'affichage", { exact: false }).count(), 0);
+      await page.getByText("Génération simulée en cours.").waitFor();
     } finally {
       await ctx.close();
     }
