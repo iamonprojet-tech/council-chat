@@ -130,6 +130,22 @@ test("mission : attente d'accord du plan, entrée et sortie", () => {
   assert.deepEqual(got, [run("awaiting_plan_approval"), CHANGED, run("awaiting_plan_approval"), CHANGED, run("executing"), CHANGED]);
 });
 
+test("mission : arrêt conditionnel diffusé seulement s'il s'applique", () => {
+  const r = engine.createEngineRun({ conversation_id: "c", goal: "g" });
+  engine.updateEngineRun(r.id, { status: "awaiting_plan_approval" });
+  got = [];
+  assert.equal(engine.abortEngineRunIfStatus(r.id, "executing", "arrêt"), false);
+  assert.deepEqual(got, [], "statut différent : rien n'est écrit ni diffusé");
+  assert.equal(engine.abortEngineRunIfStatus(r.id, "awaiting_plan_approval", "arrêt"), true);
+  assert.deepEqual(got, [{ type: "engine.run", runId: r.id, status: "aborted" }, CHANGED]);
+  got = [];
+  const e = engine.createEngineRun({ conversation_id: "c", goal: "g" });
+  engine.updateEngineRun(e.id, { status: "executing" });
+  got = [];
+  assert.equal(engine.abortEngineRunIfStatus(e.id, "executing", "arrêt"), true);
+  assert.deepEqual(got, [{ type: "engine.run", runId: e.id, status: "aborted" }], "hors attente d'accord : À valider n'est pas touché");
+});
+
 test("approvals : création, décision, réponse, expirations", () => {
   const a = approvals.createApproval({ kind: "work_order", subject: "s" });
   assert.deepEqual(got, [CHANGED]);
