@@ -193,9 +193,10 @@ consultations va donc dans une **table dédiée, purgée** à l'échéance régl
 reçoit qu'un événement **sans aucune donnée personnelle** : acteur technique non personnel
 (« bureau.team »), type, niveau et jour. **Intégrité du journal nominatif pendant sa
 conservation** : chaque ligne de la table est chaînée par HMAC avec une **clé propre à la
-période** de conservation ; l'audit chaîné enregistre régulièrement la tête de cette chaîne
-(valeur de HMAC, non recalculable sans la clé). Toute réécriture ou suppression d'une ligne
-avant l'échéance casse la vérification. À la purge d'une période, ses lignes **et sa clé** sont
+période** de conservation ; l'audit chaîné enregistre la tête de cette chaîne **dans la même transaction que chaque ajout**
+(valeur de HMAC, non recalculable sans la clé). Toute réécriture ou suppression d'une ligne, y
+compris de la dernière, avant l'échéance casse la vérification (test : suppression de la ligne
+de queue détectée). À la purge d'une période, ses lignes **et sa clé** sont
 détruites : les têtes restées dans l'audit ne permettent plus de retrouver qui a vu qui.
 
 **Écart avec la 023** : le niveau « 3 » de B.2 n'est plus un réglage de l'entreprise ; c'est
@@ -209,10 +210,13 @@ toujours le choix du salarié, travail par travail, retirable (« Partager avec 
    enregistre, horodate et audite ces déclarations, et les montre aux salariés ; il ne peut pas
    les vérifier.
 2. **Délai avant entrée en vigueur** : l'activation, un niveau plus détaillé, l'affichage des
-   quotas ou l'élargissement de la plage ne prennent effet qu'après un délai affiché à chaque
+   quotas, l'élargissement de la plage, **l'attribution du rôle responsable et tout nouveau
+   rattachement responsable → salarié** ne prennent effet qu'après un délai affiché à chaque
    salarié concerné : **15 jours proposés** (valeur de 023 B.5, à valider par le juriste). Pendant
    ce délai, le salarié voit la date d'effet et le nouveau texte de la notice.
-3. Un réglage plus restrictif s'applique tout de suite.
+3. Un réglage plus restrictif s'applique tout de suite (dont le retrait d'un rôle ou d'un
+   rattachement). Test : un nouveau rattachement ne donne aucun accès avant la date d'effet ; son
+   retrait coupe l'accès immédiatement.
 4. **Projets partagés** : créer un projet partagé, y ajouter un membre ou y afficher le nom de
    qui a lancé un travail est un élargissement : mêmes attestations, information des salariés
    dont les travaux deviennent visibles, et même délai, **même si la vue d'équipe est
@@ -257,8 +261,9 @@ Textes à relire par le juriste avant la vente. Ils s'adressent au client : vouv
 
 - **Dans le bureau du salarié** (permanente, discrète, cliquable), **calculée depuis le réglage
   en vigueur**, jamais un texte figé :
-  - vue d'équipe désactivée : « Personne d'autre que vous ne voit vos travaux{, sauf les membres
-    des projets partagés}. » ;
+  - vue d'équipe désactivée : « Aucun autre membre de votre entreprise ne voit vos travaux{, sauf
+    les membres des projets partagés}. Les IA que vous utilisez reçoivent ce que vous leur
+    confiez. » ;
   - activée : « Votre responsable voit {N1 : l'état de vos travaux dans boby et leur nombre | N2 :
     l'état de vos travaux dans boby, leur nombre, le titre du travail en cours et son étape}
     {et votre budget et vos quotas}. Il ne voit ni vos conversations, ni vos projets personnels,
@@ -356,7 +361,7 @@ postérieure à l'avis du CSE.
 | Personnes concernées | salariés titulaires d'un siège boby |
 | Données | nom affiché, avatar choisi, état présent des travaux, nombre par état, {titre et étape (N2)}, budget et quotas, validations soumises, détail des travaux partagés par le salarié, journal des consultations ; **projets partagés** : pour les travaux du projet, état, titre, plan et étapes, chemins de fichiers et outils utilisés, coût du run, {nom de qui a lancé le travail, si l'entreprise l'affiche} |
 | Destinataires | fournisseurs d'IA choisis par le salarié, pour l'exécution de ses travaux seulement (hors vue d'équipe) ; responsables rattachés (selon le niveau) ; membres des projets partagés (travaux du projet seulement) ; administrateurs (liste des sièges : nom affiché et avatar, rôles, rattachements ; aucun poste) |
-| Durées | état présent : non conservé ; journal des consultations : {n} mois puis effacé ; travaux d'un projet partagé : tant que le projet existe, puis {n} mois après son archivage ou sa suppression (à fixer, spec 014) ; un membre retiré perd l'accès tout de suite ; attestations : {durée à fixer} |
+| Durées | vue d'équipe : projection de l'état présent, non conservée ; **données sources** (travaux, leurs états et événements, dans l'espace du salarié) : conservées selon les durées de l'espace du salarié (à fixer, spec 014), jamais exposées en historique dans la vue d'équipe ; journal des consultations : {n} mois puis effacé ; travaux d'un projet partagé : tant que le projet existe, puis {n} mois après son archivage ou sa suppression (à fixer, spec 014) ; un membre retiré perd l'accès tout de suite ; attestations : {durée à fixer} |
 | Transferts hors UE | {selon hébergement et fournisseurs d'IA du salarié — à compléter} |
 | Sécurité | comptes nominatifs, rôles, droits relus à chaque envoi, audit chaîné, minimisation côté serveur |
 | AIPD | {réalisée le … / non requise, motif} — boby fournit description, matrice et garanties |
@@ -433,9 +438,9 @@ Les PR B0 à B6 de la 023 restent valables ; les lignes « S » sont ajoutées p
 | S2 | identité **centralisée** : plus aucune identité codée en dur (les 21 fichiers de la section 8 : moteur, politique MCP, démon d'autonomie, OAuth…), le siège de la session est propagé jusqu'aux runs et aux outils ; test de bout en bout depuis un second siège (une mission lancée par lui s'exécute avec son identité et ses droits, jamais ceux d'un autre) ; et : un seul point dérive `user_id` de la session pour toutes les routes (les 12 fichiers de la section 8 et toute route future) ; en-tête `x-boby-user` ignoré en mode Équipe ; test d'en-tête forgé sur chacune de ces routes (runs, approbations, projets, workflows…) et test qui échoue si un nouveau fichier lit cet en-tête | S1 |
 | S2b | **autorisation par objet** sur chaque liste, lecture et mutation (projets, runs agentiques et moteur, workflows, conversations, validations, fichiers…) : propriétaire, membre autorisé ou refus ; colonne propriétaire ajoutée où elle manque (`engine_runs`) ; **frontière de compte d'entreprise** : chaque siège, projet, adhésion et rattachement appartient à un seul compte d'entreprise, de façon immuable, et toute relation ou recherche entre deux comptes est refusée ; tests croisés entre deux sièges d'un même compte **et** entre deux comptes d'entreprise distincts | S2 |
 | S2c | **routes privilégiées fermées** : matrice exhaustive des routes réservées au propriétaire de la plateforme (terminal, secret maître, sessions, réglages globaux…), refus par défaut pour tout siège d'entreprise, rôle « propriétaire de la plateforme » distinct des rôles de la section 3.2 ; tests par siège | S1 |
-| S2d | **clés et comptes par siège** : chaque appel d'outil ou de connecteur résout les clés du siège authentifié, sans état secret global (`process.env`, adaptateur partagé) ; chaque siège a son propre dossier d'authentification de CLI, et **tout l'état d'un siège** (authentification, espaces de travail, fichiers, dépôts de projets) est derrière une vraie frontière d'isolement : identité système par siège ou conteneur, avec montages limités à ce siège, et sans accès à la base du serveur ; un courtier de secrets seul ou un changement de `HOME` ne suffisent pas (les sorties des IA et des outils ne sont pas fiables, `AGENTS.md`) ; tests concurrents (deux clés témoins, deux comptes de CLI) et test adversarial : un CLI d'un siège tente de lire l'authentification, l'espace de travail d'un autre siège et la base du serveur, et échoue ; **révocation en cours d'exécution** : au retrait d'un membre d'un projet partagé ou à la suppression d'un siège, les exécutions actives concernées sont arrêtées et les montages et secrets retirés (pas seulement au prochain lancement), avec un test adversarial qui retire un membre pendant qu'un de ses CLI lit le projet | S2 |
+| S2d | **clés et comptes par siège** : chaque appel d'outil ou de connecteur résout les clés du siège authentifié, sans état secret global (`process.env`, adaptateur partagé) ; chaque siège a son propre dossier d'authentification de CLI, et **tout l'état d'un siège** (authentification, espaces de travail, fichiers, dépôts de projets) est derrière une vraie frontière d'isolement : identité système par siège ou conteneur, avec montages limités à ce siège, et sans accès à la base du serveur ; un courtier de secrets seul ou un changement de `HOME` ne suffisent pas (les sorties des IA et des outils ne sont pas fiables, `AGENTS.md`) ; tests concurrents (deux clés témoins, deux comptes de CLI) et test adversarial : un CLI d'un siège tente de lire l'authentification, l'espace de travail d'un autre siège et la base du serveur, et échoue ; **révocation en cours d'exécution à la suppression d'un siège** : ses exécutions actives sont arrêtées et ses montages et secrets retirés, avec test adversarial | S2 |
 | B1 (023) | routage WebSocket par destinataire (`sendTo`, abonnement vérifié) | S1 |
-| S3 | projets : propriétaire, projets partagés, membres, sélecteur « visible par … » ; livré gate OFF ; le partage ne s'active qu'après B5 et S5 (attestations, délai, mentions) | S2b, B0 |
+| S3 | projets : propriétaire, projets partagés, membres, sélecteur « visible par … » ; livré gate OFF ; le partage ne s'active qu'après B5 et S5 (attestations, délai, mentions) ; **au retrait d'un membre**, ses exécutions actives sur le projet sont arrêtées et ses montages retirés (frontière de S2d), avec un test adversarial qui retire un membre pendant qu'un de ses CLI lit le projet | S2b, B0 |
 | S2e | **mémoire par siège** : mémoire et conversations appartiennent à un siège ; dans un projet partagé, seule une mémoire explicitement partagée avec le projet est injectée ; test de bout en bout : le contexte envoyé à une IA pour un membre ne contient aucune mémoire ni conversation privée d'un autre membre | S3 |
 | B2 (023) | projection d'équipe minimisée selon la matrice 3.3, schéma strict, liste noire de champs | B1, S3 |
 | S4 | scène par projet partagé (IA et humains du projet) | B2 |
