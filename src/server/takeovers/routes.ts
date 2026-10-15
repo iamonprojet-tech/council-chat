@@ -4,16 +4,18 @@
 //                                      type, puis enregistre la prise en charge ;
 //   GET  /api/takeovers?status=…     → prises en charge de l'utilisateur ;
 //   POST /api/takeovers/:id/done     → « C'est fait » (aucun résultat enregistré).
-// Retrait et enregistrement dans UNE transaction, sans attente entre la
-// vérification et l'écriture : si le retrait échoue, rien n'est enregistré, et
-// deux demandes simultanées ne produisent qu'un seul effet.
+// Vérification, enregistrement puis retrait dans UNE transaction, sans attente
+// entre les deux : si le retrait échoue, rien n'est enregistré, et deux
+// demandes simultanées ne produisent qu'un seul effet. Le retrait vient en
+// dernier : le journal fichier des workflows (écrit par `cancel()`, hors
+// transaction) ne peut plus décrire une annulation ensuite défaite.
 
 import { randomUUID } from "node:crypto";
 import type { FastifyInstance, FastifyRequest } from "fastify";
 import { beginAuditJsonlBuffering, db, discardAuditJsonlBuffer, flushAuditJsonlBuffer, insertAuditEvent } from "../db.ts";
 import { abortRunIfStatus, getRun } from "../agentic/store.ts";
 import { isRunActive } from "../agentic/active_runs.ts";
-import { decideConfirm, getPendingConfirm } from "../mcp/gateway/human_confirm.ts";
+import { getPendingConfirm, revokeConfirm } from "../mcp/gateway/human_confirm.ts";
 import { cancel } from "../workflows/executor.ts";
 import { expireOldProposals, getWorkflow, updateWorkflow } from "../workflows/store.ts";
 import { syncLinkedProjectsForWorkflow } from "../projects/lifecycle.ts";
@@ -36,14 +38,16 @@ export interface Takeover {
 
 class Refusal extends Error {
   readonly code: number;
-  constructor(code: number, message: string) {
+  readonly taken: boolean;
+  constructor(code: number, message: string, taken = false) {
     super(message);
     this.code = code;
+    this.taken = taken;
   }
 }
 
-function refuse(code: number, message: string): never {
-  throw new Refusal(code, message);
+function refuse(code: number, message: string, taken = false): never {
+  throw new Refusal(code, message, taken);
 }
 
 // Une question ou une approbation Telegram attend une réponse de l'utilisateur
@@ -55,23 +59,29 @@ const EXCLUDED: Record<string, string> = {
   broker: "une action externe du courtier se refuse depuis son aperçu",
 };
 
-interface Withdrawn {
+interface Withdrawal {
   title: string;
+  /** Retrait effectif ; lève une Refusal (transaction annulée) s'il n'a pas lieu. */
+  run: () => void;
   after?: () => void;
 }
 
 const GONE = "demande plus en attente";
 
-/** Retire la demande de la file de l'IA ; lève une Refusal sans rien écrire si ce n'est pas possible. */
-const WITHDRAW: Record<string, (id: string, user: string) => Withdrawn> = {
-  // Run en pause : arrêt de la route d'arrêt (atomique), validation pendante refusée.
+/** Vérifie que la demande est encore en attente et à l'utilisateur, et prépare son retrait de la file de l'IA. */
+const WITHDRAW: Record<string, (id: string, user: string) => Withdrawal> = {
+  // Run en pause : arrêt de la route d'arrêt (atomique), validation refusée même déjà accordée.
   agentic_run(id, user) {
     const run = getRun(id) ?? refuse(404, "run introuvable");
     if (run.user_id !== user) refuse(403, "run appartient à un autre utilisateur");
     if (run.status !== "needs_confirm" || isRunActive(id)) refuse(409, GONE);
-    if (!abortRunIfStatus(id, "needs_confirm", TAKEN_REASON)) refuse(409, GONE);
-    if (run.confirm_id) decideConfirm(run.confirm_id, run.user_id, "denied");
-    return { title: run.goal };
+    return {
+      title: run.goal,
+      run: () => {
+        if (!abortRunIfStatus(id, "needs_confirm", TAKEN_REASON)) refuse(409, GONE);
+        if (run.confirm_id) revokeConfirm(run.confirm_id, run.user_id);
+      },
+    };
   },
   // Proposition ou étape à confirmer : arrêt du workflow (validation pendante refusée).
   workflow(id, user) {
@@ -79,9 +89,15 @@ const WITHDRAW: Record<string, (id: string, user: string) => Withdrawn> = {
     const wf = getWorkflow(id) ?? refuse(404, "workflow introuvable");
     if (wf.user_id !== user) refuse(403, "workflow appartient à un autre utilisateur");
     const waiting = wf.status === "pending_approval" || (wf.status === "paused" && wf.confirm_id !== null);
-    if (!waiting || !cancel(id)) refuse(409, GONE);
-    updateWorkflow(id, { error: TAKEN_REASON });
-    return { title: wf.title, after: () => syncLinkedProjectsForWorkflow(getWorkflow(id) ?? wf) };
+    if (!waiting) refuse(409, GONE);
+    return {
+      title: wf.title,
+      run: () => {
+        if (!cancel(id)) refuse(409, GONE);
+        updateWorkflow(id, { error: TAKEN_REASON });
+      },
+      after: () => syncLinkedProjectsForWorkflow(getWorkflow(id) ?? wf),
+    };
   },
   // Plan de mission : refus du plan (la mission ne s'exécute pas).
   engine_plan(id, user) {
@@ -89,10 +105,14 @@ const WITHDRAW: Record<string, (id: string, user: string) => Withdrawn> = {
     const confirm = run.confirm_id ? getPendingConfirm(run.confirm_id) : null;
     if (confirm && confirm.user_id !== user) refuse(403, "mission appartient à un autre utilisateur");
     if (run.status !== "awaiting_plan_approval" || !confirm) refuse(409, GONE);
-    const res = decidePlan(run, user, "denied");
-    if (!res.ok) refuse(409, res.error ?? GONE);
-    updateEngineRun(id, { error: TAKEN_REASON });
-    return { title: run.goal };
+    return {
+      title: run.goal,
+      run: () => {
+        const res = decidePlan(run, user, "denied");
+        if (!res.ok) refuse(409, res.error ?? GONE);
+        updateEngineRun(id, { error: TAKEN_REASON });
+      },
+    };
   },
 };
 
@@ -143,7 +163,7 @@ export function registerTakeoverRoutes(app: FastifyInstance): void {
     try {
       const { takeover, after } = inTransaction(() => {
         if (db.prepare("SELECT 1 FROM human_takeovers WHERE item_key = ? AND status = 'taken'").get(key)) {
-          refuse(409, "déjà pris en charge");
+          refuse(409, "déjà pris en charge", true);
         }
         const w = withdraw(sourceId, user);
         const t: Takeover = {
@@ -153,12 +173,15 @@ export function registerTakeoverRoutes(app: FastifyInstance): void {
         db.prepare(`INSERT INTO human_takeovers (${COLS}, user_id) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`)
           .run(t.id, t.item_key, t.kind, t.source_id, t.title, t.status, t.taken_at, t.done_at, user);
         insertAuditEvent("takeover.taken", "takeovers", { takeover_id: t.id, item_key: key, user_id: user });
+        w.run();
         return { takeover: t, after: w.after };
       });
       after?.();
       return reply.code(201).send({ ok: true, takeover });
     } catch (err) {
-      if (err instanceof Refusal) return reply.code(err.code).send({ ok: false, error: err.message });
+      if (err instanceof Refusal) {
+        return reply.code(err.code).send({ ok: false, error: err.message, ...(err.taken ? { already_taken: true } : {}) });
+      }
       throw err;
     }
   });

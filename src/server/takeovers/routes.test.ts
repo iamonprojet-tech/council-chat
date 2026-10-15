@@ -98,6 +98,13 @@ describe("POST /api/takeovers — types acceptés", () => {
     assert.equal(after.total, before.total - 1, "une prise en charge n'est pas une demande à valider");
   });
 
+  it("run agentique dont l'accord est déjà donné mais pas utilisé : l'accord est révoqué", async () => {
+    const { id, confirmId } = pausedRun();
+    assert.equal(hc.decideConfirm(confirmId, "bibi", "approved").ok, true);
+    assert.equal((await take(`agentic_run:${id}`)).statusCode, 201);
+    assert.equal(hc.getPendingConfirm(confirmId)?.status, "denied", "plus consommable");
+  });
+
   it("proposition de workflow : arrêtée avec son motif, plus comptée", async () => {
     proposal("wf-prop");
     assert.ok(toValidate().ids.includes("workflow:wf-prop"));
@@ -165,7 +172,7 @@ describe("POST /api/takeovers — refus", () => {
     assert.equal((await take(`agentic_run:${first.id}`)).statusCode, 201);
     const again = await take(`agentic_run:${first.id}`);
     assert.equal(again.statusCode, 409);
-    assert.equal(again.json().error, "déjà pris en charge");
+    assert.deepEqual(again.json(), { ok: false, error: "déjà pris en charge", already_taken: true });
     assert.deepEqual(rows(`agentic_run:${first.id}`), ["taken"]);
   });
 
@@ -174,6 +181,7 @@ describe("POST /api/takeovers — refus", () => {
     db.prepare("UPDATE tools_pending_confirm SET status = 'expired' WHERE id = ?").run(confirmId);
     const res = await take(`engine_plan:${id}`);
     assert.equal(res.statusCode, 409);
+    assert.equal(res.json().already_taken, undefined);
     assert.equal(engineStore.getEngineRun(id)!.status, "awaiting_plan_approval");
     assert.deepEqual(rows(`engine_plan:${id}`), []);
   });

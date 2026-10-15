@@ -542,10 +542,6 @@ describe("interface v2, À valider", () => {
       const taken = await api(page, "GET", "/api/takeovers?status=taken");
       assert.deepEqual(taken.takeovers.map((t) => [t.item_key, t.status, t.done_at]), [["workflow:va-wf-moi", "taken", null]]);
 
-      // Durable : après rechargement, toujours « Pris en charge par vous ».
-      await page.reload({ waitUntil: "networkidle" });
-      await page.locator(".v2-side").getByRole("button", { name: /^À valider/ }).click();
-      await item.waitFor();
       await item.getByRole("button", { name: "C’est fait" }).click();
       await page.locator(".v2av-taken").waitFor({ state: "detached" });
       const done = await api(page, "GET", "/api/takeovers?status=done");

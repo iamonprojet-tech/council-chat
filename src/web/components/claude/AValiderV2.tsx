@@ -480,8 +480,12 @@ export function AValiderV2({ onOpen }: AValiderV2Props): React.ReactElement {
   // « Je le fais moi-même » demandé : confirmation courte avant tout envoi.
   const [confirmTake, setConfirmTake] = useState(false);
 
+  // Seule la dernière lecture écrit la liste : une plus ancienne ressusciterait une prise en charge dite faite.
+  const takenGen = useRef(0);
   const loadTaken = useCallback(async () => {
+    const mine = ++takenGen.current;
     const r = await getJson("/api/takeovers?status=taken").catch(() => null);
+    if (mine !== takenGen.current) return;
     const list = r && r.status === 200 ? parseTakeovers(r.body) : null;
     if (list) setTaken(list);
     setTakenErr(list ? null : "Demandes prises en charge illisibles pour l’instant.");
@@ -625,7 +629,8 @@ export function AValiderV2({ onOpen }: AValiderV2Props): React.ReactElement {
     setActionErr(null);
     try {
       const r = await postJson("/api/takeovers", { item_key: current.key });
-      if (r.status === 201) {
+      // 409 « déjà pris en charge » (autre onglet) : la demande a bien quitté la file, comme après un succès.
+      if (r.status === 201 || (r.body as { already_taken?: unknown } | null)?.already_taken === true) {
         setConfirmTake(false);
         done(current.key);
       } else if (shown.current === current.key) {
@@ -644,6 +649,7 @@ export function AValiderV2({ onOpen }: AValiderV2Props): React.ReactElement {
 
   const markDone = async (id: string): Promise<void> => {
     setDoing(id);
+    takenGen.current++;
     try {
       const r = await postJson(`/api/takeovers/${encodeURIComponent(id)}/done`, {});
       // 409 : déjà marquée faite (autre onglet) ; elle quitte la liste aussi.
