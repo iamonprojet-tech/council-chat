@@ -22,6 +22,7 @@ import {
   recordAgentCall,
 } from "../billing/budget.ts";
 import { registerCliRun } from "../cli_hooks/bridge.ts";
+import { killTree } from "../connectors/process.ts";
 
 // 2.3 — pool de reviewers élargi à des lignées DISJOINTES (casse la revue
 // corrélée). Tous disponibles en CLI sur l'hôte (vérifié live) :
@@ -399,6 +400,8 @@ function spawnCapture(
     const child = spawn(bin, args as string[], {
       env: minimalEnv,
       stdio: ["ignore", "pipe", "pipe"],
+      // Groupe dédié : l'arrêt de la mission tue le CLI ET ses descendants.
+      detached: signal !== undefined,
     });
     let stdout = "";
     let resolved = false;
@@ -410,14 +413,14 @@ function spawnCapture(
         reject(new Error(`timeout ${timeoutMs}ms sur ${bin}`));
       }
     }, timeoutMs);
-    // Arrêt de la mission (moteur) : le CLI de revue est tué comme au délai.
+    // Arrêt de la mission (moteur) : tout le groupe du CLI de revue est tué
+    // (SIGKILL), et l'arrêt n'est rendu qu'une fois le processus fermé.
     const onAbort = (): void => {
-      try { child.kill("SIGTERM"); } catch { /* ignore */ }
-      if (!resolved) {
-        resolved = true;
-        clearTimeout(timer);
-        reject(new Error("arrêt demandé"));
-      }
+      if (resolved) return;
+      resolved = true;
+      clearTimeout(timer);
+      child.once("close", () => reject(new Error("arrêt demandé")));
+      killTree(child.pid);
     };
     signal?.addEventListener("abort", onAbort, { once: true });
     child.on("close", () => signal?.removeEventListener("abort", onAbort));
