@@ -322,11 +322,12 @@ export function deriveBureau(src: Sources): BureauView {
   const unattributed: Task[] = [];
   const keyOf = (id: string): string => lookFor(id) ?? id;
   // Un travail est posé chez chacune de ses IA (clé de personnage, sinon id du connecteur) ;
-  // `waiting` : celles dont l'accord est attendu.
+  // `waiting` : celles dont l'accord est attendu, parmi celles qui ont reçu le travail.
   const add = (ids: string[], t: Task, waiting: string[]): void => {
     if (!ids.length) { unattributed.push(t); return; }
-    for (const key of new Set(ids.map(keyOf))) byLook.set(key, [...(byLook.get(key) ?? []), t]);
-    for (const id of waiting) waitingFor.add(keyOf(id));
+    const keys = new Set(ids.map(keyOf));
+    for (const key of keys) byLook.set(key, [...(byLook.get(key) ?? []), t]);
+    for (const key of waiting.map(keyOf)) if (keys.has(key)) waitingFor.add(key);
   };
 
   const engine = (src.engine ?? []).filter((r) => ACTIVE_ENGINE.has(r.status));
