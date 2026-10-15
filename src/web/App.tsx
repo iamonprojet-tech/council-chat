@@ -698,7 +698,8 @@ export function App(): React.ReactElement {
         e.preventDefault();
         toggleCommandPalette();
       }
-      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "f") {
+      // ⌘⇧F appartient au filtre des discussions (v3), pas au mode Focus.
+      if ((e.metaKey || e.ctrlKey) && !e.shiftKey && e.key.toLowerCase() === "f") {
         e.preventDefault();
         // Read latest value via store.getState() pour ne pas dépendre du
         // closure (le useEffect a [] en deps).

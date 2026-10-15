@@ -83,7 +83,8 @@ export interface ClaudeShellProps {
   conversations: Conversation[];
   archivedConversations: Conversation[];
   conversationId: string | null;
-  onSelectConversation: (id: string) => void;
+  /** `false` : la discussion n'a pas pu être chargée. */
+  onSelectConversation: (id: string) => void | Promise<boolean>;
   onCreateConversation: () => void;
   projects: Project[];
   currentProject: Project | null;
@@ -394,8 +395,11 @@ export function ClaudeShell(props: ClaudeShellProps): React.ReactElement {
                     ) : (
                       <button
                         className={`bclaude__conv ${props.conversationId === c.id ? "bclaude__conv--active" : ""}`}
-                        // v3 : la liste est là sur tous les écrans ; choisir une discussion l'ouvre aussi à l'écran.
-                        onClick={() => { props.onSelectConversation(c.id); if (v3) props.onSelectNav("chats"); setSideOpen(false); }}
+                        // v3 : la liste est là sur tous les écrans ; choisir une discussion l'ouvre aussi à l'écran, une fois chargée.
+                        onClick={() => {
+                          setSideOpen(false);
+                          void Promise.resolve(props.onSelectConversation(c.id)).then((ok) => { if (v3 && ok !== false) props.onSelectNav("chats"); });
+                        }}
                         title={c.title}
                       >
                         {/* Colonne de marque réservée même vide (§5.10) : la pastille dit qu'une réponse s'écrit. */}

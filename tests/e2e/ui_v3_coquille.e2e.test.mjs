@@ -40,7 +40,7 @@ describe("interface v3 : coquille", () => {
     const { ctx, page } = await harness.newPage();
     try {
       await createConversation(page, "Devis Lefèvre");
-      await createConversation(page, "Relance facture F-118");
+      const broken = await createConversation(page, "Relance facture F-118");
       await openV3(page, false);
       const nav = page.getByRole("navigation", { name: "Espaces" });
       assert.deepEqual(await nav.getByRole("button").allInnerTexts(), ["Accueil", "À valider", "Discussions", "Travaux", "Bibliothèque"]);
@@ -56,6 +56,8 @@ describe("interface v3 : coquille", () => {
       await page.keyboard.press("ControlOrMeta+Shift+F");
       const filter = page.getByRole("searchbox", { name: /Filtrer les discussions/ });
       assert.equal(await filter.evaluate((el) => el === document.activeElement), true, "⌘⇧F place le curseur dans le filtre");
+      await page.waitForTimeout(300);
+      assert.equal(await page.getByText(/Mode Focus/).count(), 0, "⌘⇧F n'allume pas le mode Focus (⌘F)");
       await page.keyboard.type("lefevre");
       await side.getByText("Relance facture F-118").waitFor({ state: "detached" });
       assert.equal(await side.getByText("Devis Lefèvre").count(), 1);
@@ -65,9 +67,13 @@ describe("interface v3 : coquille", () => {
       assert.equal(await filter.inputValue(), "");
       await side.getByText("Relance facture F-118").waitFor();
 
-      // Choisir une discussion depuis l'Accueil l'ouvre à l'écran.
+      // Choisir une discussion depuis l'Accueil l'ouvre à l'écran ; illisible, on reste où l'on est.
+      await page.route((url) => url.pathname === `/api/conversations/${broken.id}`, (route) => route.fulfill({ status: 500, body: "{}" }));
+      await side.getByText("Relance facture F-118").click();
+      await page.waitForTimeout(800);
+      assert.equal(await nav.getByRole("button", { name: "Accueil" }).getAttribute("aria-current"), "page", "chargement en échec : pas de navigation");
       await side.getByText("Devis Lefèvre").click();
-      assert.equal(await nav.getByRole("button", { name: "Discussions" }).getAttribute("aria-current"), "page");
+      await nav.locator('[aria-current="page"]', { hasText: "Discussions" }).waitFor();
       await nav.getByRole("button", { name: "Accueil" }).click();
 
       await tabs.getByRole("button", { name: "Ma journée" }).click();
