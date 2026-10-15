@@ -1,7 +1,7 @@
 import { lazy, Suspense, useEffect, useMemo, useRef, useState } from "react";
 import { api, type GenerateResult, type Settings } from "./lib/api.ts";
 import { errorMessage } from "./lib/api_error.ts";
-import { connectWs, type WsClient } from "./lib/ws.ts";
+import { connectWs, onServerEvent, type WsClient } from "./lib/ws.ts";
 import {
   matchesConfirmedProjectBinding,
   resolvePersistedProject,
@@ -498,6 +498,7 @@ export function App(): React.ReactElement {
   // Nouvelle demande de l'app Mac : événement `boby:demande` { text, reply, expired } (pris en
   // charge = preventDefault), envoyé comme depuis l'Accueil. `reply` reçoit la conversation et si
   // la demande est partie, ou null si rien n'est parti ; la confirmation du coût se fait ici.
+  // Refus du serveur juste après l'envoi (erreur, tour clos sans message) : `rejected`.
   // `expired()` vrai : l'app a renoncé à attendre, la demande ne doit plus partir.
   const [macAsk, setMacAsk] = useState<{ text: string; reply: (r: unknown) => void; expired: () => boolean } | null>(null);
   useEffect(() => {
@@ -515,7 +516,20 @@ export function App(): React.ReactElement {
     setMacAsk(null);
     if (macAsk.expired()) return;
     const hold = previewAsk(macAsk.text, { mode, participantIds: selected, maxRounds, projectName: currentProject?.name ?? null }).confirm !== null;
-    void askInNew(macAsk.text, macAsk.expired, hold).then(macAsk.reply, () => macAsk.reply(null));
+    void askInNew(macAsk.text, macAsk.expired, hold).then((r) => {
+      if (!r?.sent) return macAsk.reply(r);
+      const done = (rejected: boolean): void => {
+        off();
+        clearTimeout(timer);
+        macAsk.reply(rejected ? { ...r, sent: false, rejected } : r);
+      };
+      const off = onServerEvent((e) => {
+        if (e.type === "message.created" && e.message.conversation_id === r.conversationId) done(false);
+        else if (e.type === "error" || (e.type === "turn.complete" && e.conversationId === r.conversationId)) done(true);
+      });
+      // Rien d'ici là (WebSocket coupée : la commande attend dans la file) : l'app vérifiera.
+      const timer = setTimeout(() => done(false), 5000);
+    }, () => macAsk.reply(null));
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [macAsk, startupReady, featuresRead]);
 

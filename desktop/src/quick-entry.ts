@@ -36,11 +36,11 @@ export function quickEntryBounds(workArea: { x: number; y: number; width: number
   return { x, y, width, height };
 }
 
-/** Texte envoyé : sans blancs autour ; vide ou démesuré (plus qu'une demande) = rien à envoyer. */
+/** Texte envoyé : sans blancs autour ; vide ou au-delà de la limite du serveur (MAX_TEXT) = rien à envoyer. */
 export function quickEntryText(raw: unknown): string | null {
   if (typeof raw !== "string") return null;
   const t = raw.trim();
-  return t && t.length <= 20_000 ? t : null;
+  return t && t.length <= 16_000 ? t : null;
 }
 
 const MODIFIERS = [["Control", "⌃"], ["Alt", "⌥"], ["Shift", "⇧"], ["Command", "⌘"]] as const;
@@ -96,11 +96,11 @@ export function parseSettings(raw: unknown): AppSettings {
   };
 }
 
-/** Réponse de la page boby à `boby:demande` : conversation créée, demande partie ou gardée ; `null` sinon. */
-export function askReply(raw: unknown): { conversationId: string; sent: boolean } | null {
+/** Réponse de la page boby à `boby:demande` : conversation créée, demande partie, gardée ou refusée par le serveur ; `null` sinon. */
+export function askReply(raw: unknown): { conversationId: string; sent: boolean; rejected: boolean } | null {
   const r = raw && typeof raw === "object" ? (raw as Record<string, unknown>) : null;
   return r && typeof r.conversationId === "string" && r.conversationId && typeof r.sent === "boolean"
-    ? { conversationId: r.conversationId, sent: r.sent }
+    ? { conversationId: r.conversationId, sent: r.sent, rejected: r.rejected === true }
     : null;
 }
 

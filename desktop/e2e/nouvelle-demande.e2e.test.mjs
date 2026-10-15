@@ -25,6 +25,7 @@ const ORIGIN = "http://127.0.0.1:8787";
 let harness;
 let app;
 let scratch;
+let sessionCookie;
 
 /** Messages de Bibi enregistrés par le serveur de labo (lecture seule). */
 function userMessages() {
@@ -113,6 +114,7 @@ before(async () => {
   assert.equal(await app.evaluate(({ app: a }) => a.getPath("userData")), userData);
   const session = cookies.find((c) => c.name === "hermes_session");
   assert.ok(session, "cookie de session du labo");
+  sessionCookie = `${session.name}=${session.value}`;
   await app.evaluate(({ session: s }, c) => s.defaultSession.cookies.set({ url: c.url, name: c.name, value: c.value, httpOnly: true }), { url: ORIGIN, name: session.name, value: session.value });
   const main = await mainPage();
   await main.reload();
@@ -199,6 +201,26 @@ describe("app Mac : Nouvelle demande et À valider", { concurrency: 1 }, () => {
     await q.locator("#err button[type=submit]").click();
     await q.locator("#ok").waitFor({ state: "visible", timeout: 15_000 });
     assert.equal(userMessages().filter((m) => m === text).length, 1);
+  });
+
+  it("refus du serveur après l'envoi (aucune IA disponible) : « Non envoyée », pas d'attente sans fin", async () => {
+    const kill = async (killed) => {
+      const r = await fetch(`${ORIGIN}/api/connectors/claude/killswitch`, {
+        method: "POST", headers: { cookie: sessionCookie, origin: ORIGIN, "content-type": "application/json" }, body: JSON.stringify({ killed }),
+      });
+      assert.equal(r.status, 200);
+    };
+    await kill(true);
+    try {
+      const text = "Demande e2e 6 : aucune IA disponible";
+      const r = await submit(text);
+      assert.deepEqual(r, { state: "err", value: text });
+      const q = await quickPage();
+      assert.equal(await q.locator("#err-text").textContent(), "Non envoyée : boby ne l'a pas prise. Raison dans sa fenêtre.");
+      assert.ok(!userMessages().includes(text));
+    } finally {
+      await kill(false);
+    }
   });
 
   it("cible ou coût à confirmer : la demande attend dans le composer de boby, rien n'est envoyé", async () => {

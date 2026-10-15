@@ -20,7 +20,8 @@ test("fenêtre centrée, dans l'écran", () => {
 
 test("texte envoyé : nettoyé, vide ou démesuré refusé", () => {
   assert.equal(quickEntryText("  Bonjour  "), "Bonjour");
-  for (const raw of ["   ", 42, null, "x".repeat(20_001)]) assert.equal(quickEntryText(raw), null);
+  assert.equal(quickEntryText("x".repeat(16_000))?.length, 16_000);
+  for (const raw of ["   ", 42, null, "x".repeat(16_001)]) assert.equal(quickEntryText(raw), null, "au-delà, le serveur la rejetterait");
 });
 
 test("défaut ⌃⌥Espace (⌥Espace est l'espace insécable des claviers français)", () => {
@@ -56,8 +57,9 @@ test("accélérateur contrôlé à la frontière IPC, réglages relus avec défa
 });
 
 test("réponse de la page boby : conversation et demande partie ou gardée, rien d'autre", () => {
-  assert.deepEqual(askReply({ conversationId: "c1", sent: true }), { conversationId: "c1", sent: true });
-  assert.deepEqual(askReply({ conversationId: "c1", sent: false, x: 1 }), { conversationId: "c1", sent: false });
+  assert.deepEqual(askReply({ conversationId: "c1", sent: true }), { conversationId: "c1", sent: true, rejected: false });
+  assert.deepEqual(askReply({ conversationId: "c1", sent: false, x: 1 }), { conversationId: "c1", sent: false, rejected: false });
+  assert.deepEqual(askReply({ conversationId: "c1", sent: false, rejected: true }), { conversationId: "c1", sent: false, rejected: true });
   for (const raw of [null, "sans-reponse", { conversationId: "", sent: true }, { conversationId: "c1" }, { conversationId: 1, sent: true }]) assert.equal(askReply(raw), null, JSON.stringify(raw));
 });
 

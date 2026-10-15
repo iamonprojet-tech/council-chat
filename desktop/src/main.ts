@@ -244,20 +244,28 @@ type SendResult = "envoyee" | "a-confirmer" | "en-attente" | "perdue" | "refusee
 /** Demande partie mais pas encore vue par boby : « Vérifier » la recherche dans cette conversation. */
 let pendingRequest: { origin: string; conversationId: string; text: string; loads: number } | null = null;
 
-/** La demande est enregistrée par boby (GET /api/conversations/:id), relu jusqu'à `ms`. */
-async function received(p: NonNullable<typeof pendingRequest>, ms: number): Promise<boolean> {
+/**
+ * La demande est-elle enregistrée par boby (GET /api/conversations/:id), relu jusqu'à `ms` :
+ * « oui », « non » (constaté dans la dernière réponse) ou « inconnu » (boby n'a pas répondu).
+ */
+async function received(p: NonNullable<typeof pendingRequest>, ms: number): Promise<"oui" | "non" | "inconnu"> {
   const end = Date.now() + ms;
+  let last: "non" | "inconnu" = "inconnu";
   do {
     try {
       const r = await session.defaultSession.fetch(`${p.origin}/api/conversations/${encodeURIComponent(p.conversationId)}`, { credentials: "include", signal: AbortSignal.timeout(5000) });
-      if (r.ok && requestReceived(await r.json(), p.text)) return true;
+      last = "inconnu";
+      if (r.ok) {
+        if (requestReceived(await r.json(), p.text)) return "oui";
+        last = "non";
+      }
     } catch {
-      /* boby injoignable un instant : on relit */
+      last = "inconnu"; // boby injoignable un instant : on relit
     }
     // Une relecture par seconde : boby limite chaque session à 240 requêtes par minute.
     await new Promise((r) => setTimeout(r, 1000));
   } while (Date.now() < end);
-  return false;
+  return last;
 }
 
 /**
@@ -291,32 +299,36 @@ async function sendRequest(text: string): Promise<SendResult> {
   })`).catch(() => "pas-pris");
   if (raw === "pas-pris") return "echec";
   const reply = askReply(raw);
-  if (!reply?.sent) {
-    showMain();
-    return reply ? "a-confirmer" : "refusee";
+  if (reply && (reply.sent || reply.rejected)) {
+    pendingRequest = { origin: target.origin, conversationId: reply.conversationId, text, loads: bobyLoads };
+    if (reply.sent) return checkRequest(text, 8000);
+    // Refus annoncé par boby : jamais enregistrée ; un « refus » qui ne la concernait pas se voit ici.
+    const r = await received(pendingRequest, 3000);
+    if (r === "oui") return (pendingRequest = null), "envoyee";
+    if (r === "inconnu") return "en-attente";
+    pendingRequest = null;
   }
-  pendingRequest = { origin: target.origin, conversationId: reply.conversationId, text, loads: bobyLoads };
-  return checkRequest(text, 8000);
+  showMain();
+  return reply && !reply.rejected ? "a-confirmer" : "refusee";
 }
 
 /**
  * Relit la demande en attente ; « envoyee » dès que boby l'a. Page boby rechargée ou fermée
- * entre-temps sans qu'il l'ait : « perdue », le texte peut repartir sans doublon.
+ * entre-temps (sa file WebSocket perdue) et boby qui répond sans elle : « perdue », le texte
+ * peut repartir sans doublon. Sans réponse de boby, rien n'est tranché : « en-attente ».
  */
 async function checkRequest(text: string, ms: number): Promise<SendResult> {
   const p = pendingRequest;
   if (!p || p.text !== text) return "echec";
-  const lost = (): boolean => bobyLoads !== p.loads;
-  if (!(await received(p, lost() ? 0 : ms))) {
-    if (!lost()) return "en-attente";
-    // Relue une dernière fois après la perte : envoyée juste avant le rechargement, elle compte.
-    if (!(await received(p, 0))) {
-      if (pendingRequest === p) pendingRequest = null;
-      return "perdue";
-    }
+  const lost = bobyLoads !== p.loads;
+  // shortcut: 5 s laissés au serveur pour enregistrer une commande reçue juste avant la perte (il
+  // résout les participants avant d'écrire) ; au-delà, un doublon reste possible.
+  const r = await received(p, lost ? 5000 : ms);
+  if (r === "oui" || (lost && r === "non")) {
+    if (pendingRequest === p) pendingRequest = null;
+    return r === "oui" ? "envoyee" : "perdue";
   }
-  if (pendingRequest === p) pendingRequest = null;
-  return "envoyee";
+  return "en-attente";
 }
 
 // --- Pages locales (choix de la cible, saisie rapide) ---------------------
