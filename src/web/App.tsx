@@ -216,8 +216,10 @@ export function App(): React.ReactElement {
     const expectedProjectId = currentProject?.id ?? null;
     const created = await handleCreateConversation(cancelled);
     if (!created) return false;
-    if (!created.ready || selected.length === 0) setComposerDraft(text);
-    else sendTo(created.id, text, mode === "projet" ? { conversationId: created.id, expectedProjectId } : undefined);
+    if (!created.ready || selected.length === 0) {
+      setComposerDraft(text);
+      pushAlert("Demande non envoyée : elle attend dans le composer.");
+    } else sendTo(created.id, text, mode === "projet" ? { conversationId: created.id, expectedProjectId } : undefined);
     return true;
   };
   const [homeEvent, setHomeEvent] = useState<HomeEvent | null>(null);
@@ -415,6 +417,7 @@ export function App(): React.ReactElement {
       : `Conseil ${hhmm}`;
     // Renseigné dès que la conversation existe et s'affiche, même si une étape suivante échoue.
     let opened: string | null = null;
+    let ready = true;
     try {
       const conv = await api.createConversation(title, mode, currentProject?.id ?? null);
       // Une erreur HTTP revient en JSON sans id : rien n'est ouvert.
@@ -430,14 +433,15 @@ export function App(): React.ReactElement {
       opened = conv.id;
       setDrawer(null);
       if (currentProject?.root_path) {
-        await api.setContext(conv.id, currentProject.root_path);
+        // Dossier refusé (introuvable, hors liste autorisée) : l'Accueil n'envoie pas sans lui.
+        ready = (await api.setContext(conv.id, currentProject.root_path)).ok === true;
         setContextPathState(currentProject.root_path);
       } else {
         setContextPathState(null);
       }
       await reloadConversations();
       setComposerFocusSignal((n) => n + 1);
-      return { id: conv.id, ready: true };
+      return { id: conv.id, ready };
     } catch (e) {
       console.error(e);
       pushAlert("Impossible de créer une nouvelle conversation.");

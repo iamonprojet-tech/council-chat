@@ -168,6 +168,13 @@ describe("interface v2 : nouvelle demande depuis l'Accueil", () => {
       await dialog.getByRole("button", { name: "Annuler" }).click();
       assert.equal(sends(commands).length, 0);
       assert.equal(await ask.inputValue(), "Résumer mes notes");
+
+      // Confirmé, mais toujours aucune IA à qui l'envoyer : la demande attend dans le composer.
+      await ask.press("Enter");
+      await dialog.getByRole("button", { name: "Envoyer" }).click();
+      await page.getByText("Demande non envoyée : elle attend dans le composer.").first().waitFor();
+      await page.waitForFunction(() => document.querySelector(".bclaude__dock textarea")?.value === "Résumer mes notes");
+      assert.equal(sends(commands).length, 0);
     } finally {
       await ctx.close();
     }
