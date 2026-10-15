@@ -3,22 +3,24 @@
 // Un fichier par requête (corps brut application/octet-stream, nom d'origine
 // dans l'en-tête X-File-Name encodé par encodeURIComponent) : pas d'analyseur
 // multipart à ajouter, et l'écran reçoit naturellement une réponse par fichier.
-// Le fichier reste `pending` (message_id NULL) jusqu'à l'envoi qui le désigne
-// (`fileIds` de la commande send) : un dépôt abandonné n'est jamais annoncé.
+// Le corps est écrit en flux sur disque (jamais tamponné en entier), vérifié au
+// fil de l'eau. Le fichier reste `pending` (message_id NULL) jusqu'à l'envoi
+// qui le désigne ; un fichier en attente peut être retiré.
 import { randomUUID } from "node:crypto";
-import { closeSync, constants, lstatSync, mkdirSync, openSync, readSync, realpathSync, unlinkSync, writeFileSync } from "node:fs";
+import { constants, lstatSync, mkdirSync, realpathSync, unlinkSync } from "node:fs";
+import { open } from "node:fs/promises";
 import { join, sep } from "node:path";
+import type { Readable } from "node:stream";
+import { pipeline } from "node:stream/promises";
 import type { FastifyInstance, FastifyReply } from "fastify";
 import { dataRoot } from "./data_root.ts";
 import { db, getConversation } from "./db.ts";
-import { redact } from "./redact.ts";
-import { neutralizeToolOutput, UNTRUSTED_TOOL_OUTPUT_GUARD } from "./security/tool_output_guard.ts";
 
 export const MAX_FILE_BYTES = 20 * 1024 * 1024;
-const MAX_NAME_CHARS = 120;
-const MAX_ANNOUNCED_TEXT_CHARS = 20_000; // par fichier
-const MAX_ANNOUNCED_TOTAL_CHARS = 40_000; // pour tout le tour
 export const MAX_PENDING_FILES = 10;
+const MAX_CONVERSATION_BYTES = 200 * 1024 * 1024; // quotas de docs/AUDIT_CODEX_ATTACHMENTS.md Q3
+const MAX_TOTAL_BYTES = 5 * 1024 * 1024 * 1024;
+const MAX_NAME_CHARS = 120;
 const TEXT_EXTS = new Set(["txt", "md", "csv"]);
 const MIME: Record<string, string> = {
   pdf: "application/pdf",
@@ -31,6 +33,15 @@ const MIME: Record<string, string> = {
   docx: "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
   xlsx: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
 };
+const SIGNATURES: Record<string, number[]> = {
+  pdf: [0x25, 0x50, 0x44, 0x46, 0x2d], // %PDF-
+  png: [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a],
+  jpg: [0xff, 0xd8, 0xff],
+  jpeg: [0xff, 0xd8, 0xff],
+  docx: [0x50, 0x4b, 0x03, 0x04], // zip, puis `word/` dans le contenu
+  xlsx: [0x50, 0x4b, 0x03, 0x04], // zip, puis `xl/` dans le contenu
+};
+const ZIP_MARKER: Record<string, string> = { docx: "word/", xlsx: "xl/" };
 
 interface FileRow {
   id: string;
@@ -43,7 +54,20 @@ interface FileRow {
   created_at: string;
 }
 
-/** Nom affichable sûr : ni séparateur, ni `..`, ni contrôle, ni balise, longueur bornée. */
+class Refused extends Error {
+  status: number;
+  code: string;
+  constructor(status: number, code: string, message: string) {
+    super(message);
+    this.status = status;
+    this.code = code;
+  }
+}
+const typeRefused = () => new Refused(415, "FILE_TYPE_REFUSED", "Type refusé (pdf, txt, md, csv, png, jpg, docx, xlsx)");
+const tooLarge = () => new Refused(413, "FILE_TOO_LARGE", "Fichier trop gros (20 Mo maximum)");
+const quotaFull = () => new Refused(413, "QUOTA_EXCEEDED", "Espace des pièces jointes plein");
+
+/** Nom affichable sûr : ni séparateur, ni `..`, ni contrôle, ni bidi, ni balise, longueur bornée. */
 export function cleanFileName(raw: string): string {
   let name = raw.normalize("NFC").replace(/[\u0000-\u001f\u007f-\u009f\u200e\u200f\u2028-\u202e\u2066-\u2069/\\<>"]/g, "_");
   while (name.includes("..")) name = name.replace(/\.\.+/g, ".");
@@ -56,20 +80,41 @@ export function cleanFileName(raw: string): string {
   return name;
 }
 
-/** Le contenu correspond-il à l'extension annoncée ? Jamais le Content-Type client. */
-function contentMatches(ext: string, buf: Buffer): boolean {
-  const starts = (sig: number[]) => sig.every((b, i) => buf[i] === b);
-  const zip = starts([0x50, 0x4b, 0x03, 0x04]);
-  switch (ext) {
-    case "pdf": return buf.subarray(0, 5).toString("latin1") === "%PDF-";
-    case "png": return starts([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
-    case "jpg": case "jpeg": return starts([0xff, 0xd8, 0xff]);
-    case "docx": return zip && buf.includes("word/");
-    case "xlsx": return zip && buf.includes("xl/");
-    default: // txt, md, csv : UTF-8 valide sans octet nul
-      if (buf.includes(0)) return false;
-      try { new TextDecoder("utf-8", { fatal: true }).decode(buf); return true; } catch { return false; }
-  }
+/**
+ * Vérifie le flux au passage, sans jamais le tamponner en entier : taille,
+ * signature de l'extension (jamais le Content-Type client), UTF-8 valide sans
+ * octet nul pour txt/md/csv, marqueur zip pour docx/xlsx.
+ */
+function checked(ext: string, size: { n: number }) {
+  return async function* (source: AsyncIterable<Buffer>) {
+    const sig = SIGNATURES[ext] ?? [];
+    const marker = ZIP_MARKER[ext] ?? "";
+    const decoder = TEXT_EXTS.has(ext) ? new TextDecoder("utf-8", { fatal: true }) : null;
+    let head = Buffer.alloc(0);
+    let tail = Buffer.alloc(0);
+    let markerSeen = marker === "";
+    for await (const chunk of source) {
+      size.n += chunk.length;
+      if (size.n > MAX_FILE_BYTES) throw tooLarge();
+      if (head.length < sig.length) {
+        head = Buffer.concat([head, chunk.subarray(0, sig.length - head.length)]);
+        if (head.length === sig.length && !sig.every((b, i) => head[i] === b)) throw typeRefused();
+      }
+      if (decoder) {
+        if (chunk.includes(0)) throw typeRefused();
+        try { decoder.decode(chunk, { stream: true }); } catch { throw typeRefused(); }
+      }
+      if (!markerSeen) {
+        const window = Buffer.concat([tail, chunk]);
+        markerSeen = window.includes(marker);
+        tail = window.subarray(-marker.length);
+      }
+      yield chunk;
+    }
+    if (size.n === 0) throw new Refused(400, "FILE_EMPTY", "Fichier vide");
+    if (head.length < sig.length || !markerSeen) throw typeRefused();
+    if (decoder) try { decoder.decode(); } catch { throw typeRefused(); }
+  };
 }
 
 /** Dossier de la discussion sous la racine de données, sans lien symbolique sur le chemin. */
@@ -93,51 +138,61 @@ function publicFile(r: FileRow) {
   return { id: r.id, name: r.original_name, type: r.mime, size: r.size, created_at: r.created_at, message_id: r.message_id };
 }
 
+/** Octets encore disponibles pour cette discussion (et sous le plafond global). */
+function quotaLeft(convId: string): number {
+  const sum = (where: string, ...args: string[]) =>
+    (db.prepare(`SELECT COALESCE(SUM(size), 0) AS n FROM conversation_files ${where}`).get(...args) as { n: number }).n;
+  return Math.min(MAX_CONVERSATION_BYTES - sum("WHERE conversation_id = ?", convId), MAX_TOTAL_BYTES - sum(""));
+}
+
 export function registerConversationFileRoutes(app: FastifyInstance): void {
   app.register(async (scope) => {
-    scope.addContentTypeParser("application/octet-stream", { parseAs: "buffer", bodyLimit: MAX_FILE_BYTES }, (_req, body, done) => done(null, body));
+    // Flux brut : rien n'est lu avant le gestionnaire, qui écrit au fil de l'eau.
+    scope.addContentTypeParser("application/octet-stream", (_req, payload, done) => done(null, payload));
     scope.setErrorHandler((err: { code?: string; statusCode?: number }, _req, reply) => {
-      if (err.code === "FST_ERR_CTP_BODY_TOO_LARGE") return fail(reply, 413, "FILE_TOO_LARGE", "Fichier trop gros (20 Mo maximum)");
       if (err.code === "FST_ERR_CTP_INVALID_MEDIA_TYPE") return fail(reply, 415, "FILE_TYPE_REFUSED", "Envoyer le fichier en application/octet-stream");
       return fail(reply, err.statusCode ?? 500, "UPLOAD_FAILED", "Dépôt impossible");
     });
 
-    scope.post("/api/conversations/:id/files", { bodyLimit: MAX_FILE_BYTES }, async (req, reply) => {
+    scope.post("/api/conversations/:id/files", async (req, reply) => {
       const { id } = req.params as { id: string };
       if (!getConversation(id)) return fail(reply, 404, "CONVERSATION_NOT_FOUND", "Conversation introuvable");
+      if (!String(req.headers["content-type"]).startsWith("application/octet-stream")) {
+        return fail(reply, 415, "FILE_TYPE_REFUSED", "Envoyer le fichier en application/octet-stream");
+      }
+      const declared = Number(req.headers["content-length"] ?? 0);
+      if (declared > MAX_FILE_BYTES) return fail(reply, 413, "FILE_TOO_LARGE", "Fichier trop gros (20 Mo maximum)");
       let name: string;
       try { name = cleanFileName(decodeURIComponent(String(req.headers["x-file-name"] ?? ""))); } catch { name = ""; }
       if (!name) return fail(reply, 400, "FILE_NAME_INVALID", "Nom de fichier invalide");
-      const body = req.body;
-      if (!Buffer.isBuffer(body) || body.length === 0) return fail(reply, 400, "FILE_EMPTY", "Fichier vide");
       const dot = name.lastIndexOf(".");
       const ext = dot > 0 ? name.slice(dot + 1).toLowerCase() : "";
-      if (!MIME[ext] || !contentMatches(ext, body)) {
-        return fail(reply, 415, "FILE_TYPE_REFUSED", "Type refusé (pdf, txt, md, csv, png, jpg, docx, xlsx)");
-      }
+      if (!MIME[ext]) return fail(reply, 415, "FILE_TYPE_REFUSED", "Type refusé (pdf, txt, md, csv, png, jpg, docx, xlsx)");
       const pending = db.prepare("SELECT COUNT(*) AS n FROM conversation_files WHERE conversation_id = ? AND message_id IS NULL").get(id) as { n: number };
       if (pending.n >= MAX_PENDING_FILES) return fail(reply, 409, "TOO_MANY_FILES", `${MAX_PENDING_FILES} fichiers au plus par message`);
+      if (declared > quotaLeft(id)) return fail(reply, 413, "QUOTA_EXCEEDED", "Espace des pièces jointes plein");
+
       const row: FileRow = {
         id: randomUUID(), conversation_id: id, message_id: null, original_name: name,
-        storage_name: `${randomUUID()}.${ext}`, mime: MIME[ext], size: body.length, created_at: new Date().toISOString(),
+        storage_name: `${randomUUID()}.${ext}`, mime: MIME[ext], size: 0, created_at: new Date().toISOString(),
       };
       let path: string | null = null;
       try {
         const target = join(conversationDir(id), row.storage_name);
-        const fd = openSync(target, constants.O_WRONLY | constants.O_CREAT | constants.O_EXCL | constants.O_NOFOLLOW, 0o600);
+        const fh = await open(target, constants.O_WRONLY | constants.O_CREAT | constants.O_EXCL | constants.O_NOFOLLOW, 0o600);
         path = target;
-        try { writeFileSync(fd, body); } finally { closeSync(fd); }
-      } catch {
-        if (path) try { unlinkSync(path); } catch { /* déjà absent */ }
-        return fail(reply, 500, "STORAGE_REFUSED", "Stockage refusé");
-      }
-      try {
+        const size = { n: 0 };
+        await pipeline(req.body as Readable, checked(ext, size), fh.createWriteStream());
+        row.size = size.n;
+        // Relu après écriture : deux dépôts simultanés, ou corps sans Content-Length.
+        if (row.size > quotaLeft(id)) throw quotaFull();
         db.prepare(
           "INSERT INTO conversation_files (id,conversation_id,message_id,original_name,storage_name,mime,size,created_at) VALUES (?,?,?,?,?,?,?,?)",
         ).run(row.id, row.conversation_id, null, row.original_name, row.storage_name, row.mime, row.size, row.created_at);
-      } catch {
-        unlinkSync(path);
-        return fail(reply, 500, "STORAGE_REFUSED", "Stockage refusé");
+      } catch (e) {
+        if (path) try { unlinkSync(path); } catch { /* déjà absent */ }
+        const r = e instanceof Refused ? e : new Refused(500, "STORAGE_REFUSED", "Stockage refusé");
+        return fail(reply, r.status, r.code, r.message);
       }
       return reply.code(201).send({ ok: true, file: publicFile(row) });
     });
@@ -148,47 +203,16 @@ export function registerConversationFileRoutes(app: FastifyInstance): void {
       const rows = db.prepare("SELECT * FROM conversation_files WHERE conversation_id = ? ORDER BY created_at, id").all(id) as unknown as FileRow[];
       return { ok: true, files: rows.map(publicFile) };
     });
-  });
-}
 
-/** Les `maxChars` premiers caractères d'un fichier texte, sans lire au-delà. */
-function readPrefix(path: string, maxChars: number): string {
-  const buf = Buffer.alloc(maxChars * 4 + 4);
-  const fd = openSync(path, constants.O_RDONLY | constants.O_NOFOLLOW);
-  try {
-    const n = readSync(fd, buf, 0, buf.length, 0);
-    return buf.subarray(0, n).toString("utf8");
-  } finally { closeSync(fd); }
-}
-
-/**
- * Rattache au message les fichiers en attente désignés par l'envoi (de cette
- * discussion seulement) et renvoie le bloc qui les annonce aux IA (null s'il
- * n'y en a pas). Une fois rattachés, ils ne sont plus jamais réannoncés.
- */
-export function claimPendingFiles(conversationId: string, messageId: string, fileIds: string[]): string | null {
-  const ids = [...new Set(fileIds)].slice(0, MAX_PENDING_FILES);
-  if (ids.length === 0) return null;
-  const rows = db.prepare(
-    `UPDATE conversation_files SET message_id = ? WHERE conversation_id = ? AND message_id IS NULL AND id IN (${ids.map(() => "?").join(",")}) RETURNING *`,
-  ).all(messageId, conversationId, ...ids) as unknown as FileRow[];
-  if (rows.length === 0) return null;
-  rows.sort((a, b) => a.created_at.localeCompare(b.created_at) || a.id.localeCompare(b.id));
-  let budget = MAX_ANNOUNCED_TOTAL_CHARS;
-  const parts = rows.map((r) => {
-    const name = neutralizeToolOutput(redact(r.original_name).text);
-    const head = `- ${name} (${r.mime}, ${r.size} octets)`;
-    const ext = r.storage_name.slice(r.storage_name.lastIndexOf(".") + 1);
-    if (!TEXT_EXTS.has(ext)) return `${head} : contenu non extrait.`;
-    const max = Math.min(MAX_ANNOUNCED_TEXT_CHARS, budget);
-    if (max === 0) return `${head} : contenu non inclus (limite du tour atteinte).`;
-    let text: string;
-    try { text = readPrefix(join(dataRoot(), "conversation-files", conversationId, r.storage_name), max + 1); } catch { return `${head} : illisible.`; }
-    budget -= Math.min(text.length, max);
-    const cut = text.length > max;
-    const clean = redact(text.slice(0, max)); // jamais un secret reconnu vers les IA
-    const notes = [cut ? `${max} premiers caractères` : "", clean.hits ? "secrets masqués" : ""].filter(Boolean).join(", ");
-    return `${head}${notes ? ` — ${notes}` : ""} :\n<fichier nom="${name}">\n${neutralizeToolOutput(clean.text).replace(/<\/fichier/gi, "<\\/fichier")}\n</fichier>`;
+    // Retrait d'une puce avant l'envoi : seul un fichier encore en attente se retire.
+    scope.delete("/api/conversations/:id/files/:fileId", async (req, reply) => {
+      const { id, fileId } = req.params as { id: string; fileId: string };
+      const row = db.prepare(
+        "DELETE FROM conversation_files WHERE id = ? AND conversation_id = ? AND message_id IS NULL RETURNING storage_name",
+      ).get(fileId, id) as { storage_name: string } | undefined;
+      if (!row) return fail(reply, 404, "FILE_NOT_FOUND", "Fichier introuvable ou déjà envoyé");
+      try { unlinkSync(join(conversationDir(id), row.storage_name)); } catch { /* ligne retirée : fichier resté sans effet */ }
+      return { ok: true };
+    });
   });
-  return `[Fichiers joints à ce message]\n${UNTRUSTED_TOOL_OUTPUT_GUARD}\n${parts.join("\n")}`;
 }

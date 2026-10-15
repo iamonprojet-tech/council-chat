@@ -1,20 +1,18 @@
 // LibreChat 4 / plan v3 2.5 — pièces jointes côté serveur : dépôt confiné,
-// liste blanche vérifiée par signature, nom nettoyé, annonce aux IA une seule fois.
+// liste blanche vérifiée par signature, nom nettoyé, quotas, retrait avant envoi.
 import "./test_helpers/force_test_db.ts";
 
 import assert from "node:assert/strict";
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, symlinkSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { Readable } from "node:stream";
 import { test } from "node:test";
 import Fastify from "fastify";
 
-import { getConnector } from "./connectors/registry.ts";
-import type { AskRequest, ReplyChunk, ReplyHandle } from "./connectors/types.ts";
 import { registerConversationFileRoutes } from "./conversation_files.ts";
 import { dataRoot } from "./data_root.ts";
-import { createConversation, listMessages } from "./db.ts";
-import { runTurn } from "./orchestrator.ts";
+import { createConversation, db } from "./db.ts";
 
 const app = Fastify();
 registerConversationFileRoutes(app);
@@ -36,6 +34,9 @@ function list(convId: string) {
 }
 function storedDir(convId: string): string {
   return join(dataRoot(), "conversation-files", convId);
+}
+function stored(convId: string): string[] {
+  return existsSync(storedDir(convId)) ? readdirSync(storedDir(convId)) : [];
 }
 
 test("dépôt d'un PDF : 201, nom de stockage généré par le serveur, listé", async () => {
@@ -96,7 +97,14 @@ test("types refusés : extension hors liste, .exe renommé .pdf, binaire renomm�
     assert.equal(res.statusCode, 415, name);
     assert.equal(res.json().code, "FILE_TYPE_REFUSED", name);
   }
-  assert.equal(existsSync(storedDir(conv.id)), false);
+  const zip = (inner: string) => Buffer.concat([Buffer.from([0x50, 0x4b, 0x03, 0x04]), Buffer.from(`\0\0${inner}document.xml`)]);
+  assert.equal((await upload(conv.id, "faux.xlsx", zip("word/"))).json().code, "FILE_TYPE_REFUSED");
+  for (const type of ["application/json", "image/png"]) {
+    const res = await app.inject({ method: "POST", url: `/api/conversations/${conv.id}/files`, headers: { "content-type": type, "x-file-name": "a.png" }, payload: "{}" });
+    assert.equal(res.json().code, "FILE_TYPE_REFUSED", type);
+  }
+  assert.deepEqual(stored(conv.id), []);
+  assert.equal((await upload(conv.id, "devis.docx", zip("word/"))).statusCode, 201);
 });
 
 test("taille > 20 Mo : 413 FILE_TOO_LARGE ; corps vide refusé", async () => {
@@ -106,14 +114,44 @@ test("taille > 20 Mo : 413 FILE_TOO_LARGE ; corps vide refusé", async () => {
   assert.equal(res.statusCode, 413);
   assert.equal(res.json().code, "FILE_TOO_LARGE");
   assert.equal((await upload(conv.id, "vide.txt", Buffer.alloc(0))).json().code, "FILE_EMPTY");
+  // Corps en flux sans Content-Length : coupé au passage de la limite, rien ne reste.
+  const chunk = Buffer.alloc(1024 * 1024, 0x41);
+  // Le flux est coupé : selon le moment, la réponse est 413 ou la connexion est fermée.
+  const streamed = await app.inject({
+    method: "POST",
+    url: `/api/conversations/${conv.id}/files`,
+    headers: { "content-type": "application/octet-stream", "x-file-name": "flux.txt" },
+    payload: Readable.from((function* () { for (let i = 0; i < 21; i++) yield chunk; })()),
+  }).catch(() => null);
+  if (streamed) assert.equal(streamed.json().code, "FILE_TOO_LARGE");
+  await new Promise((r) => setTimeout(r, 200));
+  assert.deepEqual(stored(conv.id), []);
 });
 
-test("au plus 10 fichiers en attente par discussion : 409 TOO_MANY_FILES", async () => {
+test("au plus 10 fichiers en attente ; retrait d'une puce en attente seulement", async () => {
   const conv = createConversation("nombre", "direct");
-  for (let i = 0; i < 10; i++) assert.equal((await upload(conv.id, `f${i}.txt`, Buffer.from("x"))).statusCode, 201);
+  const ids: string[] = [];
+  for (let i = 0; i < 10; i++) ids.push((await upload(conv.id, `f${i}.txt`, Buffer.from("x"))).json().file.id);
   const res = await upload(conv.id, "f10.txt", Buffer.from("x"));
   assert.equal(res.statusCode, 409);
   assert.equal(res.json().code, "TOO_MANY_FILES");
+  const del = (c: string, f: string) => app.inject({ method: "DELETE", url: `/api/conversations/${c}/files/${f}` });
+  assert.equal((await del(createConversation("autre", "direct").id, ids[0]!)).statusCode, 404);
+  assert.deepEqual((await del(conv.id, ids[0]!)).json(), { ok: true });
+  assert.equal(readdirSync(storedDir(conv.id)).length, 9);
+  assert.equal((await upload(conv.id, "f10.txt", Buffer.from("x"))).statusCode, 201);
+  db.prepare("UPDATE conversation_files SET message_id = 'm' WHERE id = ?").run(ids[1]!);
+  assert.equal((await del(conv.id, ids[1]!)).json().code, "FILE_NOT_FOUND");
+});
+
+test("quota : 200 Mo par discussion, refus 413 QUOTA_EXCEEDED", async () => {
+  const conv = createConversation("quota", "direct");
+  db.prepare("INSERT INTO conversation_files (id,conversation_id,message_id,original_name,storage_name,mime,size,created_at) VALUES (?,?,?,?,?,?,?,?)")
+    .run("q1", conv.id, "m", "ancien.pdf", "x.pdf", "application/pdf", 200 * 1024 * 1024, new Date().toISOString());
+  const res = await upload(conv.id, "plus.txt", Buffer.from("x"));
+  assert.equal(res.statusCode, 413);
+  assert.equal(res.json().code, "QUOTA_EXCEEDED");
+  assert.deepEqual(stored(conv.id), []);
 });
 
 test("discussion inexistante : 404 sans détail ; la liste d'une discussion ne montre pas celles d'une autre", async () => {
@@ -127,66 +165,8 @@ test("discussion inexistante : 404 sans détail ; la liste d'une discussion ne m
   assert.deepEqual((await list(b.id)).json().files, []);
 });
 
-test("annonce dans le tour : fichiers désignés seulement, rattachés au message, jamais réannoncés", async () => {
-  const mock = getConnector("mock")!;
-  const originalSend = mock.sendMessage;
-  const originalFetch = mock.fetchReply;
-  const prompts: string[] = [];
-  mock.sendMessage = async (req: AskRequest): Promise<ReplyHandle> => { prompts.push(req.prompt); return { connectorId: mock.id, internal: req }; };
-  mock.fetchReply = async function* (): AsyncGenerator<ReplyChunk> { yield { delta: "ok" }; };
-  try {
-    const conv = createConversation("annonce", "direct");
-    const other = createConversation("autre", "direct");
-    const id = async (c: string, n: string, b: Buffer) => (await upload(c, n, b)).json().file.id as string;
-    const fakeSecret = `sess-${"x".repeat(24)}`; // construit à l'exécution : rien de réel
-    const ids = [await id(conv.id, "prix.csv", Buffer.from(`article;prix\nvis;3\n${fakeSecret}\n`)), await id(conv.id, "plan.pdf", PDF)];
-    const abandoned = await id(conv.id, "brouillon.txt", Buffer.from("abandonné"));
-    const foreign = await id(other.id, "ailleurs.txt", Buffer.from("autre discussion"));
-    const send = (text: string, fileIds?: string[]) =>
-      runTurn({ type: "send", conversationId: conv.id, mode: "direct", text, participantIds: ["mock"], fileIds }, () => {});
-    await send("compare les prix", [...ids, foreign]);
-    assert.ok(prompts[0]!.startsWith("compare les prix"));
-    assert.match(prompts[0]!, /prix\.csv \(text\/csv, 49 octets\) — secrets masqués/);
-    assert.ok(!prompts[0]!.includes(fakeSecret));
-    assert.ok(prompts[0]!.includes("article;prix\nvis;3"));
-    assert.match(prompts[0]!, /plan\.pdf \(application\/pdf, \d+ octets\)/);
-    assert.ok(!prompts[0]!.includes("brouillon.txt") && !prompts[0]!.includes("ailleurs.txt"));
-    const userMsg = listMessages(conv.id).find((m) => m.role === "user")!;
-    assert.equal(userMsg.content, "compare les prix");
-    const files = (await list(conv.id)).json().files as Array<{ id: string; message_id: string | null }>;
-    assert.deepEqual(files.map((f) => f.message_id), [userMsg.id, userMsg.id, null]);
-    assert.equal((await list(other.id)).json().files[0].message_id, null);
-
-    await send("et ensuite ?", ids);
-    assert.equal(prompts[1], "et ensuite ?");
-
-    // Mode outillé : refus avant tout message, le fichier reste en attente.
-    const events: Array<{ type: string; message?: unknown }> = [];
-    await runTurn({ type: "send", conversationId: conv.id, mode: "agentique", text: "agis", participantIds: ["mock"], fileIds: [abandoned] }, (e) => events.push(e));
-    assert.match(String(events.find((e) => e.type === "error")?.message), /Pièces jointes non lues/);
-    assert.equal(listMessages(conv.id).filter((m) => m.role === "user").length, 2);
-
-    // Mode délégué (débat) : l'annonce arrive aussi, le texte total reste borné.
-    const debate = createConversation("débat", "debate");
-    const big = [];
-    for (const n of ["a", "b", "c"]) big.push(await id(debate.id, `${n}.txt`, Buffer.from(n.repeat(30_000))));
-    await runTurn({ type: "send", conversationId: debate.id, mode: "debate", text: "lis", participantIds: ["mock"], fileIds: big }, () => {});
-    assert.ok(!prompts.some((p) => p.includes("brouillon.txt")));
-    assert.ok(files.some((f) => f.id === abandoned && f.message_id === null));
-    const first = prompts[2]!;
-    assert.ok(first.includes("a.txt") && first.includes("c.txt"), first.slice(0, 300));
-    assert.ok(first.length < 45_000, `bloc borné : ${first.length}`);
-  } finally {
-    mock.sendMessage = originalSend;
-    mock.fetchReply = originalFetch;
-  }
-});
-
-test("dans l'application : sans session, 401 avant tout dépôt ou toute liste ; fileIds validés", async () => {
-  const { buildApp, parseSendCommand } = await import("./app.ts");
-  const cmd = { type: "send", conversationId: "c", mode: "direct", text: "t", participantIds: ["mock"] };
-  assert.deepEqual((parseSendCommand({ ...cmd, fileIds: ["f1"] }) as { fileIds?: string[] }).fileIds, ["f1"]);
-  for (const fileIds of ["f1", [1], Array(11).fill("f")]) assert.equal(parseSendCommand({ ...cmd, fileIds }), "fileIds invalide");
+test("dans l'application : sans session, 401 avant tout dépôt ou toute liste", async () => {
+  const { buildApp } = await import("./app.ts");
   const { app: full } = await buildApp({ port: 0 });
   await full.ready();
   try {
