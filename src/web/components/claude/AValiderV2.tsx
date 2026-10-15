@@ -427,7 +427,7 @@ export function AValiderV2({ onOpen }: AValiderV2Props): React.ReactElement {
   const [total, setTotal] = useState(0);
   const [questions, setQuestions] = useState<HumanQuestion[]>([]);
   const [err, setErr] = useState<string | null>(null);
-  // Sources secondaires en panne : leurs demandes manquent, on le dit (seul le 404 de la gate courtier est attendu).
+  // Sources secondaires en panne : la liste (/api/day) reste complète, leur détail manque ; on le dit (seul le 404 de la gate courtier est attendu).
   const [missing, setMissing] = useState<string[]>([]);
   const [tab, setTab] = useState<InboxTab>("all");
   const [selected, setSelected] = useState<string | null>(null);
@@ -617,7 +617,7 @@ export function AValiderV2({ onOpen }: AValiderV2Props): React.ReactElement {
       <h1 className="sr-only">À valider</h1>
       {slot && createPortal(<Tabs tab={tab} counts={counts} where="bar" onTab={pick} />, slot)}
       {/* Une erreur prime sur « Rien à valider » : jamais de fausse absence de demandes. */}
-      {items !== null && items.length === 0 && !err && missing.length === 0 ? (
+      {items !== null && items.length === 0 && !err ? (
         <div className="v2av-empty">
           <Inbox aria-hidden="true" />
           <p>{emptyMessage("to_validate")}</p>
@@ -627,7 +627,7 @@ export function AValiderV2({ onOpen }: AValiderV2Props): React.ReactElement {
           <div className="v2av-list">
             <Tabs tab={tab} counts={counts} where="list" onTab={pick} />
             {err && <p className="v2av-alert" role="alert">Impossible de charger les demandes : {err}</p>}
-            {missing.length > 0 && <p className="v2av-alert" role="alert">Source indisponible, liste incomplète : {missing.join(", ")}.</p>}
+            {missing.length > 0 && <p className="v2av-alert" role="alert">Liste complète, mais détail indisponible pour l’instant : {missing.join(", ")}.</p>}
             {items === null ? <p className="v2av-note">Chargement…</p> : visible.length === 0 ? (
               <p className="v2av-note">{tab === "questions" ? "Aucune question en attente." : "Aucune action en attente."}</p>
             ) : (

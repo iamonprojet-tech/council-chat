@@ -640,7 +640,7 @@ describe("interface v2, À valider", () => {
     } });
     try {
       await partial.page.locator(".v2-side").getByRole("button", { name: /^À valider/ }).click();
-      await partial.page.locator(".v2av-alert", { hasText: "Source indisponible, liste incomplète : les actions externes du courtier, les workflows en pause, le détail des questions." }).waitFor();
+      await partial.page.locator(".v2av-alert", { hasText: "Liste complète, mais détail indisponible pour l’instant : les actions externes du courtier, les workflows en pause, le détail des questions." }).waitFor();
       await row(partial.page, "prévenir M. Garnier").click();
       await partial.page.locator(".v2av-decide__note", { hasText: "Question illisible pour l’instant" }).waitFor();
       assert.equal(await partial.page.locator(".v2av-go").count(), 0);
