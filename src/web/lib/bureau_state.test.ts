@@ -63,6 +63,16 @@ test("plusieurs IA : le travail apparaît chez chacune, compté une seule fois",
   assert.equal(v.pendingOther, 0);
 });
 
+test("mission à plusieurs IA dont le run attend : seule l'IA du run attend l'accord", () => {
+  const v = deriveBureau(base({
+    agentic: [{ id: "a", goal: "", model: "openai/gpt-5", agentIds: ["codex"], status: "needs_confirm", iterations: 0, toolCalls: 0, updatedAt: NOW }],
+    engine: [{ id: "e", goal: "Migrer", status: "executing", phase: "execute", agenticRunId: "a", updatedAt: NOW, agentIds: ["claude", "gemini", "codex"] }],
+  }));
+  const st = (key: string) => v.agents.find((x) => x.key === key)!;
+  assert.equal(st("codex").status, "waiting");
+  for (const key of ["claude", "gemini"]) assert.deepEqual([st(key).status, st(key).tasks.map((t) => t.id)], ["working", ["engine:e"]], key);
+});
+
 test("GLM sans personnage : son travail sur sa ligne, sans dessin", () => {
   const v = deriveBureau(base({
     connectors: parseConnectors({ connectors: [conn("glm_api", "GLM")] }),

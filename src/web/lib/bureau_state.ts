@@ -320,13 +320,13 @@ export function deriveBureau(src: Sources): BureauView {
   const byLook = new Map<string, Task[]>();
   const waitingFor = new Set<string>();
   const unattributed: Task[] = [];
-  // Un travail est posé chez chacune de ses IA (clé de personnage, sinon id du connecteur).
-  const add = (ids: string[], t: Task, waiting: boolean): void => {
+  const keyOf = (id: string): string => lookFor(id) ?? id;
+  // Un travail est posé chez chacune de ses IA (clé de personnage, sinon id du connecteur) ;
+  // `waiting` : celles dont l'accord est attendu.
+  const add = (ids: string[], t: Task, waiting: string[]): void => {
     if (!ids.length) { unattributed.push(t); return; }
-    for (const key of new Set(ids.map((id) => lookFor(id) ?? id))) {
-      byLook.set(key, [...(byLook.get(key) ?? []), t]);
-      if (waiting) waitingFor.add(key);
-    }
+    for (const key of new Set(ids.map(keyOf))) byLook.set(key, [...(byLook.get(key) ?? []), t]);
+    for (const id of waiting) waitingFor.add(keyOf(id));
   };
 
   const engine = (src.engine ?? []).filter((r) => ACTIVE_ENGINE.has(r.status));
@@ -341,17 +341,18 @@ export function deriveBureau(src: Sources): BureauView {
     add(r.agentIds, {
       id: `agentic:${r.id}`, surface: "agentic", title: r.goal || "Run agentique", status: waiting ? "attend votre accord" : "en cours",
       target: { nav: "agentic-runs" }, steps: [], detail: steps(r), ...taskCost(r.cost), cancelId: null, at: r.updatedAt,
-    }, waiting);
+    }, waiting ? r.agentIds : []);
   }
   // Missions : planificateurs, IA du run agentique et relecteurs, enregistrés par le serveur.
   for (const r of engine) {
     const run = agentic.find((a) => a.id === r.agenticRunId);
     const waiting = r.status === "awaiting_plan_approval" || (run !== undefined && run.status === "needs_confirm");
     const at = Math.max(r.updatedAt ?? 0, run && run.updatedAt ? run.updatedAt : 0);
+    // Un run en pause : seule son IA attend l'accord, pas les planificateurs ni les relecteurs.
     add(r.agentIds, {
       id: `engine:${r.id}`, surface: "engine", title: r.goal || "Mission", status: waiting ? "attend votre accord" : "en cours",
       target: { nav: "engine-runs" }, steps: engineSteps(r.phase), detail: run ? steps(run) : null, ...taskCost(r.cost), cancelId: null, at: at || null,
-    }, waiting);
+    }, run && run.status === "needs_confirm" ? run.agentIds : waiting ? r.agentIds : []);
   }
   // Workflows : l'IA qui les a proposés, si connue (les étapes sont des outils).
   for (const w of src.workflows ?? []) {
@@ -363,7 +364,7 @@ export function deriveBureau(src: Sources): BureauView {
       target: w.status === "pending_approval" ? { nav: "proposals" } : null,
       steps: w.steps.map((label, i) => ({ label, state: i < w.current ? "done" : i === w.current ? "now" : "todo" })),
       detail: null, ...taskCost(w.cost), cancelId: w.status === "paused" ? w.id : null, at: null,
-    }, w.status === "pending_approval");
+    }, w.status === "pending_approval" ? w.agentIds : []);
   }
 
   // Discussions vues sur le WebSocket.
