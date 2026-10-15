@@ -1,7 +1,8 @@
 // Interface v3, coquille (vague 1.3a du plan v3), contre le vrai serveur de labo :
 // cinq espaces sans sous-listes, onglets en tête des espaces à plusieurs écrans,
 // liste des discussions toujours là avec recherche filtrante (⌘⇧F, Échap la
-// vide), mode Simple sans machinerie ni terminal, mode Expert retenu.
+// vide), mode Simple sans machinerie ni terminal, mode Expert retenu ; barres
+// de 48 et 24 px, arrêt d'urgence dans le menu du pied, la palette et ⌘⇧.
 
 import { strict as assert } from "node:assert";
 import { after, before, describe, it } from "node:test";
@@ -124,6 +125,49 @@ describe("interface v3 : coquille", () => {
       await page.getByRole("navigation", { name: "Espaces" }).getByRole("button", { name: "Travaux" }).click();
       await page.getByRole("navigation", { name: "Écrans de l'espace" }).getByRole("button", { name: "Studio" }).waitFor();
       assert.equal(await page.getByRole("radio", { name: "Expert" }).getAttribute("aria-checked"), "true");
+    } finally {
+      await ctx.close();
+    }
+  });
+
+  it("barres 48 et 24 px ; arrêt d'urgence rangé : menu du pied, ⌘⇧., palette, bandeau seulement quand il est actif", async () => {
+    const { ctx, page } = await harness.newPage();
+    try {
+      await openV3(page, false);
+      assert.equal(Math.round((await page.locator(".bclaude__top").boundingBox()).height), 48);
+      assert.equal(Math.round((await page.locator(".v2-sbar").boundingBox()).height), 24);
+      assert.equal(await page.locator(".bclaude__top .bclaude__halt-btn").count(), 0, "plus d'arrêt d'urgence dans la barre d'outils");
+      assert.equal(await page.getByRole("button", { name: /panneau système/ }).count(), 0, "panneau système en Expert seulement");
+
+      // ⌘⇧. : confirmation ; Échap annule sans rien arrêter.
+      await page.keyboard.press("ControlOrMeta+Shift+Period");
+      const dialog = page.getByRole("dialog", { name: "Tout arrêter ?" });
+      await dialog.waitFor();
+      await page.keyboard.press("Escape");
+      await dialog.waitFor({ state: "detached" });
+      assert.equal(await page.getByText("Arrêt d’urgence actif").count(), 0);
+
+      // Menu du pied : Tout arrêter → confirmé → bandeau.
+      await page.getByRole("button", { name: "Plus d’actions" }).click();
+      await page.getByRole("menuitem", { name: /Tout arrêter/ }).click();
+      await dialog.waitFor();
+      await dialog.getByRole("button", { name: "Tout arrêter" }).click();
+      await page.getByText("Arrêt d’urgence actif : aucune tâche autonome ne démarre.").waitFor();
+      const status = await page.evaluate(async () => (await fetch("/api/autonomy/status", { credentials: "same-origin" })).json());
+      assert.equal(status.halted, true);
+
+      // Lever l'arrêt depuis le bandeau.
+      await page.getByRole("alert").getByRole("button", { name: "Lever l’arrêt" }).click();
+      const lift = page.getByRole("dialog", { name: "Lever l’arrêt d’urgence ?" });
+      await lift.getByRole("button", { name: "Lever l’arrêt" }).click();
+      await page.getByText("Arrêt d’urgence actif").waitFor({ state: "detached" });
+
+      // Palette : l'entrée existe.
+      await page.keyboard.press("ControlOrMeta+k");
+      const palette = page.getByRole("dialog", { name: "Palette de commandes" });
+      await palette.waitFor();
+      await page.keyboard.type("arrêter");
+      await palette.getByText("Tout arrêter").waitFor();
     } finally {
       await ctx.close();
     }

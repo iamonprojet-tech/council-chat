@@ -20,11 +20,12 @@ import { PixelAvatarsContext } from "../PixelAvatar.tsx";
 import { ThreadV2, type RelaunchChoice } from "./ThreadV2.tsx";
 import { V2Me, V2SettingsButton, V2SideNav, V2StatusBar, V2Toolbar, useNewRequestShortcut, useShellStatus } from "./ShellV2.tsx";
 import { chatMeta, conversationTitle, groupRecents, projectLine } from "../../lib/shell_v2.ts";
-import { V3ConvSearch, V3ModeSwitch, V3SideNav, V3SpaceTabs } from "./ShellV3.tsx";
+import { V3ConvSearch, V3ModeSwitch, V3SideNav, V3SpaceTabs, HALT_ALL, V3FootMenu, V3HaltBanner, haltAll, useHaltShortcut } from "./ShellV3.tsx";
 import { filterByTitle, v3Heading } from "../../lib/shell_v3.ts";
 import { EmptyState } from "../ui/empty-state.tsx";
 import { Button } from "../ui/button.tsx";
 import { Tip } from "../ui/tooltip.tsx";
+import { ConfirmHost } from "../ui/confirm-dialog.tsx";
 import { StatusDot as V3StatusDot } from "../ui/status-dot.tsx";
 import type { RoundProgress } from "../../lib/discuter_v2.ts";
 import { Composer, type ComposerSendBinding } from "../Composer.tsx";
@@ -278,6 +279,15 @@ export function ClaudeShell(props: ClaudeShellProps): React.ReactElement {
   const shellStatus = useShellStatus(v2, props.activeNav);
   const newRequest = (): void => { setSideOpen(false); props.onCreateConversation(); };
   useNewRequestShortcut(v2, newRequest);
+  // v3 : « Tout arrêter » depuis le menu du pied, la palette (événement) ou ⌘⇧., toujours confirmé.
+  const halt = (on: boolean): void => { void haltAll(on, shellStatus.setHalted); };
+  useHaltShortcut(v3, () => halt(true));
+  useEffect(() => {
+    if (!v3) return;
+    const onHalt = (): void => halt(true);
+    window.addEventListener(HALT_ALL, onHalt);
+    return () => window.removeEventListener(HALT_ALL, onHalt);
+  });
   // Calcul peu coûteux NON mémoïsé : recompute à chaque render → les buckets
   // "Aujourd'hui/Hier" ne deviennent pas stale si l'app reste ouverte (fix Codex).
   const convList = filterByTitle(showArchived ? archivedForProject : convForProject, v3 ? convQuery : "");
@@ -506,6 +516,7 @@ export function ClaudeShell(props: ClaudeShellProps): React.ReactElement {
             <span style={{ marginLeft: "auto", color: "var(--fg-subtle)", fontSize: 11 }}>{projOpen ? "▾" : "▸"}</span>
             </>)}
           </button>
+          {v3 && <V3FootMenu halted={shellStatus.halted} onHalt={halt} />}
           {v2 && <V2SettingsButton alerts={props.alertCount} active={props.activeNav === "settings"} onClick={() => { props.onSelectNav("settings"); setSideOpen(false); }} />}
           {projOpen && (
             <div className="bclaude__proj-menu" role="menu">
@@ -552,6 +563,7 @@ export function ClaudeShell(props: ClaudeShellProps): React.ReactElement {
             onToggleTheme={() => setDark((v) => !v)}
             onHaltChange={shellStatus.setHalted}
             relabel={v3 ? (h) => v3Heading(props.activeNav, h) : undefined}
+            v3={v3 ? { expert } : undefined}
           />
         ) : (
         <header className="bclaude__top">
@@ -611,6 +623,7 @@ export function ClaudeShell(props: ClaudeShellProps): React.ReactElement {
 
         {/* Le contexte se remplit : on le dit AVANT la troncature, avec la
             sortie de secours à portée de clic (#48, #49). */}
+        {v3 && shellStatus.halted === true && <V3HaltBanner onResume={() => halt(false)} />}
         {v3 && <V3SpaceTabs activeNav={props.activeNav} showPacks={props.showPacks === true} expert={expert} onSelectNav={props.onSelectNav} />}
         {isChat && contexteTendu && props.onSummarizeRestart && (
           <div className="bclaude__ctx-warn" role="status">
@@ -778,6 +791,7 @@ export function ClaudeShell(props: ClaudeShellProps): React.ReactElement {
       {/* Simple : le terminal est masqué, jamais démonté (le démonter fermerait sa session et la commande en cours). */}
       {v3 ? <div style={{ display: terminal ? "contents" : "none" }}>{props.terminalSlot}</div> : props.terminalSlot}
       {props.overlaySlot}
+      {v3 && <ConfirmHost />}
       {props.alertsSlot}
     </div>
   );

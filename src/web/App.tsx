@@ -63,6 +63,7 @@ import { CommandCenter } from "./components/CommandCenter.tsx";
 import { playSuccessSound, playErrorSound, playCooldownSound } from "./lib/sounds.ts";
 import { useUIStore } from "./store/uiStore.ts";
 import { ClaudeShell } from "./components/claude/ClaudeShell.tsx";
+import { HALT_ALL } from "./components/claude/ShellV3.tsx";
 import { classifyWhoami, resolveClassroomAuthGate, resolveV3AuthGate } from "./lib/v3_auth_gate.ts";
 import { takeNavLink, type NavLink } from "./lib/nav_link.ts";
 import { previewAsk } from "./lib/home_ask.ts";
@@ -1786,6 +1787,7 @@ export function App(): React.ReactElement {
               onSwitchMode={(m: Mode) => setMode(m)}
               onExecuteCommand={handleCommand}
               onToggleRightPanel={toggleRightPanel}
+              onHaltAll={uiV3 ? () => window.dispatchEvent(new Event(HALT_ALL)) : undefined}
               onToggleSettings={() => setActiveNav("settings")}
             />
           }

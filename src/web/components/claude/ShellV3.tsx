@@ -1,14 +1,19 @@
 // Interface v3 (réglage `ui.v3.enabled`) : coquille. Cinq espaces sans
 // sous-listes qui poussent, liste des discussions toujours là avec recherche
 // filtrante, onglets en tête des espaces à plusieurs écrans, bascule Simple /
-// Expert dans le pied (SYSTEME v3 §1.1, §4). Les écrans pas encore refaits
+// Expert dans le pied ; arrêt d'urgence dans la palette et le menu du pied,
+// bandeau seulement quand il est actif (SYSTEME v3 §1.1, §4). Les écrans pas encore refaits
 // s'affichent dans cette coquille sans changer.
 
 import { useEffect, useRef, type ComponentType } from "react";
-import { Briefcase, House, Inbox, Library, MessageSquare, Search, SquarePen, type LucideProps } from "lucide-react";
+import { Briefcase, Ellipsis, House, Inbox, Library, MessageSquare, OctagonX, Search, SquarePen, type LucideProps } from "lucide-react";
 import type { NavId } from "../NavDock.tsx";
+import { Button, IconButton } from "../ui/button.tsx";
+import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuShortcut, DropdownMenuTrigger } from "../ui/dropdown-menu.tsx";
 import { SegmentedControl } from "../ui/segmented-control.tsx";
+import { api } from "../../lib/api.ts";
 import { cn } from "../../lib/cn.ts";
+import { confirm } from "../../lib/confirm.ts";
 import { SPACES, inboxBadge, spaceOf, type SpaceId } from "../../lib/shell_v2.ts";
 import { spaceLabel, spaceTabs, v3Entries } from "../../lib/shell_v3.ts";
 
@@ -153,5 +158,79 @@ export function V3ModeSwitch({ expert, onChange }: { expert: boolean; onChange: 
       onChange={(id) => onChange(id === "expert")}
       className="w-full"
     />
+  );
+}
+
+/** Demandé depuis la palette (rendue par App) : la coquille confirme puis arrête. */
+export const HALT_ALL = "boby:halt-all";
+
+/**
+ * Arrêt d'urgence (§1.1) : toujours confirmé ; l'écran ne suit que l'état
+ * renvoyé par le serveur. Un refus s'écrit dans le dialogue, qui reste ouvert.
+ */
+export function haltAll(halt: boolean, onHalted: (halted: boolean) => void): Promise<boolean> {
+  return confirm({
+    title: halt ? "Tout arrêter ?" : "Lever l’arrêt d’urgence ?",
+    description: halt
+      ? "Toute l’autonomie de boby est suspendue : aucune tâche autonome ne démarre et celles en cours s’arrêtent à leur prochaine étape."
+      : "Les tâches autonomes, procédures et routines de boby pourront de nouveau démarrer.",
+    confirmLabel: halt ? "Tout arrêter" : "Lever l’arrêt",
+    doneLabel: halt ? "Arrêté" : "Arrêt levé",
+    destructive: halt,
+    onConfirm: async () => {
+      const r = await api.setAutonomyHalt(halt);
+      if (typeof r.halted !== "boolean") throw new Error(`${r.error ?? "Réponse du serveur illisible"} : rien n’a changé.`);
+      onHalted(r.halted);
+    },
+  });
+}
+
+/** `⌘⇧.` : tout arrêter, avec confirmation (touche physique : `>` sur certains claviers). */
+export function useHaltShortcut(enabled: boolean, run: () => void): void {
+  const latest = useRef(run);
+  latest.current = run;
+  useEffect(() => {
+    if (!enabled) return;
+    const onKey = (e: KeyboardEvent): void => {
+      if ((e.metaKey || e.ctrlKey) && e.shiftKey && e.code === "Period") {
+        e.preventDefault();
+        latest.current();
+      }
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [enabled]);
+}
+
+/** Bandeau seulement quand un arrêt d'urgence est actif. */
+export function V3HaltBanner({ onResume }: { onResume: () => void }): React.ReactElement {
+  return (
+    <div role="alert" className="flex flex-none items-center gap-3 bg-danger-tint px-[clamp(24px,3vw,48px)]! py-2! font-ui text-ui text-ink-1">
+      <OctagonX aria-hidden="true" className="size-4 shrink-0 text-danger" />
+      <span className="flex-1">Arrêt d’urgence actif : aucune tâche autonome ne démarre.</span>
+      <Button size="sm" onClick={onResume}>Lever l’arrêt</Button>
+    </div>
+  );
+}
+
+/** Menu du pied : les actions rares, dont « Tout arrêter ». */
+export function V3FootMenu({ halted, onHalt }: { halted: boolean | null; onHalt: (halt: boolean) => void }): React.ReactElement {
+  return (
+    <DropdownMenu>
+      <DropdownMenuTrigger asChild>
+        <IconButton aria-label="Plus d’actions" icon={<Ellipsis aria-hidden="true" />} size="sm" />
+      </DropdownMenuTrigger>
+      <DropdownMenuContent side="top" align="end">
+        {halted ? (
+          <DropdownMenuItem onSelect={() => onHalt(false)}>
+            <OctagonX aria-hidden="true" />Lever l’arrêt d’urgence
+          </DropdownMenuItem>
+        ) : (
+          <DropdownMenuItem tone="danger" onSelect={() => onHalt(true)}>
+            <OctagonX aria-hidden="true" />Tout arrêter<DropdownMenuShortcut>⌘⇧.</DropdownMenuShortcut>
+          </DropdownMenuItem>
+        )}
+      </DropdownMenuContent>
+    </DropdownMenu>
   );
 }

@@ -318,3 +318,7 @@
 .v3 .bclaude--v2 .bclaude__side-foot > [data-slot="segmented-control"] { flex-basis: 100%; margin-bottom: 4px; }
 /* Onglets qui débordent au téléphone : fondu à droite. */
 @media (max-width: 600px) { .v3 [aria-label="Écrans de l'espace"] { mask-image: linear-gradient(to right, #000 calc(100% - 32px), transparent); } }
+/* Barre d'outils 48 px, barre d'état 24 px (SYSTEME v3 §4). */
+.v3 .bclaude.bclaude--v2 { --v2-sbar-h: 24px; }
+.v3 .bclaude--v2 .bclaude__top { height: 48px; }
+.v3 .v2h-panel { top: 48px; }

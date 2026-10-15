@@ -205,6 +205,8 @@ interface ToolbarProps {
   onHaltChange: (halted: boolean) => void;
   /** v3 : titre et sous-titre aux noms de la v3. */
   relabel?: (h: { title: string; sub: string }) => { title: string; sub: string };
+  /** v3 : arrêt d'urgence rangé (palette, menu du pied) ; panneau système en mode Expert seulement. */
+  v3?: { expert: boolean };
 }
 
 export const TOOLBAR_SLOT = "v2-tbar-slot";
@@ -224,15 +226,15 @@ export function V2Toolbar(props: ToolbarProps): React.ReactElement {
         {/* Commandes propres à l'écran (onglets de « À valider », actions du bureau), rendues par portail. */}
         <div id={TOOLBAR_SLOT} className="v2-tbar__slot" />
         {props.meta && <span className="v2-tbar__meta" data-warn={props.metaWarn}>{props.meta}</span>}
-        <AutonomyHaltButton onChange={props.onHaltChange} />
-        <button
+        {!props.v3 && <AutonomyHaltButton onChange={props.onHaltChange} />}
+        {(!props.v3 || props.v3.expert) && <button
           className="bclaude__icon-btn"
           onClick={props.onToggleSys}
           aria-label={props.sysOpen ? "Masquer le panneau système" : "Afficher le panneau système"}
           aria-pressed={props.sysOpen}
         >
           <BarChart3 size={17} />
-        </button>
+        </button>}
         {/* Mobile seulement : la barre d'état n'y garde que l'information. */}
         <button className="bclaude__icon-btn v2-tbar__theme" onClick={props.onToggleTheme} aria-label={props.dark ? "Passer en thème clair" : "Passer en thème sombre"}>
           {props.dark ? <Sun size={17} /> : <Moon size={17} />}
