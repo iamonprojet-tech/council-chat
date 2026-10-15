@@ -102,6 +102,19 @@ describe("interface v2 : arrêter une réponse", () => {
         await page.locator(".v2-progress").getByText("Claude répond").waitFor();
         assert.match(await page.locator(".v2-progress .v2-elapsed").textContent(), /\d+ s/);
         assert.equal(await page.locator(".alert--progress").count(), 0, "plus de toast d'avancement");
+        // Un toast, posé comme ceux de l'application : hors de la zone de saisie, et pas écrasé au téléphone.
+        const toast = await page.evaluate(() => {
+          const t = document.createElement("div");
+          t.className = "alert";
+          t.textContent = "Codex est en pause après 3 échecs consécutifs : nouvel essai possible dans 30 s.";
+          document.querySelector(".alerts").append(t);
+          const a = t.getBoundingClientRect();
+          const c = document.querySelector(".v2-composer").getBoundingClientRect();
+          t.remove();
+          return { width: a.width, overlap: !(a.bottom <= c.top || a.top >= c.bottom || a.right <= c.left || a.left >= c.right) };
+        });
+        assert.equal(toast.overlap, false);
+        assert.ok(toast.width >= 300, `largeur du toast : ${toast.width}`);
         if (name === "ordinateur") {
           await page.locator(".v2-sbar").getByText("boby répond…").waitFor();
           assert.equal(await page.locator(".v2-sbar").getByText("boby est prêt").count(), 0);
@@ -120,7 +133,7 @@ describe("interface v2 : arrêter une réponse", () => {
     });
   }
 
-  it("Échap ferme d'abord la surcouche, puis arrête ; les toasts ne couvrent pas la zone de saisie", async () => {
+  it("Échap ferme d'abord la surcouche (réglages, menu), puis arrête", async () => {
     const commands = [];
     const { ctx, page } = await openChat(commands);
     try {
@@ -145,20 +158,6 @@ describe("interface v2 : arrêter une réponse", () => {
       assert.equal(await proj.evaluate((el) => el === document.activeElement), true);
       await page.waitForTimeout(300);
       assert.equal(stops(commands).length, 0, "Échap a fermé le menu, rien d'autre");
-
-      // Un toast, posé comme ceux de l'application, ne chevauche pas la zone de saisie.
-      const overlap = await page.evaluate(() => {
-        const alerts = document.querySelector(".alerts");
-        const toast = document.createElement("div");
-        toast.className = "alert";
-        toast.textContent = "Codex en cooldown (quota).";
-        alerts.append(toast);
-        const a = toast.getBoundingClientRect();
-        const c = document.querySelector(".v2-composer").getBoundingClientRect();
-        toast.remove();
-        return !(a.bottom <= c.top || a.top >= c.bottom || a.right <= c.left || a.left >= c.right);
-      });
-      assert.equal(overlap, false);
 
       await box.focus();
       await page.keyboard.press("Escape");

@@ -1,8 +1,8 @@
 // Adapté de LibreChat (MIT, © 2026 LibreChat), client/src/components/Chat/Messages/ScrollButton.tsx @ e1dfc10 — voir THIRD_PARTY_NOTICES.md.
 // « Aller en bas » : n'apparaît que lorsque la fin du fil sort de la vue. Un
 // IntersectionObserver suit la fin du fil (seuil 0,85) ; l'affichage attend
-// 150 ms pour ne pas clignoter pendant un défilement. L'entrée (300 ms) et la
-// sortie (180 ms) passent par des transitions CSS au lieu de react-transition-group.
+// 150 ms pour ne pas clignoter pendant un défilement. L'entrée (200 ms) et la
+// sortie (150 ms) passent par des transitions CSS au lieu de react-transition-group.
 
 import { useEffect, useRef, useState, type RefObject } from "react";
 import { ArrowDown } from "lucide-react";
