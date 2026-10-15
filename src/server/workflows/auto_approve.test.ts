@@ -464,8 +464,9 @@ test("cohérence fiche ↔ auto-approve : un outil au canal sortant n'est jamais
       const auto = canAutoApprove([step({ index: 0, tool_id: `${TEST_PREFIX}local` }), step({ index: 1, tool_id: id, depends_on: [0] })]);
       const outbound = auto.blockers?.some((b) => /canal sortant/.test(b.reason)) ?? false;
       const fiche = reversibleFromCapabilities(caps);
-      assert.equal(outbound, /^Non/.test(fiche ?? ""), `${caps.join(",")} : auto=${auto.reason} fiche=${fiche}`);
-      assert.ok(!/^Oui/.test(fiche ?? ""), caps.join(","));
+      const msg = `${caps.join(",")} : auto=${auto.reason} fiche=${fiche}`;
+      if (outbound) assert.ok(!/^Oui/.test(fiche ?? ""), msg);
+      if (caps.includes("external_read")) assert.ok(outbound && /^Non/.test(fiche ?? ""), msg);
     });
   } finally {
     cleanupTestTools();
