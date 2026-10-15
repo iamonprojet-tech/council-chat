@@ -207,7 +207,9 @@ période** de conservation ; l'audit chaîné enregistre la tête de cette chaî
 suppression d'une ligne au milieu du journal casse la vérification ; une troncature de la fin du
 journal **et** de l'audit (réécriture complète de la base) n'est détectable qu'en deçà du dernier
 ancrage externe de l'audit (point de contrôle WORM horaire décrit par `AGENTS.md`, module
-`src/server/audit_worm_anchor.ts`, livré désactivé). Les consultations postérieures au dernier
+`src/server/audit_worm_anchor.ts` : désactivé par défaut dans le code ; `AGENTS.md` le décrit
+actif en production depuis le 7 juin avec `WORM_R2_ENABLED=true` ; état de production non
+vérifié par cette spec). Les consultations postérieures au dernier
 ancrage peuvent disparaître sans trace : fenêtre de détection documentée, pas de promesse
 au-delà. Tests : modification d'une ligne détectée ; troncature d'une ligne déjà ancrée
 détectée. À la purge d'une période, ses lignes **et sa clé** sont
@@ -378,7 +380,7 @@ postérieure à l'avis du CSE.
 | Personnes concernées | salariés titulaires d'un siège boby |
 | Données | nom affiché, avatar choisi, état présent des travaux, nombre par état, {titre et étape (N2)}, budget et quotas, validations soumises, détail des travaux partagés par le salarié, journal des consultations ; **projets partagés** : pour les travaux du projet, état, titre, plan et étapes, chemins de fichiers et outils utilisés, coût du run, {nom de qui a lancé le travail, si l'entreprise l'affiche} |
 | Destinataires | fournisseurs d'IA et des outils et connecteurs externes utilisés par le salarié, pour l'exécution de ses travaux seulement (hors vue d'équipe) ; responsables rattachés (selon le niveau) ; membres des projets partagés (travaux du projet seulement) ; administrateurs (liste des sièges : nom affiché et avatar, rôles, rattachements ; aucun poste) |
-| Durées | vue d'équipe : projection de l'état présent, non conservée ; **données sources** (travaux, leurs états et événements, dans l'espace du salarié) : conservées selon les durées de l'espace du salarié (à fixer, spec 014), jamais exposées en historique dans la vue d'équipe ; journal des consultations : {n} mois puis effacé ; travaux d'un projet partagé : tant que le projet existe, puis {n} mois après son archivage ou sa suppression (à fixer, spec 014) ; un membre retiré perd l'accès tout de suite ; attestations : {durée à fixer} |
+| Durées | vue d'équipe : projection de l'état présent, non conservée ; **données sources** (travaux, leurs états et événements, dans l'espace du salarié) : conservées selon les durées de l'espace du salarié (à fixer, spec 014), jamais exposées en historique dans la vue d'équipe ; journal des consultations : {n} mois puis effacé ; travaux d'un projet partagé : tant que le projet existe, puis {n} mois après son archivage ou sa suppression (à fixer, spec 014) ; un membre retiré perd tout de suite l'accès aux travaux des autres et garde une vue en lecture seule de ses propres travaux encore visibles des membres ; attestations : {durée à fixer} |
 | Transferts hors UE | {selon hébergement et fournisseurs d'IA du salarié — à compléter} |
 | Sécurité | comptes nominatifs, rôles, droits relus à chaque envoi, audit chaîné, minimisation côté serveur |
 | AIPD | {réalisée le … / non requise, motif} — boby fournit description, matrice et garanties |
@@ -510,6 +512,17 @@ Les PR B0 à B6 de la 023 restent valables ; les lignes « S » sont ajoutées p
    l'entreprise déclare ?
 6. **Q6 — AIPD** : la fournir systématiquement aux clients (proposé), même si le juriste la juge
    non obligatoire ?
+
+**À trancher avant code** (sujets de conception soulevés par la revue Codex, non traités ici) :
+
+7. **Q7 — détection réelle de la troncature** (Codex passe 14, P1) : aujourd'hui l'ancrage WORM
+   écrit la tête de l'audit mais ne la relit ni ne la compare, et peut ancrer un point de
+   contrôle dont la vérification a échoué ; le plan (`docs/PLAN_ATTAQUE_BOBY_2026-2027.md:82`)
+   marque la relecture et le contrôle du verrou comme non faits. Faut-il ajouter à la « Porte »
+   de la section 9 : relecture de l'ancre externe, contrôle du verrou du bucket, alerte et
+   réconciliation en cas d'écart, avant d'ouvrir le mode Équipe ? Sans cela, la garantie du
+   journal des consultations (section 5) reste celle d'un test unitaire, pas d'une détection en
+   production.
 
 ## 12. À faire relire par un juriste avant la vente
 
