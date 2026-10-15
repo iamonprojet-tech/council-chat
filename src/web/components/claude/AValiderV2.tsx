@@ -546,6 +546,8 @@ export function AValiderV2({ onOpen }: AValiderV2Props): React.ReactElement {
     stick.current = null;
     setSelected(nextKey(visible, key));
     setItems((list) => (list ?? []).filter((i) => i.key !== key));
+    // Le total suit la liste tout de suite ; la relecture ci-dessous le resynchronise.
+    setTotal((n) => Math.max(0, n - 1));
     window.dispatchEvent(new Event(DAY_CHANGED));
     // Liste plafonnée par /api/day : relue pour que les demandes masquées remontent.
     void load();
