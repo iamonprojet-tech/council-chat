@@ -371,10 +371,11 @@ test("checkpoint repris distingue une décision refusée d'une expiration réell
     "UPDATE tools_pending_confirm SET expires_at = ? WHERE id = ? AND status = 'pending'",
   ).run(expiredAt, expiredId);
   assert.equal(changed.changes, 1);
+  // S.1 : une validation échue ne détruit plus le workflow ; il reste en pause, à renouveler.
   const expired = await exec.execute("wf-confirm-expired");
   assert.equal(expired.ok, false);
-  assert.equal(expired.error, "validation humaine expirée");
-  assert.equal(store.getWorkflow("wf-confirm-expired")?.status, "cancelled");
+  assert.match(expired.error ?? "", /validation humaine expirée — à renouveler/);
+  assert.equal(store.getWorkflow("wf-confirm-expired")?.status, "paused");
 });
 
 // Régression (audit 2026-08-21) : un workflow resté « running » après un

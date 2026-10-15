@@ -277,4 +277,119 @@ describe("accord lié à l'action vue (POST /api/agentic/runs/:id/approve)", () 
     assert.match(res.json().error, new RegExp(`/api/agentic/runs/${run.id}/approve`));
     assert.equal(getPendingConfirm(confirmation.id)?.status, "pending");
   });
+
+  // S.1 — une confirmation expirée se réémet à l'identique, sans jamais reprendre seule.
+  const reissue = (id: string, payload: Record<string, unknown>, user = "bibi") =>
+    app.inject({ method: "POST", url: `/api/agentic/runs/${id}/reissue-confirm`, headers: { cookie, "x-boby-user": user }, payload });
+  const expire = async (confirmId: string) => {
+    const { db } = await import("../db.ts");
+    db.prepare("UPDATE tools_pending_confirm SET expires_at=? WHERE id=?").run("2000-01-01T00:00:00.000Z", confirmId);
+  };
+
+  it("S.1 : expirée → réémise sous un nouvel identifiant ; l'ancienne reste refusée ; rien ne part avant l'accord", async () => {
+    const { getPendingConfirm } = await import("../mcp/gateway/human_confirm.ts");
+    const { getRun } = await import("./store.ts");
+    const { run, confirmation, shown } = await paused();
+    assert.equal(shown.confirm_reissue_available, false);
+    await expire(confirmation.id);
+    const expired = (await app.inject({ method: "GET", url: `/api/agentic/runs/${run.id}`, headers: { cookie } })).json().run;
+    assert.equal(expired.confirm_reissue_available, true);
+
+    const { addLiveEmit } = await import("../live.ts");
+    const events: unknown[] = [];
+    const unplug = addLiveEmit((e) => { events.push(e); });
+    const res = await reissue(run.id, { confirm_id: confirmation.id });
+    unplug();
+    assert.equal(res.statusCode, 200, res.body);
+    assert.deepEqual(events, [{ type: "agentic.run", runId: run.id, status: "needs_confirm" }, { type: "to_validate.changed" }]);
+    const body = res.json();
+    assert.equal(body.previous_confirm_id, confirmation.id);
+    assert.notEqual(body.run.confirm_id, confirmation.id);
+    // Même action, même empreinte : seule la question est reposée.
+    assert.equal(body.run.action_sha256, shown.action_sha256);
+    assert.deepEqual(body.run.pending_action, shown.pending_action);
+    assert.equal(body.run.confirm_reissue_available, false);
+    assert.equal(body.run.status, "needs_confirm");
+    assert.equal(getPendingConfirm(confirmation.id)?.status, "expired");
+    assert.equal(getPendingConfirm(body.run.confirm_id)?.status, "pending");
+    assert.equal(getRun(run.id)?.status, "needs_confirm");
+    assert.equal(await attempts(run.id), 0);
+
+    // L'ancien identifiant ne décide plus rien, ni ne se réémet une seconde fois.
+    const old = await approve(run.id, { decision: "approved", confirm_id: confirmation.id, action_sha256: shown.action_sha256 });
+    assert.equal(old.statusCode, 409, old.body);
+    assert.equal(old.json().code, "CONFIRM_STALE");
+    const twice = await reissue(run.id, { confirm_id: confirmation.id });
+    assert.equal(twice.statusCode, 409, twice.body);
+    assert.equal(twice.json().code, "CONFIRM_STALE");
+    assert.equal(getPendingConfirm(body.run.confirm_id)?.status, "pending");
+    assert.equal(await attempts(run.id), 0);
+
+    // Seul l'accord explicite sur la nouvelle confirmation reprend le run.
+    const ok = await approve(run.id, { decision: "approved", confirm_id: body.run.confirm_id, action_sha256: body.run.action_sha256 });
+    assert.equal(ok.statusCode, 200, ok.body);
+    assert.equal(await attempts(run.id), 1);
+  });
+
+  it("S.1 : réémettre une confirmation encore valable est refusé (409), sans effet", async () => {
+    const { getPendingConfirm } = await import("../mcp/gateway/human_confirm.ts");
+    const { getRun } = await import("./store.ts");
+    const { run, confirmation } = await paused();
+    const before = getRun(run.id);
+    const res = await reissue(run.id, { confirm_id: confirmation.id });
+    assert.equal(res.statusCode, 409, res.body);
+    assert.equal(res.json().code, "CONFIRM_NOT_EXPIRED");
+    assert.equal(getPendingConfirm(confirmation.id)?.status, "pending");
+    assert.deepEqual(getRun(run.id), before);
+  });
+
+  it("S.1 : propriétaire, état et décision déjà prise, comme les routes existantes", async () => {
+    const { decideConfirm } = await import("../mcp/gateway/human_confirm.ts");
+    const { getRun, updateRun } = await import("./store.ts");
+    assert.equal((await reissue("inconnu", { confirm_id: "x" })).statusCode, 404);
+    const { run, confirmation } = await paused();
+    await expire(confirmation.id);
+    const other = await reissue(run.id, { confirm_id: confirmation.id }, "autre");
+    assert.equal(other.statusCode, 403, other.body);
+    const stale = await reissue(run.id, {});
+    assert.equal(stale.statusCode, 409);
+    assert.equal(stale.json().code, "CONFIRM_STALE");
+    assert.equal(getRun(run.id)?.confirm_id, confirmation.id);
+
+    const closed = await paused();
+    assert.equal(decideConfirm(closed.confirmation.id, "bibi", "denied").ok, true);
+    const res = await reissue(closed.run.id, { confirm_id: closed.confirmation.id });
+    assert.equal(res.statusCode, 409, res.body);
+    assert.equal(res.json().code, "CONFIRM_CLOSED");
+
+    const done = await paused();
+    updateRun(done.run.id, { status: "done", confirm_id: null, pending: null, pending_tool_id: null });
+    const notPaused = await reissue(done.run.id, { confirm_id: done.confirmation.id });
+    assert.equal(notPaused.statusCode, 400);
+    assert.equal(notPaused.json().code, "RUN_NOT_PAUSED");
+  });
+
+  it("S.1 : une confirmation altérée en base n'est pas réémise", async () => {
+    const { db } = await import("../db.ts");
+    const { run, confirmation } = await paused();
+    await expire(confirmation.id);
+    const row = db.prepare("SELECT args_json FROM tools_pending_confirm WHERE id=?").get(confirmation.id) as { args_json: string };
+    db.prepare("UPDATE tools_pending_confirm SET args_json=? WHERE id=?").run(row.args_json.replace("a.txt", "b.txt"), confirmation.id);
+    // Vouée à l'échec : pas annoncée à renouveler.
+    const shownAltered = (await app.inject({ method: "GET", url: `/api/agentic/runs/${run.id}`, headers: { cookie } })).json().run;
+    assert.equal(shownAltered.confirm_reissue_available, false);
+    const res = await reissue(run.id, { confirm_id: confirmation.id });
+    assert.equal(res.statusCode, 409, res.body);
+    assert.equal(res.json().code, "CONFIRM_INVALID");
+
+    // Outil substitué dans la confirmation ET dans le run : l'outil est signé, refusé aussi.
+    const { updateRun } = await import("./store.ts");
+    const swapped = await paused();
+    await expire(swapped.confirmation.id);
+    db.prepare("UPDATE tools_pending_confirm SET tool_id=? WHERE id=?").run("fixture.delete", swapped.confirmation.id);
+    updateRun(swapped.run.id, { pending_tool_id: "fixture.delete" });
+    const sub = await reissue(swapped.run.id, { confirm_id: swapped.confirmation.id });
+    assert.equal(sub.statusCode, 409, sub.body);
+    assert.equal(sub.json().code, "CONFIRM_INVALID");
+  });
 });
