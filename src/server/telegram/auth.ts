@@ -60,7 +60,7 @@ export function loadAllowedUserIds(env: NodeJS.ProcessEnv = process.env): Set<nu
     return null;
   }
   allowedUsers = new Set(
-    raw.split(/[,\s]+/).map((s) => Number(s.trim())).filter((n) => Number.isInteger(n)),
+    raw.split(/[,\s]+/).filter(Boolean).map((s) => Number(s.trim())).filter((n) => Number.isInteger(n)),
   );
   return allowedUsers;
 }
@@ -79,7 +79,7 @@ function getAllowedUserIds(): Set<number> | null {
  *    groupe whitelisté ne suffit alors PAS.
  * Loggue chaque rejet en audit.
  */
-export function isApprovalActorAllowed(opts: { chatType: string; userId: number; chatId: number }): boolean {
+export function isApprovalActorAllowed(opts: { chatType: string; userId: number; chatId: number; context?: string }): boolean {
   const users = getAllowedUserIds();
   const ok = users ? users.has(opts.userId) : opts.chatType === "private" && opts.userId === opts.chatId;
   if (!ok) {
@@ -87,7 +87,7 @@ export function isApprovalActorAllowed(opts: { chatType: string; userId: number;
       chat_id: opts.chatId,
       user_id: opts.userId,
       chat_type: opts.chatType,
-      context: "callback_actor",
+      context: opts.context ?? "callback_actor",
     });
   }
   return ok;
@@ -110,5 +110,5 @@ export function isSenderAllowed(opts: {
     insertAuditEvent("telegram.unauthorized", "system", { chat_id: opts.chatId, context: "no_sender" });
     return false;
   }
-  return isApprovalActorAllowed({ chatType: opts.chatType, userId: opts.userId, chatId: opts.chatId });
+  return isApprovalActorAllowed({ ...opts, userId: opts.userId });
 }
