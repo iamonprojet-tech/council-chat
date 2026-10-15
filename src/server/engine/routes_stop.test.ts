@@ -536,3 +536,31 @@ test("runs agentiques de la mission : pause close et accord révoqué, run encor
   assert.equal(isRunActive(resumed.id), false);
   assert.equal(getRun(orphan.id)!.status, "aborted");
 });
+
+test("enfant sorti en pause après le délai d'arrêt (202) : clos et accord révoqué à sa sortie réelle (constat Codex P1)", async () => {
+  const conv = createConversation("enfant lent", "projet", null);
+  const run = createEngineRun({ conversation_id: conv.id, goal: "enfant lent" });
+  updateEngineRun(run.id, { status: "executing" });
+  const execution = beginEngineExecution();
+  execution.bindRun(run.id);
+  const child = createRun({ user_id: "bibi", conversation_id: `engine:${run.id}`, goal: "outil lent", model: "x" });
+  const tracked = trackActiveRun(child.id, execution.signal);
+  _setStopWaitForTest(1);
+  try {
+    const first = await stopEngineRun(run.id);
+    assert.equal(first.code, 202);
+    // La boucle sort après le délai en persistant une pause (permise malgré l'abort).
+    const confirm = createPendingConfirm({ user_id: "bibi", tool_id: "fs.write", args: {}, risk_level: "high", reason: "test" });
+    updateRun(child.id, { status: "needs_confirm", confirm_id: confirm.id });
+    tracked.release();
+    updateEngineRun(run.id, { status: "aborted" });
+    execution.release();
+    await new Promise((r) => setImmediate(r));
+    assert.equal(getRun(child.id)!.status, "aborted");
+    assert.equal(getPendingConfirm(confirm.id)!.status, "denied");
+  } finally {
+    _setStopWaitForTest(null);
+    tracked.release();
+    execution.release();
+  }
+});

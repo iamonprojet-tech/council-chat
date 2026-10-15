@@ -85,18 +85,24 @@ async function stopChildRuns(missionId: string): Promise<boolean> {
     if (inFlight) await waitAtMost(inFlight);
     if (isRunActive(id)) {
       stillActive = true;
+      // Sorti après le délai (réponse 202), il a pu se mettre en pause : clos à sa sortie réelle.
+      void inFlight?.then(() => closeChildRun(missionId, id));
       continue;
     }
-    const child = getRun(id);
-    if (child?.status === "needs_confirm") {
-      if (abortRunIfStatus(id, "needs_confirm", "arrêté avec sa mission") && child.confirm_id) {
-        revokeConfirm(child.confirm_id, child.user_id);
-      }
-    } else if (child?.status === "running" && findEngineExecution(missionId) === null) {
-      abortRunIfStatus(id, "running", "arrêté avec sa mission : aucune exécution en cours trouvée");
-    }
+    closeChildRun(missionId, id);
   }
   return stillActive;
+}
+
+function closeChildRun(missionId: string, id: string): void {
+  const child = getRun(id);
+  if (child?.status === "needs_confirm") {
+    if (abortRunIfStatus(id, "needs_confirm", "arrêté avec sa mission") && child.confirm_id) {
+      revokeConfirm(child.confirm_id, child.user_id);
+    }
+  } else if (child?.status === "running" && findEngineExecution(missionId) === null) {
+    abortRunIfStatus(id, "running", "arrêté avec sa mission : aucune exécution en cours trouvée");
+  }
 }
 
 /** Plan en attente : mission `aborted` et confirmation refusée dans une même transaction. */
