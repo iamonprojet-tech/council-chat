@@ -279,6 +279,9 @@ export function registerAgenticRoutes(app: FastifyInstance): void {
     if (run.user_id !== user_id) {
       return reply.code(403).send({ ok: false, error: "run appartient à un autre utilisateur" });
     }
+    if (b.strict !== undefined && typeof b.strict !== "boolean") {
+      return reply.code(400).send({ ok: false, code: "INVALID_STRICT", error: "strict : booléen attendu" });
+    }
     if (run.status !== "needs_confirm" || !run.confirm_id || !run.pending || !run.pending_tool_id) {
       return reply.code(400).send({
         ok: false,

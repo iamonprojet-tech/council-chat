@@ -150,6 +150,9 @@ export function registerWorkflowsRoutes(app: FastifyInstance): void {
       if (wf.user_id !== user_id) {
         return reply.code(403).send({ ok: false, error: "workflow appartient à un autre user" });
       }
+      if (b.strict !== undefined && typeof b.strict !== "boolean") {
+        return reply.code(400).send({ ok: false, code: "INVALID_STRICT", error: "strict : booléen attendu" });
+      }
 
       // FAIL-CLOSED (fix audit) : helper partagé — n'approuve que sur "approved"/
       // "approve" explicite (avant : tout sauf "denied"/"reject" → approved).
@@ -232,7 +235,14 @@ export function registerWorkflowsRoutes(app: FastifyInstance): void {
         });
       }
       const shown = strict ? getPendingConfirm(wf.confirm_id) : null;
-      if (strict && (!shown || b.action_sha256 !== confirmActionSha256(shown))) {
+      if (strict && (!shown || shown.status !== "pending")) {
+        return reply.code(409).send({
+          ok: false,
+          code: "CONFIRM_CLOSED",
+          error: `Cette action n'attend plus de décision (${shown?.status ?? "introuvable"}) : elle a expiré ou a déjà été traitée.`,
+        });
+      }
+      if (shown && b.action_sha256 !== confirmActionSha256(shown)) {
         return reply.code(409).send({
           ok: false,
           code: "ACTION_CHANGED",
