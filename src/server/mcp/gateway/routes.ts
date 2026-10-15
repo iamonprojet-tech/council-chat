@@ -176,6 +176,7 @@ export function registerMcpGatewayRoutes(app: FastifyInstance): void {
       conversationId: b.conversationId,
       // Spec 025 §5.2 : contexte `chat` construit par le serveur depuis la requête authentifiée, jamais depuis les arguments.
       origin: { kind: "chat", user_id, conversation_id: b.conversationId, simulation: false, guard_level: "healthy" },
+      direct: true,
     });
     return reply.code(result.status).send(result.body);
   });
