@@ -1,7 +1,7 @@
 // Interface v2, « Nouvelle demande » depuis l'Accueil, contre le vrai serveur de labo
 // (fournisseur simulé, aucune clé) : coût estimé visible avant l'envoi, envoi direct
 // dans une nouvelle conversation, confirmation au-delà du seuil ou coût inconnu,
-// annulation avant le départ, arrêt du tour dans Discuter par le Stop existant.
+// annulation avant le départ, arrêt du tour dans Discuter par Arrêter.
 //
 // Garantie « l'envoi n'autorise rien à lui seul » : la commande WebSocket partie de
 // l'Accueil est comparée à celle du composer dans la même conversation ; elles ne
@@ -52,7 +52,7 @@ const toHome = (page) => page.locator(".v2-side").getByRole("button", { name: /^
 const reply = (page) => page.getByText("Réponse locale du fournisseur simulé.", { exact: true });
 
 describe("interface v2 : nouvelle demande depuis l'Accueil", () => {
-  it("envoi direct : coût visible, une conversation, réponse dans Discuter, même commande que le composer ; arrêt par le Stop existant", async () => {
+  it("envoi direct : coût visible, une conversation, réponse dans Discuter, même commande que le composer ; arrêt par Arrêter", async () => {
     const commands = [];
     const { ctx, page } = await openHome(commands);
     try {
@@ -81,7 +81,7 @@ describe("interface v2 : nouvelle demande depuis l'Accueil", () => {
       const manual = sends(commands)[1];
       assert.deepEqual({ ...home, text: manual.text }, manual, "la commande de l'Accueil est celle du composer");
 
-      // Un tour long lancé de l'Accueil s'arrête dans Discuter, par le Stop du composer.
+      // Un tour long lancé de l'Accueil s'arrête dans Discuter, par Arrêter du composer.
       await toHome(page);
       await ask.fill("E2E_STOP_PROBE depuis l'accueil");
       await ask.press("Enter");
@@ -94,8 +94,8 @@ describe("interface v2 : nouvelle demande depuis l'Accueil", () => {
       assert.equal(sends(commands).length, 3);
       assert.equal(await ask.inputValue(), "Une autre demande");
       await page.locator(".v2-side").getByRole("button", { name: "Discuter", exact: true }).click();
-      await page.getByRole("button", { name: "Stop", exact: true }).click();
-      await page.getByRole("button", { name: /^(Stop|Arrêt en cours…)$/ }).waitFor({ state: "hidden" });
+      await page.getByRole("button", { name: "Arrêter", exact: true }).click();
+      await page.getByRole("button", { name: /^(Arrêter|Arrêt en cours…)$/ }).waitFor({ state: "hidden" });
       const stops = commands.filter((c) => c.type === "stop");
       assert.equal(stops.length, 1);
       assert.equal(stops[0].conversationId, sends(commands)[2].conversationId);

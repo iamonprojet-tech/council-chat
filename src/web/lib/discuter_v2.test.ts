@@ -2,7 +2,7 @@ import { strict as assert } from "node:assert";
 import { test } from "node:test";
 
 import type { ConsensusCard } from "./consensus_card.ts";
-import { councilView, consensusView, groupTurns, judgeName, messageTime, roundBreak, routeCost, routeLabel } from "./discuter_v2.ts";
+import { councilView, consensusView, formatElapsed, groupTurns, judgeName, messageTime, progressText, roundBreak, routeCost, routeLabel } from "./discuter_v2.ts";
 import type { Message } from "./types.ts";
 
 let seq = 0;
@@ -123,4 +123,22 @@ test("routeCost : l'estimation existante, rien sans participant", () => {
   assert.equal(routeCost({ ...base, mode: "direct", participantIds: ["mock"] }), "moins de 0,01 $");
   // 3 IA en débat : 10 appels × 700 jetons de sortie au tarif Claude (0,000015 $) = 0,105 $.
   assert.equal(routeCost({ ...base, participantIds: ["claude", "claude", "claude"] }), "environ 0,11 $");
+});
+
+test("progressText : tour du débat, qui répond, sans jargon", () => {
+  const streaming = msg({ status: "streaming" });
+  const done = msg({ author_id: "codex", author_name: "Codex" });
+  assert.equal(progressText(null, []), "boby prépare la réponse");
+  assert.equal(progressText(null, [streaming]), "Claude répond");
+  assert.equal(progressText({ round: 1, total: 3 }, [streaming, msg({ author_name: "Gemini", status: "pending" }), done]), "1er tour · 2 IA répondent");
+  assert.equal(progressText({ round: 2, total: 3 }, [done]), "2e tour · boby prépare la réponse");
+  // Discussion ouverte : un seul « tour » sans nombre d'IA, on ne l'annonce pas.
+  assert.equal(progressText({ round: 1, total: 0 }, [streaming]), "Claude répond");
+});
+
+test("formatElapsed : secondes, puis minutes, puis heures", () => {
+  assert.equal(formatElapsed(0), "0 s");
+  assert.equal(formatElapsed(12), "12 s");
+  assert.equal(formatElapsed(65), "1 min 05");
+  assert.equal(formatElapsed(3600 + 120), "1 h 02");
 });

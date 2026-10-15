@@ -82,6 +82,10 @@ Budget : eval cost-stop $10, Spheron $0.88/h, H24 ≥60M tokens/mois 30j.
 
 ## 7. JOURNAL
 
+### 2026-10-15 soir — Discuter v2 : Arrêter qui marche (vague 0.1 du plan v3)
+Quoi : Arrêter remplace Envoyer à la même place (le bouton « Stop » à côté était recouvert par le toast d'avancement) ; l'avancement devient une ligne du fil (« 1er tour · Claude répond · 12 s ») ; les toasts v2 passent en haut au centre ; Échap arrête seulement si aucune surcouche n'est ouverte ; barre d'état « boby répond… » ; bouton « Aller en bas ». Logique de `ScrollButton.tsx` et `Elapsed.tsx` reprise de LibreChat (MIT, notice ajoutée).
+Pourquoi : P0 mesuré (`elementFromPoint` au centre de Stop = le toast). Limite connue : l'état « occupé » reste global à l'application, pas par discussion.
+
 ### 2026-10-15 — Fiche serveur obligatoire avant d'approuver dans l'écran À valider v2 (runs agentiques, plans de mission)
 Quoi : `GET /api/day/fiche/:key` (clés de `/api/day`) renvoie une fiche établie côté serveur (`src/server/day/fiche.ts`, module pur) : ce qui va se passer, cible, coût, réversible, préparé par, aperçu ; `null` = « inconnu », rien n'est déduit d'un nom d'outil (réversible « non » seulement sur capacité `irreversible`/`monetary` déclarée, « oui » seulement pour un outil déclaré en lecture seule ; cible seulement pour un schéma d'arguments connu). L'écran À valider (v2) affiche ces six lignes pour ces deux types et n'approuve pas sans la fiche de la confirmation affichée. Autres types : 422 « fiche non disponible pour ce type », affichage inchangé.
 Pourquoi : exigence de Bibi, les faits étaient fabriqués côté client. PR #254 (`feat/fiche-demande-20261015`). Hors périmètre, à trancher : workflows (PR suivante) ; les panneaux historiques « Runs agentiques » et « Missions » approuvent encore sans fiche.

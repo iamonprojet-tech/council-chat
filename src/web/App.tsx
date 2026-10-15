@@ -1571,12 +1571,14 @@ export function App(): React.ReactElement {
               onToggleSettings={() => setActiveNav("settings")}
             />
           }
+          roundProgress={roundProgress}
           alertsSlot={
             // Les toasts (erreurs, cooldowns, refus de commande) apparaissaient
             // et disparaissaient sans qu'un lecteur d'écran en dise un mot
             // (audit ticket unique 2026-08-10, P2 #28).
             <div className="alerts" role="status" aria-live="polite">
-              {roundProgress && (
+              {/* v2 : l'avancement est une ligne du fil, le toast recouvrait Arrêter. */}
+              {roundProgress && !uiV2 && (
                 <div className="alert alert--progress" role="status" aria-live="polite">
                   <span className="spinner-mini" /> {roundProgress.label} ({roundProgress.round}/3){roundProgress.total > 0 ? ` — agent ${Math.min(roundProgress.done + 1, roundProgress.total)}/${roundProgress.total}` : ""}
                 </div>

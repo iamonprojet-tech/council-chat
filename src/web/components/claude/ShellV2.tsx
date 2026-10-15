@@ -242,6 +242,8 @@ export function V2Toolbar(props: ToolbarProps): React.ReactElement {
 
 interface StatusBarProps {
   health: ShellHealth;
+  /** Un tour tourne : « boby répond… » plutôt que « prêt ». */
+  busy: boolean;
   ready: number;
   total: number;
   budget: ShellStatus["budget"];
@@ -251,7 +253,7 @@ interface StatusBarProps {
 }
 
 export function V2StatusBar(props: StatusBarProps): React.ReactElement {
-  const state = statusLine(props.health);
+  const state = statusLine(props.health, props.busy);
   const [aiStrong, aiRest] = aiAvailability(props.ready, props.total);
   const StateIcon = state.ok ? CircleCheck : CircleAlert;
   return (

@@ -20,6 +20,7 @@ import { PixelAvatarsContext } from "../PixelAvatar.tsx";
 import { ThreadV2 } from "./ThreadV2.tsx";
 import { V2Me, V2SettingsButton, V2SideNav, V2StatusBar, V2Toolbar, useNewRequestShortcut, useShellStatus } from "./ShellV2.tsx";
 import { chatMeta, conversationTitle, groupRecents, projectLine } from "../../lib/shell_v2.ts";
+import type { RoundProgress } from "../../lib/discuter_v2.ts";
 import { Composer, type ComposerSendBinding } from "../Composer.tsx";
 import { isConnectorSelectable, selectableConnectorIds } from "../../lib/connector_selection.ts";
 import { formatEstimatedUsd } from "../../lib/pricing.ts";
@@ -118,6 +119,8 @@ export interface ClaudeShellProps {
   overlaySlot?: ReactNode;
   /** Toasts d'alerte — même raison (sinon ils gardent le style sombre legacy). */
   alertsSlot?: ReactNode;
+  /** v2 : avancement du débat en cours, montré dans le fil plutôt qu'en toast. */
+  roundProgress?: RoundProgress | null;
   /** Plafond de contexte du mode courant, en caractères (#48). */
   contextBudgetChars?: number;
   /** Repart d'une conversation neuve amorcée par un résumé (#48 / #49). */
@@ -511,7 +514,7 @@ export function ClaudeShell(props: ClaudeShellProps): React.ReactElement {
                         fil d'Ariane, d'où le rendu hors écran. */}
                     <h1 className="sr-only">{currentConvTitle}</h1>
                     {v2
-                      ? <ThreadV2 messages={props.messages} onFork={props.onForkMessage} />
+                      ? <ThreadV2 messages={props.messages} onFork={props.onForkMessage} busy={props.busy} progress={props.roundProgress} />
                       : <ChatThread messages={props.messages} onFork={props.onForkMessage} />}
                   </>
                 )}
@@ -562,6 +565,7 @@ export function ClaudeShell(props: ClaudeShellProps): React.ReactElement {
         {v2 && (
           <V2StatusBar
             health={{ wsConnected: props.wsConnected, halted: shellStatus.halted, degraded: shellStatus.degraded }}
+            busy={props.busy}
             ready={okCount}
             total={total}
             budget={shellStatus.budget}
