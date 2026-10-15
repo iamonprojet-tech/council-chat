@@ -60,7 +60,8 @@ test("au poste qui tape : une tâche en cours ; bulle = titre court", () => {
   assert.equal(claude.tasks[0].detail, "1 itération, 2 appels d'outils");
   assert.deepEqual(claude.tasks[0].target, { nav: "agentic-runs" });
   assert.equal(v.agents.find((a) => a.key === "codex")!.status, "idle");
-  assert.equal(v.agents.find((a) => a.key === "codex")!.bubble, "disponible");
+  assert.equal(v.agents.find((a) => a.key === "codex")!.bubble, "aucune tâche suivie");
+  assert.equal(v.agents.find((a) => a.key === "codex")!.line, "Aucune tâche suivie : connectée, prête pour une demande");
 });
 
 test("à la porte du chef : une demande à valider vient d'elle", () => {

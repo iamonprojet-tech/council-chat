@@ -65,6 +65,7 @@ test("councilView : débat en cours, l'onglet suit la dernière IA ; juge absent
   assert.equal(v.note, null);
   assert.equal(v.current, "gemini");
   assert.equal(v.opinions[0].judge, false);
+  assert.equal(judgeName(synth), "Kimi", "le nom vient de l'auteur réel de la synthèse");
   // Une vérification (rôle juge hors round 3) n'est pas une synthèse.
   assert.equal(councilView([msg({ role: "judge", author_id: "verify-codex", round: 0 })]), null);
 });

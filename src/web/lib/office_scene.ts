@@ -131,8 +131,8 @@ export function route(from: Spot, to: Spot): Pt[] {
   return [[from.x, from.y], ...out, ...entry(to), [to.x, to.y]];
 }
 
-/** Vitesse de marche (pixels logiques par ms) : deux fois la maquette, un trajet dure quelques secondes. */
-export const WALK_SPEED = 0.06;
+/** Durée d'un trajet (ms), quelle que soit la distance : bref et décoratif, l'état est déjà affiché (spec 023 §A.4). */
+export const WALK_MS = 400;
 
 export function routeLength(pts: Pt[]): number {
   let d = 0;
@@ -151,7 +151,7 @@ export interface Pose2D {
 
 /** Position sur le trajet après `elapsed` ms ; à l'arrivée, la pose de la place. */
 export function walkAt(pts: Pt[], to: Spot, elapsed: number): Pose2D {
-  let d = elapsed * WALK_SPEED;
+  let d = (elapsed / WALK_MS) * routeLength(pts);
   for (let i = 1; i < pts.length; i++) {
     const [x0, y0] = pts[i - 1], [x1, y1] = pts[i];
     const seg = Math.hypot(x1 - x0, y1 - y0);
@@ -222,7 +222,7 @@ export function moveTo(m: Motion | undefined, spot: Spot, now: number, animate: 
 
 /** Encore en chemin à l'instant `now` ? */
 export function isWalking(m: Motion, now: number): boolean {
-  return m.path !== null && (now - m.start) * WALK_SPEED < routeLength(m.path);
+  return m.path !== null && now - m.start < WALK_MS;
 }
 
 /** Pose à l'instant `now` (`null` : scène figée, personnage à sa place). */

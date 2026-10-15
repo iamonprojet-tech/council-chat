@@ -439,9 +439,9 @@ export function deriveBureau(src: Sources): BureauView {
         break;
       }
       case "idle":
-        bubble = "disponible";
+        bubble = "aucune tâche suivie";
         // Connectée et prête à recevoir une demande ; seules les tâches que boby suit sont connues.
-        line = "Disponible : prête pour une demande, aucune tâche suivie par le bureau";
+        line = "Aucune tâche suivie : connectée, prête pour une demande";
         break;
       default:
         bubble = "état inconnu";

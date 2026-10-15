@@ -62,24 +62,26 @@ describe("interface v2 — Le bureau", () => {
       const a = await canvasShot(page);
       await page.waitForTimeout(700);
       assert.notEqual(await canvasShot(page), a);
-      // Le débat commence : Codex marche vers la salle de réunion.
+      const bubble = () => tag(page, "codex").evaluate((el) => el.parentElement.previousElementSibling.textContent);
+      // Le débat commence : l'état est affiché tout de suite (bulle, liste), la marche vers la salle de réunion est brève.
       startDebate(box);
       await tag(page, "codex").and(page.locator("[data-status='meeting']")).waitFor();
-      await page.waitForTimeout(500);
-      const walking = await where();
-      assert.notEqual(walking, atDesk);
+      assert.equal(await bubble(), "tour 2");
+      assert.match(await row(page, "codex").innerText(), /salle de réunion[\s\S]*tour 2/);
       await page.waitForFunction(() => {
         const el = document.querySelector('.v2-otag[data-agent="codex"]');
         return el !== null && parseFloat(el.parentElement.style.top) < 30;
-      }, null, { timeout: 15_000 });
+      }, null, { timeout: 2_000 });
       // Fin du tour : retour au poste.
       box.socket.send(JSON.stringify({ type: "message.done", messageId: "m-codex", status: "done" }));
       box.socket.send(JSON.stringify({ type: "turn.complete", conversationId: "conv-debat" }));
       await tag(page, "codex").and(page.locator("[data-status='idle']")).waitFor();
+      assert.equal(await bubble(), "aucune tâche suivie");
+      assert.match(await row(page, "codex").innerText(), /à son poste[\s\S]*Aucune tâche suivie : connectée, prête pour une demande/);
       await page.waitForFunction((pos) => {
         const el = document.querySelector('.v2-otag[data-agent="codex"]');
         return el !== null && `${el.parentElement.style.left} ${el.parentElement.style.top}` === pos;
-      }, atDesk, { timeout: 15_000 });
+      }, atDesk, { timeout: 2_000 });
       // Limite atteinte en direct : Claude part à la cuisine.
       box.socket.send(JSON.stringify({ type: "cooldown", connectorId: "claude", connectorName: "Claude", reason: "quota", until: Date.now() + 600_000 }));
       await tag(page, "claude").and(page.locator("[data-status='cooldown']")).waitFor();
@@ -98,7 +100,7 @@ describe("interface v2 — Le bureau", () => {
     }
   });
   it("pause des animations mémorisée ; mouvement réduit : scène figée", async () => {
-    const { ctx, page, errors } = await openBureau();
+    const { ctx, page, errors, box } = await openBureau();
     try {
       const pause = page.getByRole("button", { name: "Mettre en pause les animations" });
       await pause.click();
@@ -118,6 +120,10 @@ describe("interface v2 — Le bureau", () => {
       const b = await canvasShot(page);
       await page.waitForTimeout(800);
       assert.equal(await canvasShot(page), b);
+      // Mouvement réduit : pas de trajet, Codex apparaît directement en salle de réunion.
+      startDebate(box);
+      await tag(page, "codex").and(page.locator("[data-status='meeting']")).waitFor();
+      assert.ok(await tag(page, "codex").evaluate((el) => parseFloat(el.parentElement.style.top) < 30), "saut direct, sans marche");
       assert.deepEqual(errors, []);
     } finally {
       await ctx.close();
