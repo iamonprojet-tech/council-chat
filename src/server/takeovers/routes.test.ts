@@ -176,9 +176,19 @@ describe("POST /api/takeovers — refus", () => {
     assert.deepEqual(rows(`agentic_run:${first.id}`), ["taken"]);
   });
 
-  it("retrait impossible (confirmation de plan expirée) : 409 et rien d'enregistré", async () => {
+  it("plan dont la confirmation a expiré : la mission est close comme un refus", async () => {
     const { id, confirmId } = missionPlan();
     db.prepare("UPDATE tools_pending_confirm SET status = 'expired' WHERE id = ?").run(confirmId);
+    assert.equal((await take(`engine_plan:${id}`)).statusCode, 201);
+    const run = engineStore.getEngineRun(id)!;
+    assert.equal(run.status, "error");
+    assert.equal(run.error, TAKEN_REASON);
+    assert.equal(toValidate().ids.includes(`engine_plan:${id}`), false);
+  });
+
+  it("retrait impossible (confirmation de plan déjà décidée) : 409 et rien d'enregistré", async () => {
+    const { id, confirmId } = missionPlan();
+    db.prepare("UPDATE tools_pending_confirm SET status = 'approved' WHERE id = ?").run(confirmId);
     const res = await take(`engine_plan:${id}`);
     assert.equal(res.statusCode, 409);
     assert.equal(res.json().already_taken, undefined);

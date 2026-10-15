@@ -652,6 +652,8 @@ export function AValiderV2({ onOpen }: AValiderV2Props): React.ReactElement {
     takenGen.current++;
     try {
       const r = await postJson(`/api/takeovers/${encodeURIComponent(id)}/done`, {});
+      // Une lecture partie pendant l'envoi a pu voir la prise en charge encore ouverte : écartée aussi.
+      takenGen.current++;
       // 409 : déjà marquée faite (autre onglet) ; elle quitte la liste aussi.
       if (r.status === 200 || r.status === 409) setTaken((list) => list.filter((t) => t.id !== id));
       else setTakenErr(errorOf(r));

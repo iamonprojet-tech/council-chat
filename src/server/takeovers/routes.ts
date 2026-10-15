@@ -109,8 +109,13 @@ const WITHDRAW: Record<string, (id: string, user: string) => Withdrawal> = {
       title: run.goal,
       run: () => {
         const res = decidePlan(run, user, "denied");
-        if (!res.ok) refuse(409, res.error ?? GONE);
-        updateEngineRun(id, { error: TAKEN_REASON });
+        // Confirmation expirée : la mission attend une réémission ; elle est close comme un refus.
+        if (!res.ok && !res.expiredReissuable) refuse(409, res.error ?? GONE);
+        if (res.ok) updateEngineRun(id, { error: TAKEN_REASON });
+        else {
+          updateEngineRun(id, { status: "error", error: TAKEN_REASON, finished_at: new Date().toISOString() });
+          insertAuditEvent("engine.plan.denied", "takeovers", { run_id: id, confirm_id: run.confirm_id, expired: true });
+        }
       },
     };
   },
