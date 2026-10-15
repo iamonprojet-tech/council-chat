@@ -80,8 +80,7 @@ export function QuestionBanner(props: {
   const [busyId, setBusyId] = useState<string | null>(null);
   const [errors, setErrors] = useState<Record<string, string>>({});
   const v3 = useV3();
-  // v3 : questions répondues ici, repliées en une ligne « Répondu à 16 h 20 ».
-  const [answered, setAnswered] = useState<Array<{ id: string; title: string; line: string }>>([]);
+  const [answered, setAnswered] /* v3 : repliées en « Répondu à 16 h 20 » */ = useState<Array<{ id: string; title: string; line: string }>>([]);
 
   // Un chargement n'est appliqué que s'il est encore le dernier demandé : au
   // changement de fil ou de refreshKey, la réponse tardive du précédent est

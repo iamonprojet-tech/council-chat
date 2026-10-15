@@ -633,12 +633,12 @@ export function AValiderV2({ onOpen, stack = false }: AValiderV2Props): React.Re
     void load();
   };
 
-  const decide = async (decision: "approved" | "denied"): Promise<void> => {
+  const decide = async (decision: "approved" | "denied", answer = draft): Promise<void> => {
     if (!current || !detail || busy) return;
     setBusy(true);
     setActionErr(null);
     try {
-      const out = await sendDecision(current, detail, decision, draft);
+      const out = await sendDecision(current, detail, decision, answer);
       if (out.done) {
         const verdict = detail.kind === "question" ? "answered" : decision;
         const key = current.key;
@@ -770,7 +770,7 @@ export function AValiderV2({ onOpen, stack = false }: AValiderV2Props): React.Re
       title={heading}
       options={detail && detail.kind === "question" && detail.q ? detail.q.options : undefined}
       chosen={draft}
-      onOption={setDraft}
+      onOption={(o) => { setDraft(o); void decide("approved", o); }}
       primary={editing === null ? primary : null}
       primaryDisabled={busy || blocked}
       busy={busy}
@@ -799,8 +799,7 @@ export function AValiderV2({ onOpen, stack = false }: AValiderV2Props): React.Re
     </DecisionCard>
   );
 
-  // Accueil : la demande devant reste celle qu'on lit quand une plus récente arrive.
-  useEffect(() => {
+  useEffect(() => { // Accueil : la demande lue reste devant quand une plus récente arrive
     if (stack && currentKey && selected !== currentKey) setSelected(currentKey);
   }, [stack, currentKey, selected]);
 

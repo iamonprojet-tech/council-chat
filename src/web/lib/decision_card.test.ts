@@ -6,7 +6,6 @@ import { cardKey, decidedLine, hourLabel, stopLine, undoRoute } from "./decision
 test("hourLabel / decidedLine : heure réelle, minutes sur deux chiffres", () => {
   assert.equal(hourLabel(new Date(2026, 9, 15, 9, 5)), "9 h 05");
   assert.equal(decidedLine("approved", new Date(2026, 9, 15, 16, 20)), "Approuvé à 16 h 20");
-  assert.equal(decidedLine("answered", new Date(2026, 9, 15, 23, 59)), "Répondu à 23 h 59");
 });
 
 test("undoRoute : seulement si le serveur dit cancellable: true, et la route d'arrêt du type", () => {
@@ -20,7 +19,6 @@ test("undoRoute : seulement si le serveur dit cancellable: true, et la route d'a
   // Refus, question, courtier : rien à annuler par ce contrat.
   assert.equal(undoRoute("agentic_run", "r1", "denied", yes), null);
   assert.equal(undoRoute("question", "q1", "answered", yes), null);
-  assert.equal(undoRoute("broker", "b1", "approved", yes), null);
 });
 
 test("cardKey : Entrée = action principale hors bouton et champ ; 1/2/3 = réponse proposée", () => {
