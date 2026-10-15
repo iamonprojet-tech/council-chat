@@ -308,9 +308,15 @@ export function abortEngineRunIfStatus(id: string, expected: EngineRunStatus, er
   const res = db.prepare(
     "UPDATE engine_runs SET status='aborted', error=?, finished_at=?, updated_at=? WHERE id=? AND status=?",
   ).run(error, now, now, id, expected);
+  const applied = Number(res.changes) > 0;
+  // Temps réel : comme updateEngineRun, l'arrêt écrit en SQL direct doit être diffusé (sinon rattrapé à 60 s).
+  if (applied) {
+    emitLive({ type: "engine.run", runId: id, status: "aborted" });
+    emitIfToValidate(["awaiting_plan_approval"], expected, "aborted");
+  }
   const updated = getEngineRun(id);
   if (updated?.project_id) syncProjectStatusFromLatestEngineRun(updated.project_id);
-  return Number(res.changes) > 0;
+  return applied;
 }
 
 /**
