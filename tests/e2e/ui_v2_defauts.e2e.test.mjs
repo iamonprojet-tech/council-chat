@@ -62,6 +62,31 @@ describe("interface v2 : défauts ponctuels", () => {
     }
   });
 
+  it("⌘K : une discussion abandonnée pendant son chargement ne ramène pas sur Discuter", async () => {
+    const { ctx, page } = await open();
+    try {
+      await page.locator(".v2h").waitFor();
+      let release;
+      const held = new Promise((r) => { release = r; });
+      await page.route((url) => url.pathname === "/api/conversations/df-1", async (route) => { await held; await route.continue(); });
+      await page.keyboard.press("Control+k");
+      const palette = page.getByRole("dialog", { name: "Palette de commandes" });
+      await palette.waitFor();
+      await page.keyboard.type("Facture Perrin");
+      await palette.getByText("Facture Perrin à vérifier").first().click();
+      await page.keyboard.press("Escape");
+      await palette.waitFor({ state: "detached" });
+      await page.locator(".v2-foot__gear").click();
+      await page.locator(".switch").first().waitFor();
+      release();
+      await page.waitForTimeout(800);
+      assert.equal(await page.locator(".switch").count() > 0, true, "Réglages reste affiché");
+      assert.equal(await page.locator(".v2-foot__gear").getAttribute("aria-current"), "page");
+    } finally {
+      await ctx.close();
+    }
+  });
+
   it("Réglages : un interrupteur allumé n'a plus de lueur indigo", async () => {
     const { ctx, page } = await open();
     try {

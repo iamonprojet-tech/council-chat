@@ -134,6 +134,12 @@ export function App(): React.ReactElement {
   const isCommandPaletteOpen = useUIStore((s) => s.isCommandPaletteOpen);
   const setCommandPaletteOpen = useUIStore((s) => s.setCommandPaletteOpen);
   const toggleCommandPalette = useUIStore((s) => s.toggleCommandPalette);
+  // Change à chaque fermeture de la palette : une discussion choisie puis abandonnée (Échap, ⌘K)
+  // pendant son chargement ne ramène pas sur Discuter.
+  const paletteNav = useRef(0);
+  useEffect(() => {
+    if (!isCommandPaletteOpen) paletteNav.current += 1;
+  }, [isCommandPaletteOpen]);
   const hydrateUiPrefs = useUIStore((s) => s.hydrateUiPrefs);
   const [conversations, setConversations] = useState<Conversation[]>([]);
   const [archivedConversations, setArchivedConversations] = useState<Conversation[]>([]);
@@ -1757,8 +1763,11 @@ export function App(): React.ReactElement {
               mode={mode}
               onSwitchProject={switchProject}
               // Depuis l'Accueil (ou tout autre écran), choisir une discussion l'ouvre aussi à l'écran ;
-              // la palette attend le chargement avant de se fermer : une navigation faite entre-temps n'est pas écrasée.
-              onSelectConversation={async (id) => { if (await handleSelectConversation(id)) setActiveNav("chats"); }}
+              // la palette attend le chargement ; fermée avant (Échap), elle n'écrase plus la navigation faite depuis.
+              onSelectConversation={async (id) => {
+                const at = paletteNav.current;
+                if (await handleSelectConversation(id) && at === paletteNav.current) setActiveNav("chats");
+              }}
               onSwitchMode={(m: Mode) => setMode(m)}
               onExecuteCommand={handleCommand}
               onToggleRightPanel={toggleRightPanel}
