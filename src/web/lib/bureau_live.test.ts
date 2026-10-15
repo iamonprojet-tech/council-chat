@@ -62,6 +62,8 @@ test("fins : outil, état, run ; une fin d'outil n'efface pas une attente", () =
   assert.deepEqual([shownAction(a, view("waiting"), T - 1), shownAction(ag, view("waiting", ["a"]), T - 1), shownAction(a, view("cooldown"), T - 1)], [null, ag, a]);
   const resumed = currentAction(play([[T, { ...hook("Read"), runId: "agentic-cli", parentRunId: "a" }]]), "claude", T)!;
   assert.equal(shownAction(resumed, view("waiting", ["a"]), T - 1), resumed);
+  // Action du même run antérieure à la relecture qui le dit en attente : l'attente l'emporte.
+  assert.deepEqual([shownAction(ag, view("waiting", ["a"]), T + 1), shownAction(resumed, view("waiting", ["a"]), T + 1)], [null, null]);
   const task = (id: string, surface: string, status = "attend votre accord") => ({ id, surface, status }) as Task;
   const engine = [{ id: "m1", agenticRunId: "child" }] as EngineLite[];
   assert.deepEqual(waitingRuns([task("agentic:r1", "agentic"), task("engine:m1", "engine"), task("agentic:r2", "agentic", "en cours")], engine), ["r1", "child"]);

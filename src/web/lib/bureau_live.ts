@@ -160,13 +160,14 @@ export function nextChange(s: BureauLive, now: number): number | null {
 /**
  * Priorité de la spec 023 (§A.3). Une IA en pause montre sa pause, sauf action plus récente que la
  * dernière relecture (`polledAt`). Une IA qui attend votre accord le montre, sauf action d'attente ou
- * action du run qui attendait (`waitingRuns` : repris après votre accord, l'état relu est périmé).
+ * action du run qui attendait, plus récente que la relecture (`waitingRuns` : repris après votre accord).
  */
 export function shownAction(a: LiveAction | null, agent: { status: string; waitingRuns: string[] }, polledAt: number): LiveAction | null {
   if (!a) return null;
   if (agent.status === "cooldown") return a.at > polledAt ? a : null;
   if (agent.status !== "waiting" || isWait(a)) return a;
-  return agent.waitingRuns.includes(a.run) || (a.parent !== undefined && agent.waitingRuns.includes(a.parent)) ? a : null;
+  const resumed = agent.waitingRuns.includes(a.run) || (a.parent !== undefined && agent.waitingRuns.includes(a.parent));
+  return resumed && a.at > polledAt ? a : null;
 }
 
 /** Runs qui attendent votre accord : tâche autonome, ou run piloté par une mission. */
