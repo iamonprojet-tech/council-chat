@@ -1,0 +1,86 @@
+// Primitives v3, partie B (vague 1.2b), sur la page d'échantillons `/?echantillons` :
+// menu au clavier et retour du focus, infobulle au focus clavier seulement,
+// confirm() (Entrée confirme, Échap annule, échec affiché dialogue ouvert).
+
+import { strict as assert } from "node:assert";
+import { after, before, describe, it } from "node:test";
+
+import { startHarness } from "./harness.mjs";
+
+let harness;
+before(async () => { harness = await startHarness({ port: 8976 }); }, { timeout: 120_000 });
+after(async () => { if (harness) await harness.close(); });
+
+const box = (locator) => locator.evaluate((e) => {
+  const r = e.getBoundingClientRect();
+  return { top: r.top, bottom: r.bottom, left: r.left, right: r.right, radius: getComputedStyle(e).borderTopLeftRadius, padding: getComputedStyle(e).paddingTop };
+});
+const activeName = (page) => page.evaluate(() => document.activeElement?.textContent ?? "");
+describe("interface v3 : primitives, partie B", () => {
+  it("menu, infobulle et confirm() au clavier", async () => {
+    const { ctx, page } = await harness.newPage({ path: "/?echantillons", readySelector: "[data-echantillons]" });
+    try {
+      // Menu : ouvert au clavier, éléments de 30 px, Échap rend le focus au déclencheur.
+      const actions = page.getByRole("button", { name: "Actions" });
+      await actions.focus();
+      await page.keyboard.press("Enter");
+      const menu = page.getByRole("menu");
+      await menu.waitFor();
+      const surface = await box(menu);
+      assert.deepEqual([surface.radius, surface.padding], ["8px", "4px"]);
+      const items = await menu.getByRole("menuitem").evaluateAll((els) => els.map((e) => e.getBoundingClientRect().height));
+      assert.deepEqual(items, [30, 30, 30]);
+      await page.keyboard.press("ArrowDown");
+      assert.match(await activeName(page), /^Archiver/);
+      await page.keyboard.press("Escape");
+      await menu.waitFor({ state: "detached" });
+      assert.equal(await activeName(page), "Actions", "Échap rend le focus au bouton du menu");
+
+      // Infobulle : rien au focus donné après un clic, la bulle au focus clavier.
+      const tip = page.locator('[data-slot="tip"]');
+      await page.mouse.click(4, 4);
+      await page.getByRole("button", { name: "Fermer", exact: true }).focus();
+      await page.waitForTimeout(400);
+      assert.equal(await tip.count(), 0, "pas d'infobulle sans clavier");
+      await page.keyboard.press("Tab");
+      await tip.waitFor();
+      assert.match(await tip.textContent(), /^Nouvelle discussion/);
+      assert.equal((await box(tip)).radius, "4px");
+
+      // confirm() : focus sur l'action principale, Entrée confirme.
+      const dialog = page.getByRole("dialog");
+      await page.getByRole("button", { name: "Archiver", exact: true }).click();
+      await dialog.waitFor();
+      assert.equal((await box(dialog)).radius, "12px");
+      assert.equal(await activeName(page), "Archiver");
+      await page.keyboard.press("Enter");
+      await dialog.waitFor({ state: "detached" });
+      assert.equal(await page.getByTestId("reponse").textContent(), "Discussion archivée.");
+
+      // Échap annule et rend le focus au bouton d'origine ; rien n'est archivé.
+      await page.getByRole("button", { name: "Archiver", exact: true }).click();
+      await dialog.waitFor();
+      await page.keyboard.press("Escape");
+      await dialog.waitFor({ state: "detached" });
+      assert.equal(await activeName(page), "Archiver");
+      assert.equal(await page.getByTestId("reponse").textContent(), "Archivage annulé.");
+
+      // Action qui réussit : « Envoyée » puis fermeture.
+      await page.getByRole("button", { name: "Envoyer la relance" }).click();
+      await page.keyboard.press("Enter");
+      await dialog.getByRole("button", { name: "Envoyée" }).waitFor();
+      await dialog.waitFor({ state: "detached" });
+
+      // Échec : écrit dans le dialogue, qui reste ouvert, focus rendu à l'action.
+      await page.getByRole("button", { name: "Supprimer (échec simulé)" }).click();
+      await page.keyboard.press("Enter");
+      await dialog.getByRole("alert").getByText("Le serveur ne répond pas. Réessayez dans un instant.").waitFor();
+      assert.equal(await dialog.count(), 1);
+      assert.equal(await activeName(page), "Supprimer");
+      await page.keyboard.press("Escape");
+      await dialog.waitFor({ state: "detached" });
+    } finally {
+      await ctx.close();
+    }
+  });
+});

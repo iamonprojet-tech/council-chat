@@ -1,15 +1,24 @@
 // Page d'échantillons interne (`/?echantillons`) : chaque primitive v3 dans ses
 // états, en clair et en sombre. Sert aux mesures E2E et à la critique design.
-import { Plus, Settings, X } from "lucide-react";
+import { Archive, Pencil, Plus, Settings, Trash2, X } from "lucide-react";
 import { type ReactNode, useEffect, useState } from "react";
+
+import { confirm } from "../../lib/confirm.ts";
 
 import { Badge } from "./badge.tsx";
 import { Button, IconButton } from "./button.tsx";
+import { ConfirmHost } from "./confirm-dialog.tsx";
+import { Dialog, DialogClose, DialogContent, DialogDescription, DialogFooter, DialogTitle, DialogTrigger } from "./dialog.tsx";
+import {
+  DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuLabel, DropdownMenuSeparator, DropdownMenuShortcut, DropdownMenuTrigger,
+} from "./dropdown-menu.tsx";
 import { Input } from "./input.tsx";
 import { Kbd } from "./kbd.tsx";
+import { Popover, PopoverContent, PopoverTrigger } from "./popover.tsx";
 import { SegmentedControl } from "./segmented-control.tsx";
 import { StatusDot } from "./status-dot.tsx";
 import { Textarea } from "./textarea.tsx";
+import { TipProvider } from "./tooltip.tsx";
 
 function Section({ title, children }: { title: string; children: ReactNode }) {
   return (
@@ -25,6 +34,7 @@ export default function Echantillons() {
   const [loading, setLoading] = useState(false);
   const [filter, setFilter] = useState<"tout" | "actions" | "questions">("tout");
   const [mode, setMode] = useState<"simple" | "expert">("simple");
+  const [reponse, setReponse] = useState("");
 
   useEffect(() => {
     const root = document.documentElement;
@@ -33,6 +43,7 @@ export default function Echantillons() {
   }, [dark]);
 
   return (
+    <TipProvider>
     <main className="h-full overflow-auto bg-bg font-ui text-ui text-ink-1" data-echantillons>
       <div className="mx-auto! grid max-w-[960px] gap-8 p-8!">
         <header className="flex items-center justify-between">
@@ -87,7 +98,54 @@ export default function Echantillons() {
           {(["running", "waiting", "unread", "paused", "error"] as const).map((s) => <StatusDot key={s} status={s} />)}
           <span className="inline-flex gap-1"><Kbd>⌘</Kbd><Kbd>K</Kbd></span><Kbd>Échap</Kbd>
         </Section>
+
+        <Section title="Menus et panneaux">
+          <DropdownMenu>
+            <DropdownMenuTrigger asChild><Button>Actions</Button></DropdownMenuTrigger>
+            <DropdownMenuContent>
+              <DropdownMenuLabel>discussion</DropdownMenuLabel>
+              <DropdownMenuItem><Pencil />Renommer<DropdownMenuShortcut>F2</DropdownMenuShortcut></DropdownMenuItem>
+              <DropdownMenuItem><Archive />Archiver</DropdownMenuItem>
+              <DropdownMenuSeparator />
+              <DropdownMenuItem tone="danger"><Trash2 />Supprimer</DropdownMenuItem>
+            </DropdownMenuContent>
+          </DropdownMenu>
+          <Popover>
+            <PopoverTrigger asChild><Button>Choisir les IA</Button></PopoverTrigger>
+            <PopoverContent><p className="text-meta text-ink-3">Claude, Gemini et Kimi répondront à la prochaine demande.</p></PopoverContent>
+          </Popover>
+        </Section>
+
+        <Section title="Dialogues">
+          <Dialog>
+            <DialogTrigger asChild><Button>Renommer</Button></DialogTrigger>
+            <DialogContent>
+              <DialogTitle>Renommer « Devis Lefèvre »</DialogTitle>
+              <DialogDescription>Le nouveau nom s'affiche dans la liste des discussions.</DialogDescription>
+              <Input aria-label="Nouveau nom" className="mt-4!" defaultValue="Devis Lefèvre" />
+              <DialogFooter>
+                <DialogClose asChild><Button variant="quiet">Annuler</Button></DialogClose>
+                <DialogClose asChild><Button variant="primary">Renommer</Button></DialogClose>
+              </DialogFooter>
+            </DialogContent>
+          </Dialog>
+          <Button onClick={async () => {
+            const oui = await confirm({ title: "Archiver « Devis Lefèvre » ?", description: "La discussion quitte la liste ; elle reste dans les archives.", confirmLabel: "Archiver" });
+            setReponse(oui ? "Discussion archivée." : "Archivage annulé.");
+          }}>Archiver</Button>
+          <Button onClick={() => void confirm({
+            title: "Envoyer la relance à M. Lefèvre ?", description: "Le message part tout de suite.", confirmLabel: "Envoyer", doneLabel: "Envoyée",
+            onConfirm: () => new Promise((resolve) => setTimeout(resolve, 400)),
+          })}>Envoyer la relance</Button>
+          <Button onClick={() => void confirm({
+            title: "Supprimer « Devis Lefèvre » ?", description: "La discussion et ses fichiers seront supprimés.", confirmLabel: "Supprimer", destructive: true,
+            onConfirm: async () => { throw new Error("Le serveur ne répond pas. Réessayez dans un instant."); },
+          })}>Supprimer (échec simulé)</Button>
+          <span className="text-meta text-ink-3" data-testid="reponse">{reponse}</span>
+        </Section>
       </div>
     </main>
+    <ConfirmHost />
+    </TipProvider>
   );
 }

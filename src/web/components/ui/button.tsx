@@ -6,6 +6,7 @@ import { Loader2 } from "lucide-react";
 import type { ComponentProps, ReactNode } from "react";
 
 import { cn } from "../../lib/cn.ts";
+import { Tip } from "./tooltip.tsx";
 
 // `!` sur le padding et la police : la remise à zéro de styles.css
 // (`* { padding: 0 }`, `button { font: inherit }`) est hors couche et
@@ -76,19 +77,20 @@ type IconButtonProps = Omit<ComponentProps<"button">, "title" | "children" | "ar
   variant?: "quiet" | "secondary";
 };
 
-// Point d'accroche de l'infobulle : la PR 1.2b enveloppera ce rendu dans
-// `<Tip label={props["aria-label"]}>` ; jamais de `title` natif.
+// L'infobulle redit le nom du bouton (SYSTEME v3 §5.2) ; jamais de `title` natif.
 function IconButton({ className, icon, size = "md", variant = "quiet", ...props }: IconButtonProps) {
   return (
-    <button
-      className={cn(buttonVariants({ variant, size: null }), iconButtonSizes[size], className)}
-      data-size={size}
-      data-slot="icon-button"
-      type="button"
-      {...props}
-    >
-      {icon}
-    </button>
+    <Tip label={props["aria-label"]}>
+      <button
+        className={cn(buttonVariants({ variant, size: null }), iconButtonSizes[size], className)}
+        data-size={size}
+        data-slot="icon-button"
+        type="button"
+        {...props}
+      >
+        {icon}
+      </button>
+    </Tip>
   );
 }
 

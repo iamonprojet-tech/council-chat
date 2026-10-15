@@ -82,6 +82,10 @@ Budget : eval cost-stop $10, Spheron $0.88/h, H24 ≥60M tokens/mois 30j.
 
 ## 7. JOURNAL
 
+### 2026-10-15 soir — Interface v3 : primitives, partie B (vague 1.2b du plan v3)
+Quoi : `src/web/components/ui/` — DropdownMenu et Popover (une apparence commune, `menu.ts`), infobulle `Tip` (200 ms, au focus clavier seulement, branchée dans IconButton), Dialog, `confirm()` (`lib/confirm.ts`, zustand) et son hôte unique ConfirmHost (focus sur l'action, Entrée confirme, Échap annule, attente puis « fait », échec affiché dialogue ouvert). Toasts reportés en 1.2c pour tenir 600 lignes. Échantillons sur `/?echantillons`, E2E `ui_v3_primitives_b`. Rien n'est encore monté dans l'application (coquille 1.3).
+Pourquoi : une primitive par surcouche avant de refaire les écrans (règles 3 et 12, §5.14-5.19).
+
 ### 2026-10-15 soir — Interface v3 : primitives, partie A (vague 1.2a du plan v3)
 Quoi : `src/web/components/ui/` — Button (5 variantes, 28/32/40 px, chargement à largeur constante), IconButton (`aria-label` obligatoire, point d'accroche de l'infobulle 1.2b), champs Input/Textarea (forme commune, erreur sous le champ), SegmentedControl (groupe radio, flèches), Badge, StatusDot (5 états), Kbd ; `src/web/lib/cn.ts` ; page interne `/?echantillons` (clair/sombre) mesurée par `ui_v3_primitives.e2e`. Code repris de Hermes Desktop (MIT, d923a5eb) et adapté ; bloc ajouté à THIRD_PARTY_NOTICES.md. Dépendances : radix-ui, class-variance-authority, tailwind-merge, clsx. Laissés pour tenir 600 lignes : Skeleton, EmptyState, ErrorState.
 Pourquoi : une primitive par besoin (règle 12) avant de refaire les écrans. Constat : `* { padding: 0 }` et `button { font: inherit }` de `styles.css` sont hors couche et écrasent les utilitaires Tailwind ; les primitives forcent padding et police (`!`), à régler à la source plus tard.
