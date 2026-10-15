@@ -536,7 +536,8 @@ export function AValiderV2({ onOpen }: AValiderV2Props): React.ReactElement {
     <div className="v2av" data-open={open}>
       <h1 className="sr-only">À valider</h1>
       {slot && createPortal(<Tabs tab={tab} counts={counts} where="bar" onTab={pick} />, slot)}
-      {items !== null && items.length === 0 ? (
+      {/* Une erreur prime sur « Rien à valider » : jamais de fausse absence de demandes. */}
+      {items !== null && items.length === 0 && !err && missing.length === 0 ? (
         <div className="v2av-empty">
           <Inbox aria-hidden="true" />
           <p>{emptyMessage("to_validate")}</p>

@@ -448,6 +448,11 @@ describe("interface v2, À valider", () => {
       assert.equal(await page.locator(".v2-tbar__sub").textContent(), "Rien à valider");
       assert.deepEqual(await page.locator(".v2-tbar .v2av-seg").getByRole("tab").allTextContents(), ["Tout 0", "Actions 0", "Questions 0"]);
       assert.equal(await page.locator(".v2av-detail, .v2av-row").count(), 0);
+      // Relecture en échec après une liste vide : l'erreur, pas « Rien à valider ».
+      await page.route(/\/api\/day$/, (route) => route.fulfill({ status: 502, body: "passerelle" }));
+      await page.evaluate(() => window.dispatchEvent(new Event("focus")));
+      await page.locator(".v2av-alert", { hasText: "Impossible de charger les demandes" }).waitFor();
+      assert.equal(await page.locator(".v2av-empty").count(), 0);
     } finally {
       await ctx.close();
     }
