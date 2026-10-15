@@ -7,6 +7,9 @@
 // try/catch) — un échec DB ne casse jamais la boucle.
 
 import type { RunRecorder } from "./loop.ts";
+import { bureauObject } from "../bureau_object.ts";
+import { redactText } from "../redact.ts";
+import { emitLive } from "../live.ts";
 import { appendEvent, getRun, updateRun } from "./store.ts";
 import { bindRunToolResults } from "./tool_result_store.ts";
 import { pushTrigger } from "../push/triggers.ts";
@@ -23,10 +26,25 @@ const runCost = (usd: number | null) => (usd === null ? {} : { cost_usd: usd, co
 export function dbRecorder(runId: string): RunRecorder {
   const run = getRun(runId);
   if (!run) throw new Error("Run introuvable pour le recorder");
+  // WebSocket seulement : ni `args` ni résultat ; l'objet court n'est jamais écrit en base.
+  const live = (e: { fn_name: string; phase: "start" | "end"; ok?: boolean; object?: string }): void => {
+    emitLive({
+      type: "agentic.tool",
+      runId,
+      agentIds: run.agent_ids,
+      fnName: redactText(e.fn_name).slice(0, 128),
+      phase: e.phase,
+      ...(e.ok === undefined ? {} : { ok: e.ok }),
+      at: new Date().toISOString(),
+      ...(e.object ? { object: e.object } : {}),
+    });
+  };
   return {
     run_id: runId,
     results: bindRunToolResults(run.id, run.user_id, run.conversation_id),
     onEvent(e) {
+      // Outil inconnu : le nom vient librement du modèle, jamais diffusé.
+      live({ fn_name: e.tool_id === null ? "outil_inconnu" : e.fn_name, phase: "end", ok: e.ok });
       appendEvent(runId, {
         iteration: e.iteration,
         fn_name: e.fn_name,
@@ -37,6 +55,9 @@ export function dbRecorder(runId: string): RunRecorder {
         error: e.error,
         result_preview: e.result_preview,
       });
+    },
+    onToolStart(e) {
+      live({ fn_name: e.fn_name, phase: "start", object: bureauObject(e.tool_id, e.args) });
     },
     onCost(usd) {
       updateRun(runId, runCost(usd));

@@ -336,7 +336,7 @@ function spawnAgent(agent: CouncilAgent, prompt: string, signal?: AbortSignal): 
     // Pas de --dangerously-skip-permissions (audit codex P1) : on veut
     // juste un verdict JSON, pas d'écriture de fichier.
     // Spec 008 — pont hooks (kind council = lecture seule) ; null tant que cli_hooks.enabled est OFF.
-    const hooks = registerCliRun({ runId: `council-${randomUUID()}`, kind: "council" });
+    const hooks = registerCliRun({ runId: `council-${randomUUID()}`, kind: "council", agent: "claude" });
     return spawnCapture(bin, ["--print", prompt, ...(hooks?.host.args ?? [])], timeoutMs, hooks?.host.env, signal)
       .finally(() => hooks?.finish(null));
   }

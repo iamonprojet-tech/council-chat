@@ -84,6 +84,7 @@ test("gate ON : --settings en fin d'argv, BOBY_HOOK_* présents, hooks reçus en
   const hooks = emitted.filter((e) => e.type === "cli.hook") as Array<Extract<ServerEvent, { type: "cli.hook" }>>;
   assert.deepEqual(hooks.map((h) => h.event), ["SessionStart", "PreToolUse", "Stop"]);
   assert.equal(hooks[0].kind, "chat");
+  assert.deepEqual([...new Set(emitted.filter((e) => e.type.startsWith("cli.")).map((e) => (e as { agent?: string }).agent))], ["claude"], "Bureau v3 : chaque cli.* dit quelle IA agit");
   const runId = hooks[0].runId;
   assert.equal(runId, rec.hookEnv.BOBY_HOOK_RUN);
   const states = emitted.filter((e) => e.type === "cli.state") as Array<Extract<ServerEvent, { type: "cli.state" }>>;

@@ -108,6 +108,8 @@ export interface RunRecorder {
   /** Identifiant du run persisté — repris dans l'audit `agentic.guard`. */
   run_id?: string;
   onEvent(e: AgenticToolEvent): void;
+  /** Bureau v3 — début réel d'un outil (avant le dispatch) ; la fin passe par `onEvent`. */
+  onToolStart?(e: { fn_name: string; tool_id: string; args: Record<string, unknown> }): void;
   /** Spec 007 — changement de palier du garde-fou (montée ou descente). */
   onGuard?(g: { level: GuardLevel; reason: string | null }): void;
   /** Cumul estimé après chaque tour chiffré, pour qu'un run en cours montre sa dépense. */
@@ -451,6 +453,7 @@ async function executeApprovedCall(
     return null;
   }
   let obs: DispatchResult;
+  toolStart(deps, tc.name, tool_id, args);
   try {
     obs = await deps.dispatch(tool_id, args, ctx);
   } catch (err) {
@@ -465,6 +468,14 @@ async function executeApprovedCall(
     iteration, tool_id, ok: obs.ok, error: obs.ok ? undefined : redactText(obs.error ?? "").slice(0, 200),
   });
   return obs.terminal === true ? (obs.error ?? "dispatch terminal refusé") : null;
+}
+
+function toolStart(deps: DriveDeps, fn_name: string, tool_id: string, args: Record<string, unknown>): void {
+  try {
+    deps.recorder?.onToolStart?.({ fn_name, tool_id, args });
+  } catch {
+    /* le temps réel ne doit jamais casser la boucle */
+  }
 }
 
 function emit(deps: DriveDeps, e: AgenticToolEvent, opts: { failureStreak?: boolean } = {}): void {
@@ -552,6 +563,7 @@ async function processQueueHead(
   // la pause fail-closed.
   if (tc.name === deps.resultReaderName && deps.results) {
     let observation: DispatchResult;
+    toolStart(deps, tc.name, tool_id, args);
     try { observation = deps.results.read(args); }
     catch { observation = { ok: false, error: "Lecture du résultat indisponible" }; }
     pushToolObservation(state, deps, tc, tool_id, observation);
@@ -611,6 +623,7 @@ async function processQueueHead(
   // ne re-décompte pas ; on dispatche directement ici.
   const ctx: DispatchCtx = buildDispatchCtx(deps);
   let obs: DispatchResult;
+  toolStart(deps, tc.name, tool_id, args);
   try {
     obs = await deps.dispatch(tool_id, args, ctx);
   } catch (err) {
@@ -736,7 +749,7 @@ async function driveLoop(state: LoopState, deps: DriveDeps): Promise<AgenticResu
       state.iteration++;
       let resp;
       try {
-        resp = await deps.driver.complete(state.messages, deps.bundle.specs, deps.signal);
+        resp = await deps.driver.complete(state.messages, deps.bundle.specs, deps.signal, deps.recorder?.run_id);
       } catch (err) {
         if (deps.signal?.aborted) return terminal(deps, state, "aborted", null);
         const msg = err instanceof Error ? err.message : String(err);

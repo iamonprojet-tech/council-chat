@@ -97,6 +97,12 @@ export type ServerEvent =
       toolUseId?: string;
       decision?: "allow" | "deny";
       reason?: string;
+      /** Bureau v3 : IA qui agit (identifiant de connecteur) ; absente si inconnue. */
+      agent?: string;
+      /** Kind `agentic` : run agentique piloté. */
+      parentRunId?: string;
+      /** `PreToolUse` : objet court filtré (bureau_object.ts), WebSocket seulement. */
+      object?: string;
     }
   | {
       // Spec 008 — jauge de contexte et coût (statusLine ou `result`). Le dernier état gagne.
@@ -106,6 +112,10 @@ export type ServerEvent =
       windowSize: number;
       usedPct: number;
       costUsd: number | null;
+      /** Bureau v3 : IA qui agit (identifiant de connecteur) ; absente si inconnue. */
+      agent?: string;
+      /** Kind `agentic` : run agentique piloté. */
+      parentRunId?: string;
     }
   | {
       // Spec 008 — état du run déduit des hooks, sans heuristique sur le texte.
@@ -114,8 +124,25 @@ export type ServerEvent =
       state: CliRunState;
       sessionId?: string;
       notificationType?: string;
+      /** Bureau v3 : IA qui agit (identifiant de connecteur) ; absente si inconnue. */
+      agent?: string;
+      /** Kind `agentic` : run agentique piloté. */
+      parentRunId?: string;
     }
   /** Jauges de crédits : nouvel état d'une IA quand son relevé change (usage/quotas.ts). */
+  | {
+      // Bureau v3 : début puis fin d'un outil d'un run agentique (jamais `args` ni résultat).
+      type: "agentic.tool";
+      runId: string;
+      agentIds: string[];
+      fnName: string;
+      phase: "start" | "end";
+      /** Seulement à `end`. */
+      ok?: boolean;
+      at: string;
+      /** Seulement à `start` : objet court filtré (bureau_object.ts). */
+      object?: string;
+    }
   | { type: "quota.update"; provider: ProviderQuota }
   /** Temps réel (live.ts) : transitions, identifiants et statut seulement ; le client relit l'API. */
   | { type: "agentic.run"; runId: string; status: string }
