@@ -292,14 +292,15 @@ async function invokeStepWithSafety(opts: {
 }
 
 export function execute(workflow_id: string): Promise<ExecuteResult> {
+  // Une exécution déjà en cours ici est rendue telle quelle : un 2e appel
+  // (reprise après pause, double /execute) ne relance jamais une étape.
+  const current = inFlight.get(workflow_id);
+  if (current) return current;
   const run = executeInner(workflow_id);
-  // Un 2e appel concurrent est un no-op (garde anti-double-dispatch) : seul le
-  // 1er est inscrit. Inscription synchrone, avant toute attente.
-  if (!inFlight.has(workflow_id)) {
-    inFlight.set(workflow_id, run);
-    const done = (): void => { if (inFlight.get(workflow_id) === run) inFlight.delete(workflow_id); };
-    run.then(done, done);
-  }
+  // Inscription synchrone, avant toute attente.
+  inFlight.set(workflow_id, run);
+  const done = (): void => { if (inFlight.get(workflow_id) === run) inFlight.delete(workflow_id); };
+  run.then(done, done);
   return run;
 }
 

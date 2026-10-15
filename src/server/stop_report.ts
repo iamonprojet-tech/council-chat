@@ -21,10 +21,15 @@ export interface StopReport {
 }
 
 /** Attente maximale de la prochaine frontière d'arrêt. */
-export const STOP_WAIT_MS = 5000;
+let stopWaitMs = 5000;
+
+/** Test seulement : raccourcit l'attente (null = valeur par défaut). */
+export function _setStopWaitForTest(ms: number | null): void {
+  stopWaitMs = ms ?? 5000;
+}
 
 /** `p` s'il se résout dans le délai, sinon undefined (le minuteur est libéré). */
-export async function waitAtMost<T>(p: Promise<T>, ms = STOP_WAIT_MS): Promise<T | undefined> {
+export async function waitAtMost<T>(p: Promise<T>, ms = stopWaitMs): Promise<T | undefined> {
   let timer: NodeJS.Timeout | undefined;
   try {
     return await Promise.race([p, new Promise<undefined>((r) => { timer = setTimeout(() => r(undefined), ms); })]);

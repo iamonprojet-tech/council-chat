@@ -94,14 +94,16 @@ export function registerWorkflowsRoutes(app: FastifyInstance): void {
     if (wf.user_id !== userIdFromReq(req)) {
       return reply.code(403).send({ ok: false, error: "workflow appartient à un autre user" });
     }
-    if (TERMINAL_WORKFLOW_STATUSES.has(wf.status)) {
+    // Déjà arrêté mais encore en vol (202 précédent) : on peut redemander le compte rendu.
+    const running = workflowInFlight(id);
+    if (!running && TERMINAL_WORKFLOW_STATUSES.has(wf.status)) {
       return reply.code(409).send({ ok: false, error: "workflow déjà terminé", status: wf.status });
     }
     // Une étape déjà partie n'est pas interrompue : on attend (borné) la fin de
     // la vague en cours. Sans exécution ici (`running` périmé), l'arrêt est immédiat.
-    const running = workflowInFlight(id);
     cancel(id);
-    if (running) await waitAtMost(running);
+    // Une exécution qui lève est aussi terminée : le compte rendu reste dû.
+    if (running) await waitAtMost(running.then(() => undefined, () => undefined));
     const after = getWorkflow(id) ?? wf;
     syncLinkedProjectsForWorkflow(after);
     const confirmed = TERMINAL_WORKFLOW_STATUSES.has(after.status) && workflowInFlight(id) === null;

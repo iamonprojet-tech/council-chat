@@ -17,6 +17,7 @@ const store = await import("./store.ts");
 const exec = await import("./executor.ts");
 const reg = await import("../mcp/gateway/tools_registry.ts");
 const hc = await import("../mcp/gateway/human_confirm.ts");
+const { _setStopWaitForTest } = await import("../stop_report.ts");
 type WorkflowStepSpec = import("./types.ts").WorkflowStepSpec;
 
 async function withApp<T>(fn: (app: ReturnType<typeof Fastify>) => Promise<T>): Promise<T> {
@@ -47,8 +48,8 @@ function seedTwoWaves(id: string): void {
   store.createWorkflow({ id, user_id: "bibi", title: "veille", goal: "veille", dag, test_mode: false });
 }
 
-/** Dispatch simulé qui reste en vol jusqu'à `release()`. */
-function slowDispatch(): { calls: string[]; started: Promise<void>; release: () => void } {
+/** Dispatch simulé qui reste en vol jusqu'à `release()` (puis lève si `fail`). */
+function slowDispatch(fail = false): { calls: string[]; started: Promise<void>; release: () => void } {
   const calls: string[] = [];
   let release!: () => void;
   let markStarted!: () => void;
@@ -58,6 +59,7 @@ function slowDispatch(): { calls: string[]; started: Promise<void>; release: () 
     calls.push(String(args.query));
     markStarted();
     await gate;
+    if (fail) throw new Error("intégration en panne");
     return { ok: true, data: { found: args.query } };
   });
   return { calls, started, release };
@@ -68,7 +70,10 @@ beforeEach(() => {
   reg._resetForTest();
   hc._resetForTest();
 });
-afterEach(() => exec._setDispatchForTest(null));
+afterEach(() => {
+  exec._setDispatchForTest(null);
+  _setStopWaitForTest(null);
+});
 
 describe("POST /api/workflows/:id/cancel — workflow en cours", () => {
   it("arrête à la fin de la vague en cours : la vague suivante ne part jamais", async () => {
@@ -102,7 +107,8 @@ describe("POST /api/workflows/:id/cancel — workflow en cours", () => {
     assert.equal(steps[1]!.status, "pending");
   });
 
-  it("202 si la vague en cours dépasse le délai d'attente, puis arrêt effectif", async () => {
+  it("202 si la vague en cours dépasse le délai d'attente ; un nouvel appel confirme ensuite", async () => {
+    _setStopWaitForTest(20);
     seedTwoWaves("wf-stop-slow");
     const d = slowDispatch();
     const run = exec.execute("wf-stop-slow");
@@ -114,11 +120,44 @@ describe("POST /api/workflows/:id/cancel — workflow en cours", () => {
       assert.equal(body.confirmed, false);
       assert.equal(body.status, "cancelled", "statut relu en base");
       assert.deepEqual(body.done_actions, [], "rien n'est encore terminé");
+      // Encore en vol : pas de 409, le compte rendu final reste obtenable.
+      _setStopWaitForTest(null);
+      const again = cancelReq(app, "wf-stop-slow");
+      setTimeout(d.release, 20);
+      const confirmed = await again;
+      assert.equal(confirmed.statusCode, 200);
+      assert.equal(confirmed.json().confirmed, true);
+      assert.equal(confirmed.json().done_actions.length, 1);
     });
-    d.release();
     const r = await run;
     assert.equal(r.workflow.status, "cancelled");
     assert.deepEqual(d.calls, ["a"]);
+  });
+
+  it("une exécution qui lève pendant l'arrêt donne quand même le compte rendu", async () => {
+    seedTwoWaves("wf-stop-throw");
+    const d = slowDispatch(true);
+    const run = exec.execute("wf-stop-throw");
+    await d.started;
+    await withApp(async (app) => {
+      const pending = cancelReq(app, "wf-stop-throw");
+      setTimeout(d.release, 20);
+      const res = await pending;
+      assert.equal(res.statusCode, 200);
+      assert.equal(res.json().status, "cancelled");
+    });
+    await assert.rejects(run);
+  });
+
+  it("un 2e appel pendant l'exécution rend la même exécution (aucune étape relancée)", async () => {
+    seedTwoWaves("wf-double");
+    const d = slowDispatch();
+    const first = exec.execute("wf-double");
+    await d.started;
+    assert.equal(exec.execute("wf-double"), first);
+    d.release();
+    assert.equal((await first).workflow.status, "done");
+    assert.deepEqual(d.calls, ["a", "b"]);
   });
 
   it("aucune nouvelle tentative après l'arrêt (étape tentée = échec réel)", async () => {

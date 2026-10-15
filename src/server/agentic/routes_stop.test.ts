@@ -21,6 +21,7 @@ const { dbRecorder } = await import("./run_recorder.ts");
 const { isRunActive } = await import("./active_runs.ts");
 const hc = await import("../mcp/gateway/human_confirm.ts");
 const { upsertEntry } = await import("../mcp/gateway/tools_registry.ts");
+const { _setStopWaitForTest } = await import("../stop_report.ts");
 
 type Driver = Parameters<typeof runAgenticLoop>[0]["driver"];
 type Resp = Awaited<ReturnType<Driver["complete"]>>;
@@ -119,8 +120,10 @@ describe("POST /api/agentic/runs/:id/stop", () => {
       dispatch: async () => { markStarted(); await gate; return { ok: true, data: {} }; },
     });
     await started;
+    _setStopWaitForTest(20);
     await withApp(async (app) => {
       const res = await stopReq(app, id);
+      _setStopWaitForTest(null);
       assert.equal(res.statusCode, 202);
       const body = res.json();
       assert.equal(body.confirmed, false);
