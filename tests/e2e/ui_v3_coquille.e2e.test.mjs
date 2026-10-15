@@ -68,7 +68,7 @@ describe("interface v3 : coquille", () => {
       await side.getByText("Relance facture F-118").waitFor();
 
       // Choisir une discussion depuis l'Accueil l'ouvre à l'écran ; illisible, on reste où l'on est.
-      await page.route((url) => url.pathname === `/api/conversations/${broken.id}`, (route) => route.fulfill({ status: 500, body: "{}" }));
+      await page.route((url) => url.pathname === `/api/conversations/${broken.id}`, (route) => route.abort("failed"));
       await side.getByText("Relance facture F-118").click();
       await page.waitForTimeout(800);
       assert.equal(await nav.getByRole("button", { name: "Accueil" }).getAttribute("aria-current"), "page", "chargement en échec : pas de navigation");
