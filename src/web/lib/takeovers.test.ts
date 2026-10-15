@@ -1,6 +1,6 @@
 import { strict as assert } from "node:assert";
 import { describe, it } from "node:test";
-import { canTakeOver, parseTakeovers, takenLine, type Takeover } from "./takeovers.ts";
+import { canTakeOver, parseTakeovers, shownConfirmId, takenLine, type Takeover } from "./takeovers.ts";
 
 const NOW = new Date("2026-10-15T10:00:00.000Z");
 const t = (over: Partial<Takeover> = {}): Takeover => ({
@@ -8,6 +8,17 @@ const t = (over: Partial<Takeover> = {}): Takeover => ({
 });
 
 describe("takeovers", () => {
+  it("shownConfirmId : la confirmation affichée, \"\" sans confirmation, rien quand rien n'est affiché", () => {
+    assert.equal(shownConfirmId(null, undefined), undefined);
+    assert.equal(shownConfirmId(null, "cf-v"), "cf-v", "sans détail : jeton de l'élément");
+    assert.equal(shownConfirmId({ kind: "agentic_run", run: { confirm_id: "cf-a" } }, undefined), "cf-a");
+    assert.equal(shownConfirmId({ kind: "engine_plan", run: { confirm_id: null } }, undefined), "");
+    assert.equal(shownConfirmId({ kind: "workflow", wf: { status: "paused", checkpoint: { confirm_id: "cf-w" } } }, undefined), "cf-w");
+    assert.equal(shownConfirmId({ kind: "workflow", wf: { status: "pending_approval", checkpoint: null } }, undefined), "", "proposition");
+    assert.equal(shownConfirmId({ kind: "workflow", wf: { status: "paused", checkpoint: null } }, undefined), undefined);
+    assert.equal(shownConfirmId({ kind: "broker" }, undefined), undefined);
+  });
+
   it("canTakeOver : seuls les types que le serveur retire de la file", () => {
     assert.deepEqual(["agentic_run", "workflow", "engine_plan", "question", "approval", "broker", "job"].filter(canTakeOver),
       ["agentic_run", "workflow", "engine_plan"]);

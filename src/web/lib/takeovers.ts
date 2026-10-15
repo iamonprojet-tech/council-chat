@@ -21,6 +21,20 @@ export function canTakeOver(kind: string): boolean {
   return KINDS.has(kind);
 }
 
+/**
+ * Confirmation affichée, envoyée avec la prise en charge : le serveur refuse (409) si la demande
+ * a changé depuis (nouvelle pause). "" : aucune (proposition) ; `undefined` : rien d'affiché à lier.
+ */
+export function shownConfirmId(
+  d: { kind: string; run?: { confirm_id: string | null }; wf?: { status: string; checkpoint: { confirm_id: string } | null } } | null,
+  version: string | undefined,
+): string | undefined {
+  if (d === null) return version;
+  if (d.run) return d.run.confirm_id ?? "";
+  if (d.wf) return d.wf.checkpoint ? d.wf.checkpoint.confirm_id : d.wf.status === "paused" ? undefined : "";
+  return undefined;
+}
+
 const isObj = (v: unknown): v is Record<string, unknown> => typeof v === "object" && v !== null && !Array.isArray(v);
 const str = (v: unknown): v is string => typeof v === "string" && v.length > 0;
 

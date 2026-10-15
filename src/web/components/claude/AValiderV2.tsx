@@ -19,7 +19,7 @@ import {
   type BrokerEffect,
 } from "../../lib/broker_effects.ts";
 import { ficheFacts, ficheReady, parseFiche, type Fiche } from "../../lib/fiche.ts";
-import { canTakeOver, parseTakeovers, TAKE_CONFIRM, takenLine, type Takeover } from "../../lib/takeovers.ts";
+import { canTakeOver, parseTakeovers, shownConfirmId, TAKE_CONFIRM, takenLine, type Takeover } from "../../lib/takeovers.ts";
 import { lookFor } from "../../lib/pixel_avatars.ts";
 import { AIAvatar, PixelAvatarsContext } from "../PixelAvatar.tsx";
 import { DAY_CHANGED, TOOLBAR_SLOT } from "./ShellV2.tsx";
@@ -628,7 +628,7 @@ export function AValiderV2({ onOpen }: AValiderV2Props): React.ReactElement {
     setBusy(true);
     setActionErr(null);
     try {
-      const r = await postJson("/api/takeovers", { item_key: current.key });
+      const r = await postJson("/api/takeovers", { item_key: current.key, confirm_id: shownConfirmId(detail, current.version) });
       // 409 « déjà pris en charge » (autre onglet) : la demande a bien quitté la file, comme après un succès.
       if (r.status === 201 || (r.body as { already_taken?: unknown } | null)?.already_taken === true) {
         setConfirmTake(false);

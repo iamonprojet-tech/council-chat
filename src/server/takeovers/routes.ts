@@ -1,14 +1,15 @@
 // « Je le fais moi-même » : une demande en attente quitte la file de l'IA et
 // devient « pris en charge par vous », puis l'utilisateur dit l'avoir faite.
-//   POST /api/takeovers {item_key}   → retire la demande par le mécanisme de son
-//                                      type, puis enregistre la prise en charge ;
+//   POST /api/takeovers {item_key, confirm_id?} → retire la demande par le mécanisme
+//                                      de son type, puis enregistre la prise en charge
+//                                      (409 si la confirmation affichée a changé) ;
 //   GET  /api/takeovers?status=…     → prises en charge de l'utilisateur ;
 //   POST /api/takeovers/:id/done     → « C'est fait » (aucun résultat enregistré).
 // Vérification, enregistrement puis retrait dans UNE transaction, sans attente
 // entre les deux : si le retrait échoue, rien n'est enregistré, et deux
 // demandes simultanées ne produisent qu'un seul effet. Le retrait vient en
-// dernier : le journal fichier des workflows (écrit par `cancel()`, hors
-// transaction) ne peut plus décrire une annulation ensuite défaite.
+// dernier, et les journaux fichier (dont celui des workflows écrit par
+// `cancel()`) ne sont écrits qu'après le COMMIT.
 
 import { randomUUID } from "node:crypto";
 import type { FastifyInstance, FastifyRequest } from "fastify";
@@ -67,14 +68,21 @@ interface Withdrawal {
 }
 
 const GONE = "demande plus en attente";
+const CHANGED = "demande changée depuis son affichage : relisez-la";
+
+/** La confirmation affichée (si le client l'envoie) doit être celle en attente ; "" = aucune (proposition). */
+function assertShown(shown: string | undefined, current: string | null): void {
+  if (shown !== undefined && shown !== (current ?? "")) refuse(409, CHANGED);
+}
 
 /** Vérifie que la demande est encore en attente et à l'utilisateur, et prépare son retrait de la file de l'IA. */
-const WITHDRAW: Record<string, (id: string, user: string) => Withdrawal> = {
+const WITHDRAW: Record<string, (id: string, user: string, shown: string | undefined) => Withdrawal> = {
   // Run en pause : arrêt de la route d'arrêt (atomique), validation refusée même déjà accordée.
-  agentic_run(id, user) {
+  agentic_run(id, user, shown) {
     const run = getRun(id) ?? refuse(404, "run introuvable");
     if (run.user_id !== user) refuse(403, "run appartient à un autre utilisateur");
     if (run.status !== "needs_confirm" || isRunActive(id)) refuse(409, GONE);
+    assertShown(shown, run.confirm_id);
     return {
       title: run.goal,
       run: () => {
@@ -84,12 +92,13 @@ const WITHDRAW: Record<string, (id: string, user: string) => Withdrawal> = {
     };
   },
   // Proposition ou étape à confirmer : arrêt du workflow (validation pendante refusée).
-  workflow(id, user) {
+  workflow(id, user, shown) {
     expireOldProposals();
     const wf = getWorkflow(id) ?? refuse(404, "workflow introuvable");
     if (wf.user_id !== user) refuse(403, "workflow appartient à un autre utilisateur");
     const waiting = wf.status === "pending_approval" || (wf.status === "paused" && wf.confirm_id !== null);
     if (!waiting) refuse(409, GONE);
+    assertShown(shown, wf.status === "paused" ? wf.confirm_id : null);
     return {
       title: wf.title,
       run: () => {
@@ -100,11 +109,12 @@ const WITHDRAW: Record<string, (id: string, user: string) => Withdrawal> = {
     };
   },
   // Plan de mission : refus du plan (la mission ne s'exécute pas).
-  engine_plan(id, user) {
+  engine_plan(id, user, shown) {
     const run = getEngineRun(id) ?? refuse(404, "mission introuvable");
     const confirm = run.confirm_id ? getPendingConfirm(run.confirm_id) : null;
     if (confirm && confirm.user_id !== user) refuse(403, "mission appartient à un autre utilisateur");
     if (run.status !== "awaiting_plan_approval" || !confirm) refuse(409, GONE);
+    assertShown(shown, run.confirm_id);
     return {
       title: run.goal,
       run: () => {
@@ -154,7 +164,12 @@ function userIdFromReq(req: FastifyRequest): string {
 
 export function registerTakeoverRoutes(app: FastifyInstance): void {
   app.post("/api/takeovers", async (req, reply) => {
-    const key = ((req.body ?? {}) as { item_key?: unknown }).item_key;
+    const body = (req.body ?? {}) as { item_key?: unknown; confirm_id?: unknown };
+    const key = body.item_key;
+    if (body.confirm_id !== undefined && typeof body.confirm_id !== "string") {
+      return reply.code(400).send({ ok: false, error: "confirm_id : chaîne attendue" });
+    }
+    const shown = body.confirm_id;
     const cut = typeof key === "string" && key.length <= 300 ? key.indexOf(":") : -1;
     if (typeof key !== "string" || cut < 1 || cut === key.length - 1) {
       return reply.code(400).send({ ok: false, error: "item_key attendu : <type>:<id>" });
@@ -170,7 +185,7 @@ export function registerTakeoverRoutes(app: FastifyInstance): void {
         if (db.prepare("SELECT 1 FROM human_takeovers WHERE item_key = ? AND status = 'taken'").get(key)) {
           refuse(409, "déjà pris en charge", true);
         }
-        const w = withdraw(sourceId, user);
+        const w = withdraw(sourceId, user, shown);
         const t: Takeover = {
           id: randomUUID(), item_key: key, kind, source_id: sourceId, title: title(w.title),
           status: "taken", taken_at: new Date().toISOString(), done_at: null,

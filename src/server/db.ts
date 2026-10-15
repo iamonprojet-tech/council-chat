@@ -1514,6 +1514,14 @@ const AUDIT_JSONL = process.env.BOBY_AUDIT_JSONL_PATH
 // (Pas d'atomicité durable face à un crash entre COMMIT et flush : acceptable, le
 // miroir reste best-effort.)
 let auditJsonlBuffer: string[] | null = null;
+// Autres journaux fichier (ex. workflows/audit.log.jsonl) écrits pendant le même buffer : même règle.
+let bufferedFileAppends: Array<[path: string, text: string]> = [];
+
+/** Append à un journal fichier ; différé au flush (après COMMIT) si un buffer est ouvert. */
+export function appendAuditFile(path: string, text: string): void {
+  if (auditJsonlBuffer !== null) bufferedFileAppends.push([path, text]);
+  else appendFileSync(path, text, "utf8");
+}
 
 /** Ouvre un buffer JSONL pour un appelant transactionnel. Throw si déjà ouvert (anti ré-entrance, Codex MED). */
 export function beginAuditJsonlBuffering(): void {
@@ -1521,6 +1529,7 @@ export function beginAuditJsonlBuffering(): void {
     throw new Error("auditJsonlBuffer déjà actif — flush/discard manquant (ré-entrance interdite)");
   }
   auditJsonlBuffer = [];
+  bufferedFileAppends = [];
 }
 
 /**
@@ -1531,7 +1540,12 @@ export function beginAuditJsonlBuffering(): void {
  */
 export function flushAuditJsonlBuffer(): void {
   const buf = auditJsonlBuffer;
+  const files = bufferedFileAppends;
   auditJsonlBuffer = null;
+  bufferedFileAppends = [];
+  for (const [path, text] of files) {
+    try { appendFileSync(path, text, "utf8"); } catch { /* miroir best-effort */ }
+  }
   if (!buf || buf.length === 0) return;
   try {
     appendFileSync(AUDIT_JSONL, buf.join(""));
@@ -1543,6 +1557,7 @@ export function flushAuditJsonlBuffer(): void {
 /** Abandonne le buffer sans écrire (chemin ROLLBACK). */
 export function discardAuditJsonlBuffer(): void {
   auditJsonlBuffer = null;
+  bufferedFileAppends = [];
 }
 
 /** Item 3 : la chaîne est-elle passée en mode HMAC-keyed ? (lecture live settings) */

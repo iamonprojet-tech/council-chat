@@ -14,6 +14,8 @@ process.env.BOBY_GATEWAY_KEY = process.env.BOBY_GATEWAY_KEY ??
 
 const { registerTakeoverRoutes, TAKEN_REASON } = await import("./routes.ts");
 const { db, createConversation } = await import("../db.ts");
+const { auditPath } = await import("../workflows/audit_log.ts");
+const { readFileSync, existsSync } = await import("node:fs");
 const agentic = await import("../agentic/store.ts");
 const wfStore = await import("../workflows/store.ts");
 const engineStore = await import("../engine/store.ts");
@@ -29,8 +31,8 @@ const app = Fastify({ logger: false });
 registerTakeoverRoutes(app);
 await app.ready();
 
-function take(item_key: unknown, user = "bibi") {
-  return app.inject({ method: "POST", url: "/api/takeovers", headers: { "x-boby-user": user }, payload: { item_key } });
+function take(item_key: unknown, user = "bibi", confirm_id?: unknown) {
+  return app.inject({ method: "POST", url: "/api/takeovers", headers: { "x-boby-user": user }, payload: { item_key, confirm_id } });
 }
 
 function done(id: string, user = "bibi") {
@@ -207,6 +209,37 @@ describe("POST /api/takeovers — refus", () => {
     assert.equal(agentic.getRun(id)!.status, "needs_confirm");
     assert.equal(hc.getPendingConfirm(confirmId)?.status, "pending");
     assert.ok(toValidate().ids.includes(`agentic_run:${id}`));
+  });
+
+  it("confirmation affichée remplacée depuis (nouvelle pause) : 409, la nouvelle reste en attente (constat Codex P2)", async () => {
+    const { id, confirmId } = pausedRun();
+    assert.equal((await take(`agentic_run:${id}`, "bibi", "cf-ancienne")).statusCode, 409);
+    assert.equal(agentic.getRun(id)!.status, "needs_confirm");
+    assert.equal(hc.getPendingConfirm(confirmId)?.status, "pending");
+    assert.deepEqual(rows(`agentic_run:${id}`), []);
+    proposal("wf-change");
+    assert.equal((await take("workflow:wf-change", "bibi", "cf-etape")).statusCode, 409, "étape affichée, proposition en base");
+    assert.equal((await take("workflow:wf-change", "bibi", 42)).statusCode, 400);
+    assert.equal((await take("workflow:wf-change", "bibi", "")).statusCode, 201, "proposition affichée, toujours en attente");
+    assert.equal((await take(`agentic_run:${id}`, "bibi", confirmId)).statusCode, 201);
+    const plan = missionPlan();
+    assert.equal((await take(`engine_plan:${plan.id}`, "bibi", "cf-autre")).statusCode, 409);
+    assert.equal(engineStore.getEngineRun(plan.id)!.status, "awaiting_plan_approval");
+  });
+
+  it("échec après l'annulation du workflow : journal fichier des workflows non écrit (constat Codex P2)", async () => {
+    proposal("wf-journal");
+    const before = existsSync(auditPath()) ? readFileSync(auditPath(), "utf8") : "";
+    db.exec("CREATE TRIGGER motif_fail BEFORE UPDATE OF error ON workflows BEGIN SELECT RAISE(ABORT, 'disque plein'); END");
+    try {
+      assert.equal((await take("workflow:wf-journal")).statusCode, 500);
+    } finally {
+      db.exec("DROP TRIGGER motif_fail");
+    }
+    assert.equal(wfStore.getWorkflow("wf-journal")!.status, "pending_approval");
+    assert.equal(existsSync(auditPath()) ? readFileSync(auditPath(), "utf8") : "", before, "aucune annulation défaite dans le journal");
+    assert.equal((await take("workflow:wf-journal")).statusCode, 201);
+    assert.match(readFileSync(auditPath(), "utf8").slice(before.length), /"workflow_id":"wf-journal","kind":"workflow.cancelled"/);
   });
 
   it("deux demandes simultanées : un seul effet", async () => {
