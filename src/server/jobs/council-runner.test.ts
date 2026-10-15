@@ -242,8 +242,14 @@ describe("runCouncilOnDiff — arrêt de la mission", () => {
     process.env.BOBY_CODEX_BIN = bin;
     const controller = new AbortController();
     const started = Date.now();
-    setTimeout(() => controller.abort(), 200);
+    // Arrêt une fois le descendant lancé et son pid écrit (un délai fixe échoue sur une machine chargée).
+    const armed = setInterval(() => {
+      let pid = "";
+      try { pid = readFileSync(pidFile, "utf8").trim(); } catch { /* pas encore écrit */ }
+      if (pid) { clearInterval(armed); controller.abort(); }
+    }, 10);
     const session = await runCouncilOnDiff(`test-job-abort-${Math.random()}`, "x", ["codex"], controller.signal);
+    clearInterval(armed);
     assert.ok(Date.now() - started < 5000, "pas d'attente du délai de 180 s");
     assert.equal(session.votes[0]!.verdict, "ERROR");
     assert.equal(session.votes[0]!.error, "arrêt demandé");
