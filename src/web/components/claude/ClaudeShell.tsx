@@ -121,6 +121,8 @@ export interface ClaudeShellProps {
   alertsSlot?: ReactNode;
   /** v2 : avancement du débat en cours, montré dans le fil plutôt qu'en toast. */
   roundProgress?: RoundProgress | null;
+  /** Un tour tourne (contrairement à `busy`, vrai aussi pendant un chargement). */
+  generating?: boolean;
   /** Plafond de contexte du mode courant, en caractères (#48). */
   contextBudgetChars?: number;
   /** Repart d'une conversation neuve amorcée par un résumé (#48 / #49). */
@@ -514,7 +516,7 @@ export function ClaudeShell(props: ClaudeShellProps): React.ReactElement {
                         fil d'Ariane, d'où le rendu hors écran. */}
                     <h1 className="sr-only">{currentConvTitle}</h1>
                     {v2
-                      ? <ThreadV2 messages={props.messages} onFork={props.onForkMessage} busy={props.busy} progress={props.roundProgress} />
+                      ? <ThreadV2 messages={props.messages} onFork={props.onForkMessage} busy={props.generating} progress={props.roundProgress} />
                       : <ChatThread messages={props.messages} onFork={props.onForkMessage} />}
                   </>
                 )}
@@ -565,7 +567,7 @@ export function ClaudeShell(props: ClaudeShellProps): React.ReactElement {
         {v2 && (
           <V2StatusBar
             health={{ wsConnected: props.wsConnected, halted: shellStatus.halted, degraded: shellStatus.degraded }}
-            busy={props.busy}
+            busy={props.generating === true}
             ready={okCount}
             total={total}
             budget={shellStatus.budget}

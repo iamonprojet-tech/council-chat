@@ -169,6 +169,20 @@ describe("interface v2 : arrêter une réponse", () => {
     const { ctx, page } = await openChat([], {}, false);
     try {
       await page.getByText("Question 11", { exact: true }).waitFor();
+      // Un chargement lent n'est pas une réponse : ni avancement ni « boby répond… ».
+      let loading;
+      const loaded = new Promise((resolve) => { loading = resolve; });
+      await page.route("**/api/conversations/a-long", async (route) => {
+        await new Promise((resolve) => setTimeout(resolve, 1_500));
+        await route.fallback();
+        loading();
+      });
+      await page.locator(".bclaude__conv", { hasText: "Longue discussion" }).first().click();
+      await page.waitForTimeout(700);
+      assert.equal(await page.locator(".v2-progress").count(), 0);
+      assert.equal(await page.locator(".v2-sbar").getByText("boby répond…").count(), 0);
+      await loaded;
+      await page.unroute("**/api/conversations/a-long");
       const toEnd = page.getByRole("button", { name: "Aller en bas" });
       const scroller = page.locator(".bclaude__scroll");
       // Ouverte au début du dernier tour, dont la fin dépasse : on descend d'abord.

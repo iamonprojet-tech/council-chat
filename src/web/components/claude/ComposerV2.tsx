@@ -49,8 +49,8 @@ export interface ComposerV2Props {
   onSelectCoreCouncil: () => void;
 }
 
-/** Surcouches qu'Échap ferme avant d'arrêter quoi que ce soit. */
-const OVERLAYS = '[role="dialog"], [role="menu"], .composer__suggestions, .v2-adv';
+/** Surcouches qui se ferment sur Échap : il les ferme avant d'arrêter quoi que ce soit. */
+const OVERLAYS = '[role="dialog"], .composer__suggestions, .v2-adv';
 
 export function ComposerV2(p: ComposerV2Props): React.ReactElement {
   const [open, setOpen] = useState(false);
