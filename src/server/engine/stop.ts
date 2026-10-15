@@ -105,7 +105,8 @@ export async function stopEngineRun(id: string): Promise<StopResponse> {
     // La mission a fini d'elle-même avant que l'arrêt ne la touche.
     return { code: 409, body: { ok: false, error: "mission terminée avant l'arrêt", status: after.status } };
   }
-  const confirmed = after.status === "aborted";
+  // Confirmé seulement si plus rien ne tourne ici (le nettoyage final peut traîner).
+  const confirmed = after.status === "aborted" && findEngineExecution(id) === null;
   insertAuditEvent("engine.stop", "engine", {
     run_id: id, previous_status: run.status, path, status: after.status, confirmed,
     ...(path === "plan" ? { confirm_id: run.confirm_id } : {}),

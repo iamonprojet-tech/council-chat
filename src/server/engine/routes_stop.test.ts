@@ -35,6 +35,7 @@ const { stopEngineRun, missionDoneActions } = await import("./stop.ts");
 const { _setStopWaitForTest } = await import("../stop_report.ts");
 const { getRun, createRun, appendEvent } = await import("../agentic/store.ts");
 const { runCostLedger } = await import("../guard/run_guard.ts");
+const { beginEngineExecution } = await import("./runtime.ts");
 const { insertAuditEvent, createPatchProposal } = await import("../db.ts");
 
 type Opts = Parameters<typeof runEngine>[0];
@@ -423,4 +424,27 @@ test("arrêt et plafond $ de mission atteints ensemble : l'arrêt demandé reste
   });
   assert.equal(final.status, "aborted");
   assert.match(final.error ?? "", /plafond/);
+});
+
+test("statut aborted écrit mais exécution encore dans le registre : 202, non confirmé", async () => {
+  const conv = createConversation("nettoyage lent", "projet", null);
+  const run = createEngineRun({ conversation_id: conv.id, goal: "nettoyage lent" });
+  updateEngineRun(run.id, { status: "executing" });
+  const execution = beginEngineExecution();
+  execution.bindRun(run.id);
+  // Comme runEngine : le statut final est écrit, le nettoyage n'est pas fini.
+  execution.signal.addEventListener("abort", () => updateEngineRun(run.id, { status: "aborted" }), { once: true });
+  _setStopWaitForTest(20);
+  try {
+    const r = await stopEngineRun(run.id);
+    assert.equal(r.code, 202);
+    assert.equal(r.body.ok, true);
+    if (r.body.ok) {
+      assert.equal(r.body.status, "aborted");
+      assert.equal(r.body.confirmed, false);
+    }
+  } finally {
+    _setStopWaitForTest(null);
+    execution.release();
+  }
 });

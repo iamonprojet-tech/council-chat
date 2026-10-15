@@ -1356,10 +1356,16 @@ async function runEngineInternal(
             }
             safeAgents(reviewers);
             const review = await reviewPatchWithCouncil({ patch, projectId: ws.projectId, agents: reviewers, signal: opts.signal });
-            const votes = review.session.votes.map((v) => `${v.agent}:${v.verdict}`).join(", ");
-            push(`\n   Verdict : **${review.verdict}** (${votes}) · lignées : ${lineages.join("+")}`);
-            insertAuditEvent("engine.review", "engine", { run_id: run.id, patch_id: patch.id, verdict: review.verdict, reviewers, lineages });
-            opts.emit({ type: "engine.phase", runId: run.id, phase: "review", status: "done" });
+            if (stopped()) {
+              // Les votes annulés ne sont pas une revue : rien n'est présenté comme fait.
+              push("\n   _(revue interrompue par l'arrêt.)_");
+              opts.emit({ type: "engine.phase", runId: run.id, phase: "review", status: "error" });
+            } else {
+              const votes = review.session.votes.map((v) => `${v.agent}:${v.verdict}`).join(", ");
+              push(`\n   Verdict : **${review.verdict}** (${votes}) · lignées : ${lineages.join("+")}`);
+              insertAuditEvent("engine.review", "engine", { run_id: run.id, patch_id: patch.id, verdict: review.verdict, reviewers, lineages });
+              opts.emit({ type: "engine.phase", runId: run.id, phase: "review", status: "done" });
+            }
           } catch (err) {
             insertAuditEvent("engine.review_error", "engine", { run_id: run.id, patch_id: patch.id, error: (err instanceof Error ? err.message : String(err)).slice(0, 200) });
             push(`\n   _(revue indisponible — patch livré sans verdict.)_`);
