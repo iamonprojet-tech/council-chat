@@ -1,0 +1,35 @@
+/* Pages locales de l'app : mêmes jetons que l'interface boby (claude.css, login.css). */
+@font-face { font-family: "Newsreader"; font-weight: 600; src: url("fonts/newsreader-v26-latin_latin-ext-600.woff2") format("woff2"); }
+:root {
+  --bg: #FAF8F4; --surface: #FFFFFF; --fg: #1A1A18; --muted: #6E6B64; --border: #E8E4DC;
+  --primary: #B5512F; --primary-hover: #9F4528; --tint: #F4E4DA;
+  color-scheme: light dark;
+}
+@media (prefers-color-scheme: dark) {
+  :root { --bg: #1C1B19; --surface: #262522; --fg: #F2EFE8; --muted: #A8A39A; --border: #3A3833; --tint: #3A2A22; }
+}
+* { box-sizing: border-box; }
+html, body { margin: 0; height: 100%; }
+body {
+  background: var(--bg); color: var(--fg);
+  font: 14px/1.55 -apple-system, system-ui, sans-serif; -webkit-font-smoothing: antialiased;
+  -webkit-user-select: none; user-select: none;
+}
+.drag { -webkit-app-region: drag; height: 28px; }
+.wordmark { font-family: "Newsreader", ui-serif, Georgia, serif; font-weight: 600; font-size: 30px; letter-spacing: -0.3px; color: var(--primary); margin: 0; }
+.muted { color: var(--muted); }
+main { padding: 8px 32px 28px; }
+h1 + p { margin: 6px 0 20px; }
+.choice {
+  display: block; width: 100%; text-align: left; margin: 0 0 10px; padding: 14px 16px;
+  background: var(--surface); color: var(--fg); border: 1px solid var(--border); border-radius: 12px;
+  font: inherit; cursor: pointer;
+}
+.choice b { display: block; font-weight: 600; }
+.choice span { color: var(--muted); font-size: 13px; }
+.choice:hover { border-color: var(--primary); }
+.choice:focus-visible { outline: 2px solid var(--primary); outline-offset: 2px; }
+.choice[aria-current="true"] { border-color: var(--primary); background: var(--tint); }
+.foot { font-size: 12px; margin-top: 14px; }
+.btn { display: inline-block; padding: 9px 16px; border-radius: 10px; background: var(--primary); color: #fff; text-decoration: none; font-weight: 600; }
+.btn:hover { background: var(--primary-hover); }

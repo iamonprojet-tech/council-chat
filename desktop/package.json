@@ -1,0 +1,25 @@
+{
+  "name": "boby-desktop",
+  "private": true,
+  "version": "0.1.0",
+  "productName": "boby",
+  "description": "boby pour Mac : fenêtre native autour du serveur boby.",
+  "type": "module",
+  "main": "dist/main.cjs",
+  "scripts": {
+    "build": "node build.mjs",
+    "start": "node build.mjs && electron .",
+    "check": "tsc --noEmit -p .",
+    "test": "node --test src/*.test.ts"
+  },
+  "devDependencies": {
+    "@types/node": "24.19.1",
+    "electron": "44.5.1",
+    "esbuild": "0.28.2",
+    "typescript": "7.0.2"
+  },
+  "allowScripts": {
+    "electron@44.5.1": true,
+    "esbuild@0.28.2": true
+  }
+}
