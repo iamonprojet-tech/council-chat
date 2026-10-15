@@ -162,11 +162,19 @@ describe("a_valider", () => {
 
   it("réponses de /api/day et /api/questions validées : éléments mal formés écartés", () => {
     const good = { id: "question:q", title: "T", status: "pending", at: "2026-10-14T09:00:00Z", target: { nav: "chats", conversation_id: "c" } };
-    const tv = parseToValidate({ ok: true, to_validate: { total: 4, items: [
+    const tv = parseToValidate({ ok: true, to_validate: { total: 4, ready: 3, to_renew: 1, items: [
       good, { ...good, id: 3 }, { ...good, target: null }, { ...good, target: { nav: "bogus" } }, { ...good, id: "workflow:w", status: 1, target: { nav: "proposals", conversation_id: 2 } }, "x",
     ] } });
-    assert.deepEqual(tv, { total: 4, items: [good, { id: "workflow:w", title: "T", status: "", at: good.at, target: { nav: "proposals" } }] });
-    for (const bad of [null, { ok: false, error: "e" }, { ok: true }, { ok: true, to_validate: { items: {}, total: 1 } }, { ok: true, to_validate: { items: [], total: "1" } }]) {
+    assert.deepEqual(tv, { total: 4, ready: 3, to_renew: 1, items: [good, { id: "workflow:w", title: "T", status: "", at: good.at, target: { nav: "proposals" } }] });
+    // S.7 : l'état d'une demande est gardé s'il est connu, écarté sinon.
+    const states = parseToValidate({ ok: true, to_validate: { total: 2, ready: 1, to_renew: 1, items: [
+      { ...good, id: "engine_plan:p", state: "to_renew" }, { ...good, state: "bogus" }] } });
+    assert.deepEqual(states?.items.map((i) => i.state), ["to_renew", undefined]);
+    const inbox = itemsFromDay(states!.items, []);
+    assert.deepEqual(inbox.map((i) => i.state), ["to_renew", undefined]);
+    assert.equal(withDetails(inbox, [{ ...inbox[0], summary: "détail", state: undefined }])[0].state, "to_renew");
+    for (const bad of [null, { ok: false, error: "e" }, { ok: true }, { ok: true, to_validate: { items: {}, total: 1, ready: 1, to_renew: 0 } },
+      { ok: true, to_validate: { items: [], total: "1", ready: 1, to_renew: 0 } }, { ok: true, to_validate: { items: [], total: 1 } }]) {
       assert.equal(parseToValidate(bad), null, JSON.stringify(bad));
     }
     const qs = parseQuestions({ ok: true, questions: [
