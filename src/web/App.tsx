@@ -41,6 +41,8 @@ const ConnectorsAdmin = lazy(() => import("./components/ConnectorsAdmin.tsx").th
 const RoutinesPanel = lazy(() => import("./components/RoutinesPanel.tsx").then((m) => ({ default: m.RoutinesPanel })));
 const MyDay = lazy(() => import("./components/MyDay.tsx").then((m) => ({ default: m.MyDay })));
 const AValiderV2 = lazy(() => import("./components/claude/AValiderV2.tsx").then((m) => ({ default: m.AValiderV2 })));
+const HomeDashboard = lazy(() => import("./components/HomeDashboard.tsx").then((m) => ({ default: m.HomeDashboard })));
+import type { HomeEvent } from "./components/HomeDashboard.tsx";
 const PacksPanel = lazy(() => import("./components/PacksPanel.tsx").then((m) => ({ default: m.PacksPanel })));
 import { WorkOrderPanel, type ExecState, type Isolation } from "./components/WorkOrderPanel.tsx";
 import { applyCliEvent, isCliEvent } from "./lib/cli_hooks_view.ts";
@@ -160,6 +162,9 @@ export function App(): React.ReactElement {
   const [packsEnabled, setPacksEnabled] = useState(false);
   // Interface v2 (réglage `ui.v2.enabled`), relue comme les gates ci-dessus.
   const [uiV2, setUiV2] = useState(false);
+  // Interface v2 : on arrive sur l'accueil, une seule fois, à la première lecture des réglages,
+  // sauf si l'utilisateur a déjà choisi où aller (écran, discussion, nouvelle demande).
+  const landedRef = useRef(false);
   const inSettings = activeNav === "settings";
   useEffect(() => {
     if (authState !== "authed" || inSettings) return;
@@ -182,6 +187,9 @@ export function App(): React.ReactElement {
       // Retour à l'interface actuelle : ses menus n'ont ni « À valider » ni, gate
       // éteinte, « Ma journée » ; sans redirection l'écran resterait vide.
       if (!v2) setActiveNav((nav) => navWithoutV2(nav, day));
+      // L'interface actuelle forcée (?ui=legacy) n'a pas d'accueil v2.
+      else if (!landedRef.current && uiClaude) setActiveNav((nav) => (nav === "chats" ? "home" : nav));
+      landedRef.current = true;
     }).catch(again);
     read();
     return () => {
@@ -194,6 +202,21 @@ export function App(): React.ReactElement {
     if (t.conversation_id) void handleSelectConversation(t.conversation_id);
     setActiveNav(t.nav);
   };
+  // Accueil v2 : écran d'une tâche (et sa conversation si elle en a une).
+  const openTask = (nav: NavId, conversationId: string | undefined): void => {
+    if (conversationId) void handleSelectConversation(conversationId);
+    setActiveNav(nav);
+  };
+  // Accueil v2 : la demande saisie attend dans le composer de la nouvelle conversation.
+  const [composerDraft, setComposerDraft] = useState<string | null>(null);
+  const askFromHome = async (text: string): Promise<boolean> => {
+    setComposerDraft(text);
+    const ok = await handleCreateConversation();
+    // Création refusée : le brouillon ne doit pas resurgir dans la prochaine conversation.
+    if (!ok) setComposerDraft(null);
+    return ok;
+  };
+  const [homeEvent, setHomeEvent] = useState<HomeEvent | null>(null);
   // Incrémenté pour redonner le focus au composer (création de conversation).
   const [composerFocusSignal, setComposerFocusSignal] = useState(0);
   const [activityEvents, setActivityEvents] = useState<ActivityEvent[]>([]);
@@ -328,6 +351,7 @@ export function App(): React.ReactElement {
   // du dernier appel émis.
   const convSelectSeqRef = useRef(0);
   const handleSelectConversation = async (id: string): Promise<void> => {
+    landedRef.current = true;
     const seq = ++convSelectSeqRef.current;
     try {
       setBusy(true);
@@ -376,15 +400,20 @@ export function App(): React.ReactElement {
     }
   };
 
-  const handleCreateConversation = async (): Promise<void> => {
+  const handleCreateConversation = async (): Promise<boolean> => {
+    landedRef.current = true;
     // Heure EN TÊTE : le titre est ellipsé dans la sidebar, un suffixe (HH:MM)
     // rendait toutes les nouvelles conversations visuellement identiques.
     const hhmm = new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
     const title = currentProject
       ? `Conseil ${hhmm} — ${currentProject.name}`
       : `Conseil ${hhmm}`;
+    // Vrai dès que la conversation existe et s'affiche, même si une étape suivante échoue.
+    let opened = false;
     try {
       const conv = await api.createConversation(title, mode, currentProject?.id ?? null);
+      // Une erreur HTTP revient en JSON sans id : rien n'est ouvert.
+      if (typeof conv.id !== "string") throw new Error("création de conversation refusée");
       setConversationId(conv.id);
       setMessages([]);
       // La conversation était bien créée (200) mais la vue restait sur l'écran
@@ -392,6 +421,7 @@ export function App(): React.ReactElement {
       // « dossier autorisé » (audit UI 2026-08-10, P0 #3). On bascule sur
       // Discussions et on redonne le focus au composer.
       setActiveNav("chats");
+      opened = true;
       setDrawer(null);
       if (currentProject?.root_path) {
         await api.setContext(conv.id, currentProject.root_path);
@@ -401,9 +431,11 @@ export function App(): React.ReactElement {
       }
       await reloadConversations();
       setComposerFocusSignal((n) => n + 1);
+      return true;
     } catch (e) {
       console.error(e);
       pushAlert("Impossible de créer une nouvelle conversation.");
+      return opened;
     }
   };
 
@@ -718,7 +750,10 @@ export function App(): React.ReactElement {
       const detail = e.detail ? ` — ${e.detail.slice(0, 200)}` : "";
       pushActivity({ kind: "wo", text: `${icon} moteur · ${e.phase} ${e.status}${detail}` });
       setEngineTick((t) => t + 1);
+      setHomeEvent(e);
       if (e.status === "error") playErrorSound();
+    } else if (e.type === "quota.update") {
+      setHomeEvent(e);
     } else if (e.type === "run.guard") {
       // Spec 007 — palier du garde-fou gradué (moteur ou boucle agentique du moteur).
       pushActivity({
@@ -1407,6 +1442,11 @@ export function App(): React.ReactElement {
       // Interface v2 : « Accueil » ouvre « Ma journée » même gate éteinte, et
       // « À valider » son bloc homonyme.
       : activeNav === "day" && (dayEnabled || uiV2) ? <Suspense fallback={<LazyFallback />}><MyDay onOpen={openDayTarget} /></Suspense>
+      : activeNav === "home" && uiV2 ? (
+          <Suspense fallback={<LazyFallback />}>
+            <HomeDashboard event={homeEvent} onAsk={askFromHome} onNav={setActiveNav} onOpenTask={openTask} onOpenDay={openDayTarget} />
+          </Suspense>
+        )
       : activeNav === "inbox" && uiV2 ? <Suspense key="inbox" fallback={<LazyFallback />}><AValiderV2 onOpen={openDayTarget} /></Suspense>
       : activeNav === "packs" && packsEnabled ? <Suspense fallback={<LazyFallback />}><PacksPanel onOpenMemory={() => setActiveNav("memory")} /></Suspense>
       : activeNav === "agentic-runs" ? <Suspense fallback={<LazyFallback />}><AgenticRunsPanel onClose={() => setActiveNav("chats")} /></Suspense>
@@ -1442,7 +1482,7 @@ export function App(): React.ReactElement {
           uiV2={uiV2}
           showDay={dayEnabled}
           showPacks={packsEnabled}
-          onSelectNav={(id) => setActiveNav(id)}
+          onSelectNav={(id) => { landedRef.current = true; setActiveNav(id); }}
           alertCount={alerts.length}
           conversations={conversations}
           archivedConversations={archivedConversations}
@@ -1475,6 +1515,8 @@ export function App(): React.ReactElement {
           onSetContext={setContext}
           onCommand={handleCommand}
           composerFocusSignal={composerFocusSignal}
+          composerDraft={composerDraft}
+          onComposerDraftUsed={() => setComposerDraft(null)}
           tokenCount={tokenCount}
           contextBudgetChars={settings?.contextBudget?.[mode]}
           onSummarizeRestart={() => void summarizeAndRestart()}

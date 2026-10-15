@@ -6,6 +6,7 @@ import type { CodexConnectionState } from "../../server/connectors/codex_connect
 import { questionsQuery, type HumanQuestion, type HumanQuestionStatus } from "./ask_human.ts";
 import type { FeatureState } from "./feature_settings.ts";
 import type { Day } from "./my_day.ts";
+import type { AgenticRunInput, MissionInput, WorkflowInput } from "./dashboard.ts";
 import type { PackErr, PackResult, PacksList } from "./packs.ts";
 
 export type CodexConnectionResult = CodexConnectionState & {
@@ -36,6 +37,8 @@ export const USAGE_TIMEOUT_MS = 8_000;
 export const USAGE_QUOTAS_TIMEOUT_MS = 12_000;
 export const AUTONOMY_STATUS_TIMEOUT_MS = 3_000;
 export const AUTONOMY_HALT_TIMEOUT_MS = 8_000;
+/** Lectures de l'accueil : une source lente ne doit pas figer le tableau de bord. */
+export const DASHBOARD_TIMEOUT_MS = 8_000;
 
 async function jget<T>(url: string, timeoutMs?: number): Promise<T> {
   const signal = timeoutMs ? AbortSignal.timeout(timeoutMs) : undefined;
@@ -534,4 +537,24 @@ export const api = {
     set: (key: string, value: boolean, confirm: boolean) =>
       jpost<Ok<{ changed: boolean; feature: FeatureState }> | Err>("/api/settings/features", { key, value, confirm }),
   },
+
+  // Accueil en tableau de bord (lecture seule, lib/dashboard.ts).
+  agenticRuns: (q: { status?: string; limit?: number } = {}) => {
+    const params = new URLSearchParams();
+    if (q.status) params.set("status", q.status);
+    if (q.limit) params.set("limit", String(q.limit));
+    const qs = params.toString();
+    return jget<Ok<{ runs: AgenticRunInput[]; total: number }> | Err>(`/api/agentic/runs${qs ? `?${qs}` : ""}`, DASHBOARD_TIMEOUT_MS);
+  },
+  activeEngineRuns: (limit = 50) =>
+    jget<Ok<{ runs: MissionInput[] }> | Err>(`/api/engine/runs?scope=active&limit=${limit}`, DASHBOARD_TIMEOUT_MS),
+  workflows: (limit = 50) =>
+    jget<Ok<{ workflows: WorkflowInput[] }> | Err>(`/api/workflows?limit=${limit}`, DASHBOARD_TIMEOUT_MS),
+  // Panneau de détail d'une tâche (lib/dashboard_detail.ts lit les réponses).
+  workflow: (id: string) => jget<unknown>(`/api/workflows/${encodeURIComponent(id)}`, DASHBOARD_TIMEOUT_MS),
+  agenticRun: (id: string) => jget<unknown>(`/api/agentic/runs/${encodeURIComponent(id)}`, DASHBOARD_TIMEOUT_MS),
+  engineRun: (id: string) => jget<unknown>(`/api/engine/runs/${encodeURIComponent(id)}`, DASHBOARD_TIMEOUT_MS),
+  /** Seule route d'arrêt existante parmi les tâches de l'accueil. */
+  cancelWorkflow: (id: string) =>
+    jpost<{ ok: boolean; error?: string }>(`/api/workflows/${encodeURIComponent(id)}/cancel`, undefined, newIdemKey(), DASHBOARD_TIMEOUT_MS),
 };

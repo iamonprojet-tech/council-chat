@@ -171,6 +171,8 @@ describe("interface v2", () => {
       }
       await space(page, "Accueil").click();
       assert.equal(await toolbar(page).locator(".v2-tbar__h").textContent(), "Accueil");
+      await page.getByRole("heading", { name: "Tableau de bord", level: 1 }).waitFor();
+      await page.getByRole("group", { name: "Accueil" }).getByRole("button", { name: "Ma journée", exact: true }).click();
       await page.getByRole("heading", { name: "Ma journée", level: 1 }).waitFor();
 
       const groups = [
@@ -389,6 +391,9 @@ describe("interface v2", () => {
   });
 
   it("mobile 390 px : tiroir (défilable sur écran court), barre d'état réduite, cibles de 44 px, aucun débordement", async () => {
+    // L'accueil, écran d'arrivée en v2, lit ses sources à chaque ouverture :
+    // les deux derniers tests partent dans une fenêtre neuve.
+    await freshRateWindow();
     const { ctx, page } = await openV2({ width: 390, height: 844 });
     try {
       const overflow = () => page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);

@@ -8,7 +8,7 @@ import {
 
 const ALL: NavId[] = [
   "projects", "chats", "proposals", "agentic-runs", "engine-runs", "editor", "marketplace", "connectors",
-  "workorders", "classroom", "memory", "routines", "day", "packs", "inbox", "settings",
+  "workorders", "classroom", "memory", "routines", "day", "packs", "inbox", "home", "settings",
 ];
 
 test("chaque écran existant a sa place : un espace, ou le pied pour Réglages", () => {
@@ -32,7 +32,8 @@ test("titre et sous-titre de la barre d'outils", () => {
   const ctx = { conversationTitle: "Fournisseur de chêne", modeLabel: "Débat", inboxTotal: 3, inboxOldestAt: null, now: new Date(2026, 9, 14, 8, 12) };
   assert.deepEqual(screenHeading("chats", ctx), { title: "Fournisseur de chêne", sub: "Débat" });
   assert.deepEqual(screenHeading("chats", { ...ctx, conversationTitle: null }), { title: "Discuter", sub: "Débat" });
-  assert.deepEqual(screenHeading("day", ctx), { title: "Accueil", sub: "Mercredi 14 octobre" });
+  assert.deepEqual(screenHeading("home", ctx), { title: "Accueil", sub: "Mercredi 14 octobre" });
+  assert.deepEqual(screenHeading("day", ctx), { title: "Accueil", sub: "Ma journée" });
   assert.deepEqual(screenHeading("inbox", ctx), { title: "À valider", sub: "3 demandes" });
   assert.deepEqual(screenHeading("inbox", { ...ctx, inboxTotal: 1 }), { title: "À valider", sub: "1 demande" });
   assert.deepEqual(screenHeading("inbox", { ...ctx, inboxTotal: 0 }), { title: "À valider", sub: "Rien à valider" });
@@ -117,6 +118,7 @@ test("valeurs inconnues gardées, retour à l'interface actuelle sans écran vid
   assert.equal(keepKnown(undefined, true), true);
   assert.equal(keepKnown("oui", null), null);
   assert.equal(navWithoutV2("inbox", true), "chats");
+  assert.equal(navWithoutV2("home", true), "chats");
   assert.equal(navWithoutV2("day", false), "chats");
   assert.equal(navWithoutV2("day", true), "day");
   assert.equal(navWithoutV2("projects", false), "projects");

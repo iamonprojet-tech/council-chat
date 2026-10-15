@@ -53,6 +53,9 @@ interface Props {
    * part dans le champ de l'écran précédent (audit UI 2026-08-10, P0 #3).
    */
   focusSignal?: number;
+  /** Texte posé une fois dans la zone de saisie (demande saisie sur l'accueil v2), puis rendu par `onDraftUsed`. */
+  draft?: string | null;
+  onDraftUsed?: () => void;
   /**
    * Longueur de l'historique déjà accumulé. Il repart à CHAQUE appel de
    * modèle : c'est lui qui fait exploser le coût d'un tour, pas le prompt.
@@ -163,6 +166,13 @@ export function Composer(props: Props): React.ReactElement {
     const raf = requestAnimationFrame(() => textareaRef.current?.focus());
     return () => cancelAnimationFrame(raf);
   }, [focusSignal]);
+
+  const { draft, onDraftUsed } = props;
+  useEffect(() => {
+    if (!draft || !onDraftUsed) return;
+    setText(draft);
+    onDraftUsed();
+  }, [draft, onDraftUsed]);
 
   const mentions = [
     { id: "tous", name: "@Tous", desc: "Sélectionner tous les participants", icon: Users, connectorId: null },
