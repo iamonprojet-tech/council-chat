@@ -33,6 +33,7 @@ const { upsertEntry } = await import("../mcp/gateway/tools_registry.ts");
 const { runEngine } = await import("./run_engine.ts");
 const { stopEngineRun, missionDoneActions } = await import("./stop.ts");
 const { getRun, createRun, appendEvent } = await import("../agentic/store.ts");
+const { runCostLedger } = await import("../guard/run_guard.ts");
 const { insertAuditEvent, createPatchProposal } = await import("../db.ts");
 
 type Opts = Parameters<typeof runEngine>[0];
@@ -394,4 +395,30 @@ test("arrêt reçu pendant une collecte de diff qui bloque la boucle : traité a
     await worker.terminate();
     await server.close();
   }
+});
+
+test("arrêt et plafond $ de mission atteints ensemble : l'arrêt demandé reste aborted", async () => {
+  const conv = createConversation("arrêt et plafond", "projet", null);
+  const controller = new AbortController();
+  const final = await runEngine({
+    goal: "dépense puis arrêt",
+    conversationId: conv.id,
+    signal: controller.signal,
+    emit: () => undefined,
+    participants: [],
+    driver: {
+      model: "mock-cap",
+      complete: async () => {
+        const id = (db.prepare("SELECT id FROM engine_runs WHERE conversation_id=?").get(conv.id) as { id: string }).id;
+        runCostLedger.note(`cap-${id}`, 1000, id);
+        controller.abort();
+        return { content: "fait", thinking: "", tool_calls: [], finish_reason: "stop" };
+      },
+    },
+    workspaceProvider: async () => ({
+      projectId: "stop-ws", slug: "stop-ws", repoPath: TMP, targetRepoPath: TMP, baseRef: "HEAD", created: false,
+    }),
+  });
+  assert.equal(final.status, "aborted");
+  assert.match(final.error ?? "", /plafond/);
 });

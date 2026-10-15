@@ -637,7 +637,8 @@ async function runEngineInternal(
   };
   const guardStopped = (): EngineRunRow => {
     push("\n⛔ Garde-fou : plafond $ de la mission atteint. Aucun nouvel appel IA, aucune livraison.");
-    safeUpdate({ status: "error", error: "garde-fou : plafond $ de la mission atteint", finished_at: new Date().toISOString() });
+    // Un arrêt demandé en même temps reste `aborted` ; le motif du garde-fou est gardé.
+    safeUpdate({ status: opts.signal?.aborted ? "aborted" : "error", error: "garde-fou : plafond $ de la mission atteint", finished_at: new Date().toISOString() });
     return finish("error");
   };
 
