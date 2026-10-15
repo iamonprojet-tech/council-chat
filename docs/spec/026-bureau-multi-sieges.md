@@ -190,9 +190,13 @@ l'audit chaîné. Or cet audit refuse toute suppression et toute modification (d
 `audit_events_no_update` et `audit_events_no_delete`, `src/server/db.ts:116-121`) : une durée de
 conservation y serait impossible à tenir (RGPD art. 5.1.e). Le journal nominatif des
 consultations va donc dans une **table dédiée, purgée** à l'échéance réglée ; l'audit chaîné ne
-reçoit qu'un événement **sans aucune donnée personnelle ni empreinte** : acteur technique non
-personnel (« bureau.team »), type, niveau et jour, sans identifiant de lecteur ni de poste ni
-empreinte recalculable ; il atteste qu'une consultation a eu lieu sans conserver qui a vu qui.
+reçoit qu'un événement **sans aucune donnée personnelle** : acteur technique non personnel
+(« bureau.team »), type, niveau et jour. **Intégrité du journal nominatif pendant sa
+conservation** : chaque ligne de la table est chaînée par HMAC avec une **clé propre à la
+période** de conservation ; l'audit chaîné enregistre régulièrement la tête de cette chaîne
+(valeur de HMAC, non recalculable sans la clé). Toute réécriture ou suppression d'une ligne
+avant l'échéance casse la vérification. À la purge d'une période, ses lignes **et sa clé** sont
+détruites : les têtes restées dans l'audit ne permettent plus de retrouver qui a vu qui.
 
 **Écart avec la 023** : le niveau « 3 » de B.2 n'est plus un réglage de l'entreprise ; c'est
 toujours le choix du salarié, travail par travail, retirable (« Partager avec mon responsable »).
@@ -361,8 +365,10 @@ postérieure à l'avis du CSE.
 
 Vérifié sur `origin/main` au commit `7a66b42` :
 
-- **Un seul secret de connexion** : un token maître dans le Keychain
-  (`src/server/auth.ts:1-3`, `ensureAuthToken` l.27), vérifié par `POST /api/auth/login`
+- **Un seul secret de connexion** : un token maître (`src/server/auth.ts:1-3`, `ensureAuthToken`
+  l.27), rangé selon la plateforme par `src/server/keychain.ts:1-11` : Keychain sur macOS, mais
+  **simple fichier** `~/.config/council-chat/secrets.json` en mode 0600 sur Linux (cas du VPS) ;
+  S1 remplace ce secret unique par une connexion par personne ; il est vérifié par `POST /api/auth/login`
   (`src/server/app.ts:979-984`). Les sessions (`auth_sessions`, `src/server/db.ts:138-143`) n'ont
   **aucune colonne utilisateur**.
 - **`user_id` présent mais figé** : des tables ont une colonne `user_id` (`tools_credentials`,
@@ -423,14 +429,14 @@ Les PR B0 à B6 de la 023 restent valables ; les lignes « S » sont ajoutées p
 |---|---|---|
 | B0 (023) | note juridique validée, notice (7.2), éléments CSE (7.3), fiche registre (7.4), AIPD type | juriste |
 | S0 | rédiger la spec 014 (comptes d'entreprise, sièges, rôles, rattachements, cycle de vie d'un siège, coffre par siège) | validation de cette spec |
-| S1 | comptes nominatifs : table des sièges, connexion par personne, session → siège | S0 |
+| S1 | comptes nominatifs : **compte d'entreprise, sièges, rôles et rattachements responsable → salariés** (objets nécessaires à B1), connexion par personne, session → siège | S0 |
 | S2 | identité **centralisée** : plus aucune identité codée en dur (les 21 fichiers de la section 8 : moteur, politique MCP, démon d'autonomie, OAuth…), le siège de la session est propagé jusqu'aux runs et aux outils ; test de bout en bout depuis un second siège (une mission lancée par lui s'exécute avec son identité et ses droits, jamais ceux d'un autre) ; et : un seul point dérive `user_id` de la session pour toutes les routes (les 12 fichiers de la section 8 et toute route future) ; en-tête `x-boby-user` ignoré en mode Équipe ; test d'en-tête forgé sur chacune de ces routes (runs, approbations, projets, workflows…) et test qui échoue si un nouveau fichier lit cet en-tête | S1 |
 | S2b | **autorisation par objet** sur chaque liste, lecture et mutation (projets, runs agentiques et moteur, workflows, conversations, validations, fichiers…) : propriétaire, membre autorisé ou refus ; colonne propriétaire ajoutée où elle manque (`engine_runs`) ; **frontière de compte d'entreprise** : chaque siège, projet, adhésion et rattachement appartient à un seul compte d'entreprise, de façon immuable, et toute relation ou recherche entre deux comptes est refusée ; tests croisés entre deux sièges d'un même compte **et** entre deux comptes d'entreprise distincts | S2 |
 | S2c | **routes privilégiées fermées** : matrice exhaustive des routes réservées au propriétaire de la plateforme (terminal, secret maître, sessions, réglages globaux…), refus par défaut pour tout siège d'entreprise, rôle « propriétaire de la plateforme » distinct des rôles de la section 3.2 ; tests par siège | S1 |
-| S2d | **clés et comptes par siège** : chaque appel d'outil ou de connecteur résout les clés du siège authentifié, sans état secret global (`process.env`, adaptateur partagé) ; chaque siège a son propre dossier d'authentification de CLI, et **tout l'état d'un siège** (authentification, espaces de travail, fichiers, dépôts de projets) est derrière une vraie frontière d'isolement : identité système par siège ou conteneur, avec montages limités à ce siège, et sans accès à la base du serveur ; un courtier de secrets seul ou un changement de `HOME` ne suffisent pas (les sorties des IA et des outils ne sont pas fiables, `AGENTS.md`) ; tests concurrents (deux clés témoins, deux comptes de CLI) et test adversarial : un CLI d'un siège tente de lire l'authentification, l'espace de travail d'un autre siège et la base du serveur, et échoue | S2 |
-| S2e | **mémoire par siège** : mémoire et conversations appartiennent à un siège ; dans un projet partagé, seule une mémoire explicitement partagée avec le projet est injectée ; test de bout en bout : le contexte envoyé à une IA pour un membre ne contient aucune mémoire ni conversation privée d'un autre membre | S2b |
+| S2d | **clés et comptes par siège** : chaque appel d'outil ou de connecteur résout les clés du siège authentifié, sans état secret global (`process.env`, adaptateur partagé) ; chaque siège a son propre dossier d'authentification de CLI, et **tout l'état d'un siège** (authentification, espaces de travail, fichiers, dépôts de projets) est derrière une vraie frontière d'isolement : identité système par siège ou conteneur, avec montages limités à ce siège, et sans accès à la base du serveur ; un courtier de secrets seul ou un changement de `HOME` ne suffisent pas (les sorties des IA et des outils ne sont pas fiables, `AGENTS.md`) ; tests concurrents (deux clés témoins, deux comptes de CLI) et test adversarial : un CLI d'un siège tente de lire l'authentification, l'espace de travail d'un autre siège et la base du serveur, et échoue ; **révocation en cours d'exécution** : au retrait d'un membre d'un projet partagé ou à la suppression d'un siège, les exécutions actives concernées sont arrêtées et les montages et secrets retirés (pas seulement au prochain lancement), avec un test adversarial qui retire un membre pendant qu'un de ses CLI lit le projet | S2 |
 | B1 (023) | routage WebSocket par destinataire (`sendTo`, abonnement vérifié) | S1 |
 | S3 | projets : propriétaire, projets partagés, membres, sélecteur « visible par … » ; livré gate OFF ; le partage ne s'active qu'après B5 et S5 (attestations, délai, mentions) | S2b, B0 |
+| S2e | **mémoire par siège** : mémoire et conversations appartiennent à un siège ; dans un projet partagé, seule une mémoire explicitement partagée avec le projet est injectée ; test de bout en bout : le contexte envoyé à une IA pour un membre ne contient aucune mémoire ni conversation privée d'un autre membre | S3 |
 | B2 (023) | projection d'équipe minimisée selon la matrice 3.3, schéma strict, liste noire de champs | B1, S3 |
 | S4 | scène par projet partagé (IA et humains du projet) | B2 |
 | B3, B4 (023) | vue d'équipe et journal des consultations ; miroir, « Qui a consulté mon poste », partages | B2 |
