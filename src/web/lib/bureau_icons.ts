@@ -5,8 +5,9 @@ import type { BubbleIcon } from "./bureau_live.ts";
 import type { Grid } from "./pixel_avatars.ts";
 
 // Contour à l'encre du texte de la bulle (`currentColor`) : il suit le thème et l'attente d'accord.
+// `p` (papier) sans couleur : le fond de la bulle passe au travers, en clair comme en sombre.
 const PAL: Record<string, string> = {
-  k: "currentColor", t: "#b5512f", g: "#5e8c4a", b: "#4f6d8f", o: "#c9963e", s: "#a9d0de", m: "#3b3a40", p: "#efe7da",
+  k: "currentColor", t: "#b5512f", g: "#5e8c4a", b: "#4f6d8f", o: "#c9963e", s: "#a9d0de", m: "#3b3a40",
 };
 
 const ART: Record<BubbleIcon, string[]> = {

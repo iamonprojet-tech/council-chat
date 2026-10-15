@@ -128,4 +128,6 @@ test("icônes : 9 dessins de 9 × 9, une par icône de la liste", () => {
   for (const g of Object.values(ICONS)) assert.ok(g.length === 9 && g.every((row) => row.length === 9) && g.flat().filter(Boolean).length >= 20);
   // Contour à l'encre de la bulle : lisible en clair, en sombre et sur l'accent (le refus est tout terracotta).
   for (const [k, g] of Object.entries(ICONS)) if (k !== "refuse") assert.ok(g.flat().includes("currentColor"), k);
+  // Pas de papier clair figé : il se confondait avec le contour en sombre (le fond de la bulle passe au travers).
+  for (const [k, g] of Object.entries(ICONS)) assert.ok(!g.flat().includes("#efe7da"), k);
 });
