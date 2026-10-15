@@ -90,6 +90,46 @@ try {
   /* colonne déjà présente */
 }
 
+// Plan v3 2.3 — recherche plein texte dans les messages (GET /api/search).
+// FTS5 en contenu externe (le texte reste dans `messages`, l'index ne garde
+// que les jetons) tenu à jour par déclencheurs. Accents et casse ignorés
+// (« electricite » trouve « Électricité »). Remplissage des messages existants
+// une seule fois, à la création de l'index. Idempotent. Sans FTS5 dans la
+// build SQLite, le serveur démarre quand même et la route répond 503.
+let messageSearchReady = false;
+export function ensureMessageSearchIndex(
+  fts5Compiled = db.prepare("SELECT 1 FROM pragma_compile_options WHERE compile_options = 'ENABLE_FTS5'").get() !== undefined,
+): boolean {
+  messageSearchReady = fts5Compiled;
+  if (!fts5Compiled) return false;
+  const exists = db.prepare("SELECT 1 FROM sqlite_master WHERE name = 'messages_fts'").get();
+  db.exec(`
+    BEGIN;
+    CREATE VIRTUAL TABLE IF NOT EXISTS messages_fts USING fts5(
+      content, content='messages', content_rowid='rowid',
+      tokenize='unicode61 remove_diacritics 2'
+    );
+    CREATE TRIGGER IF NOT EXISTS messages_fts_ai AFTER INSERT ON messages BEGIN
+      INSERT INTO messages_fts(rowid, content) VALUES (new.rowid, new.content);
+    END;
+    CREATE TRIGGER IF NOT EXISTS messages_fts_ad AFTER DELETE ON messages BEGIN
+      INSERT INTO messages_fts(messages_fts, rowid, content) VALUES ('delete', old.rowid, old.content);
+    END;
+    CREATE TRIGGER IF NOT EXISTS messages_fts_au AFTER UPDATE OF content ON messages BEGIN
+      INSERT INTO messages_fts(messages_fts, rowid, content) VALUES ('delete', old.rowid, old.content);
+      INSERT INTO messages_fts(rowid, content) VALUES (new.rowid, new.content);
+    END;
+    ${exists ? "" : "INSERT INTO messages_fts(messages_fts) VALUES ('rebuild');"}
+    COMMIT;
+  `);
+  return true;
+}
+ensureMessageSearchIndex();
+
+export function isMessageSearchReady(): boolean {
+  return messageSearchReady;
+}
+
 // --- v0.2.0 : socle sécurité ----------------------------------------------
 // Journal d'audit append-only. Triggers SQL qui interdisent UPDATE/DELETE
 // pour garantir l'immuabilité au niveau base, indépendamment du code.
