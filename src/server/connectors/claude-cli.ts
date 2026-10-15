@@ -97,7 +97,7 @@ export class ClaudeCliConnector implements Connector {
     // ET denylist explicites (audit Codex v0.2.1) : --allowedTools n'est
     // pas une garantie dure quand des MCP utilisateur sont chargés.
     // Spec 008 — pont hooks (kind chat = lecture seule) ; null tant que cli_hooks.enabled est OFF.
-    const hooks = registerCliRun({ runId: `chat-${randomUUID()}`, kind: "chat" });
+    const hooks = registerCliRun({ runId: `chat-${randomUUID()}`, kind: "chat", agent: "claude" });
     const args = buildClaudeCliArgs((handle.internal as { contextPath?: string }).contextPath, hooks?.host.settingsPath);
     let buf = "";
     let streamedText = false;

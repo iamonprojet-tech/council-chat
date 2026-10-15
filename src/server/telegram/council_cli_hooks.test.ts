@@ -76,6 +76,7 @@ test("gate ON + enforce : kind council — le PreToolUse Write du faux CLI est R
   assert.match(decision.hookSpecificOutput.permissionDecisionReason, /lecture seule \(council\)/);
   const hooks = emitted.filter((e) => e.type === "cli.hook") as Array<Extract<ServerEvent, { type: "cli.hook" }>>;
   assert.equal(hooks[0].kind, "council");
+  assert.deepEqual([...new Set(emitted.filter((e) => e.type.startsWith("cli.")).map((e) => (e as { agent?: string }).agent))], ["claude"], "Bureau v3 : chaque cli.* dit quelle IA agit");
   assert.equal(hooks.find((h) => h.event === "PreToolUse")?.decision, "deny");
   assert.equal(bridge.snapshot(rec.hookEnv.BOBY_HOOK_RUN).state, "ended");
   assert.equal(bridge.snapshot(rec.hookEnv.BOBY_HOOK_RUN).deniedCount, 1);

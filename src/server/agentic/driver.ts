@@ -27,12 +27,14 @@ export interface ToolDriver {
   readonly model: string;
   /**
    * Un tour de complétion avec function-calling. `messages` est au format
-   * OpenAI brut (system/user/assistant + role:"tool").
+   * OpenAI brut (system/user/assistant + role:"tool"). `runId` : run agentique
+   * piloté (Bureau : relie le run CLI à son run agentique), absent hors boucle.
    */
   complete(
     messages: Array<Record<string, unknown>>,
     tools: OpenAITool[],
     signal?: AbortSignal,
+    runId?: string,
   ): Promise<ChatWithToolsResult>;
 }
 

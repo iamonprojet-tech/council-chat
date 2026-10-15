@@ -225,6 +225,7 @@ export class ClaudeCliToolDriver implements ToolDriver {
     messages: Array<Record<string, unknown>>,
     tools: OpenAITool[],
     signal?: AbortSignal,
+    runId?: string,
   ): Promise<ChatWithToolsResult> {
     const agentic = tools.length > 0;
 
@@ -307,7 +308,7 @@ export class ClaudeCliToolDriver implements ToolDriver {
       ];
       if (systemPrompt) args.push("--append-system-prompt", systemPrompt);
 
-      const action = await this.spawnAndCapture(args, userPrompt, signal, dir);
+      const action = await this.spawnAndCapture(args, userPrompt, signal, dir, runId);
       return {
         content: action.content,
         thinking: action.thinking,
@@ -332,10 +333,17 @@ export class ClaudeCliToolDriver implements ToolDriver {
     stdinPrompt: string,
     signal?: AbortSignal,
     transportWorkspace?: string,
+    parentRunId?: string,
   ): Promise<ParsedAction> {
     // Spec 008 — observabilité seule (capture-and-stop inchangé : PreToolUse peut ne
     // jamais arriver) ; null tant que `cli_hooks.enabled` est OFF (argv/env inchangés).
-    const hooks = registerCliRun({ runId: `agentic-${randomUUID()}`, kind: "agentic", observeOnly: true });
+    const hooks = registerCliRun({
+      runId: `agentic-${randomUUID()}`,
+      kind: "agentic",
+      observeOnly: true,
+      agent: "claude",
+      parentRunId,
+    });
     if (isEgressEnabled()) {
       return this.runContained(args, stdinPrompt, signal, transportWorkspace, hooks)
         .finally(() => hooks?.finish(null));

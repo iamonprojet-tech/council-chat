@@ -400,6 +400,17 @@ function runStatusChanged(id: string, before: string, status: AgenticRunStatus):
   emitIfToValidate(["needs_confirm"], before, status);
 }
 
+/** S.1 — rattache une confirmation réémise, seulement si le run attend encore l'ancienne. */
+export function rebindPausedRunConfirm(id: string, from: string, to: string): boolean {
+  const ok = db.prepare(
+    "UPDATE agentic_runs SET confirm_id=?, updated_at=? WHERE id=? AND status='needs_confirm' AND confirm_id=?",
+  ).run(to, new Date().toISOString(), id, from).changes === 1;
+  // Diffusé dans le même tour synchrone que la validation : les écrans relisent après elle.
+  if (ok) emitLive({ type: "agentic.run", runId: id, status: "needs_confirm" });
+  if (ok) emitLive({ type: "to_validate.changed" });
+  return ok;
+}
+
 /** Run en pause sur cette confirmation, s'il existe. */
 export function runIdForConfirm(confirm_id: string): string | null {
   const row = db.prepare("SELECT id FROM agentic_runs WHERE confirm_id=?").get(confirm_id) as { id: string } | undefined;

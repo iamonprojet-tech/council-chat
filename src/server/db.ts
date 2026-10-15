@@ -90,6 +90,46 @@ try {
   /* colonne déjà présente */
 }
 
+// Plan v3 2.3 — recherche plein texte dans les messages (GET /api/search).
+// FTS5 en contenu externe (le texte reste dans `messages`, l'index ne garde
+// que les jetons) tenu à jour par déclencheurs. Accents et casse ignorés
+// (« electricite » trouve « Électricité »). Remplissage des messages existants
+// une seule fois, à la création de l'index. Idempotent. Sans FTS5 dans la
+// build SQLite, le serveur démarre quand même et la route répond 503.
+let messageSearchReady = false;
+export function ensureMessageSearchIndex(
+  fts5Compiled = db.prepare("SELECT 1 FROM pragma_compile_options WHERE compile_options = 'ENABLE_FTS5'").get() !== undefined,
+): boolean {
+  messageSearchReady = fts5Compiled;
+  if (!fts5Compiled) return false;
+  const exists = db.prepare("SELECT 1 FROM sqlite_master WHERE name = 'messages_fts'").get();
+  db.exec(`
+    BEGIN;
+    CREATE VIRTUAL TABLE IF NOT EXISTS messages_fts USING fts5(
+      content, content='messages', content_rowid='rowid',
+      tokenize='unicode61 remove_diacritics 2'
+    );
+    CREATE TRIGGER IF NOT EXISTS messages_fts_ai AFTER INSERT ON messages BEGIN
+      INSERT INTO messages_fts(rowid, content) VALUES (new.rowid, new.content);
+    END;
+    CREATE TRIGGER IF NOT EXISTS messages_fts_ad AFTER DELETE ON messages BEGIN
+      INSERT INTO messages_fts(messages_fts, rowid, content) VALUES ('delete', old.rowid, old.content);
+    END;
+    CREATE TRIGGER IF NOT EXISTS messages_fts_au AFTER UPDATE OF content ON messages BEGIN
+      INSERT INTO messages_fts(messages_fts, rowid, content) VALUES ('delete', old.rowid, old.content);
+      INSERT INTO messages_fts(rowid, content) VALUES (new.rowid, new.content);
+    END;
+    ${exists ? "" : "INSERT INTO messages_fts(messages_fts) VALUES ('rebuild');"}
+    COMMIT;
+  `);
+  return true;
+}
+ensureMessageSearchIndex();
+
+export function isMessageSearchReady(): boolean {
+  return messageSearchReady;
+}
+
 // --- v0.2.0 : socle sécurité ----------------------------------------------
 // Journal d'audit append-only. Triggers SQL qui interdisent UPDATE/DELETE
 // pour garantir l'immuabilité au niveau base, indépendamment du code.
@@ -842,6 +882,20 @@ export function backfillPausedRunCosts(): void {
       AND json_type(pending_json, '$.cost_usd') IN ('real', 'integer') AND json_extract(pending_json, '$.cost_usd') > 0`);
 }
 backfillPausedRunCosts();
+// Plan v3 (questions 15-16) — un effet parti vraiment, et son retour (effect_log.ts).
+db.exec(`
+  CREATE TABLE IF NOT EXISTS effect_dispatches (
+    id              INTEGER PRIMARY KEY AUTOINCREMENT,
+    conversation_id TEXT NOT NULL,   -- engine:<mission> | workflow:<id> | conversation du run
+    run_id          TEXT,            -- run agentique, s'il y en a un
+    tool            TEXT NOT NULL,
+    started_at      TEXT NOT NULL,
+    finished_at     TEXT,
+    outcome         TEXT             -- NULL en cours | ok | failed | cut (coupé par l'extinction)
+  );
+  CREATE INDEX IF NOT EXISTS idx_effect_dispatches_conv ON effect_dispatches(conversation_id, started_at);
+  CREATE INDEX IF NOT EXISTS idx_effect_dispatches_run  ON effect_dispatches(run_id, started_at);
+`);
 
 // « Je le fais moi-même » : demande retirée de la file de l'IA, que l'utilisateur
 // fera lui-même. `taken` puis `done` quand il dit l'avoir faite ; aucun résultat
@@ -872,6 +926,25 @@ applyContinuityMigrations(db);
 migrateAddColumn("ALTER TABLE agentic_runs ADD COLUMN agent_ids_json TEXT NOT NULL DEFAULT '[]'", "agent_ids_json");
 migrateAddColumn("ALTER TABLE engine_runs ADD COLUMN agent_ids_json TEXT NOT NULL DEFAULT '[]'", "agent_ids_json");
 migrateAddColumn("ALTER TABLE workflows ADD COLUMN agent_ids_json TEXT NOT NULL DEFAULT '[]'", "agent_ids_json");
+// S.3 — propriétaire de la mission, même identité que `agentic_runs.user_id` / `workflows.user_id`.
+// Les missions antérieures n'ont pas de propriétaire déductible (ni conversation ni projet n'en
+// portent), sauf celles dont la confirmation de plan nomme déjà l'utilisateur (ancien filtre
+// d'À valider) : elles lui reviennent. Les autres vont à « bibi », l'utilisateur unique par
+// défaut de toutes les routes. Ajout et rétro-remplissage dans une seule transaction : une
+// interruption entre les deux ne laisse jamais la colonne sans son rétro-remplissage.
+if (!(db.prepare("PRAGMA table_info(engine_runs)").all() as Array<{ name: string }>).some((c) => c.name === "user_id")) {
+  db.exec("BEGIN IMMEDIATE");
+  try {
+    db.exec("ALTER TABLE engine_runs ADD COLUMN user_id TEXT NOT NULL DEFAULT 'bibi'");
+    db.exec(`UPDATE engine_runs SET user_id = (SELECT c.user_id FROM tools_pending_confirm c WHERE c.id = engine_runs.confirm_id)
+      WHERE confirm_id IN (SELECT id FROM tools_pending_confirm)`);
+    db.exec("COMMIT");
+  } catch (e) {
+    db.exec("ROLLBACK");
+    throw e;
+  }
+}
+db.exec("CREATE INDEX IF NOT EXISTS idx_engine_runs_user ON engine_runs(user_id, created_at DESC)");
 
 // ---------------------------------------------------------------------------
 // Types du modèle

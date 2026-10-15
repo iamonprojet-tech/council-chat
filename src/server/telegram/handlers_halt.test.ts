@@ -80,12 +80,12 @@ describe("Telegram /halt et /resume", () => {
   it("refuse /halt et /resume à un acteur non autorisé", async () => {
     await handleUpdate(textUpdate("/halt", 99), client);
     assert.equal(isAutonomyHalted(), false);
-    assert.equal(sent.at(-1), "Commande non autorisée.");
+    assert.equal(sent.length, 0, "S.6 : refus silencieux");
 
     setAutonomyHalt(true, "test");
     await handleUpdate(textUpdate("/resume", 99), client);
     assert.equal(isAutonomyHalted(), true);
-    assert.equal(sent.at(-1), "Commande non autorisée.");
+    assert.equal(sent.length, 0, "S.6 : refus silencieux");
   });
 
   it("ignore un chat hors liste blanche", async () => {

@@ -70,6 +70,7 @@ import { invokeTool as invokeIntegrationTool } from "../../integrations/service.
 // boucle agentique). Pour passer "wired"→"live", ajouter le spec_id là-bas
 // + implémenter la branche dans integrations/service.ts.
 import { LIVE_INTEGRATIONS } from "../../workflows/dispatch.ts";
+import { trackEffect } from "../../effect_log.ts";
 
 function setServiceToolInstallStatus(serviceName: string, status: "ready" | "pending"): void {
   for (const entry of listAll()) {
@@ -389,14 +390,17 @@ export function registerToolsV2Routes(app: FastifyInstance): void {
         return reply.code(403).send({ ok: false, error: continuityCheck.error });
       }
       let effectStarted = false;
+      // Conversation fournie par le client : jamais attribuée à une mission ou un workflow (`engine:`/`workflow:`).
+      const effect = trackEffect({ conversation_id: `tools-invoke:${invocationConversationId}`, tool: b.tool_id });
       try {
         const r = await invokeIntegrationTool({
           user_id: identity.user_id,
           spec_id: entry.server_id,
           tool_name: b.tool_id,
           args,
-          onEffectStarted: () => { effectStarted = true; },
+          onEffectStarted: () => { effect.start(); effectStarted = true; },
         });
+        effect.end(r.ok);
         auditShadowGatewayComparison(continuityCheck.shadow, {
           effect_started: effectStarted,
           actual_ok: r.ok,
@@ -410,6 +414,7 @@ export function registerToolsV2Routes(app: FastifyInstance): void {
           tool: b.tool_id,
         });
       } catch (error) {
+        effect.end(false);
         auditShadowGatewayComparison(continuityCheck.shadow, {
           effect_started: effectStarted,
           actual_ok: false,
@@ -438,6 +443,7 @@ export function registerToolsV2Routes(app: FastifyInstance): void {
       conversationId: invocationConversationId,
       // Spec 025 §5.2 : contexte `chat` construit par le serveur depuis la requête authentifiée, jamais depuis les arguments.
       origin: { kind: "chat", user_id: identity.user_id, conversation_id: invocationConversationId, simulation: false, guard_level: "healthy" },
+      direct: true,
     });
     return reply.code(result.status).send(result.body);
   });

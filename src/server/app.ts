@@ -94,6 +94,7 @@ import { registerWorkflowsRoutes } from "./workflows/routes.ts";
 import { registerAgenticRoutes } from "./agentic/routes.ts";
 import { addLiveEmit } from "./live.ts";
 import { registerGuardRoutes } from "./guard/routes.ts";
+import { registerMessageSearchRoutes } from "./message_search.ts";
 import { registerFeatureSettingsRoutes } from "./features/routes.ts";
 import { registerEngineRoutes } from "./engine/routes.ts";
 import { normalizeApprovalDecision } from "./approval_decision.ts";
@@ -2167,6 +2168,11 @@ export async function buildApp(opts: BuildAppOptions = {}): Promise<BuiltApp> {
     // explicite (avant : tout sauf "denied" → approved, donc ce relai
     // conversation approuvait un step sur POST malformé).
     const decision = normalizeApprovalDecision(b.decision);
+    // S.1 : approuver exige le checkpoint affiché, comme /api/workflows/:id/approve
+    // (une confirmation réémise ne s'approuve que par son propre identifiant).
+    if (decision === "approved" && b.confirm_id !== wf.confirm_id) {
+      return reply.code(409).send({ ok: false, error: "confirm_id ne correspond pas au checkpoint actif de ce workflow" });
+    }
     const r = _decideConfirm(confirm_id, wf.user_id, decision);
     insertAuditEvent("conversation.workflow.approve", "user", {
       conversationId,
@@ -2658,6 +2664,8 @@ export async function buildApp(opts: BuildAppOptions = {}): Promise<BuiltApp> {
   registerAgenticRoutes(app);
   // Spec 007 — garde-fou gradué des runs autonomes : POST /api/settings/guard (audité).
   registerGuardRoutes(app);
+  // Plan v3 2.3 — recherche plein texte dans les messages : GET /api/search.
+  registerMessageSearchRoutes(app);
   // Spec 021 — écran « Fonctions » : liste fermée de réglages booléens, auditée.
   registerFeatureSettingsRoutes(app, {
     sessionFingerprint: (req) => auditSid(req.cookies?.[SESSION_COOKIE] ?? "?"),

@@ -9,18 +9,20 @@ import {
   listSteps,
   updateWorkflow,
   expireOldProposals,
+  rebindPausedWorkflowConfirm,
 } from "./store.ts";
 import { execute, cancel, workflowInFlight } from "./executor.ts";
 import { auditPath, appendAudit } from "./audit_log.ts";
 import { readFileSync, existsSync } from "node:fs";
 // Brief 2 v0.91.0 — endpoint /approve consomme le confirm_id existant via
 // la même API que /api/tools/confirm (decideConfirm).
-import { decideConfirm } from "../mcp/gateway/human_confirm.ts";
+import { confirmActionSha256, decideConfirm, getPendingConfirm, isConfirmReissuable, reissueExpiredConfirm } from "../mcp/gateway/human_confirm.ts";
 import { hashSteps, type ProposedStep } from "./proposal.ts";
 import { normalizeApprovalDecision } from "../approval_decision.ts";
 import { syncLinkedProjectsForWorkflow } from "../projects/lifecycle.ts";
 import { waitAtMost, type DoneAction, type StopReport } from "../stop_report.ts";
 import type { WorkflowRow } from "./types.ts";
+import { decisionEffectState } from "../effect_log.ts";
 
 const TERMINAL_WORKFLOW_STATUSES: ReadonlySet<string> = new Set(["done", "failed", "cancelled", "expired"]);
 
@@ -33,6 +35,12 @@ function doneActions(wf: WorkflowRow): DoneAction[] {
       at: s.finished_at,
       ok: s.status === "done",
     }));
+}
+
+/** Plan v3 : « Annuler » tant que le workflow est ouvert et qu'aucun de ses effets n'est parti depuis l'accord. */
+function workflowDecisionState(id: string, decidedAt: string, wf: WorkflowRow) {
+  const open = wf.status === "planned" || wf.status === "running" || wf.status === "paused";
+  return decisionEffectState({ conversation_id: `workflow:${id}` }, decidedAt, open);
 }
 
 function userIdFromReq(req: FastifyRequest): string {
@@ -132,8 +140,14 @@ export function registerWorkflowsRoutes(app: FastifyInstance): void {
         confirm_id?: string;
         decision?: "approved" | "denied" | "approve" | "reject";
         payload_sha256?: string;
+        action_sha256?: unknown;
+        strict?: unknown;
       };
       const user_id = userIdFromReq(req);
+      // S.2 — nouveaux écrans : `strict: true` exige, pour l'accord comme pour le
+      // refus, l'empreinte de la proposition ou la confirmation et l'action vues.
+      // Sans lui, ancien comportement (corps vide = refus de ce qui est en attente).
+      const strict = b.strict === true;
 
       // GC : passe à "expired" les pending_approval dont le TTL est dépassé
       // avant toute lecture de wf.
@@ -143,6 +157,9 @@ export function registerWorkflowsRoutes(app: FastifyInstance): void {
       if (!wf) return reply.code(404).send({ ok: false, error: "workflow not found" });
       if (wf.user_id !== user_id) {
         return reply.code(403).send({ ok: false, error: "workflow appartient à un autre user" });
+      }
+      if (b.strict !== undefined && typeof b.strict !== "boolean") {
+        return reply.code(400).send({ ok: false, code: "INVALID_STRICT", error: "strict : booléen attendu" });
       }
 
       // FAIL-CLOSED (fix audit) : helper partagé — n'approuve que sur "approved"/
@@ -172,10 +189,11 @@ export function registerWorkflowsRoutes(app: FastifyInstance): void {
             error: "payload modifié depuis la proposition (tampering détecté)",
           });
         }
-        if (typeof b.payload_sha256 === "string" && b.payload_sha256 !== currentHash) {
+        if ((strict || typeof b.payload_sha256 === "string") && b.payload_sha256 !== currentHash) {
           return reply.code(409).send({
             ok: false,
-            error: `payload_sha256 client (${b.payload_sha256.slice(0, 8)}…) ne correspond pas au workflow (${currentHash.slice(0, 8)}…)`,
+            code: "PAYLOAD_CHANGED",
+            error: `payload_sha256 client (${String(b.payload_sha256).slice(0, 8)}…) ne correspond pas au workflow (${currentHash.slice(0, 8)}…)`,
           });
         }
 
@@ -203,11 +221,13 @@ export function registerWorkflowsRoutes(app: FastifyInstance): void {
           kind: "workflow.approved",
           payload: { user_id, hash: currentHash.slice(0, 8) },
         });
+        const decidedAt = new Date().toISOString();
         const exec = await execute(id);
         if (exec.workflow) syncLinkedProjectsForWorkflow(exec.workflow);
         return reply
           .code(exec.ok ? 200 : exec.needs_human ? 202 : 400)
-          .send({ ok: exec.ok, workflow: exec.workflow, needs_human: exec.needs_human, error: exec.error });
+          .send({ ok: exec.ok, workflow: exec.workflow, needs_human: exec.needs_human, error: exec.error,
+            ...workflowDecisionState(id, decidedAt, exec.workflow) });
       }
 
       // -- Chemin v0.91.0 : workflow paused sur un step requires_confirm --
@@ -217,10 +237,30 @@ export function registerWorkflowsRoutes(app: FastifyInstance): void {
           error: `workflow status=${wf.status} sans confirm_id pendant — rien à approuver`,
         });
       }
-      if (typeof b.confirm_id === "string" && b.confirm_id !== wf.confirm_id) {
+      // Approuver exige le checkpoint affiché (une confirmation réémise, S.1, n'est
+      // approuvée que par son propre identifiant) ; un refus sans lui reste accepté
+      // hors mode strict (S.2), où il est exigé lui aussi.
+      const bound = strict || decisionNorm === "approved" || typeof b.confirm_id === "string";
+      if (bound && b.confirm_id !== wf.confirm_id) {
         return reply.code(409).send({
           ok: false,
+          code: "CONFIRM_STALE",
           error: "confirm_id ne correspond pas au checkpoint actif de ce workflow",
+        });
+      }
+      const shown = strict ? getPendingConfirm(wf.confirm_id) : null;
+      if (strict && (!shown || shown.status !== "pending")) {
+        return reply.code(409).send({
+          ok: false,
+          code: "CONFIRM_CLOSED",
+          error: `Cette action n'attend plus de décision (${shown?.status ?? "introuvable"}) : elle a expiré ou a déjà été traitée.`,
+        });
+      }
+      if (shown && b.action_sha256 !== confirmActionSha256(shown)) {
+        return reply.code(409).send({
+          ok: false,
+          code: "ACTION_CHANGED",
+          error: "L'action a changé depuis son affichage : relisez-la avant de décider.",
         });
       }
       const confirm_id = wf.confirm_id;
@@ -241,13 +281,54 @@ export function registerWorkflowsRoutes(app: FastifyInstance): void {
           workflow: deniedExec.workflow,
         });
       }
+      const decidedAt = new Date().toISOString();
       const exec = await execute(id);
       if (exec.workflow) syncLinkedProjectsForWorkflow(exec.workflow);
       return reply
         .code(exec.ok ? 200 : exec.needs_human ? 202 : 400)
-        .send({ ok: exec.ok, workflow: exec.workflow, needs_human: exec.needs_human, error: exec.error });
+        .send({ ok: exec.ok, workflow: exec.workflow, needs_human: exec.needs_human, error: exec.error,
+          ...workflowDecisionState(id, decidedAt, exec.workflow) });
     },
   );
+
+  // S.1 — réémet la confirmation expirée de l'étape en pause, à l'identique et
+  // sous un nouvel identifiant. Ne relance rien : l'étape attend un accord
+  // explicite (…/approve avec le nouveau confirm_id).
+  app.post("/api/workflows/:id/reissue-confirm", async (req: FastifyRequest, reply: FastifyReply) => {
+    const id = (req.params as { id?: string }).id ?? "";
+    const b = (req.body ?? {}) as { confirm_id?: unknown };
+    const user_id = userIdFromReq(req);
+    const wf = getWorkflow(id);
+    if (!wf) return reply.code(404).send({ ok: false, error: "workflow not found" });
+    if (wf.user_id !== user_id) {
+      return reply.code(403).send({ ok: false, error: "workflow appartient à un autre user" });
+    }
+    if (wf.status !== "paused" || !wf.confirm_id) {
+      return reply.code(400).send({ ok: false, code: "WORKFLOW_NOT_PAUSED", error: `workflow status=${wf.status} sans étape à renouveler` });
+    }
+    const previous = wf.confirm_id;
+    if (b.confirm_id !== previous) {
+      return reply.code(409).send({ ok: false, code: "CONFIRM_STALE", error: "confirm_id ne correspond pas au checkpoint actif de ce workflow" });
+    }
+    const step = wf.dag.find((d) => d.index === wf.current_step);
+    const r = reissueExpiredConfirm(previous, user_id, step?.tool_id ?? null,
+      (fresh) => rebindPausedWorkflowConfirm(id, previous, fresh.id));
+    if (!r.ok) return reply.code(409).send({ ok: false, code: r.code, error: r.error });
+    const c = r.confirm;
+    appendAudit({
+      ts: new Date().toISOString(), workflow_id: id, kind: "checkpoint.request",
+      payload: { step_index: wf.current_step, tool_id: c.tool_id, confirm_id: c.id, expires_at: c.expires_at, reissued_from: previous },
+    });
+    return reply.send({
+      ok: true,
+      previous_confirm_id: previous,
+      workflow: getWorkflow(id),
+      checkpoint: {
+        confirm_id: c.id, step_index: wf.current_step, expires_at: c.expires_at, action_sha256: confirmActionSha256(c),
+        pending_action: { tool_id: c.tool_id, args_json: c.args_json, server: c.server ?? null },
+      },
+    });
+  });
 
   app.get("/api/workflows", async (req: FastifyRequest, reply: FastifyReply) => {
     expireOldProposals();
@@ -264,7 +345,11 @@ export function registerWorkflowsRoutes(app: FastifyInstance): void {
       return reply.code(403).send({ ok: false, error: "workflow appartient à un autre user" });
     }
     const steps = listSteps(id);
-    return reply.send({ ok: true, workflow: wf, steps });
+    // S.1 : étape en pause dont la confirmation a expiré = à renouveler (…/reissue-confirm).
+    const c = wf.status === "paused" && wf.confirm_id ? getPendingConfirm(wf.confirm_id) : null;
+    // Réémission vouée à l'échec (confirmation antérieure ou altérée) : pas annoncée.
+    const confirm_reissue_available = isConfirmReissuable(c);
+    return reply.send({ ok: true, workflow: wf, steps, confirm_reissue_available });
   });
 
   // Sous-ressource dédiée : `/api/workflows/:id` renvoie déjà les steps, mais

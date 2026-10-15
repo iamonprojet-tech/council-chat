@@ -2,12 +2,14 @@
 // `--settings` + BOBY_HOOK_*, SessionStart reçu par le pont via le shim, session_id
 // persisté depuis `result`, coût réel compté. Aucun vrai `claude` lancé.
 import { strict as assert } from "node:assert";
-import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { spawnSync } from "node:child_process";
+import { chmodSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { after, before, test } from "node:test";
 
-const TMP = mkdtempSync(join(tmpdir(), "boby-exec-hooks-"));
+// Chemin canonique : sous macOS, /var/folders est un lien vers /private/var et la racine des cages exige le chemin réel.
+const TMP = realpathSync(mkdtempSync(join(tmpdir(), "boby-exec-hooks-")));
 const PROJECT = join(TMP, "project");
 mkdirSync(PROJECT, { mode: 0o700 });
 const FAKE = join(TMP, "fake-claude.sh");
@@ -126,6 +128,11 @@ test("gate ON : --settings + BOBY_HOOK_* présents, SessionStart/PreToolUse/Stop
   assert.equal(hooks[1].toolName, "Write");
   assert.equal(hooks[1].decision, "allow");
   assert.equal(hooks.every((h) => h.runId === runId && h.kind === "executor"), true);
+  assert.deepEqual([...new Set(emitted.filter((e) => e.type.startsWith("cli.")).map((e) => (e as { agent?: string }).agent))], ["claude"], "Bureau v3 : chaque cli.* dit quelle IA agit");
+  // Objet court (D5) sur le PreToolUse, WebSocket seulement : aucun champ dédié en base.
+  assert.equal(hooks[1].object, "x");
+  assert.equal(hooks.filter((h) => h.object !== undefined).length, 1);
+  assert.equal(listCliHookEvents(runId).some((ev) => Object.hasOwn(ev, "object") || JSON.stringify(ev.payload ?? {}).includes("\"object\"")), false);
   assert.equal(getExecutorRunCliSessionId(runId), "sess-exec-42");
   const row = getCliHookRun(runId);
   assert.equal(row?.session_id, "sess-exec-42");
@@ -179,6 +186,7 @@ test("contre-revue hôte par claude (exécutant codex) : run `<id>-review` kind 
   assert.match(pre.stdout, /lecture seule \(reviewer\)/);
   const review = getCliHookRun(`${runId}-review`);
   assert.equal(review?.kind, "reviewer");
+  assert.deepEqual([...new Set(emitted.filter((e) => e.type.startsWith("cli.")).map((e) => (e as { agent?: string }).agent))], ["claude"], "Bureau v3 : chaque cli.* dit quelle IA agit");
   assert.equal(review?.enforce, true);
   assert.equal(review?.denied_count, 1);
   assert.equal(review?.state, "ended");
@@ -187,4 +195,48 @@ test("contre-revue hôte par claude (exécutant codex) : run `<id>-review` kind 
   assert.equal(getRun(runId)?.status, "done");
   setSetting("cli_hooks.enforce", "false");
   setSetting("cli_hooks.enabled", "false");
+});
+
+test("contre-revue en cage par claude (exécutant codex) : les événements du run `<id>-review` portent agent=claude", async () => {
+  const project = join(TMP, "cage-project");
+  mkdirSync(project, { mode: 0o700 });
+  const git = (...args: string[]): void => {
+    assert.equal(spawnSync("git", args, { cwd: project, encoding: "utf8" }).status, 0);
+  };
+  git("init", "-q");
+  git("-c", "user.name=F", "-c", "user.email=f@example.invalid", "commit", "-q", "--allow-empty", "-m", "base");
+  addAllowedRoot(project);
+  setSetting("cli_hooks.enabled", "true");
+  setAutoVerify(true);
+  const conv = createConversation("hooks cage", "direct");
+  const wo = insertWorkOrder(conv.id, {
+    project_name: "fixture", project_path: project, goal: "dire ok", executor: "codex",
+    tasks: ["répondre"], constraints: [], files_to_create: [], files_to_modify: [],
+    acceptance_criteria: ["ok"], risk_level: "low", requires_human_approval: true, isolation: "sandbox",
+  });
+  assert.ok(decideWorkOrder(wo.id, "approved"));
+  emitted.length = 0;
+  const done = { exitCode: 0, signal: null, error: null, timedOut: false, cancelled: false, transportUnknown: false, transportUnknownKind: null, stderr: "", invocation: "fixture" };
+  // La cage simulée envoie au pont le SessionStart qu'enverrait le shim monté dans la cage.
+  const runCage = async (options: { kind: string; worktreePath: string; hookBridge?: { env: Record<string, string> } }) => {
+    if (options.kind === "agent") writeFileSync(join(options.worktreePath, "result.txt"), "ok\n");
+    if (options.kind === "reviewer" && options.hookBridge) {
+      const env = options.hookBridge.env;
+      bridge.handleFrame(JSON.stringify({ v: 1, run_id: env.BOBY_HOOK_RUN, token: env.BOBY_HOOK_TOKEN, hook: { hook_event_name: "SessionStart", session_id: "s-cage" } }));
+    }
+    return { ...done, stdout: options.kind === "reviewer" ? "VERDICT: PASS\n" : "ok\n", workspaceChanged: options.kind === "agent" };
+  };
+  const preflightCage = async (executor: string) => ({ ok: true, probes: [{ ok: true, code: "ready", reason: "fixture", executor }] });
+  let started;
+  try {
+    started = await startExecution(wo.id, (e) => { emitted.push(e); }, { preflightCage, runCage } as never);
+    assert.equal(started.ok, true, started.error);
+    await awaitActiveRunsDrain();
+  } finally {
+    setAutoVerify(false);
+    setSetting("cli_hooks.enabled", "false");
+  }
+  const review = emitted.filter((e) => e.type.startsWith("cli.")) as Array<{ runId: string; agent?: string }>;
+  assert.ok(review.length > 0, "le relecteur en cage a été instrumenté");
+  assert.equal(review.every((e) => e.runId === `${started.run?.id}-review` && e.agent === "claude"), true);
 });

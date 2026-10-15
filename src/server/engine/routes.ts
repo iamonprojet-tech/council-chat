@@ -22,6 +22,7 @@ import { runEngine } from "./run_engine.ts";
 import { withMissionIdentityBadge } from "../continuity/policy.ts";
 import { isEngineEnabled, selfAuditGovernanceError } from "./config.ts";
 import { stopEngineRun } from "./stop.ts";
+import { isEngineShuttingDown } from "./runtime.ts";
 import { getEngineRun, listActiveEngineRuns, listEngineRuns, updateEngineRun, countActiveForProject } from "./store.ts";
 import {
   decidePlan,
@@ -51,6 +52,7 @@ import { extractEnginePlanPreview } from "./plan_preview.ts";
 import { listMessages } from "../db.ts";
 import { goalFingerprint } from "../audit_goal.ts";
 import { missionCost } from "../billing/task_cost.ts";
+import { decisionEffectState } from "../effect_log.ts";
 
 // Emit no-op pour POST /api/engine/run (déclencheur dry-run/test, non-streamé).
 // approve-plan, lui, streame l'exécution post-approbation via `broadcast` (la WS).
@@ -69,6 +71,12 @@ function userIdFromReq(req: FastifyRequest): string {
   const h = req.headers["x-boby-user"];
   if (typeof h === "string" && h.length > 0) return h;
   return "bibi";
+}
+
+/** S.3 — la mission de l'appelant, sinon null : la route répond 404 sans révéler qu'elle existe. */
+function ownedEngineRun(id: string, req: FastifyRequest) {
+  const run = getEngineRun(id);
+  return run && run.user_id === userIdFromReq(req) ? run : null;
 }
 
 function presentEngineRun(
@@ -108,6 +116,8 @@ function presentEngineRun(
     project_name: project?.name ?? null,
     project_slug: project?.slug ?? null,
     ...missionCost(run.id),
+    // Plan v3 : premier effet parti de la mission (null : aucun) ; result_to_verify vient du run.
+    effect_started_at: decisionEffectState({ conversation_id: `engine:${run.id}` }, "", false).effect_started_at,
   };
 }
 
@@ -175,6 +185,7 @@ export function registerEngineRoutes(app: FastifyInstance, broadcast: Emit): voi
       accessMode: b.access_mode === "READ_ONLY" ? "READ_ONLY" : "WRITE",
       emit: noopEmit,
       testMode: test_mode,
+      userId: userIdFromReq(req),
       maxAgentIterations: ENGINE_MAX_AGENT_ITERATIONS,
     });
     return reply.send({ ok: true, run: presentEngineRun(run, userIdFromReq(req)) });
@@ -358,7 +369,7 @@ export function registerEngineRoutes(app: FastifyInstance, broadcast: Emit): voi
       const user_id = userIdFromReq(req);
       return reply.send({
         ok: true,
-        runs: listActiveEngineRuns(limit).map((run) => presentEngineRun(run, user_id)),
+        runs: listActiveEngineRuns(limit, user_id).map((run) => presentEngineRun(run, user_id)),
       });
     }
     if (typeof q.conversation_id !== "string" || q.conversation_id.length === 0) {
@@ -367,7 +378,7 @@ export function registerEngineRoutes(app: FastifyInstance, broadcast: Emit): voi
     const user_id = userIdFromReq(req);
     return reply.send({
       ok: true,
-      runs: listEngineRuns(q.conversation_id, limit).map((run) => presentEngineRun(run, user_id)),
+      runs: listEngineRuns(q.conversation_id, user_id, limit).map((run) => presentEngineRun(run, user_id)),
     });
   });
 
@@ -398,7 +409,7 @@ export function registerEngineRoutes(app: FastifyInstance, broadcast: Emit): voi
     }
     try {
       if (typeof b.run_id === "string") {
-        const run = getEngineRun(b.run_id);
+        const run = ownedEngineRun(b.run_id, req);
         if (!run || run.project_id !== b.project_id) {
           return reply.code(400).send({ ok: false, error: "run incompatible avec ce projet" });
         }
@@ -437,7 +448,7 @@ export function registerEngineRoutes(app: FastifyInstance, broadcast: Emit): voi
       }
       const id = (req.params as { id?: string }).id ?? "";
       const body = (req.body ?? {}) as { project_id?: string };
-      const run = getEngineRun(id);
+      const run = ownedEngineRun(id, req);
       if (!run) return reply.code(404).send({ ok: false, error: "engine run introuvable" });
       if (!run.project_id) {
         return reply.code(400).send({ ok: false, error: "run sans projet ciblé" });
@@ -485,7 +496,7 @@ export function registerEngineRoutes(app: FastifyInstance, broadcast: Emit): voi
         return reply.code(403).send({ ok: false, error: "moteur désactivé" });
       }
       const id = (req.params as { id?: string }).id ?? "";
-      if (!getEngineRun(id)) {
+      if (!ownedEngineRun(id, req)) {
         return reply.code(404).send({ ok: false, error: "engine run introuvable" });
       }
       const prepared = prepareNewProjectRecoveryPlan(id, userIdFromReq(req));
@@ -508,15 +519,17 @@ export function registerEngineRoutes(app: FastifyInstance, broadcast: Emit): voi
 
   app.get("/api/engine/runs/:id", async (req: FastifyRequest, reply: FastifyReply) => {
     const id = (req.params as { id?: string }).id ?? "";
-    const run = getEngineRun(id);
+    const run = ownedEngineRun(id, req);
     if (!run) return reply.code(404).send({ ok: false, error: "engine run introuvable" });
     return reply.send({ ok: true, run: presentEngineRun(run, userIdFromReq(req)) });
   });
 
   // Arrêt ciblé d'une mission. Pas de gate engine.enabled : arrêter reste
-  // toujours possible. engine_runs ne porte pas de propriétaire (single-user).
+  // toujours possible, mais seulement par le propriétaire de la mission (S.3).
   app.post("/api/engine/runs/:id/stop", async (req: FastifyRequest, reply: FastifyReply) => {
-    const r = await stopEngineRun((req.params as { id?: string }).id ?? "");
+    const id = (req.params as { id?: string }).id ?? "";
+    if (!ownedEngineRun(id, req)) return reply.code(404).send({ ok: false, error: "engine run introuvable" });
+    const r = await stopEngineRun(id);
     return reply.code(r.code).send(r.body);
   });
 
@@ -533,7 +546,7 @@ export function registerEngineRoutes(app: FastifyInstance, broadcast: Emit): voi
         confirm_id?: string;
       };
       const user_id = userIdFromReq(req);
-      const run = getEngineRun(id);
+      const run = ownedEngineRun(id, req);
       if (!run) return reply.code(404).send({ ok: false, error: "engine run introuvable" });
 
       // FAIL-SAFE (revue MEDIUM-1) : un gate de gouvernance refuse par défaut.
@@ -651,6 +664,7 @@ export function registerEngineRoutes(app: FastifyInstance, broadcast: Emit): voi
       // fantôme. NB : un crash process pendant l'exécution est rattrapé par
       // reconcileEngineRunsAtBoot() au redémarrage (run → 'interrupted') — même fenêtre que
       // la version awaited précédente, pas une régression.
+      const decidedAt = new Date().toISOString();
       void runEngine({
         goal: run.goal,
         conversationId: run.conversation_id,
@@ -674,7 +688,8 @@ export function registerEngineRoutes(app: FastifyInstance, broadcast: Emit): voi
         const msg = (e instanceof Error ? e.message : String(e)).slice(0, 500);
         try {
           updateEngineRun(run.id, {
-            status: "error",
+            // Admissions fermées par l'extinction : la mission est coupée, pas en échec (plan v3, question 15).
+            status: isEngineShuttingDown() ? "aborted" : "error",
             error: `resume impossible: ${msg}`,
             finished_at: new Date().toISOString(),
           });
@@ -691,11 +706,15 @@ export function registerEngineRoutes(app: FastifyInstance, broadcast: Emit): voi
       // instantané (peut être transitoire) ; le live arrive par la WS, l'état final par
       // le polling du panneau. `resumed:true` distingue ce cas du `denied` synchrone.
       const resumed = getEngineRun(id);
+      const open = resumed !== null && !isEngineShuttingDown()
+        && !["done", "aborted", "error", "interrupted"].includes(resumed.status);
       return reply.code(202).send({
         ok: true,
         decision,
         run: resumed ? presentEngineRun(resumed, user_id) : resumed,
         resumed: true,
+        // Plan v3 : « Annuler » (= arrêter la mission) tant qu'aucun effet n'est parti depuis l'accord.
+        ...decisionEffectState({ conversation_id: `engine:${id}` }, decidedAt, open),
       });
     },
   );

@@ -26,13 +26,18 @@ export interface Fiche {
 
 const champ = (valeur: string | null): Champ => ({ valeur });
 
+export const EXTERNAL_READ = "Non ; l’outil interroge un service extérieur, ce qui lui est envoyé ne se reprend pas";
+
 /** Capacités déclarées au registre ; `null` : outil absent du registre. */
 export function reversibleFromCapabilities(capabilities: readonly string[] | null): string | null {
   if (!capabilities) return null;
   if (capabilities.includes("irreversible")) return "Non ; outil déclaré irréversible";
   if (capabilities.includes("monetary")) return "Non ; outil déclaré avec dépense d’argent";
-  // Lecture seule déclarée : la seule capacité est la lecture.
-  if (capabilities.length > 0 && capabilities.every((c) => c === "external_read")) return "Oui ; outil déclaré en lecture seule";
+  // Même une lecture : ses arguments partent vers un service extérieur, canal
+  // sortant que `workflows/auto_approve.ts` refuse d'auto-approuver en chaîne.
+  // `credential_required` seul ne le prouve pas (posé aussi sur des outils
+  // locaux à scope) : inconnu.
+  if (capabilities.includes("external_read")) return EXTERNAL_READ;
   return null;
 }
 

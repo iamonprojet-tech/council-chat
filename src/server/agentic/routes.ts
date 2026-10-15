@@ -8,6 +8,8 @@
 //                                         needs_confirm et REPREND la boucle.
 //   POST /api/agentic/runs/:id/stop    → arrête un run (en vol, en pause ou
 //                                         orphelin) ; compte rendu commun.
+//   POST /api/agentic/runs/:id/reissue-confirm → S.1 : réémet une confirmation
+//                                         expirée (nouvel id), sans reprendre.
 //
 // Gated par le setting `agentic.loop.enabled` (défaut OFF) pour le lancement
 // live. Tant qu'OFF, seul `test_mode=true` est accepté (dry-run, zéro side-effect).
@@ -34,17 +36,19 @@ import {
   listRuns,
   listDoneActions,
   listEvents,
+  rebindPausedRunConfirm,
   updateRun,
   type AgenticRunRow,
 } from "./store.ts";
 import { dbRecorder } from "./run_recorder.ts";
 import { getGuardSettings } from "../guard/config.ts";
-import { confirmActionSha256, decideConfirm, getPendingConfirm, revokeConfirm } from "../mcp/gateway/human_confirm.ts";
+import { confirmActionSha256, decideConfirm, getPendingConfirm, isConfirmReissuable, reissueExpiredConfirm, revokeConfirm } from "../mcp/gateway/human_confirm.ts";
 import { normalizeApprovalDecision } from "../approval_decision.ts";
 import { bindRunToolResults } from "./tool_result_store.ts";
 import { abortActiveRun, isRunActive } from "./active_runs.ts";
 import { insertAuditEvent } from "../db.ts";
 import { waitAtMost, type StopReport } from "../stop_report.ts";
+import { decisionEffectState } from "../effect_log.ts";
 
 const TERMINAL_RUN_STATUSES: ReadonlySet<string> = new Set([
   "done", "max_iterations", "aborted", "error", "cost_exceeded", "guard_stopped",
@@ -74,10 +78,15 @@ const mockDispatch: LoopDispatchFn = async (tool_id, args) => ({
  */
 function pendingAction(confirm_id: string | null): Record<string, unknown> {
   const c = confirm_id ? getPendingConfirm(confirm_id) : null;
-  if (!c || c.status !== "pending") return { action_sha256: null, pending_action: null };
+  // S.1 : expirée = à renouveler (POST …/reissue-confirm), plus décidable telle quelle.
+  if (!c || c.status !== "pending") {
+    // Réémission vouée à l'échec (confirmation antérieure ou altérée) : pas annoncée.
+    return { action_sha256: null, pending_action: null, confirm_reissue_available: isConfirmReissuable(c) };
+  }
   return {
     action_sha256: confirmActionSha256(c),
     pending_action: { tool_id: c.tool_id, args_json: c.args_json, server: c.server ?? null },
+    confirm_reissue_available: false,
   };
 }
 
@@ -263,6 +272,31 @@ export function registerAgenticRoutes(app: FastifyInstance): void {
     return reply.code(confirmed ? 200 : 202).send(body);
   });
 
+  // S.1 — réémet la confirmation expirée d'un run en pause, à l'identique et
+  // sous un nouvel identifiant. Ne reprend rien : la nouvelle confirmation
+  // attend un accord explicite (…/approve avec son confirm_id et son empreinte).
+  app.post("/api/agentic/runs/:id/reissue-confirm", async (req: FastifyRequest, reply: FastifyReply) => {
+    const id = (req.params as { id?: string }).id ?? "";
+    const b = (req.body ?? {}) as { confirm_id?: unknown };
+    const user_id = userIdFromReq(req);
+    const run = getRun(id);
+    if (!run) return reply.code(404).send({ ok: false, error: "run introuvable" });
+    if (run.user_id !== user_id) {
+      return reply.code(403).send({ ok: false, error: "run appartient à un autre utilisateur" });
+    }
+    if (run.status !== "needs_confirm" || !run.confirm_id) {
+      return reply.code(400).send({ ok: false, code: "RUN_NOT_PAUSED", error: `run status=${run.status} sans pause à renouveler` });
+    }
+    const previous = run.confirm_id;
+    if (b.confirm_id !== previous) {
+      return reply.code(409).send({ ok: false, code: "CONFIRM_STALE", error: "La confirmation affichée n'est plus celle du run : relisez l'action." });
+    }
+    const r = reissueExpiredConfirm(previous, user_id, run.pending_tool_id, (fresh) => rebindPausedRunConfirm(id, previous, fresh.id));
+    if (!r.ok) return reply.code(409).send({ ok: false, code: r.code, error: r.error });
+    insertAuditEvent("agentic.confirm_reissued", "agentic", { run_id: id, previous_confirm_id: previous, confirm_id: r.confirm.id });
+    return reply.send({ ok: true, previous_confirm_id: previous, run: toSummary(getRun(id) ?? run) });
+  });
+
   // L1.2 — approuve/refuse une pause needs_confirm et REPREND la boucle.
   app.post("/api/agentic/runs/:id/approve", async (req: FastifyRequest, reply: FastifyReply) => {
     const id = (req.params as { id?: string }).id ?? "";
@@ -270,6 +304,7 @@ export function registerAgenticRoutes(app: FastifyInstance): void {
       decision?: "approved" | "denied" | "approve" | "reject";
       confirm_id?: unknown;
       action_sha256?: unknown;
+      strict?: unknown;
     };
     const user_id = userIdFromReq(req);
 
@@ -277,6 +312,9 @@ export function registerAgenticRoutes(app: FastifyInstance): void {
     if (!run) return reply.code(404).send({ ok: false, error: "run introuvable" });
     if (run.user_id !== user_id) {
       return reply.code(403).send({ ok: false, error: "run appartient à un autre utilisateur" });
+    }
+    if (b.strict !== undefined && typeof b.strict !== "boolean") {
+      return reply.code(400).send({ ok: false, code: "INVALID_STRICT", error: "strict : booléen attendu" });
     }
     if (run.status !== "needs_confirm" || !run.confirm_id || !run.pending || !run.pending_tool_id) {
       return reply.code(400).send({
@@ -307,7 +345,8 @@ export function registerAgenticRoutes(app: FastifyInstance): void {
     // Accord lié à l'action vue : approuver exige la confirmation affichée et
     // l'empreinte de son action (outil, arguments, serveur). Un refus n'exécute
     // rien : accepté sans elles (anciens clients), vérifié si elles sont fournies.
-    if (decision === "approved" || b.confirm_id !== undefined || b.action_sha256 !== undefined) {
+    // S.2 — `strict: true` (nouveaux écrans) les exige aussi pour le refus.
+    if (b.strict === true || decision === "approved" || b.confirm_id !== undefined || b.action_sha256 !== undefined) {
       if (b.confirm_id !== run.confirm_id) {
         return reply.code(409).send({ ok: false, code: "CONFIRM_STALE", error: "La confirmation affichée n'est plus celle du run : relisez l'action avant de décider." });
       }
@@ -340,6 +379,7 @@ export function registerAgenticRoutes(app: FastifyInstance): void {
     });
 
     // Reprend la boucle depuis l'état persisté.
+    const decidedAt = new Date().toISOString();
     const result = await resumeAgenticLoop({
       user_id,
       conversation_id: run.conversation_id,
@@ -367,6 +407,8 @@ export function registerAgenticRoutes(app: FastifyInstance): void {
         decision,
         status: result.status,
       },
+      // Plan v3 : « Annuler » tant qu'aucun effet de ce run n'est parti depuis la décision.
+      ...decisionEffectState({ run_id: run.id }, decidedAt, result.status === "needs_confirm"),
     });
   });
 }

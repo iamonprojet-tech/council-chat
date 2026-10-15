@@ -43,7 +43,7 @@ test("listEngineRuns : filtré par conversation, ordre desc", () => {
   store.createEngineRun({ conversation_id: "A", goal: "1" });
   store.createEngineRun({ conversation_id: "A", goal: "2" });
   store.createEngineRun({ conversation_id: "B", goal: "3" });
-  const a = store.listEngineRuns("A");
+  const a = store.listEngineRuns("A", "bibi");
   assert.equal(a.length, 2);
   assert.ok(a.every((r) => r.conversation_id === "A"));
 });
@@ -66,13 +66,13 @@ test("countActiveForConversation : protège aussi les runs sans projet", () => {
   assert.equal(store.countActiveForConversation("autre"), 0);
 });
 
-test("reconcileEngineRunsAtBoot : marque les runs actifs orphelins interrupted", () => {
+test("reconcileEngineRunsAtBoot : marque les runs actifs orphelins aborted", () => {
   const r1 = store.createEngineRun({ conversation_id: "c", goal: "g1" });
   store.updateEngineRun(r1.id, { status: "executing" });
   const r2 = store.createEngineRun({ conversation_id: "c", goal: "g2" });
   store.updateEngineRun(r2.id, { status: "done" });
   const n = store.reconcileEngineRunsAtBoot();
   assert.equal(n, 1);
-  assert.equal(store.getEngineRun(r1.id)!.status, "interrupted");
+  assert.equal(store.getEngineRun(r1.id)!.status, "aborted");
   assert.equal(store.getEngineRun(r2.id)!.status, "done"); // inchangé
 });

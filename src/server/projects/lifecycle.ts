@@ -248,12 +248,12 @@ export interface ProjectStatusResult {
   spent_kind: CostKind | null;
 }
 
-export function getProjectStatus(project_id: string): ProjectStatusResult | null {
+export function getProjectStatus(project_id: string, user_id: string): ProjectStatusResult | null {
   const project = getProject(project_id);
   if (!project) return null;
 
   const lastWorkflow = project.last_workflow_id ? getWorkflow(project.last_workflow_id) : null;
-  const latestEngineRun = getLatestEngineRunForProject(project_id);
+  const latestEngineRun = getLatestEngineRunForProject(project_id, user_id);
   const missionLog = latestEngineRun ? getEngineRunLog(latestEngineRun.id) : null;
   let steps_progress = { total: 0, done: 0, failed: 0 };
   if (lastWorkflow) {
@@ -277,7 +277,7 @@ export function getProjectStatus(project_id: string): ProjectStatusResult | null
         log_truncated: missionLog?.truncated ?? false,
       }
     : null;
-  const spent = projectCost(project_id);
+  const spent = projectCost(project_id, user_id);
   return { project, last_workflow: lastWorkflow, latest_mission, steps_progress, spent_usd: spent.cost_usd, spent_kind: spent.cost_kind };
 }
 

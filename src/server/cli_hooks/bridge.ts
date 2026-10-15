@@ -77,6 +77,10 @@ export interface RegisterCliRunInput {
   runId: string;
   kind: CliRunKind;
   billing?: CliRunBilling;
+  /** IA qui agit (identifiant de connecteur, ex. `claude`) ; absente si le site ne la connaît pas. */
+  agent?: string;
+  /** Kind `agentic` : run agentique piloté. */
+  parentRunId?: string;
   /** Observabilité seule quel que soit `cli_hooks.enforce` (driver agentique : capture-and-stop inchangé). */
   observeOnly?: boolean;
 }
@@ -91,7 +95,14 @@ export function registerCliRun(input: RegisterCliRunInput): CliRunHandle | null 
     const server = instance;
     if (!server || !server.listening) return null;
     const enforce = input.observeOnly ? false : isCliHooksEnforce();
-    return server.registerRun({ runId: input.runId, kind: input.kind, enforce, billing: input.billing });
+    return server.registerRun({
+      runId: input.runId,
+      kind: input.kind,
+      enforce,
+      billing: input.billing,
+      agent: input.agent,
+      parentRunId: input.parentRunId,
+    });
   } catch (error) {
     log("error", { msg: "cli_hooks.register_failed", kind: input.kind, error: String(error).slice(0, 200) });
     return null;

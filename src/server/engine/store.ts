@@ -12,6 +12,7 @@ import { mergeAgentIds, parseAgentIds } from "../connectors/attribution.ts";
 import { emitIfToValidate, emitLive, statusOf } from "../live.ts";
 import { projectStatusForEngineStatus } from "../projects/engine_projection.ts";
 import type { EngineWorkspaceAccessMode } from "./workspace_context.ts";
+import { hasCutEffect, markEffectsCutAtBoot } from "../effect_log.ts";
 
 export type EngineRunStatus =
   | "created"
@@ -52,6 +53,10 @@ export interface EngineRunRow {
   guard_reason: string | null;
   /** IA du registre qui ont planifié, exécuté ou relu la mission (vide : sans IA identifiée). */
   agent_ids: string[];
+  /** Plan v3 (S.5) — un effet de la mission est parti sans revenir, coupé par l'extinction. */
+  result_to_verify: boolean;
+  /** S.3 — propriétaire de la mission (identité `x-boby-user`, « bibi » par défaut). */
+  user_id: string;
   created_at: string;
   updated_at: string;
   finished_at: string | null;
@@ -75,6 +80,7 @@ interface DbEngineRun {
   guard_level: string | null;
   guard_reason: string | null;
   agent_ids_json: string;
+  user_id: string;
   created_at: string;
   updated_at: string;
   finished_at: string | null;
@@ -120,6 +126,8 @@ function rowToRun(r: DbEngineRun): EngineRunRow {
     guard_level: r.guard_level ?? null,
     guard_reason: r.guard_reason ?? null,
     agent_ids: parseAgentIds(r.agent_ids_json),
+    result_to_verify: hasCutEffect(`engine:${r.id}`),
+    user_id: r.user_id,
     created_at: r.created_at,
     updated_at: r.updated_at,
     finished_at: r.finished_at,
@@ -134,6 +142,7 @@ export interface CreateEngineRunInput {
   access_mode?: EngineWorkspaceAccessMode;
   test_mode?: boolean;
   mode?: EngineRunMode;
+  user_id?: string;
 }
 
 export function createEngineRun(input: CreateEngineRunInput): EngineRunRow {
@@ -142,8 +151,8 @@ export function createEngineRun(input: CreateEngineRunInput): EngineRunRow {
   db.prepare(
     `INSERT INTO engine_runs
        (id, conversation_id, project_id, goal, status, phase, workflow_plan_id,
-        agentic_run_id, patch_proposal_id, access_mode, test_mode, mode, error, created_at, updated_at, finished_at)
-     VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+        agentic_run_id, patch_proposal_id, access_mode, test_mode, mode, error, created_at, updated_at, finished_at, user_id)
+     VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
   ).run(
     id,
     input.conversation_id,
@@ -161,6 +170,7 @@ export function createEngineRun(input: CreateEngineRunInput): EngineRunRow {
     now,
     now,
     null,
+    input.user_id ?? "bibi",
   );
   const run = getEngineRun(id)!;
   if (run.project_id) syncProjectStatusFromLatestEngineRun(run.project_id);
@@ -174,15 +184,18 @@ export function getEngineRun(id: string): EngineRunRow | null {
   return row ? rowToRun(row) : null;
 }
 
-export function listEngineRuns(conversation_id: string, limit = 50): EngineRunRow[] {
+export function listEngineRuns(conversation_id: string, user_id: string, limit = 50): EngineRunRow[] {
   const rows = db
-    .prepare("SELECT * FROM engine_runs WHERE conversation_id=? ORDER BY created_at DESC LIMIT ?")
-    .all(conversation_id, Math.max(1, Math.min(500, limit))) as unknown as DbEngineRun[];
+    .prepare("SELECT * FROM engine_runs WHERE conversation_id=? AND user_id=? ORDER BY created_at DESC LIMIT ?")
+    .all(conversation_id, user_id, Math.max(1, Math.min(500, limit))) as unknown as DbEngineRun[];
   return rows.map(rowToRun);
 }
 
-export function getLatestEngineRunForProject(project_id: string): EngineRunRow | null {
-  const row = db.prepare(`SELECT * FROM engine_runs WHERE project_id=? ORDER BY created_at DESC, rowid DESC LIMIT 1`).get(project_id) as unknown as DbEngineRun | undefined;
+/** `user_id` : dernière mission de cet utilisateur seulement (lecture exposée) ; sans, toutes. */
+export function getLatestEngineRunForProject(project_id: string, user_id?: string): EngineRunRow | null {
+  const mine = user_id === undefined ? "" : " AND user_id=?";
+  const row = db.prepare(`SELECT * FROM engine_runs WHERE project_id=?${mine} ORDER BY created_at DESC, rowid DESC LIMIT 1`)
+    .get(project_id, ...(user_id === undefined ? [] : [user_id])) as unknown as DbEngineRun | undefined;
   return row ? rowToRun(row) : null;
 }
 
@@ -206,14 +219,16 @@ function syncProjectStatusFromLatestEngineRun(project_id: string): void {
  * elle tournait toujours. Une mission longue doit rester visible où qu'on
  * soit.
  */
-export function listActiveEngineRuns(limit = 50): EngineRunRow[] {
+export function listActiveEngineRuns(limit = 50, user_id?: string): EngineRunRow[] {
+  // `user_id` absent : garde anti-conflit, toutes missions confondues (jamais exposé tel quel).
+  const mine = user_id === undefined ? "" : " AND user_id=?";
   const rows = db
     .prepare(
       `SELECT * FROM engine_runs
-       WHERE status IN ('planning','awaiting_plan_approval','executing','reviewing','delivering')
+       WHERE status IN ('planning','awaiting_plan_approval','executing','reviewing','delivering')${mine}
        ORDER BY created_at DESC LIMIT ?`,
     )
-    .all(Math.max(1, Math.min(500, limit))) as unknown as DbEngineRun[];
+    .all(...(user_id === undefined ? [] : [user_id]), Math.max(1, Math.min(500, limit))) as unknown as DbEngineRun[];
   return rows.map(rowToRun);
 }
 
@@ -321,13 +336,14 @@ export function abortEngineRunIfStatus(id: string, expected: EngineRunStatus, er
 
 /**
  * Au démarrage : tout run resté "actif" (crash inter-phase) est marqué
- * `interrupted` (pattern reconcileProjectsAtBoot). Renvoie le nombre réconcilié.
+ * `aborted` (pattern reconcileProjectsAtBoot). Renvoie le nombre réconcilié.
  */
 /**
  * Statuts d'un run réellement ORPHELIN au démarrage : un processus était en vol
- * et le redémarrage l'a coupé. Leur issue est INCERTAINE (un effet a pu partir
- * sans que le résultat soit enregistré) → réconciliation explicite en
- * `interrupted`, jamais de rejeu silencieux.
+ * et l'extinction l'a coupé → `aborted` (plan v3, question 15), jamais de rejeu
+ * silencieux. Si un effet tracé était parti sans revenir, la mission porte
+ * « résultat à vérifier » (`result_to_verify`, lu dans effect_dispatches).
+ * Marqué ici et non à l'arrêt : une extinction brutale n'exécute rien.
  *
  * `awaiting_plan_approval` N'EN FAIT PAS PARTIE (MISSION_RESUME_V1 /
  * BOBY-AUDIT-0003) : aucun processus n'était en vol, l'état est durable et
@@ -342,17 +358,21 @@ const STATUTS_RUN_ORPHELIN = [
 ] as const;
 
 export interface BootEngineReconciliation {
-  /** Runs orphelins passés à `interrupted`. */
+  /** Runs orphelins passés à `aborted` (`interrupted` sous Continuity). */
   interrupted: number;
   /** Runs en attente d'approbation PRÉSERVÉS tels quels. */
   awaitingPreserved: number;
 }
+
+const CONTINUITY_ACTIVE =
+  "EXISTS (SELECT 1 FROM continuity_mission_runs c WHERE c.mission_id=engine_runs.id AND c.state='ACTIVE')";
 
 export function reconcileEngineRunsAtBoot(): number {
   return reconcileEngineRunsAtBootDetailed().interrupted;
 }
 
 export function reconcileEngineRunsAtBootDetailed(): BootEngineReconciliation {
+  markEffectsCutAtBoot();
   const now = new Date().toISOString();
   const placeholders = STATUTS_RUN_ORPHELIN.map(() => "?").join(",");
 
@@ -371,21 +391,29 @@ export function reconcileEngineRunsAtBootDetailed(): BootEngineReconciliation {
 
   const res = db
     .prepare(
-      `UPDATE engine_runs SET status='interrupted', error='réconcilié au démarrage (run orphelin)',
+      // Mission sous Continuity (writer ACTIVE) : reste `interrupted`, seul statut
+      // que sa reprise canonique accepte (recovery.ts, lease.ts) ; l'arrêt passe par elle (S.4).
+      `UPDATE engine_runs SET
+         status=CASE WHEN ${CONTINUITY_ACTIVE} THEN 'interrupted' ELSE 'aborted' END,
+         error=CASE WHEN ${CONTINUITY_ACTIVE} THEN 'réconcilié au démarrage (run orphelin)'
+           ELSE 'coupée par l''extinction du serveur' END,
          updated_at=?, finished_at=?
        WHERE status IN (${placeholders})`,
     )
     .run(now, now, ...STATUTS_RUN_ORPHELIN);
 
   for (const run of orphelins) {
+    if (run.project_id) syncProjectStatusFromLatestEngineRun(run.project_id);
+    const resultToVerify = hasCutEffect(`engine:${run.id}`);
     insertAuditEvent("engine.interrupted_at_boot", "engine", {
       run_id: run.id,
       project_id: run.project_id,
       previous_status: run.status,
       phase: run.phase,
-      // L'issue de l'effet en cours n'est pas connue : c'est précisément ce que
-      // l'opérateur doit réconcilier à la main avant toute relance.
-      effect_outcome: "unknown",
+      // Effet parti sans retour : son issue n'est pas connue, c'est précisément
+      // ce que l'opérateur doit réconcilier à la main avant toute relance.
+      effect_outcome: resultToVerify ? "unknown" : "none_traced_in_flight",
+      result_to_verify: resultToVerify,
     });
   }
 

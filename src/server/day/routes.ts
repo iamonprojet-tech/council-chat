@@ -4,13 +4,17 @@
 // d'IA ou de sous-processus.
 //   À valider   : ce qui attend une décision humaine, et seulement cela :
 //                 questions à l'humain ; approbations Telegram (hors `smoke`,
-//                 un test) ; runs agentiques `needs_confirm` et workflows en
-//                 pause dont la confirmation est encore décidable (une
-//                 confirmation expirée n'est plus une demande : pause
+//                 un test) ; runs agentiques `needs_confirm` et plans de
+//                 mission en attente ; workflows en pause dont la
+//                 confirmation est encore décidable (expirée : pause
 //                 technique) ; propositions `pending_approval` non expirées ;
-//                 plans de mission encore à décider (une demande expirée se
-//                 réémet à l'identique, la décision reste due) ; effets du
-//                 courtier proposés ou à trancher, gate `broker.enabled`.
+//                 effets réels du courtier (pas les simulations, qui ne
+//                 demandent pas de décision) proposés ou à trancher, gate
+//                 `broker.enabled`. S.7 : un run agentique ou un plan dont la
+//                 confirmation a expiré reste compté, mais à part
+//                 (`state: "to_renew"`, `to_renew`) ; les autres demandes sont
+//                 `ready`. Les demandes à renouveler figurent aussi dans
+//                 « À faire ».
 //                 Une ligne = une demande, identifiant préfixé par son type ;
 //                 le run agentique d'une mission n'attend qu'une fois (la
 //                 mission n'est plus en attente de plan quand il tourne).
@@ -48,6 +52,8 @@ export interface DayItem {
   target: { nav: DayNav; conversation_id?: string };
   /** IA du registre que la source connaît (vide : sans IA identifiée). */
   agent_ids: string[];
+  /** Demande (« À valider », et à renouveler dans « À faire ») : décidable maintenant, ou expirée à renouveler. */
+  state?: "ready" | "to_renew";
 }
 
 export interface DayBlock {
@@ -55,10 +61,16 @@ export interface DayBlock {
   total: number;
 }
 
+/** `total` = `ready` + `to_renew` : le compteur « À valider ». */
+export interface ToValidateBlock extends DayBlock {
+  ready: number;
+  to_renew: number;
+}
+
 export interface Day {
   ok: true;
   generated_at: string;
-  to_validate: DayBlock;
+  to_validate: ToValidateBlock;
   today: DayBlock;
   todo: DayBlock;
   budget: { spent_usd: number; limit_usd: number };
@@ -85,17 +97,24 @@ const marks = (list: readonly string[]): string => list.map(() => "?").join(", "
 /**
  * Ajoute à un bloc UNE catégorie déjà filtrée (finding Codex P2 : plafonner
  * avant de répartir laissait 100 runs réussis masquer une confirmation ou un
- * échec). Le total est compté à part ; les colonnes lues exposent `at`.
+ * échec). Le total est compté à part (et rendu) ; les colonnes lues exposent `at`.
  */
-function take(into: DayBlock, cols: string, from: string, params: Param[], map: (r: Row) => DayItem): void {
-  into.total += (db.prepare(`SELECT COUNT(*) AS n ${from}`).get(...params) as { n: number }).n;
+function take(into: DayBlock, cols: string, from: string, params: Param[], map: (r: Row) => DayItem): number {
+  const n = (db.prepare(`SELECT COUNT(*) AS n ${from}`).get(...params) as { n: number }).n;
+  into.total += n;
   const rows = db.prepare(`SELECT ${cols} ${from} ORDER BY at DESC LIMIT ?`).all(...params, MAX_ITEMS) as Row[];
   into.items.push(...rows.map(map));
+  return n;
 }
 
 function finish(b: DayBlock): DayBlock {
   b.items.sort((x, y) => y.at.localeCompare(x.at));
   return { items: b.items.slice(0, MAX_ITEMS), total: b.total };
+}
+
+function readiness(b: DayBlock, toRenew: number): ToValidateBlock {
+  const items = b.items.map((i): DayItem => ({ ...i, state: i.state ?? "ready" }));
+  return { items, total: b.total, ready: b.total - toRenew, to_renew: toRenew };
 }
 
 export interface BuildDayOpts {
@@ -127,27 +146,33 @@ export function buildDay(o: BuildDayOpts): Day {
   const runs = `FROM agentic_runs WHERE user_id = ?${byConv}`;
   const runCols = "id, goal, status, updated_at AS at, agent_ids_json";
   // Confirmation encore décidable : `pending` et non échue (l'expiration en base est paresseuse,
-  // `human_confirm.getPendingConfirm` : échue quand expires_at < maintenant).
+  // `human_confirm.getPendingConfirm` : échue quand expires_at < maintenant) ; sinon expirée, à renouveler.
   const live = "c.status = 'pending' AND c.expires_at >= ?";
-  take(toValidate, "a.id AS id, a.goal AS goal, a.status AS status, a.updated_at AS at, a.agent_ids_json AS agent_ids_json",
-    `FROM agentic_runs a JOIN tools_pending_confirm c ON c.id = a.confirm_id
-      WHERE a.user_id = ?${conv ? " AND a.conversation_id = ?" : ""} AND a.status = 'needs_confirm' AND ${live}`,
-    [o.userId, ...convParams, now], run);
+  const expired = "(c.status = 'expired' OR (c.status = 'pending' AND c.expires_at < ?))";
+  let toRenew = 0;
+  const renew = (map: (r: Row) => DayItem) => (r: Row): DayItem => ({ ...map(r), state: "to_renew" });
+  const waitCols = "a.id AS id, a.goal AS goal, a.status AS status, a.updated_at AS at, a.agent_ids_json AS agent_ids_json";
+  const waiting = (cond: string): string => `FROM agentic_runs a JOIN tools_pending_confirm c ON c.id = a.confirm_id
+      WHERE a.user_id = ?${conv ? " AND a.conversation_id = ?" : ""} AND a.status = 'needs_confirm' AND ${cond}`;
+  take(toValidate, waitCols, waiting(live), [o.userId, ...convParams, now], run);
+  toRenew += take(toValidate, waitCols, waiting(expired), [o.userId, ...convParams, now], renew(run));
+  take(todo, waitCols, waiting(expired), [o.userId, ...convParams, now], renew(run));
   take(todo, runCols, `${runs} AND updated_at >= ? AND status IN (${marks(FAILED_RUNS)})`,
     [o.userId, ...convParams, since, ...FAILED_RUNS], run);
   take(today, runCols, `${runs} AND updated_at >= ? AND status NOT IN ('needs_confirm', ${marks(FAILED_RUNS)})`,
     [o.userId, ...convParams, since, ...FAILED_RUNS], run);
-  // Plan de mission : l'utilisateur est celui de sa confirmation (engine_runs n'en a pas) ;
-  // `pending` ou `expired` = décision encore due, `approved`/`denied`/`used` = déjà prise.
-  take(toValidate,
-    "r.id AS id, r.conversation_id AS conversation_id, r.goal AS goal, r.updated_at AS at, r.agent_ids_json AS agent_ids_json",
-    `FROM engine_runs r JOIN tools_pending_confirm c ON c.id = r.confirm_id
-      WHERE r.status = 'awaiting_plan_approval' AND c.user_id = ? AND c.status IN ('pending', 'expired')${conv ? " AND r.conversation_id = ?" : ""}`,
-    [o.userId, ...convParams],
-    (r) => ({
-      id: `engine_plan:${r.id}`, title: title(r.goal, "Mission"), status: "awaiting_plan_approval", at: r.at,
-      target: { nav: "engine-runs", conversation_id: r.conversation_id }, agent_ids: parseAgentIds(r.agent_ids_json),
-    }));
+  // Plan de mission : seulement ceux du propriétaire de la mission (S.3) ;
+  // vivante = prête, expirée = à renouveler (réémise à l'identique), `approved`/`denied`/`used` = déjà prise.
+  const planCols = "r.id AS id, r.conversation_id AS conversation_id, r.goal AS goal, r.updated_at AS at, r.agent_ids_json AS agent_ids_json";
+  const plans = (cond: string): string => `FROM engine_runs r JOIN tools_pending_confirm c ON c.id = r.confirm_id
+      WHERE r.status = 'awaiting_plan_approval' AND r.user_id = ? AND ${cond}${conv ? " AND r.conversation_id = ?" : ""}`;
+  const plan = (r: Row): DayItem => ({
+    id: `engine_plan:${r.id}`, title: title(r.goal, "Mission"), status: "awaiting_plan_approval", at: r.at,
+    target: { nav: "engine-runs", conversation_id: r.conversation_id }, agent_ids: parseAgentIds(r.agent_ids_json),
+  });
+  take(toValidate, planCols, plans(live), [o.userId, now, ...convParams], plan);
+  toRenew += take(toValidate, planCols, plans(expired), [o.userId, now, ...convParams], renew(plan));
+  take(todo, planCols, plans(expired), [o.userId, now, ...convParams], renew(plan));
 
   if (!conv) {
     take(toValidate, "id, subject, created_at AS at",
@@ -175,7 +200,7 @@ export function buildDay(o: BuildDayOpts): Day {
     // proposition non échue (`broker.expireOverdue`) ou un effet à trancher (Refaire).
     if (getSetting("broker.enabled") === "1" && db.prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'broker_effects'").get()) {
       take(toValidate, "id, status, created_at AS at",
-        `FROM broker_effects WHERE json_extract(origin_json, '$.user_id') = ?
+        `FROM broker_effects WHERE json_extract(origin_json, '$.user_id') = ? AND simulation = 0
           AND ((status = 'proposee' AND expires_at > ?) OR status = 'a_trancher')`,
         [o.userId, now],
         (r) => ({
@@ -204,7 +229,7 @@ export function buildDay(o: BuildDayOpts): Day {
   return {
     ok: true,
     generated_at: now,
-    to_validate: finish(toValidate),
+    to_validate: readiness(finish(toValidate), toRenew),
     today: finish(today),
     todo: finish(todo),
     budget: { spent_usd: getDailyCostUsd(), limit_usd: getDailyBudgetUsd() },
@@ -248,10 +273,9 @@ export function loadFiche(key: string, userId: string): FicheReply {
   }
   if (type === "engine_plan") {
     const run = getEngineRun(id);
-    if (!run) return { code: 404, error: "demande introuvable" };
-    // Une mission n'a pas de propriétaire propre : celui de sa confirmation fait foi.
+    // S.3 — mission d'un autre utilisateur : introuvable, son existence n'est pas révélée.
+    if (!run || run.user_id !== userId) return { code: 404, error: "demande introuvable" };
     const pending = run.confirm_id ? getPendingConfirm(run.confirm_id) : null;
-    if (pending && pending.user_id !== userId) return { code: 403, error: "demande d’un autre utilisateur" };
     if (run.status !== "awaiting_plan_approval") return { code: 409, error: "cette demande n’attend plus de décision" };
     const project = run.project_id ? getProject(run.project_id) : null;
     return { code: 200, fiche: enginePlanFiche({

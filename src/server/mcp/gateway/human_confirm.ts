@@ -5,7 +5,13 @@
 // empêcher tampering entre demande et confirmation. TTL 15min.
 
 import { createHmac, randomUUID, timingSafeEqual } from "node:crypto";
-import { db, insertAuditEvent } from "../../db.ts";
+import {
+  beginAuditJsonlBuffering,
+  db,
+  discardAuditJsonlBuffer,
+  flushAuditJsonlBuffer,
+  insertAuditEvent,
+} from "../../db.ts";
 import { getGatewayMasterKey } from "./credentials.ts";
 import { reasonFingerprint } from "../../audit_goal.ts";
 import { pushTrigger } from "../../push/triggers.ts";
@@ -25,6 +31,8 @@ export interface PendingConfirm {
   tool_id: string;
   args_json: string;
   args_signature: string;
+  /** S.1 — HMAC outil compris (`""` : confirmation antérieure, non réémissible). */
+  tool_signature?: string;
   server?: string;
   conversationId?: string;
   risk_level: "low" | "medium" | "high";
@@ -62,6 +70,8 @@ export interface ConfirmContext {
 interface ArgsEnvelope {
   args: Record<string, unknown>;
   sig: string;
+  /** S.1 — HMAC liant aussi l'outil ; absente sur les confirmations antérieures. */
+  tool_sig?: string;
   server?: string;
   conversationId?: string;
 }
@@ -119,6 +129,19 @@ function signaturesEqual(expected: string, signature: string): boolean {
   }
 }
 
+/**
+ * S.1 — HMAC de l'action complète, outil compris (la signature historique ne
+ * couvre pas `tool_id`). Clé `kind` en plus : jamais égale à une signature de contexte.
+ */
+function signToolBinding(tool_id: string, input: ConfirmContext): string {
+  const h = createHmac("sha256", getGatewayMasterKey());
+  h.update(canonicalJson({
+    kind: "confirm.tool.v1", tool_id, args: input.args,
+    server: input.server ?? "", conversationId: input.conversationId ?? "",
+  }));
+  return h.digest("hex");
+}
+
 export function verifyConfirmContext(input: ConfirmContext, signature: string): boolean {
   if (signaturesEqual(signConfirmContext(input), signature)) return true;
   return signaturesEqual(signLegacyConfirmContext(input), signature);
@@ -142,7 +165,7 @@ export interface CreateConfirmInput {
   conversationId?: string;
 }
 
-export function createPendingConfirm(input: CreateConfirmInput): PendingConfirm {
+export function createPendingConfirm(input: CreateConfirmInput, notify = true): PendingConfirm {
   const id = randomUUID();
   const now = new Date();
   const expires = new Date(now.getTime() + TTL_MS);
@@ -151,9 +174,11 @@ export function createPendingConfirm(input: CreateConfirmInput): PendingConfirm 
     server: input.server,
     conversationId: input.conversationId,
   });
+  const tool_signature = signToolBinding(input.tool_id, input);
   const envelope: ArgsEnvelope = {
     args: input.args,
     sig: args_signature,
+    tool_sig: tool_signature,
   };
   if (input.server) envelope.server = input.server;
   if (input.conversationId) envelope.conversationId = input.conversationId;
@@ -186,13 +211,14 @@ export function createPendingConfirm(input: CreateConfirmInput): PendingConfirm 
     ...reasonFingerprint(input.reason),
   });
   // Spec 003 — confirmation humaine demandée (checkpoint workflow, plan moteur, outil à risque).
-  pushTrigger({ title: "Confirmation demandée", body: input.reason, tag: `confirm-${id}` });
+  if (notify) pushTrigger({ title: "Confirmation demandée", body: input.reason, tag: `confirm-${id}` });
   return {
     id,
     user_id: input.user_id,
     tool_id: input.tool_id,
     args_json: JSON.stringify(input.args),
     args_signature,
+    tool_signature,
     server: input.server,
     conversationId: input.conversationId,
     risk_level: input.risk_level,
@@ -227,12 +253,14 @@ export function getPendingConfirm(id: string): PendingConfirm | null {
 
   let args_json = "{}";
   let args_signature = "";
+  let tool_signature = "";
   let server: string | undefined;
   let conversationId: string | undefined;
   try {
     const env = JSON.parse(row.args_json) as ArgsEnvelope;
     args_json = JSON.stringify(env.args ?? {});
     args_signature = typeof env.sig === "string" ? env.sig : "";
+    tool_signature = typeof env.tool_sig === "string" ? env.tool_sig : "";
     if (typeof env.server === "string" && env.server.length > 0) server = env.server;
     if (typeof env.conversationId === "string" && env.conversationId.length > 0) {
       conversationId = env.conversationId;
@@ -273,6 +301,7 @@ export function getPendingConfirm(id: string): PendingConfirm | null {
     tool_id: row.tool_id,
     args_json,
     args_signature,
+    tool_signature,
     server,
     conversationId,
     risk_level,
@@ -355,6 +384,84 @@ export function revokeConfirm(id: string, user_id: string): boolean {
     revoked_from: current?.status ?? null,
   });
   return true;
+}
+
+/** S.1 — expirée ET signée outil compris (signature vérifiée) : la réémission peut aboutir. */
+export function isConfirmReissuable(c: PendingConfirm | null): boolean {
+  if (!c || c.status !== "expired") return false;
+  let args: Record<string, unknown>;
+  try { args = JSON.parse(c.args_json) as Record<string, unknown>; } catch { return false; }
+  const expected = signToolBinding(c.tool_id, { args, server: c.server, conversationId: c.conversationId });
+  return signaturesEqual(expected, c.tool_signature ?? "");
+}
+
+export type ReissueResult =
+  | { ok: true; confirm: PendingConfirm }
+  | { ok: false; code: "CONFIRM_NOT_EXPIRED" | "CONFIRM_CLOSED" | "CONFIRM_INVALID" | "CONFIRM_STALE"; error: string };
+
+/**
+ * S.1 — réémet à l'identique (outil, arguments signés, serveur, conversation)
+ * une confirmation EXPIRÉE, sous un nouvel identifiant, comme
+ * `reissueExpiredPlanConfirm` pour les plans. N'approuve rien : la nouvelle est
+ * `pending` et l'ancienne reste expirée. `bind` rattache la nouvelle à sa tâche
+ * dans la même transaction ; `false` (la tâche n'attend plus l'ancienne) annule tout.
+ */
+export function reissueExpiredConfirm(
+  id: string,
+  user_id: string,
+  tool_id: string | null,
+  bind: (fresh: PendingConfirm) => boolean,
+): ReissueResult {
+  beginAuditJsonlBuffering();
+  let committed = false;
+  try {
+    db.exec("BEGIN IMMEDIATE");
+    const fail = (code: Extract<ReissueResult, { ok: false }>["code"], error: string): ReissueResult => {
+      db.exec("ROLLBACK");
+      return { ok: false, code, error };
+    };
+    const previous = getPendingConfirm(id);
+    if (!previous || previous.user_id !== user_id || previous.tool_id !== tool_id) {
+      return fail("CONFIRM_INVALID", "Confirmation introuvable ou sans rapport avec cette tâche.");
+    }
+    if (previous.status === "pending") {
+      return fail("CONFIRM_NOT_EXPIRED", "Cette confirmation est encore valable : décidez-la directement.");
+    }
+    // Seule l'expiration se rattrape : un refus ou un usage ne s'efface pas. Un
+    // accord échu sans avoir été consommé n'a rien fait partir : il est reposé,
+    // et un nouvel accord explicite reste exigé.
+    if (previous.status !== "expired") {
+      return fail("CONFIRM_CLOSED", `Cette action a déjà été traitée (${previous.status}).`);
+    }
+    // Une ligne réécrite en base (outil compris) ne doit pas devenir approuvable par la réémission.
+    if (!isConfirmReissuable(previous)) {
+      return fail("CONFIRM_INVALID", "Signature invalide sur l'action : réémission refusée.");
+    }
+    const context = {
+      args: JSON.parse(previous.args_json) as Record<string, unknown>,
+      server: previous.server, conversationId: previous.conversationId,
+    };
+    const fresh = createPendingConfirm({
+      user_id, tool_id: previous.tool_id, ...context, risk_level: previous.risk_level,
+      reason: previous.reason, estimated_cost: previous.estimated_cost ?? undefined,
+    }, false);
+    if (!bind(fresh)) return fail("CONFIRM_STALE", "La tâche n'attend plus cette confirmation : relisez-la.");
+    insertAuditEvent("mcp.tool.confirm.reissue", "mcp.gateway", {
+      previous_confirm_id: id, confirm_id: fresh.id, user_id, tool_id: fresh.tool_id,
+      action_sha256: confirmActionSha256(fresh),
+    });
+    db.exec("COMMIT");
+    committed = true;
+    flushAuditJsonlBuffer();
+    // Notifiée seulement une fois rattachée : une transaction annulée ne sonne pas.
+    pushTrigger({ title: "Confirmation demandée", body: fresh.reason, tag: `confirm-${fresh.id}` });
+    return { ok: true, confirm: fresh };
+  } catch (error) {
+    try { db.exec("ROLLBACK"); } catch { /* transaction déjà fermée */ }
+    throw error;
+  } finally {
+    if (!committed) discardAuditJsonlBuffer();
+  }
 }
 
 /**

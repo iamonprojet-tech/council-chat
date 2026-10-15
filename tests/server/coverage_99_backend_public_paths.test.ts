@@ -202,7 +202,8 @@ test("frontières publiques restantes : marketplace, continuité et expiration",
       .run("2000-01-01T00:00:00.000Z", paused.needs_human!.confirm_id);
     const expired = await executor.execute(workflow.id);
     assert.equal(expired.ok, false);
-    assert.equal(expired.workflow.status, "cancelled");
+    // S.1 : à renouveler, pas annulé ; toujours aucun effet.
+    assert.equal(expired.workflow.status, "paused");
     assert.match(expired.error ?? "", /expirée/);
     assert.equal(effects, 0);
   } finally {

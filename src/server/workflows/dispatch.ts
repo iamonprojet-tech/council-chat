@@ -29,6 +29,7 @@ import {
 } from "../mcp/gateway/gateway.ts";
 import { invokeTool as invokeIntegrationTool } from "../integrations/service.ts";
 import { externalWriteRefusal } from "../broker/last_point.ts";
+import { trackEffect } from "../effect_log.ts";
 
 /** Intégrations routées via integrations/service.ts (pas via la gateway MCP). */
 export const LIVE_INTEGRATIONS: ReadonlySet<string> = new Set([
@@ -213,14 +214,16 @@ export async function dispatchToServer(
       };
     }
     let effectStarted = false;
+    const effect = trackEffect({ conversation_id: ctx.conversation_id, run_id: ctx.origin?.run_id, tool: tool_id });
     try {
       const r = await invokeIntegrationTool({
         user_id: ctx.user_id,
         spec_id: server_id,
         tool_name: tool_id,
         args,
-        onEffectStarted: () => { effectStarted = true; },
+        onEffectStarted: () => { effect.start(); effectStarted = true; },
       });
+      effect.end(r.ok);
       auditShadowGatewayComparison(continuityCheck.shadow, {
         effect_started: effectStarted,
         actual_ok: r.ok,
@@ -228,6 +231,7 @@ export async function dispatchToServer(
       });
       return r;
     } catch (error) {
+      effect.end(false);
       auditShadowGatewayComparison(continuityCheck.shadow, {
         effect_started: effectStarted,
         actual_ok: false,

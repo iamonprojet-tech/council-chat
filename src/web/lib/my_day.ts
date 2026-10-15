@@ -4,6 +4,8 @@
 export type DayNav = "chats" | "engine-runs" | "agentic-runs" | "proposals" | "routines" | "telegram" | "inbox";
 export type DayTarget = { nav: DayNav; conversation_id?: string };
 export type DayBlockId = "to_validate" | "today" | "todo";
+/** S.7 : demande décidable maintenant, ou expirée à renouveler (comptée à part). */
+export type DayState = "ready" | "to_renew";
 
 export interface DayItem {
   id: string;
@@ -11,12 +13,15 @@ export interface DayItem {
   status: string;
   at: string;
   target: DayTarget;
+  /** Présent sur les demandes (« À valider », et les demandes à renouveler de « À faire »). */
+  state?: DayState;
 }
 
 export interface Day {
   ok: true;
   generated_at: string;
-  to_validate: { items: DayItem[]; total: number };
+  /** `total` = `ready` + `to_renew` (le compteur). */
+  to_validate: { items: DayItem[]; total: number; ready: number; to_renew: number };
   today: { items: DayItem[]; total: number };
   todo: { items: DayItem[]; total: number };
   budget: { spent_usd: number; limit_usd: number };
@@ -66,6 +71,12 @@ const TARGET: Record<DayNav, string> = {
   telegram: "Suivi sur Telegram",
   inbox: "Se décide dans À valider",
 };
+
+const STATE: Record<DayState, string> = { ready: "Prête à approuver", to_renew: "À renouveler" };
+
+export function stateLabel(state: DayState): string {
+  return STATE[state];
+}
 
 export function targetLabel(target: DayTarget): string {
   return TARGET[target.nav];
