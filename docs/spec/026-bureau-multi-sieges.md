@@ -361,7 +361,13 @@ Vérifié sur `origin/main` au commit `7a66b42` :
   même clé, contraire au « coffre séparé par siège » de 023 B.7 (R10). De même, les CLI
   d'abonnement héritent du `HOME` du processus serveur (`src/server/connectors/process.ts:39`,
   `75`) et Codex lit le `CODEX_HOME` global (`src/server/connectors/codex_auth_epoch.ts:30`) :
-  deux sièges utiliseraient le même compte et le même quota de CLI. **Acceptable en mono-utilisateur, inacceptable en multi-sièges** : un
+  deux sièges utiliseraient le même compte et le même quota de CLI ; tous les CLI tournent sous
+  la même identité système que le serveur (`spawn` sans changement d'utilisateur,
+  `src/server/connectors/process.ts:180-185`).
+- **Mémoire par projet, pas par personne** : la mémoire V1 injectée est choisie par projet seul
+  (`src/server/memory/inject.ts:23-29`) et la recherche V2 prend tous les morceaux de
+  conversation du projet (`src/server/memory_v2/retrieval.ts:39-42`). Dans un projet partagé, le
+  travail d'un membre recevrait la mémoire et les conversations privées d'un autre (R11). **Acceptable en mono-utilisateur, inacceptable en multi-sièges** : un
   salarié pourrait se faire passer pour un autre en changeant l'en-tête (risque R1).
 - **Projets sans propriétaire ni membres** : table `projects` (`db.ts:214-223`).
 - **Diffusion à tous** : `broadcast` écrit sur toutes les sockets (`app.ts:833-842`) ;
@@ -384,7 +390,8 @@ Les PR B0 à B6 de la 023 restent valables ; les lignes « S » sont ajoutées p
 | S2 | identité **centralisée** : plus aucune identité codée en dur (les 21 fichiers de la section 8 : moteur, politique MCP, démon d'autonomie, OAuth…), le siège de la session est propagé jusqu'aux runs et aux outils ; test de bout en bout depuis un second siège (une mission lancée par lui s'exécute avec son identité et ses droits, jamais ceux d'un autre) ; et : un seul point dérive `user_id` de la session pour toutes les routes (les 12 fichiers de la section 8 et toute route future) ; en-tête `x-boby-user` ignoré en mode Équipe ; test d'en-tête forgé sur chacune de ces routes (runs, approbations, projets, workflows…) et test qui échoue si un nouveau fichier lit cet en-tête | S1 |
 | S2b | **autorisation par objet** sur chaque liste, lecture et mutation (projets, runs agentiques et moteur, workflows, conversations, validations, fichiers…) : propriétaire, membre autorisé ou refus ; colonne propriétaire ajoutée où elle manque (`engine_runs`) ; **frontière de compte d'entreprise** : chaque siège, projet, adhésion et rattachement appartient à un seul compte d'entreprise, de façon immuable, et toute relation ou recherche entre deux comptes est refusée ; tests croisés entre deux sièges d'un même compte **et** entre deux comptes d'entreprise distincts | S2 |
 | S2c | **routes privilégiées fermées** : matrice exhaustive des routes réservées au propriétaire de la plateforme (terminal, secret maître, sessions, réglages globaux…), refus par défaut pour tout siège d'entreprise, rôle « propriétaire de la plateforme » distinct des rôles de la section 3.2 ; tests par siège | S1 |
-| S2d | **clés et comptes par siège** : chaque appel d'outil ou de connecteur résout les clés du siège authentifié, sans état secret global (`process.env`, adaptateur partagé) ; chaque siège a son propre dossier d'authentification de CLI (`HOME`, `CODEX_HOME` ou équivalent) ; tests concurrents avec deux sièges, deux clés témoins et deux comptes de CLI distincts | S2 |
+| S2d | **clés et comptes par siège** : chaque appel d'outil ou de connecteur résout les clés du siège authentifié, sans état secret global (`process.env`, adaptateur partagé) ; chaque siège a son propre dossier d'authentification de CLI **derrière une vraie frontière d'isolement** (identité système par siège, conteneur, ou courtier de secrets qui n'expose jamais les fichiers d'un autre siège ; changer `HOME` ne suffit pas, les sorties des IA et des outils n'étant pas fiables) ; tests concurrents (deux clés témoins, deux comptes de CLI) et test adversarial : un CLI d'un siège tente de lire les fichiers d'un autre et échoue | S2 |
+| S2e | **mémoire par siège** : mémoire et conversations appartiennent à un siège ; dans un projet partagé, seule une mémoire explicitement partagée avec le projet est injectée ; test de bout en bout : le contexte envoyé à une IA pour un membre ne contient aucune mémoire ni conversation privée d'un autre membre | S2b |
 | B1 (023) | routage WebSocket par destinataire (`sendTo`, abonnement vérifié) | S1 |
 | S3 | projets : propriétaire, projets partagés, membres, sélecteur « visible par … » ; livré gate OFF ; le partage ne s'active qu'après B5 et S5 (attestations, délai, mentions) | S2b, B0 |
 | B2 (023) | projection d'équipe minimisée selon la matrice 3.3, schéma strict, liste noire de champs | B1, S3 |
@@ -392,7 +399,8 @@ Les PR B0 à B6 de la 023 restent valables ; les lignes « S » sont ajoutées p
 | B3, B4 (023) | vue d'équipe et journal des consultations ; miroir, « Qui a consulté mon poste », partages | B2 |
 | B5 (023) | réglages, attestations, délai (section 5), plage horaire ; gate serveur fermé jusqu'à S5 | B2, B0 |
 | B6 (023) | validations du responsable, budgets et quotas par personne | B3, specs 011 et 017 (023, Ordre de livraison) |
-| S5 | textes de la section 7.1 dans l'écran, notice de l'entreprise consultable ; **prérequis de toute activation** (vue d'équipe, projets partagés) | B5 |
+| S5 | textes de la section 7.1 dans l'écran, notice de l'entreprise consultable | B5 |
+| **Porte** | **mise en service du mode Équipe** (plusieurs sièges sur une instance, vue d'équipe, projets partagés) : gate serveur fermé tant que **toutes** ces PR ne sont pas livrées : S1, S2, S2b, S2c, S2d, S2e, B1, S5, B0 ; et tant que la spec 014 n'a pas fait l'inventaire complet des surfaces mono-utilisateur restantes (toute surface non inventoriée reste fermée aux sièges) | toutes |
 
 ## 10. Risques
 
@@ -413,6 +421,10 @@ Les PR B0 à B6 de la 023 restent valables ; les lignes « S » sont ajoutées p
 - **R9, prise de contrôle de l'instance** par un salarié via le terminal ou la gestion des
   sessions (section 8). *Parade* : S2c avant tout multi-sièges.
 - **R10, clés mélangées entre sièges** (section 8). *Parade* : S2d.
+- **R11, mémoire privée injectée dans le travail d'un collègue** (section 8). *Parade* : S2e.
+- **R12, surfaces mono-utilisateur non encore inventoriées** : les revues de cette spec en ont
+  trouvé à chaque passe (en-tête, identités en dur, objets, routes privilégiées, clés, CLI,
+  mémoire). *Parade* : la « Porte » de la section 9, et l'inventaire exhaustif dans la spec 014.
 - **R7, salariés hors de France** : règles d'information et de consultation différentes. *Parade* :
   offre Équipe vendue en France d'abord ; question au juriste.
 
