@@ -535,7 +535,9 @@ export function AValiderV2({ onOpen }: AValiderV2Props): React.ReactElement {
     try {
       const r = await postJson(`/api/broker/effects/${encodeURIComponent(current.ref)}/edit`, { body: editing, csrf: detail.effect.csrf });
       if (r.status === 200) {
-        // Nouvelle proposition, l'ancienne est remplacée : la liste est relue et la nouvelle montrée.
+        // Nouvelle proposition, l'ancienne est remplacée : la liste est relue et la nouvelle montrée,
+        // sans y retenir l'ancienne (gardée seulement pour l'erreur d'un refus précédent).
+        stick.current = null;
         const fresh = (r.body as { effect_id?: unknown } | null) ?? {};
         setSelected(typeof fresh.effect_id === "string" ? `broker:${fresh.effect_id}` : null);
         setReread((n) => n + 1);
