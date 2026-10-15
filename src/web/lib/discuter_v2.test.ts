@@ -2,7 +2,7 @@ import { strict as assert } from "node:assert";
 import { test } from "node:test";
 
 import type { ConsensusCard } from "./consensus_card.ts";
-import { councilView, consensusView, formatElapsed, groupTurns, judgeName, messageTime, progressText, roundBreak, routeCost, routeLabel } from "./discuter_v2.ts";
+import { councilView, consensusView, formatElapsed, groupTurns, spokenElapsed, judgeName, messageTime, progressText, roundBreak, routeCost, routeLabel } from "./discuter_v2.ts";
 import type { Message } from "./types.ts";
 
 let seq = 0;
@@ -141,4 +141,13 @@ test("formatElapsed : secondes, puis minutes, puis heures", () => {
   assert.equal(formatElapsed(12), "12 s");
   assert.equal(formatElapsed(65), "1 min 05");
   assert.equal(formatElapsed(3600 + 120), "1 h 02");
+});
+
+test("spokenElapsed : la même durée en toutes lettres, accordée, pour les lecteurs d'écran", () => {
+  assert.equal(spokenElapsed(1), "1 seconde");
+  assert.equal(spokenElapsed(12), "12 secondes");
+  assert.equal(spokenElapsed(60), "1 minute");
+  assert.equal(spokenElapsed(65), "1 minute 5 secondes");
+  assert.equal(spokenElapsed(125), "2 minutes 5 secondes");
+  assert.equal(spokenElapsed(3600 + 120), "1 heure 2 minutes");
 });

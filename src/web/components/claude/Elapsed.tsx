@@ -5,7 +5,7 @@
 // ni l'une ni l'autre n'est une région `aria-live` : le décompte ne s'annonce pas.
 
 import { memo, useEffect, useState } from "react";
-import { formatElapsed } from "../../lib/discuter_v2.ts";
+import { formatElapsed, spokenElapsed } from "../../lib/discuter_v2.ts";
 
 const elapsedSeconds = (start: number): number => Math.max(0, Math.floor((Date.now() - start) / 1000));
 
@@ -19,11 +19,10 @@ export const Elapsed = memo(function Elapsed({ start: startAt }: { start?: numbe
     const id = setInterval(() => setSeconds(elapsedSeconds(start)), 1000);
     return () => clearInterval(id);
   }, [start]);
-  const text = formatElapsed(seconds);
   return (
     <span className="v2-elapsed">
-      <span aria-hidden="true">{text}</span>
-      <span className="sr-only">depuis {text.replace(/ s$/, " secondes").replace(" min ", " minutes ")}</span>
+      <span aria-hidden="true">{formatElapsed(seconds)}</span>
+      <span className="sr-only">depuis {spokenElapsed(seconds)}</span>
     </span>
   );
 });

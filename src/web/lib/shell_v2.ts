@@ -132,11 +132,12 @@ export interface ShellHealth {
 }
 
 /** Premier élément de la barre d'état : l'état réel, jamais un « prêt » de façade. */
-export function statusLine(h: ShellHealth, busy = false): { ok: boolean; text: string } {
+export function statusLine(h: ShellHealth, busy = false): { ok: boolean; text: string; live?: true } {
   if (!h.wsConnected) return { ok: false, text: "Connexion au serveur perdue, reconnexion…" };
   if (h.halted) return { ok: false, text: "Autonomie à l’arrêt" };
   if (h.degraded) return { ok: false, text: "Une mission est gelée" };
-  if (busy) return { ok: true, text: "boby répond…" };
+  // « En cours » n'est ni « prêt » ni une alerte : la barre affiche la marque animée.
+  if (busy) return { ok: true, live: true, text: "boby répond…" };
   if (h.halted === null || h.degraded === null) return { ok: false, text: "Vérification de l’état…" };
   return { ok: true, text: "boby est prêt" };
 }

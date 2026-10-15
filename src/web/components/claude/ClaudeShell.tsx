@@ -2,7 +2,7 @@
 // Clair par défaut + toggle sombre. Réutilise les vraies briques (ChatThread,
 // Composer) re-stylées dans le scope .bclaude (cf styles/claude.css).
 // Activée via ?ui=claude (cf App.tsx), puis basculée par défaut une fois validée.
-import { useEffect, useMemo, useState, type ReactNode, type ComponentType } from "react";
+import { useEffect, useMemo, useRef, useState, type ReactNode, type ComponentType } from "react";
 import {
   Sun, Moon, Search, Plus, BarChart3, Menu, X,
   MessageSquare, FolderKanban, Hammer, FileCode, Bot, Bell,
@@ -180,6 +180,18 @@ export function ClaudeShell(props: ClaudeShellProps): React.ReactElement {
   const sysOpen = v2 ? sysOpenV2 : sysOpenLegacy;
   const setSysOpen = v2 ? setSysOpenV2 : setSysOpenLegacy;
   const [projOpen, setProjOpen] = useState(false);
+  const projBtn = useRef<HTMLButtonElement>(null);
+  // Échap referme le menu du projet et rend le focus à son bouton.
+  useEffect(() => {
+    if (!projOpen) return;
+    const onKey = (e: KeyboardEvent): void => {
+      if (e.key !== "Escape") return;
+      setProjOpen(false);
+      projBtn.current!.focus();
+    };
+    document.addEventListener("keydown", onKey);
+    return () => document.removeEventListener("keydown", onKey);
+  }, [projOpen]);
   const [showArchived, setShowArchived] = useState(false);
   // Mobile (≤900px) : sidebar off-canvas, fermée par défaut, ouverte au hamburger.
   const [sideOpen, setSideOpen] = useState(false);
@@ -374,6 +386,7 @@ export function ClaudeShell(props: ClaudeShellProps): React.ReactElement {
 
         <div className="bclaude__side-foot">
           <button
+            ref={projBtn}
             className="bclaude__proj"
             onClick={() => setProjOpen((v) => !v)}
             title="Changer de projet"
@@ -779,14 +792,24 @@ function ConvMenu(props: {
   const [editing, setEditing] = useState(false);
   const [draft, setDraft] = useState(props.conv.title);
   const [confirmArchive, setConfirmArchive] = useState(false);
+  const btn = useRef<HTMLButtonElement>(null);
 
   // Un clic ailleurs referme le menu — sinon il reste ouvert en permanence
-  // dès qu'on navigue.
+  // dès qu'on navigue. Échap aussi, en rendant le focus au bouton.
   useEffect(() => {
     if (!open) return;
     const close = (): void => setOpen(false);
+    const onKey = (e: KeyboardEvent): void => {
+      if (e.key !== "Escape") return;
+      setOpen(false);
+      btn.current!.focus();
+    };
     window.addEventListener("click", close);
-    return () => window.removeEventListener("click", close);
+    document.addEventListener("keydown", onKey);
+    return () => {
+      window.removeEventListener("click", close);
+      document.removeEventListener("keydown", onKey);
+    };
   }, [open]);
 
   if (editing) {
@@ -817,6 +840,7 @@ function ConvMenu(props: {
   return (
     <div className="bclaude__conv-menu">
       <button
+        ref={btn}
         className="bclaude__conv-menu-btn"
         aria-label={`Actions sur « ${props.conv.title} »`}
         aria-haspopup="menu"

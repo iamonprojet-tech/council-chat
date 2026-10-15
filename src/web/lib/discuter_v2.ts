@@ -159,3 +159,15 @@ export function formatElapsed(seconds: number): string {
   if (seconds < 3600) return `${Math.floor(seconds / 60)} min ${String(seconds % 60).padStart(2, "0")}`;
   return `${Math.floor(seconds / 3600)} h ${String(Math.floor(seconds / 60) % 60).padStart(2, "0")}`;
 }
+
+/** La même durée en toutes lettres, pour les lecteurs d'écran : « 1 minute 5 secondes ». */
+export function spokenElapsed(seconds: number): string {
+  const unit = (n: number, word: string): string => `${n} ${word}${n > 1 ? "s" : ""}`;
+  if (seconds < 60) return unit(seconds, "seconde");
+  if (seconds < 3600) {
+    const s = seconds % 60;
+    return `${unit(Math.floor(seconds / 60), "minute")}${s ? ` ${unit(s, "seconde")}` : ""}`;
+  }
+  const m = Math.floor(seconds / 60) % 60;
+  return `${unit(Math.floor(seconds / 3600), "heure")}${m ? ` ${unit(m, "minute")}` : ""}`;
+}

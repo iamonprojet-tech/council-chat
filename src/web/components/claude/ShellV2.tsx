@@ -259,7 +259,8 @@ export function V2StatusBar(props: StatusBarProps): React.ReactElement {
   return (
     <footer className="v2-sbar" aria-label="État de boby">
       <span className={`v2-sbar__item ${state.ok ? "v2-sbar__ok" : "v2-sbar__warn"}`} role="status">
-        <StateIcon aria-hidden="true" /><span className="v2-sbar__text">{state.text}</span>
+        {state.live ? <span className="v2-live" aria-hidden="true" /> : <StateIcon aria-hidden="true" />}
+        <span className="v2-sbar__text">{state.text}</span>
       </span>
       <span className="v2-sbar__item">
         <Users aria-hidden="true" /><span><b>{aiStrong}</b><span className="v2-sbar__long">{aiRest}</span></span>

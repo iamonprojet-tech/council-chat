@@ -228,16 +228,24 @@
 .v2-opinion * + .v2-opinion__round { margin-top: 18px; }
 
 /* ── Réponse en cours : avancement, temps écoulé, « aller en bas » ─────── */
-.v2-progress { display: flex; align-items: center; gap: 6px; margin: 12px 0 0; font-size: 13px; color: var(--fg-muted); }
+.v2-progress { display: flex; align-items: center; gap: 8px; margin: 12px 0 0; font-size: 13px; color: var(--fg-muted); }
+/* Marque « en cours » : pastille de 6 px, anneau qui tourne (fil, barre d'état, Arrêter). */
+.v2-live {
+  flex: none; box-sizing: border-box; width: 6px; height: 6px; border-radius: 50%;
+  border: 1.5px solid var(--fg-muted); border-top-color: transparent; animation: v2-live-spin 900ms linear infinite;
+}
+.v2-live--on-accent { width: 12px; height: 12px; border-color: var(--primary-fg); border-top-color: transparent; }
+@keyframes v2-live-spin { to { transform: rotate(1turn); } }
+.bclaude--v2 .v2-send--stop:disabled { opacity: 1; cursor: progress; }
 .v2-elapsed { font-variant-numeric: tabular-nums; }
 .v2-thread__end { height: 1px; }
 .v2-toend { position: sticky; bottom: 16px; height: 0; display: flex; justify-content: center; pointer-events: none; }
 .v2-toend__btn {
   width: 32px; height: 32px; display: grid; place-items: center; transform: translateY(-100%);
   border: 1px solid var(--border-strong); border-radius: 8px; background: var(--surface); color: var(--fg);
-  box-shadow: var(--shadow-panel); opacity: 0; visibility: hidden; transition: opacity 180ms ease, visibility 0s linear 180ms;
+  box-shadow: var(--shadow-panel); opacity: 0; visibility: hidden; transition: opacity 150ms cubic-bezier(.4, 0, .2, 1), visibility 0s linear 150ms;
 }
-.v2-toend[data-shown="true"] .v2-toend__btn { opacity: 1; visibility: visible; pointer-events: auto; transition: opacity 300ms ease; }
+.v2-toend[data-shown="true"] .v2-toend__btn { opacity: 1; visibility: visible; pointer-events: auto; transition: opacity 200ms cubic-bezier(.22, 1, .36, 1); }
 .v2-toend__btn svg { width: 16px; height: 16px; }
 .bclaude--v2 .v2-toend__btn:hover { background: var(--row-hover); }
 
@@ -263,4 +271,5 @@
 }
 @media (prefers-reduced-motion: reduce) {
   .v2-toend__btn, .v2-toend[data-shown="true"] .v2-toend__btn { transition: none; }
+  .v2-live { animation: none; }
 }

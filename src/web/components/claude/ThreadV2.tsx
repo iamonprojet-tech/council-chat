@@ -118,8 +118,8 @@ export function ThreadV2({ messages, onFork, busy, progress }: ThreadV2Props): R
       {busy && (
         // Seul le texte s'annonce ; le décompte, chaque seconde, se tait.
         <p className="v2-progress">
-          <span className="spinner-mini" aria-hidden="true" />
-          <span role="status">{progressText(progress ?? null, turns[turns.length - 1].replies)}</span> · <Elapsed key={lastTurn} />
+          <span className="v2-live" aria-hidden="true" />
+          <span><span role="status">{progressText(progress ?? null, turns[turns.length - 1].replies)}</span> · <Elapsed key={lastTurn} /></span>
         </p>
       )}
       <QuestionBanner key={last.conversation_id} conversationId={last.conversation_id} refreshKey={`${messages.length}:${last.status}`} />

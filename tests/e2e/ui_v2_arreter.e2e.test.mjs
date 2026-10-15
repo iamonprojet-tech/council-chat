@@ -111,6 +111,8 @@ describe("interface v2 : arrêter une réponse", () => {
         await page.getByRole("button", { name: /^(Arrêter|Arrêt en cours…)$/ }).waitFor({ state: "hidden" });
         await send.waitFor();
         assert.equal(stops(commands).length, 1, "un clic, un arrêt");
+        // Arrêter disparu, le focus n'est pas perdu : il revient à la zone de saisie.
+        await page.waitForFunction(() => document.activeElement?.matches("textarea.composer__input"));
         assert.equal(await page.locator(".v2-progress").count(), 0);
       } finally {
         await ctx.close();
@@ -134,6 +136,15 @@ describe("interface v2 : arrêter une réponse", () => {
       await page.waitForTimeout(300);
       assert.equal(stops(commands).length, 0, "Échap a fermé les réglages, rien d'autre");
       await page.getByRole("button", { name: "Arrêter", exact: true }).waitFor();
+      // Un menu ouvert (projet) : Échap le ferme, rend le focus à son bouton, n'arrête rien.
+      const proj = page.locator(".bclaude__proj");
+      await proj.click();
+      await page.getByRole("menu").waitFor();
+      await page.keyboard.press("Escape");
+      await page.getByRole("menu").waitFor({ state: "detached" });
+      assert.equal(await proj.evaluate((el) => el === document.activeElement), true);
+      await page.waitForTimeout(300);
+      assert.equal(stops(commands).length, 0, "Échap a fermé le menu, rien d'autre");
 
       // Un toast, posé comme ceux de l'application, ne chevauche pas la zone de saisie.
       const overlap = await page.evaluate(() => {

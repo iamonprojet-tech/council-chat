@@ -50,7 +50,7 @@ export interface ComposerV2Props {
 }
 
 /** Surcouches qui se ferment sur Échap : il les ferme avant d'arrêter quoi que ce soit. */
-const OVERLAYS = '[role="dialog"], .composer__suggestions, .v2-adv';
+const OVERLAYS = '[role="dialog"], [role="menu"], .composer__suggestions, .v2-adv';
 
 export function ComposerV2(p: ComposerV2Props): React.ReactElement {
   const [open, setOpen] = useState(false);
@@ -111,6 +111,13 @@ export function ComposerV2(p: ComposerV2Props): React.ReactElement {
     window.addEventListener("keydown", onKey, true);
     return () => window.removeEventListener("keydown", onKey, true);
   }, [p.busy, p.stopping]);
+  // Arrêter disparaît à la fin du tour : s'il avait le focus, il revient à la zone de saisie.
+  const stopFocused = useRef(false);
+  useEffect(() => {
+    if (p.busy || !stopFocused.current) return;
+    stopFocused.current = false;
+    root.current!.querySelector("textarea")!.focus();
+  }, [p.busy]);
 
   const cost = routeCost(p.estimate);
   const selectable = selectableConnectorIds(p.connectors);
@@ -164,8 +171,17 @@ export function ComposerV2(p: ComposerV2Props): React.ReactElement {
             </button>
           )}
           {p.busy ? (
-            <button type="button" className="v2-send v2-send--stop" aria-label={p.stopping ? "Arrêt en cours…" : "Arrêter"} disabled={p.stopping} onClick={p.onStop}>
-              <Square aria-hidden="true" />
+            <button
+              type="button"
+              className="v2-send v2-send--stop"
+              aria-label={p.stopping ? "Arrêt en cours…" : "Arrêter"}
+              disabled={p.stopping}
+              onClick={p.onStop}
+              onFocus={() => { stopFocused.current = true; }}
+              // Désactivé pendant l'arrêt, il peut perdre le focus : on s'en souvient quand même.
+              onBlur={(e) => { if (!e.currentTarget.disabled) stopFocused.current = false; }}
+            >
+              {p.stopping ? <span className="v2-live v2-live--on-accent" aria-hidden="true" /> : <Square aria-hidden="true" />}
             </button>
           ) : (
             <button type="button" className="v2-send" aria-label="Envoyer" disabled={p.sendDisabled} onClick={p.onSend}>
