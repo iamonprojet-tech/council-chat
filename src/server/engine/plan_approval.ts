@@ -799,6 +799,7 @@ export function prepareNewProjectRecoveryPlan(
       project_id: null,
       access_mode: source.access_mode,
       test_mode: source.test_mode,
+      user_id,
     });
     // Le plan repris garde ses planificateurs : la planification n'est pas rejouée.
     addEngineRunAgents(replacement.id, source.agent_ids);

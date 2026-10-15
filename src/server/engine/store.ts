@@ -55,6 +55,8 @@ export interface EngineRunRow {
   agent_ids: string[];
   /** Plan v3 (S.5) — un effet de la mission est parti sans revenir, coupé par l'extinction. */
   result_to_verify: boolean;
+  /** S.3 — propriétaire de la mission (identité `x-boby-user`, « bibi » par défaut). */
+  user_id: string;
   created_at: string;
   updated_at: string;
   finished_at: string | null;
@@ -78,6 +80,7 @@ interface DbEngineRun {
   guard_level: string | null;
   guard_reason: string | null;
   agent_ids_json: string;
+  user_id: string;
   created_at: string;
   updated_at: string;
   finished_at: string | null;
@@ -124,6 +127,7 @@ function rowToRun(r: DbEngineRun): EngineRunRow {
     guard_reason: r.guard_reason ?? null,
     agent_ids: parseAgentIds(r.agent_ids_json),
     result_to_verify: hasCutEffect(`engine:${r.id}`),
+    user_id: r.user_id,
     created_at: r.created_at,
     updated_at: r.updated_at,
     finished_at: r.finished_at,
@@ -138,6 +142,7 @@ export interface CreateEngineRunInput {
   access_mode?: EngineWorkspaceAccessMode;
   test_mode?: boolean;
   mode?: EngineRunMode;
+  user_id?: string;
 }
 
 export function createEngineRun(input: CreateEngineRunInput): EngineRunRow {
@@ -146,8 +151,8 @@ export function createEngineRun(input: CreateEngineRunInput): EngineRunRow {
   db.prepare(
     `INSERT INTO engine_runs
        (id, conversation_id, project_id, goal, status, phase, workflow_plan_id,
-        agentic_run_id, patch_proposal_id, access_mode, test_mode, mode, error, created_at, updated_at, finished_at)
-     VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+        agentic_run_id, patch_proposal_id, access_mode, test_mode, mode, error, created_at, updated_at, finished_at, user_id)
+     VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
   ).run(
     id,
     input.conversation_id,
@@ -165,6 +170,7 @@ export function createEngineRun(input: CreateEngineRunInput): EngineRunRow {
     now,
     now,
     null,
+    input.user_id ?? "bibi",
   );
   const run = getEngineRun(id)!;
   if (run.project_id) syncProjectStatusFromLatestEngineRun(run.project_id);
@@ -178,15 +184,18 @@ export function getEngineRun(id: string): EngineRunRow | null {
   return row ? rowToRun(row) : null;
 }
 
-export function listEngineRuns(conversation_id: string, limit = 50): EngineRunRow[] {
+export function listEngineRuns(conversation_id: string, user_id: string, limit = 50): EngineRunRow[] {
   const rows = db
-    .prepare("SELECT * FROM engine_runs WHERE conversation_id=? ORDER BY created_at DESC LIMIT ?")
-    .all(conversation_id, Math.max(1, Math.min(500, limit))) as unknown as DbEngineRun[];
+    .prepare("SELECT * FROM engine_runs WHERE conversation_id=? AND user_id=? ORDER BY created_at DESC LIMIT ?")
+    .all(conversation_id, user_id, Math.max(1, Math.min(500, limit))) as unknown as DbEngineRun[];
   return rows.map(rowToRun);
 }
 
-export function getLatestEngineRunForProject(project_id: string): EngineRunRow | null {
-  const row = db.prepare(`SELECT * FROM engine_runs WHERE project_id=? ORDER BY created_at DESC, rowid DESC LIMIT 1`).get(project_id) as unknown as DbEngineRun | undefined;
+/** `user_id` : dernière mission de cet utilisateur seulement (lecture exposée) ; sans, toutes. */
+export function getLatestEngineRunForProject(project_id: string, user_id?: string): EngineRunRow | null {
+  const mine = user_id === undefined ? "" : " AND user_id=?";
+  const row = db.prepare(`SELECT * FROM engine_runs WHERE project_id=?${mine} ORDER BY created_at DESC, rowid DESC LIMIT 1`)
+    .get(project_id, ...(user_id === undefined ? [] : [user_id])) as unknown as DbEngineRun | undefined;
   return row ? rowToRun(row) : null;
 }
 
@@ -210,14 +219,16 @@ function syncProjectStatusFromLatestEngineRun(project_id: string): void {
  * elle tournait toujours. Une mission longue doit rester visible où qu'on
  * soit.
  */
-export function listActiveEngineRuns(limit = 50): EngineRunRow[] {
+export function listActiveEngineRuns(limit = 50, user_id?: string): EngineRunRow[] {
+  // `user_id` absent : garde anti-conflit, toutes missions confondues (jamais exposé tel quel).
+  const mine = user_id === undefined ? "" : " AND user_id=?";
   const rows = db
     .prepare(
       `SELECT * FROM engine_runs
-       WHERE status IN ('planning','awaiting_plan_approval','executing','reviewing','delivering')
+       WHERE status IN ('planning','awaiting_plan_approval','executing','reviewing','delivering')${mine}
        ORDER BY created_at DESC LIMIT ?`,
     )
-    .all(Math.max(1, Math.min(500, limit))) as unknown as DbEngineRun[];
+    .all(...(user_id === undefined ? [] : [user_id]), Math.max(1, Math.min(500, limit))) as unknown as DbEngineRun[];
   return rows.map(rowToRun);
 }
 
