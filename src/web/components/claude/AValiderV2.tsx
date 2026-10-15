@@ -667,6 +667,8 @@ export function AValiderV2({ onOpen, stack = false }: AValiderV2Props): React.Re
       // Workflow arrêté sur une étape : la liste relue le présente comme tel (source durable).
       else if (out.detail && out.detail.kind === "workflow" && out.detail.wf.checkpoint) void load();
       if (!out.done && shown.current === current.key) {
+        // Plan réémis : la nouvelle confirmation est vivante, « Renouveler » ne vaut plus.
+        if (out.detail) setRenew((keys) => new Set([...keys].filter((k) => k !== current.key)));
         stick.current = current;
         setActionErr(out.error);
         if (out.detail) setLoaded({ key: current.key, d: out.detail });
@@ -770,6 +772,7 @@ export function AValiderV2({ onOpen, stack = false }: AValiderV2Props): React.Re
   useEffect(() => {
     if (!v3 || stack) return;
     const onKey = (e: KeyboardEvent): void => {
+      if (e.defaultPrevented) return; // flèches déjà prises par le filtre
       const d = stepKey(e.key, (e.target as HTMLElement).tagName, e.metaKey || e.ctrlKey || e.altKey);
       const next = d ? stepFrom(step.current.keys, step.current.at, d) : null;
       if (!d || !next) return;
