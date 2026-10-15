@@ -5,6 +5,7 @@ import { randomBytes } from "node:crypto";
 import { isAutonomyHalted } from "../autonomy/halt.ts";
 import { sha256Canonical, type JsonValue } from "../continuity/canonical.ts";
 import { db, insertAuditEvent } from "../db.ts";
+import { emitLive } from "../live.ts";
 import type { BrokerCredential } from "../mcp/gateway/credentials.ts";
 import { brokerNow, GONE_MS, kindFor, loadEffect, refusalFor, reserveExecution, setAttemptsStopped, setStatus, tx, type AuthRow } from "./broker.ts";
 import * as ep from "./epochs.ts";
@@ -177,6 +178,8 @@ function detectRewind(): void {
     const effects = db.prepare(`UPDATE broker_effects SET status = 'a_trancher', status_reason = 'restauration'
       WHERE status IN ('en_execution', 'incertaine') RETURNING id`).all() as Array<{ id: string }>;
     insertAuditEvent("broker.restore_detected", "broker", { vault_seq: vault, db_seq: base, effects: effects.map((e) => e.id) });
+    // Temps réel : ces effets attendent désormais une décision dans « À valider ».
+    if (effects.length > 0) emitLive({ type: "to_validate.changed" });
   });
 }
 

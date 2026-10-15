@@ -277,7 +277,9 @@ export function updateWorkflow(
   const guard = patch.status !== undefined && patch.status !== "cancelled" ? " AND status != 'cancelled'" : "";
   const before = patch.status ? statusOf("workflows", id) : null;
   const res = db.prepare(`UPDATE workflows SET ${sets.join(", ")} WHERE id=?${guard}`).run(...vals);
-  if (Number(res.changes ?? 0) > 0 && patch.status && patch.status !== before) workflowChanged(id, before, patch.status);
+  if (Number(res.changes ?? 0) > 0 && patch.status && (patch.status !== before || patch.confirm_id !== undefined)) {
+    workflowChanged(id, before, patch.status);
+  }
   // Spec 003 — fin de workflow : une notification, titre lu en base.
   if (Number(res.changes ?? 0) > 0 && (patch.status === "done" || patch.status === "failed")) {
     const wf = getWorkflow(id);

@@ -34,6 +34,9 @@ test("run agentique : création, changement de statut, pause et reprise", () => 
   agentic.updateRun(r.id, { status: "needs_confirm" });
   assert.deepEqual(got, [{ type: "agentic.run", runId: r.id, status: "needs_confirm" }, CHANGED]);
   got = [];
+  agentic.updateRun(r.id, { status: "needs_confirm", confirm_id: "c2" });
+  assert.deepEqual(got, [{ type: "agentic.run", runId: r.id, status: "needs_confirm" }, CHANGED], "nouvelle confirmation au même statut");
+  got = [];
   agentic.updateRun(r.id, { status: "done" });
   assert.deepEqual(got, [{ type: "agentic.run", runId: r.id, status: "done" }, CHANGED]);
   got = [];
@@ -50,7 +53,9 @@ test("workflow : proposition, pause, fin, expiration", () => {
   workflows.updateWorkflow(wf.id, { status: "pending_approval" });
   assert.deepEqual(got, []);
   workflows.updateWorkflow(wf.id, { status: "paused" });
-  assert.deepEqual(types(), ["workflow.update", "to_validate.changed"], "proposition → étape en pause : l'élément change de forme");
+  workflows.updateWorkflow(wf.id, { status: "paused", current_step: 1, confirm_id: "cf2" });
+  assert.deepEqual(types(), ["workflow.update", "to_validate.changed", "workflow.update", "to_validate.changed"],
+    "proposition → étape en pause, puis nouvelle étape à confirmer au même statut");
   got = [];
   workflows.updateWorkflow(wf.id, { status: "done" });
   assert.deepEqual(got, [{ type: "workflow.update", workflowId: wf.id, status: "done" }, CHANGED]);

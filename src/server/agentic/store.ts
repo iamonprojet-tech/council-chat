@@ -375,8 +375,8 @@ export function updateRun(
   vals.push(id);
   const before = patch.status ? statusOf("agentic_runs", id) : null;
   db.prepare(`UPDATE agentic_runs SET ${sets.join(", ")} WHERE id=?`).run(...vals);
-  // Temps réel : seul un changement de statut est diffusé (pause needs_confirm = « À valider »).
-  if (patch.status && patch.status !== before) {
+  // Temps réel : changement de statut, ou nouvelle confirmation au même statut (pause needs_confirm = « À valider »).
+  if (patch.status && (patch.status !== before || patch.confirm_id !== undefined)) {
     emitLive({ type: "agentic.run", runId: id, status: patch.status });
     emitIfToValidate(["needs_confirm"], before, patch.status);
   }
