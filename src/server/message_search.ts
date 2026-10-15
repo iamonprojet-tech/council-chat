@@ -11,6 +11,8 @@ export const SEARCH_MAX_LIMIT = 50;
 
 // Non-caractères Unicode réservés à l'usage interne : balisent le passage
 // trouvé dans snippet(), puis sont retirés au profit de segments de texte.
+// Un message qui en contient déjà reçoit un extrait sans surlignage, plutôt
+// qu'un surlignage faux ou un texte amputé.
 const OPEN = "\uFDD0";
 const CLOSE = "\uFDD1";
 
@@ -42,7 +44,8 @@ function toFtsQuery(raw: string): string {
     .join(" ");
 }
 
-function toSegments(snippet: string): SearchHit["excerpt"] {
+function toSegments(snippet: string, marked: number): SearchHit["excerpt"] {
+  if (!marked) return [{ text: snippet, match: false }];
   const segments: SearchHit["excerpt"] = [];
   let match = false;
   for (const part of snippet.split(/(\uFDD0|\uFDD1)/)) {
@@ -61,15 +64,18 @@ export function searchMessages(raw: string, limit = SEARCH_DEFAULT_LIMIT): Searc
     SELECT m.id AS messageId, m.conversation_id AS conversationId, c.title AS conversationTitle,
            m.role, m.author_name AS authorName, m.created_at AS createdAt,
            bm25(messages_fts) AS score,
-           snippet(messages_fts, 0, ?, ?, '…', 24) AS snippet
+           instr(m.content, ?1) = 0 AND instr(m.content, ?2) = 0 AS marked,
+           CASE WHEN instr(m.content, ?1) = 0 AND instr(m.content, ?2) = 0
+                THEN snippet(messages_fts, 0, ?1, ?2, '…', 24)
+                ELSE snippet(messages_fts, 0, '', '', '…', 24) END AS snippet
       FROM messages_fts
       JOIN messages m ON m.rowid = messages_fts.rowid
       JOIN conversations c ON c.id = m.conversation_id
-     WHERE messages_fts MATCH ? AND c.archived_at IS NULL
+     WHERE messages_fts MATCH ?3 AND c.archived_at IS NULL
      ORDER BY score
-     LIMIT ?
-  `).all(OPEN, CLOSE, query, limit) as Array<Omit<SearchHit, "excerpt"> & { snippet: string }>;
-  return rows.map(({ snippet, ...hit }) => ({ ...hit, excerpt: toSegments(snippet) }));
+     LIMIT ?4
+  `).all(OPEN, CLOSE, query, limit) as Array<Omit<SearchHit, "excerpt"> & { snippet: string; marked: number }>;
+  return rows.map(({ snippet, marked, ...hit }) => ({ ...hit, excerpt: toSegments(snippet, marked) }));
 }
 
 export function registerMessageSearchRoutes(app: FastifyInstance): void {
@@ -84,7 +90,7 @@ export function registerMessageSearchRoutes(app: FastifyInstance): void {
     if (q.length > SEARCH_MAX_QUERY) {
       return reply.code(400).send({ error: `q dépasse ${SEARCH_MAX_QUERY} caractères.` });
     }
-    if (limit !== undefined && (typeof limit !== "string" || !/^[1-9]\d{0,5}$/.test(limit))) {
+    if (limit !== undefined && (typeof limit !== "string" || !/^[1-9]\d*$/.test(limit))) {
       return reply.code(400).send({ error: "limit doit être un entier positif." });
     }
     const n = limit === undefined ? SEARCH_DEFAULT_LIMIT : Math.min(Number(limit), SEARCH_MAX_LIMIT);

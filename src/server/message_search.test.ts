@@ -125,6 +125,13 @@ describe("GET /api/search", () => {
     assert.equal(hit.excerpt.map((s) => s.text).join(""), "Le carreleur passe jeudi. <b>Prévoir</b> la faïence.");
   });
 
+  it("ne surligne pas un message qui contient déjà les marqueurs internes, sans amputer son texte", async () => {
+    const conv = createConversation("Marqueurs", "direct", null);
+    say(conv.id, "\uFDD0piège\uFDD1 tapirmarque");
+    const hit = (await search("q=tapirmarque")).body.results![0];
+    assert.deepEqual(hit.excerpt, [{ text: "\uFDD0piège\uFDD1 tapirmarque", match: false }]);
+  });
+
   it("classe par pertinence bm25 (le plus pertinent d'abord)", async () => {
     const conv = createConversation("Classement", "direct", null);
     const weak = say(conv.id, "zygomar une fois au milieu d'une longue phrase qui parle de tout autre chose encore");
@@ -151,6 +158,7 @@ describe("GET /api/search", () => {
     assert.equal((await search("q=wombatvolume")).body.results?.length, 20);
     assert.equal((await search("q=wombatvolume&limit=5")).body.results?.length, 5);
     assert.equal((await search("q=wombatvolume&limit=500")).body.results?.length, 50);
+    assert.equal((await search(`q=wombatvolume&limit=${"9".repeat(30)}`)).body.results?.length, 50);
     for (const bad of ["0", "-1", "abc", "2.5"]) {
       assert.equal((await search(`q=wombatvolume&limit=${bad}`)).status, 400, bad);
     }
