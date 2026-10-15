@@ -610,7 +610,18 @@ async function executeInner(workflow_id: string): Promise<ExecuteResult> {
     // lève : l'exécution (et son entrée au registre) ne finit qu'ensuite.
     const settled = await Promise.allSettled(invocations);
     const rejected = settled.find((r): r is PromiseRejectedResult => r.status === "rejected");
-    if (rejected) throw rejected.reason;
+    if (rejected) {
+      // L'étape qui a levé a démarré : elle est close en échec (compte rendu exact).
+      settled.forEach((r, i) => {
+        if (r.status !== "rejected") return;
+        updateStep(workflow_id, validated[i]!.s.step_index, {
+          status: "failed",
+          error: r.reason instanceof Error ? r.reason.message : String(r.reason),
+          finished_at: new Date().toISOString(),
+        });
+      });
+      throw rejected.reason;
+    }
     const results = settled.map((r) => (r as PromiseFulfilledResult<Awaited<(typeof invocations)[number]>>).value);
     // Arrêt pendant la vague : ses résultats sont gardés, rien d'autre n'est écrit.
     if (isCancelled(workflow_id)) {

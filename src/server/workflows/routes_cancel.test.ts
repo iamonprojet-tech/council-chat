@@ -183,6 +183,12 @@ describe("POST /api/workflows/:id/cancel — workflow en cours", () => {
     release();
     await assert.rejects(run);
     assert.equal(exec.workflowInFlight("wf-parallel"), null);
+    const steps = store.listSteps("wf-parallel");
+    assert.deepEqual(steps.map((s) => s.status), ["failed", "done"], "l'étape qui a levé est close en échec");
+    await withApp(async (app) => {
+      const res = await cancelReq(app, "wf-parallel");
+      assert.equal(res.statusCode, 409);
+    });
   });
 
   it("un 2e appel pendant l'exécution rend la même exécution (aucune étape relancée)", async () => {
