@@ -1,7 +1,7 @@
 import { strict as assert } from "node:assert";
 import { describe, it } from "node:test";
 import {
-  agenticFacts, engineFacts, findPendingTool, inTab, itemsFromDay, mergeItems, nextKey, parseAgenticRun, parseEngineRun,
+  findPendingTool, inTab, itemsFromDay, mergeItems, nextKey, parseAgenticRun, parseEngineRun,
   listReply, liveConfirmIds, verifyCheckpoint, parseQuestions, parseToValidate, parseWorkflow, pausedWorkflowItems, planApprovable, planDecisionBody, planPending, prettyArgs, reversibleFact, riskLabel, shortAge, tabCounts, validUntil,
   workflowDecisionBody, workflowFacts, type EngineRun, type InboxItem,
 } from "./a_valider.ts";
@@ -86,12 +86,6 @@ describe("a_valider", () => {
     assert.equal(findPendingTool(null, "c1"), null);
     const bare = findPendingTool({ pending: [{ id: "c3", tool_id: "t", args_json: "{}" }] }, "c3");
     assert.deepEqual(bare, { id: "c3", tool_id: "t", args_json: "{}", risk_level: "", reason: "", estimated_cost: null, expires_at: "" });
-    assert.deepEqual(agenticFacts(run!, p), [
-      { label: "Ce qui va se passer", value: "Appeler l’outil fs.write, puis reprendre le run", detail: "écrit" },
-      { label: "Coût", value: "0,01 $", detail: "estimation" },
-    ]);
-    assert.deepEqual(agenticFacts(run!, null), [{ label: "Ce qui va se passer", value: "Appeler l’outil fs.write, puis reprendre le run" }]);
-    assert.deepEqual(agenticFacts({ ...run!, pending_tool_id: null }, null), []);
   });
 
   it("mission : lecture validée, cible et frontière, décision sur la confirmation affichée", () => {
@@ -100,10 +94,6 @@ describe("a_valider", () => {
     const raw = { id: "e", goal: "G", status: "awaiting_plan_approval", project_id: "p", project_name: "Garnier", access_mode: "WRITE", confirm_id: "k", plan_preview: "1. faire", planned_by_council: true, created_at: "x" };
     const run = parseEngineRun({ ok: false, code: "PLAN_CONFIRM_REISSUED", run: raw }) as EngineRun;
     assert.equal(run.legacy_plan_upgrade_available, false);
-    assert.deepEqual(engineFacts(run), [{ label: "Ce qui va se passer", value: "Exécuter le plan ci-dessous sur Garnier", detail: "Écriture autorisée" }]);
-    assert.deepEqual(engineFacts({ ...run, project_id: null, access_mode: "READ_ONLY" }),
-      [{ label: "Ce qui va se passer", value: "Exécuter le plan ci-dessous sur un nouveau projet créé automatiquement", detail: "Lecture seule" }]);
-    assert.deepEqual(engineFacts({ ...run, project_name: null, access_mode: "" }), [{ label: "Ce qui va se passer", value: "Exécuter le plan ci-dessous sur le projet existant" }]);
     assert.deepEqual(planDecisionBody(run, "approved"), { decision: "approved", confirm_id: "k" });
     assert.equal(planApprovable(run), true);
     assert.equal(planPending(run), true);

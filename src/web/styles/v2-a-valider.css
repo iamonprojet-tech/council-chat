@@ -84,6 +84,7 @@
   margin: 0; padding: 10px 18px; border: 0; border-radius: 0; background: none; color: var(--fg);
   font: 400 12px/1.7 var(--mono); white-space: pre-wrap; overflow-wrap: anywhere;
 }
+.bclaude--v2 .v2av-apercu { padding: 0; max-height: 360px; overflow: auto; }
 .bclaude--v2 .v2av-steps { padding: 6px 0; list-style: none; counter-reset: v2av-step; }
 .bclaude--v2 .v2av-steps li { counter-increment: v2av-step; display: grid; grid-template-columns: 28px minmax(0, 1fr); gap: 2px 0; padding: 8px 18px; font: 400 15px/1.55 var(--serif); }
 .bclaude--v2 .v2av-steps li + li { border-top: 1px solid var(--border); }

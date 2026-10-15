@@ -2,8 +2,9 @@
 // compteurs et onglets ; détail de chaque type sans ligne inventée ; réponse
 // réelle à une question, refus réel d'un workflow ; plan, run agentique (lecture
 // seule) et courtier simulés (leur semis réel exige des confirmations signées ou une
-// gate éteinte) avec corps de décision vérifiés ; 390 px sans débordement ;
-// réglage éteint, rien ne change.
+// gate éteinte) avec corps de décision vérifiés ; fiche serveur obligatoire avant
+// d'approuver (réelle pour le run agentique, simulée pour le plan) ; 390 px sans
+// débordement ; réglage éteint, rien ne change.
 
 import { strict as assert } from "node:assert";
 import { DatabaseSync } from "node:sqlite";
@@ -82,6 +83,10 @@ const missionRun = (confirm) => ({
   status: "awaiting_plan_approval", phase: "plan", access_mode: "WRITE", confirm_id: confirm, plan_preview: PLAN, planned_by_council: true,
   legacy_plan_upgrade_available: false, created_at: ago(130 * MIN),
 });
+const FICHE_LABELS = ["Ce qui va se passer", "Cible", "Coût", "Réversible", "Préparé par", "Aperçu"];
+const missionFiche = (confirm) => ({ ok: true, fiche: { type: "engine_plan", id: "va-mission", confirm_id: confirm,
+  quoi: { valeur: "Exécuter le plan de la mission, avec écriture autorisée" }, cible: { valeur: "Projet facturation-api" }, cout: { valeur: null },
+  reversible: { valeur: null }, prepare_par: { valeur: "Le conseil" }, apercu: { valeur: PLAN } } });
 const BROKER_TEXT = "Le cache n’expire jamais : un changement de taux au 1er janvier ne serait pris en compte qu’au redémarrage.";
 const brokerEffect = (version = 3) => ({
   id: "va-fx", kind: "github_pr_comment", status: "proposee", status_reason: null, simulation: false, created_at: ago(8 * MIN), expires_at: ahead(12 * 60 * MIN),
@@ -101,7 +106,7 @@ const brokerEffect = (version = 3) => ({
  */
 async function mockSources(page, sent, opts = {}) {
   let missionConfirm = "k1";
-  await page.route(/\/api\/(day$|workflows\?|workflows\/va-wf-(pause|fail)|engine\/runs\/va-mission|agentic\/runs\/va-run|tools\/pending|broker\/effects)/, async (route) => {
+  await page.route(/\/api\/(day$|day\/fiche\/engine_plan|workflows\?|workflows\/va-wf-(pause|fail)|engine\/runs\/va-mission|agentic\/runs\/va-run|tools\/pending|broker\/effects)/, async (route) => {
     const req = route.request();
     const path = new URL(req.url()).pathname;
     const body = req.method() === "POST" ? req.postDataJSON() : null;
@@ -146,6 +151,10 @@ async function mockSources(page, sent, opts = {}) {
       return json(route, { ok: false, needs_human: true, workflow: { id: "va-wf-pause", status: "paused" } }, 202);
     }
     if (path === "/api/engine/runs/va-mission") return json(route, { ok: true, run: missionRun(missionConfirm) });
+    // Fiche du plan simulé, liée à la confirmation courante ; en panne, l'approbation reste bloquée.
+    if (decodeURIComponent(path) === "/api/day/fiche/engine_plan:va-mission") {
+      return opts.ficheDown ? json(route, { ok: false, error: "panne" }, 500) : json(route, missionFiche(missionConfirm));
+    }
     if (path === "/api/engine/runs/va-mission/approve-plan") {
       sent.plan.push(body);
       if (missionConfirm === "k1") {
@@ -277,13 +286,16 @@ describe("interface v2, À valider", () => {
       assert.match(await page.locator(".v2av-steps__args").first().textContent(), /"count": 14/);
       assert.match(await page.locator(".v2av-decide__note").textContent(), /^Valable jusqu’au /);
 
-      // Run agentique : l'outil et ses arguments, le coût estimé, l'IA qui demande.
+      // Run agentique : fiche du vrai serveur. Sans confirmation signée en base, seuls l'outil
+      // et l'IA s'établissent ; les arguments de la liste simulée ne sont pas repris.
       await row(page, "Lefèvre").click();
-      await page.locator(".v2av-box > .v2av-code").waitFor();
-      assert.deepEqual(await factLabels(page), ["Ce qui va se passer", "Coût"]);
+      await page.locator(".v2av-facts dd", { hasText: "Appeler l’outil gmail.send" }).waitFor();
+      assert.deepEqual(await factLabels(page), FICHE_LABELS);
+      assert.deepEqual(await page.locator(".v2av-facts dd").allInnerTexts(),
+        ["Appeler l’outil gmail.send, puis reprendre le run", "inconnu", "inconnu", "inconnu", "claude", "inconnu"]);
       assert.match(await page.locator(".v2av-crumb").textContent(), /demandé par claude il y a 1[23] min/);
       assert.equal(await page.locator(".v2av-crumb .v2-av").getAttribute("title"), "Claude");
-      assert.match(await page.locator(".v2av-box > .v2av-code").textContent(), /"to": "b\.lefevre@orange\.fr"/);
+      assert.equal(await page.locator(".v2av-box__head .v2av-mono").textContent(), "gmail.send");
       // Lecture seule : la route d'accord ne peut pas être liée à la confirmation affichée.
       assert.equal(await page.locator(".v2av-go, .v2av-deny").count(), 0);
       assert.equal(await page.locator(".v2av-decide__note").textContent(), "Se décide dans Runs agentiques");
@@ -338,10 +350,12 @@ describe("interface v2, À valider", () => {
     const { ctx, page, sent } = await openInbox();
     try {
       await row(page, "dépendances").click();
-      await page.locator(".v2av-plan").waitFor();
-      assert.equal(await page.locator(".v2av-plan").textContent(), PLAN);
+      await page.locator(".v2av-apercu").waitFor();
+      assert.equal(await page.locator(".v2av-apercu").textContent(), PLAN);
       assert.match(await page.locator(".v2av-crumb").textContent(), /^Mission, facturation-api\/plan préparé par le conseil il y a 2 h$/);
-      assert.deepEqual(await factLabels(page), ["Ce qui va se passer"]);
+      assert.deepEqual(await factLabels(page), FICHE_LABELS);
+      assert.deepEqual((await page.locator(".v2av-facts dd").allInnerTexts()).slice(0, 5),
+        ["Exécuter le plan de la mission, avec écriture autorisée", "Projet facturation-api", "inconnu", "inconnu", "Le conseil"]);
       await primary(page).click();
       await page.locator(".v2av-decide__err", { hasText: "réémis sans nouvel appel IA" }).waitFor();
       assert.equal(await row(page, "dépendances").count(), 1, "rien n'est retiré tant que le plan n'est pas approuvé");
@@ -370,10 +384,10 @@ describe("interface v2, À valider", () => {
     }
   });
 
-  it("« Je le fais moi-même » ouvre la source sans décider ; courtier éteint, rien de lui ; workflow arrêté sur une étape", async () => {
+  it("« Je le fais moi-même » ouvre la source sans décider ; courtier éteint, rien de lui ; workflow arrêté sur une étape ; fiche en panne, plan non approuvable", async () => {
     const extraDay = [{ id: "workflow:va-wf-pause", title: "Classer les factures d’octobre", status: "pending_approval", at: ago(20 * MIN), target: { nav: "proposals" } },
       { id: "workflow:va-wf-fail", title: "Envoyer le relevé", status: "pending_approval", at: ago(25 * MIN), target: { nav: "proposals" } }];
-    const { ctx, page, sent } = await openInbox({ brokerOff: true, extraDay });
+    const { ctx, page, sent } = await openInbox({ brokerOff: true, extraDay, ficheDown: true });
     try {
       assert.equal(await row(page, "PR #412").count(), 0);
       // Accord consommé puis exécution en échec (400) : plus aucun bouton sur ce workflow.
@@ -410,6 +424,12 @@ describe("interface v2, À valider", () => {
       await row(page, "factures d’octobre").waitFor({ state: "detached" });
       assert.deepEqual(sent.workflow, [{ decision: "approved", payload_sha256: "h", confirm_id: "" }, { decision: "approved", confirm_id: "wf-cf" }]);
       sent.workflow.length = 0;
+      // Fiche obligatoire : sans elle, le plan lisible reste non approuvable ; le refus reste possible.
+      await row(page, "dépendances").click();
+      await page.locator(".v2av-decide__note", { hasText: "Fiche indisponible : approbation impossible ici" }).waitFor();
+      assert.equal(await primary(page).isDisabled(), true);
+      assert.equal(await page.locator(".v2av-deny").isDisabled(), false);
+      assert.equal(await page.locator(".v2av-facts").count(), 0);
       await row(page, "Quel jour").click();
       await page.locator(".v2av-self").click();
       await page.locator(".bclaude__conv--active", { hasText: "Avis Google de septembre" }).waitFor();
@@ -494,10 +514,10 @@ describe("interface v2, À valider", () => {
       await page.locator(".v2av-alert", { hasText: "n’est plus en attente" }).waitFor();
 
       await row(page, "dépendances").click();
-      await page.locator(".v2av-plan").waitFor();
+      await page.locator(".v2av-apercu").waitFor();
       await primary(page).click();
       await page.locator(".v2av-decide__err", { hasText: "rafraîchis le plan" }).waitFor();
-      assert.equal(await page.locator(".v2av-plan").count(), 1, "plan relu, toujours affiché");
+      assert.equal(await page.locator(".v2av-apercu").count(), 1, "plan relu, toujours affiché");
       assert.equal(stale.length, 1);
 
       await row(page, "PR #412").click();
