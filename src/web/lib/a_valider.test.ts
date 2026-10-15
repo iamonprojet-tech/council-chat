@@ -117,15 +117,15 @@ describe("a_valider", () => {
     assert.equal(parseWorkflow({ ok: true, workflow: { id: "w" } }), null);
     const wf = parseWorkflow({ ok: true, workflow: {
       id: "w", title: "Écrire", goal: "Créer demo.txt", cost_usd: 0, created_at: "x", expires_at: "e", payload_sha256: "h",
-      dag: [{ tool_id: "fs.write", description: "Écrire demo.txt" }, { tool_id: "fs.read", description: "" }, "bruit"],
+      dag: [{ tool_id: "fs.write", description: "Écrire demo.txt", args: { path: "demo.txt" } }, { tool_id: "fs.read", description: "" }, "bruit"],
     } });
-    assert.deepEqual(wf!.steps, [{ tool_id: "fs.write", description: "Écrire demo.txt" }, { tool_id: "fs.read", description: null }]);
+    assert.deepEqual(wf!.steps, [{ tool_id: "fs.write", description: "Écrire demo.txt", args: '{"path":"demo.txt"}' }, { tool_id: "fs.read", description: null, args: "{}" }]);
     assert.deepEqual(workflowFacts(wf!), [
       { label: "Ce qui va se passer", value: "Créer demo.txt", detail: "2 étapes" },
       { label: "Coût", value: "0,00 $ dépensés jusqu’ici", detail: "Aucune estimation de la suite n’est fournie" },
     ]);
     const bare = parseWorkflow({ ok: true, workflow: { id: "w", title: "T", created_at: "x", cost_usd: "NaN", dag: [{}] } });
-    assert.deepEqual(bare, { id: "w", title: "T", goal: "", status: "", checkpoint: null, created_at: "x", cost_usd: 0, expires_at: null, payload_sha256: null, steps: [{ tool_id: "", description: null }] });
+    assert.deepEqual(bare, { id: "w", title: "T", goal: "", status: "", checkpoint: null, created_at: "x", cost_usd: 0, expires_at: null, payload_sha256: null, steps: [{ tool_id: "", description: null, args: "{}" }] });
     assert.deepEqual(workflowDecisionBody(wf!, "denied"), { decision: "denied", payload_sha256: "h", confirm_id: "" });
     assert.deepEqual(workflowFacts({ ...bare!, cost_usd: 1.5 }), [{ label: "Coût", value: "1,50 $ dépensés jusqu’ici", detail: "Aucune estimation de la suite n’est fournie" }]);
     assert.equal(workflowFacts({ ...wf!, steps: [wf!.steps[0]] })[0].detail, "1 étape");

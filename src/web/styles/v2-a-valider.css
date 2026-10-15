@@ -89,6 +89,7 @@
 .bclaude--v2 .v2av-steps li + li { border-top: 1px solid var(--border); }
 .bclaude--v2 .v2av-steps li::before { content: counter(v2av-step); color: var(--fg-muted); font: 400 12px/1.55 var(--mono); padding-top: 3px; }
 .bclaude--v2 .v2av-steps small { grid-column: 2; color: var(--fg-muted); }
+.bclaude--v2 .v2av-steps__args { grid-column: 2; padding: 4px 0 0; color: var(--fg-2); }
 .bclaude--v2 .v2av-opts { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 10px; }
 .bclaude--v2 .v2av-opt {
   min-height: 32px; padding: 4px 14px; border: 1px solid var(--border-strong); border-radius: 6px; background: var(--surface);

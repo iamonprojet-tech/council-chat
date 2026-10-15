@@ -144,6 +144,8 @@ export interface EngineRun {
 export interface WorkflowStep {
   tool_id: string;
   description: string | null;
+  /** Arguments exacts du DAG, ce que l'accord autorise ; la description vient d'une IA. */
+  args: string;
 }
 
 /** Étape en attente d'accord d'un workflow en pause (point de contrôle). */
@@ -204,7 +206,7 @@ export function parseWorkflow(j: unknown): Workflow | null {
   const w = isObj(j) && j.ok === true ? j.workflow : null;
   if (!isObj(w) || !str(w.id) || typeof w.title !== "string" || !str(w.created_at)) return null;
   const dag = Array.isArray(w.dag) ? w.dag : [];
-  const steps = (dag.filter(isObj)).map((s) => ({ tool_id: str(s.tool_id) ?? "", description: str(s.description) || null }));
+  const steps = (dag.filter(isObj)).map((s) => ({ tool_id: str(s.tool_id) ?? "", description: str(s.description) || null, args: JSON.stringify(s.args ?? {}) }));
   // En pause sur un point de contrôle : l'étape courante, lue dans les étapes exécutées ; sans elle, rien à montrer donc rien à approuver.
   let checkpoint: WorkflowCheckpoint | null = null;
   const rows = isObj(j) && Array.isArray(j.steps) ? j.steps.filter(isObj) : [];

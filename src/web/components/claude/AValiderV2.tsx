@@ -330,7 +330,11 @@ function Preview({ d, draft, editing, onDraft, onEdit }: PreviewProps): React.Re
         <div className="v2av-sec"><h3>Les étapes</h3></div>
         <ol className="v2av-box v2av-steps">
           {d.wf.steps.map((s, i) => (
-            <li key={i}><span>{s.description ?? s.tool_id}</span>{s.description && <small className="v2av-mono">{s.tool_id}</small>}</li>
+            <li key={i}>
+              <span>{s.description ?? s.tool_id}</span>
+              {s.description && <small className="v2av-mono">{s.tool_id}</small>}
+              <pre className="v2av-code v2av-steps__args">{prettyArgs(s.args)}</pre>
+            </li>
           ))}
         </ol>
       </div>

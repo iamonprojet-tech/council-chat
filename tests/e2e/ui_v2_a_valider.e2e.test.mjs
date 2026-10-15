@@ -269,6 +269,8 @@ describe("interface v2, À valider", () => {
       assert.deepEqual(await factLabels(page), ["Ce qui va se passer", "Coût"]);
       assert.match(await page.locator(".v2av-facts").textContent(), /0,00 \$ dépensés jusqu’ici/);
       assert.equal(await page.locator(".v2av-steps li").count(), 2);
+      // Les arguments exacts de chaque étape, pas seulement la description de l'IA.
+      assert.match(await page.locator(".v2av-steps__args").first().textContent(), /"count": 14/);
       assert.match(await page.locator(".v2av-decide__note").textContent(), /^Valable jusqu’au /);
 
       // Run agentique : l'outil et ses arguments, le coût estimé, l'IA qui demande.
