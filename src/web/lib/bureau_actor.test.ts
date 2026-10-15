@@ -107,6 +107,10 @@ test("mouvement réduit : placement immédiat ; même place : rien ; demi-tour s
   const m0 = moveTo(undefined, a, 0, true);
   assert.equal(m0.path, null);
   assert.equal(moveTo(m0, { ...a }, 5, true), m0);
+  // Pause en pleine marche : la marche finit, pas de retour en arrière à la reprise.
+  const going = moveTo(m0, b, 0, true);
+  assert.equal(moveTo(going, b, 500, false).path, null);
+  assert.equal(moveTo(going, b, 500, true), going);
   const jump = moveTo(m0, b, 10, false);
   assert.equal(jump.path, null);
   assert.equal(isWalking(jump, 10), false);

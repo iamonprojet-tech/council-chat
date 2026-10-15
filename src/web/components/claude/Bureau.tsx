@@ -127,6 +127,8 @@ function useBureauData(connectorList: ConnectorInfo[]): { view: BureauView; relo
     let alive = true;
     // Lectures numérotées : une lecture plus ancienne, finie après une plus récente, n'écrase rien.
     let started = 0;
+    // Après une coupure, seule une lecture partie après la reconnexion rend les données à jour.
+    let freshFrom = 0;
     let shown = 0;
     const load = async (): Promise<void> => {
       const seq = ++started;
@@ -149,7 +151,7 @@ function useBureauData(connectorList: ConnectorInfo[]): { view: BureauView; relo
         workflows: workflows ?? s.workflows, day: day ?? s.day,
       }));
       if (runs && engine && workflows && day) setPolledAt(asked);
-      setLoaded(true);
+      if (seq >= freshFrom) setLoaded(true);
       setNow(Date.now());
     };
     const loadQuotas = async (): Promise<void> => {
@@ -176,7 +178,7 @@ function useBureauData(connectorList: ConnectorInfo[]): { view: BureauView; relo
       const topic = liveTopic(e);
       if (topic === "tasks" || topic === "to_validate") refresh();
     });
-    const offReconnect = onServerReconnect(refresh);
+    const offReconnect = onServerReconnect(() => { freshFrom = started + 1; setLoaded(false); refresh(); });
     return () => { alive = false; clearInterval(t1); clearInterval(t2); offEvent(); offReconnect(); refresh.stop(); refreshQuotas.stop(); };
   }, [tick]);
   // Bulle en attente de son tour (1,5 s par IA), ou action bientôt périmée : on revient à l'heure.

@@ -79,7 +79,8 @@ export function isWalking(m: Motion, now: number): boolean {
  */
 export function moveTo(m: Motion | undefined, spot: Spot, now: number, animate: boolean, avoid: ReadonlyArray<Spot> = []): Motion {
   if (!m) return { spot, path: null, start: now, ms: 0 };
-  if (m.spot.x === spot.x && m.spot.y === spot.y) return m;
+  // Même place : rien ne change, sauf une marche en cours quand l'animation s'arrête (pause) : elle finit.
+  if (m.spot.x === spot.x && m.spot.y === spot.y) return animate || !m.path ? m : { ...m, path: null };
   const placed: Motion = { spot, path: null, start: now, ms: 0 };
   if (!animate) return placed;
   let from: Pt[], cell: [number, number];
@@ -92,8 +93,8 @@ export function moveTo(m: Motion | undefined, spot: Spot, now: number, animate: 
     from = [];
   }
   const [gx, gy] = seatCell(spot);
-  const taken = new Set(avoid.map((s) => seatCell(s).join()));
-  const around = { ...GRID, isWalkable: (x: number, y: number) => GRID.isWalkable(x, y) && !taken.has(`${x},${y}`) };
+  const taken = new Set(avoid.map((s) => seatCell(s)).map(([x, y]) => y * GRID.width + x));
+  const around = taken.size ? { ...GRID, isWalkable: (x: number, y: number) => GRID.isWalkable(x, y) && !taken.has(y * GRID.width + x) } : GRID;
   const cells = findPath(around, { x: cell[0], y: cell[1] }, { x: gx, y: gy }) ?? findPath(GRID, { x: cell[0], y: cell[1] }, { x: gx, y: gy });
   if (!cells) return placed;
   const path = [...from, anchor(cell), ...cells.map((c) => anchor([c.x, c.y]))];
