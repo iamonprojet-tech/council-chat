@@ -108,7 +108,11 @@ function useBureauData(connectorList: ConnectorInfo[]): { view: BureauView; relo
   }, []);
   useEffect(() => {
     let alive = true;
+    // Lectures numérotées : une lecture plus ancienne, finie après une plus récente, n'écrase rien.
+    let started = 0;
+    let shown = 0;
     const load = async (): Promise<void> => {
+      const seq = ++started;
       const [agentic, engine, workflows, day] = await Promise.all([
         // Seuls les runs actifs comptent : filtrés côté serveur, aucun n'est caché par l'historique.
         Promise.all([settle(api.bureau.agenticRuns("running"), parseAgentic), settle(api.bureau.agenticRuns("needs_confirm"), parseAgentic)])
@@ -118,7 +122,8 @@ function useBureauData(connectorList: ConnectorInfo[]): { view: BureauView; relo
       // Une mission qui vérifie ou livre garde l'IA de son run agentique, même terminé.
       const linkedRuns = [];
       for (const id of missingRuns(engine, agentic)) linkedRuns.push(await settle(api.bureau.agenticRun(id), parseAgenticOne));
-      if (!alive) return;
+      if (!alive || seq < shown) return;
+      shown = seq;
       const runs = agentic ? [...agentic, ...linkedRuns.filter((r): r is NonNullable<typeof r> => r !== null)] : null;
       // Une lecture qui échoue garde la dernière valeur connue de sa source.
       setSnap((s) => ({
