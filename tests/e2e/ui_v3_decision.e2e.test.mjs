@@ -77,7 +77,7 @@ function assertHour(text, verb) {
   assert.ok(diff <= 1 || diff >= 1439, text);
 }
 
-const card = (page) => page.locator("[data-slot=decision-card]");
+const card = (page) => page.locator("[data-slot=decision-card]:not([inert] *)"); // pas la carte qui part
 
 describe("interface v3 : carte de décision", () => {
   it("À valider : 1 clic approuve, repli « Approuvé à … · Annuler » qui appelle l'arrêt ; Entrée décide la suivante, sans Annuler (effet parti)", async () => {
