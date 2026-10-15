@@ -62,6 +62,7 @@ import { playSuccessSound, playErrorSound, playCooldownSound } from "./lib/sound
 import { useUIStore } from "./store/uiStore.ts";
 import { ClaudeShell } from "./components/claude/ClaudeShell.tsx";
 import { classifyWhoami, resolveClassroomAuthGate, resolveV3AuthGate } from "./lib/v3_auth_gate.ts";
+import { takeNavLink, type NavLink } from "./lib/nav_link.ts";
 import {
   isConnectorSelectable,
   keepSelectableSelection,
@@ -188,6 +189,7 @@ export function App(): React.ReactElement {
       setPacksEnabled(r.features.some((f) => f.key === "packs.enabled" && f.enabled));
       const v2 = r.features.some((f) => f.key === "ui.v2.enabled" && f.enabled);
       setUiV2(v2);
+      setFeaturesRead(true);
       // Retour à l'interface actuelle : ses menus n'ont ni « À valider » ni, gate
       // éteinte, « Ma journée » ; sans redirection l'écran resterait vide.
       if (!v2) setActiveNav((nav) => navWithoutV2(nav, day));
@@ -461,10 +463,37 @@ export function App(): React.ReactElement {
     }
   };
 
+  // Lien direct (app Mac) : ?nav=inbox ou ?nav=new, lu au chargement et à chaque popstate,
+  // appliqué après le rendu de la conversation de départ et des réglages (ils décident de
+  // l'écran et du mode de la nouvelle demande, qui sinon serait remplacée ou mal réglée).
+  const [navLink, setNavLink] = useState<NavLink | null>(null);
+  const [startupReady, setStartupReady] = useState(false);
+  const [featuresRead, setFeaturesRead] = useState(false);
+  useEffect(() => {
+    const take = (): void => {
+      const taken = takeNavLink(window.location.href);
+      if (!taken) return;
+      window.history.replaceState(window.history.state, "", taken.rest);
+      setNavLink(taken.link);
+    };
+    take();
+    window.addEventListener("popstate", take);
+    return () => window.removeEventListener("popstate", take);
+  }, []);
+  useEffect(() => {
+    if (!navLink || !startupReady || !featuresRead) return;
+    setNavLink(null);
+    landedRef.current = true;
+    if (navLink === "inbox") setActiveNav(uiV2 ? "inbox" : navWithoutV2("inbox", dayEnabled));
+    else void handleCreateConversation();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [navLink, startupReady, featuresRead]);
+
   // --- Montage applicatif : connecteurs, settings, conversation, WebSocket ---
   // Ne se déclenche QUE quand l'utilisateur est authentifié.
   useEffect(() => {
     if (authState !== "authed") return;
+    setStartupReady(false);
     void (async () => {
       const list = await reloadConnectors();
       const ok = selectableConnectorIds(list);
@@ -538,6 +567,7 @@ export function App(): React.ReactElement {
         }
         await reloadConversations();
       }
+      setStartupReady(true);
     })();
 
     // Assign le ref AVANT connectWs : sinon il y aurait une fenêtre
