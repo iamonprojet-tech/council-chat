@@ -30,6 +30,7 @@ export type HomeEvent = Extract<ServerEvent, { type: "engine.phase" } | { type: 
 export const FAST_MS = 30_000;
 /** Les lectures lentes repartent une relecture rapide sur deux. */
 const SLOW_EVERY = 2;
+const ROUTINE_GAP_MS = 20_000;
 
 const KIND_LABEL: Record<DashTask["kind"], string> = { agentic: "Run agentique", mission: "Mission", workflow: "Workflow", routine: "Routine" };
 const SOURCE_OF: Record<DashTask["kind"], TaskSourceId> = { agentic: "agentic", mission: "missions", workflow: "workflows", routine: "routines" };
@@ -103,10 +104,12 @@ function useDashboard(event: HomeEvent | null): Loaded {
       tick += 1;
       run(tick % SLOW_EVERY === 0);
     }, FAST_MS);
+    // Une routine relit toutes les lectures lentes (jusqu'à 25 requêtes) : au plus une fois toutes les 20 s.
+    const routinesChanged = coalesce(async () => runSlow(), ROUTINE_GAP_MS);
     const offEvent = onServerEvent((e) => {
       const topic = liveTopic(e);
       if (topic === "tasks") runFast();
-      else if (topic === "routines") runSlow();
+      else if (topic === "routines") routinesChanged();
       // À valider : la journée, et les tâches (une mission en attente d'accord en fait partie).
       else if (topic === "to_validate") {
         runDay();
