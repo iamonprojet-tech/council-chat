@@ -12,6 +12,13 @@ import { bindRunToolResults } from "./tool_result_store.ts";
 import { pushTrigger } from "../push/triggers.ts";
 import { notifyInfo } from "../telegram/notify.ts";
 
+/**
+ * Coût du run : toujours estimé (jetons ≈ caractères / 4). Le coût réel des CLI
+ * n'est pas fiable par run : un appel est arrêté dès son action capturée, avant
+ * l'événement `result` qui le porte. Non mesuré : rien n'est écrit.
+ */
+const runCost = (usd: number | null) => (usd === null ? {} : { cost_usd: usd, cost_kind: "estimated" as const });
+
 /** Recorder qui persiste events/pause/fin du run `runId` en DB. */
 export function dbRecorder(runId: string): RunRecorder {
   const run = getRun(runId);
@@ -31,6 +38,9 @@ export function dbRecorder(runId: string): RunRecorder {
         result_preview: e.result_preview,
       });
     },
+    onCost(usd) {
+      updateRun(runId, runCost(usd));
+    },
     onPause(p) {
       updateRun(runId, {
         status: "needs_confirm",
@@ -40,6 +50,7 @@ export function dbRecorder(runId: string): RunRecorder {
         pending_tool_id: p.pending_tool_id,
         iterations: p.iterations,
         tool_calls: p.tool_calls,
+        ...runCost(p.cost_usd),
       });
     },
     onTerminal(t) {
@@ -53,6 +64,7 @@ export function dbRecorder(runId: string): RunRecorder {
         error: t.error ?? null,
         iterations: t.iterations,
         tool_calls: t.tool_calls,
+        ...runCost(t.cost_usd),
         finished_at: new Date().toISOString(),
       });
     },

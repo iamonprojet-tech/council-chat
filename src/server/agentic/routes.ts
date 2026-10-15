@@ -75,6 +75,9 @@ function toSummary(r: AgenticRunRow): Record<string, unknown> {
     // Spec 007 — badge palier + motif du garde-fou.
     guard_level: r.guard_level,
     guard_reason: r.guard_reason,
+    // Coût cumulé à la dernière pause ou en fin de run ; null = non mesuré.
+    cost_usd: r.cost_usd,
+    cost_kind: r.cost_kind,
     created_at: r.created_at,
     updated_at: r.updated_at,
     finished_at: r.finished_at,

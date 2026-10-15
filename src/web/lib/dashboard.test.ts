@@ -5,7 +5,7 @@ import {
   aiFamily, applyQuotaUpdate, buildProjects, buildTasks, creditRow, creditRows, creditSummary,
   filterCounts, filterTasks, finishedOvernight, formatDuration, formatMoney, formatNumber, formatPct,
   lastMissionLabel, loadDashboard, needsYou, withEnginePhase, withQuotaUpdate, readFast, readSlow, assemble, overnightStart, parisDay, parisTimeLabel, parisToUtc, parseUsageQuotas,
-  progressLabel, projectTasksLabel, routinesToday, spendWeek, spentLabel, TASK_FILTERS, taskStateLabel,
+  progressLabel, projectTasksLabel, routinesToday, spendWeek, spentLabel, costLabel, measuredCost, TASK_FILTERS, taskStateLabel,
   typo, whenLabel, NBSP, NNBSP, PROJECTS_LIMIT, isProviderQuota, ROUTINES_PROBED, RUNS_LIMIT, WORKFLOWS_LIMIT, PENDING_SLOW, slowWithQuotaUpdate,
   type AgenticRunInput, type DashboardClient, type DashProject, type DashTask, type LifecycleInput,
   type MissionInput, type ProviderQuotaInput, type UsageQuotasInput, type WorkflowInput,
@@ -157,27 +157,27 @@ describe("buildTasks", () => {
   const tasks = buildTasks({
     agentic: [
       agentic({ id: "a1", goal: "  Rédiger\n le devis  ", iterations: 3, tool_calls: 1, created_at: ago(6) }),
-      agentic({ id: "a2", status: "needs_confirm", model: "anthropic/claude-opus-5", updated_at: ago(60), conversation_id: "c9" }),
+      agentic({ id: "a2", status: "needs_confirm", model: "anthropic/claude-opus-5", updated_at: ago(60), conversation_id: "c9", cost_usd: 0.05, cost_kind: "estimated" }),
       agentic({ id: "a3", model: "openai/gpt-5" }),
       agentic({ id: "a4", status: "done" }),
       agentic({ id: "a5", goal: "", model: "simulation:local", iterations: 1, tool_calls: 2, created_at: "pas une date" }),
     ],
     missions: [
-      mission({ id: "m1", goal: "Poser la cuisine", project_id: "p1", project_name: "Cuisine Garnier", agentic_run_id: "a3", created_at: ago(4) }),
+      mission({ id: "m1", goal: "Poser la cuisine", project_id: "p1", project_name: "Cuisine Garnier", agentic_run_id: "a3", created_at: ago(4), cost_usd: 0.12, cost_kind: "estimated" }),
       mission({ id: "m2", status: "awaiting_plan_approval", phase: "plan", updated_at: ago(35), created_at: ago(90) }),
       mission({ id: "m3", status: "planning", phase: null, project_id: "p2", project_name: null, agentic_run_id: "absent" }),
     ],
     workflows: [
       workflow({ id: "w1", current_step: 2, started_at: ago(3) }),
       workflow({ id: "w2", status: "paused", confirm_id: "k", current_step: 1, started_at: ago(20) }),
-      workflow({ id: "w3", status: "paused", current_step: 9, started_at: ago(15) }),
+      workflow({ id: "w3", status: "paused", current_step: 9, started_at: ago(15), cost_usd: 0.3 }),
       workflow({ id: "w4", status: "pending_approval", started_at: null, created_at: ago(50) }),
       workflow({ id: "w5", status: "done" }),
-      workflow({ id: "w6", title: "", goal: "Relire la PR", dag: [], cost_usd: 0.42, current_step: -1 }),
+      workflow({ id: "w6", title: "", goal: "Relire la PR", dag: [], cost_usd: 0.42, cost_kind: "real", current_step: -1 }),
       workflow({ id: "w7", status: "expired" }),
     ],
     routines: [
-      { routine: routine({ id: "r1", name: "Revue du matin" }), runs: [routineRun({ id: "rr1", startedAt: ago(2) }), routineRun({ id: "rr2", status: "ok" })] },
+      { routine: routine({ id: "r1", name: "Revue du matin" }), runs: [routineRun({ id: "rr1", startedAt: ago(2), costUsd: 0.06, costKind: "estimated" }), routineRun({ id: "rr2", status: "ok" })] },
       { routine: routine({ id: "r2", action: { kind: "notify", text: "x" } }), runs: [routineRun({ id: "rr3", startedAt: new Date(NOW + 60_000).toISOString() })] },
     ],
     workflowProjects: new Map([["w1", { id: "p3", name: "Salle de bain Perrin" }]]),
@@ -209,6 +209,7 @@ describe("buildTasks", () => {
     assert.equal(a2.step, undefined);
     assert.equal(a2.since_ms, 60 * 60_000);
     assert.deepEqual(a2.open, { nav: "agentic-runs", id: "a2", conversation_id: "c9" });
+    assert.deepEqual([a2.cost_usd, a2.cost_estimated], [0.05, true]);
     const a5 = byId.get("agentic:a5")!;
     assert.equal(a5.title, "Run agentique");
     assert.deepEqual(a5.ais, []);
@@ -220,7 +221,7 @@ describe("buildTasks", () => {
     assert.deepEqual(byId.get("mission:m1"), {
       id: "mission:m1", kind: "mission", title: "Poser la cuisine", project_id: "p1", project: "Cuisine Garnier",
       ais: ["codex"], state: "running", step: { label: "exécution, étape 2 sur 5", pct: 20 },
-      since_ms: 4 * 60_000, cost_usd: null, open: { nav: "engine-runs", id: "m1", conversation_id: "c1" },
+      since_ms: 4 * 60_000, cost_usd: 0.12, cost_estimated: true, open: { nav: "engine-runs", id: "m1", conversation_id: "c1" },
     });
     const m2 = byId.get("mission:m2")!;
     assert.equal(m2.state, "wait");
@@ -243,6 +244,7 @@ describe("buildTasks", () => {
     assert.deepEqual(byId.get("workflow:w2")!.step, { label: "étape 2 sur 4", pct: 25 });
     assert.equal(byId.get("workflow:w3")!.state, "paused");
     assert.deepEqual(byId.get("workflow:w3")!.step, { label: "étape 4 sur 4", pct: 100 });
+    assert.equal(byId.get("workflow:w3")!.cost_usd, null, "montant sans nature : non mesuré");
     const w4 = byId.get("workflow:w4")!;
     assert.equal(w4.step, undefined);
     assert.equal(w4.since_ms, 50 * 60_000);
@@ -250,13 +252,13 @@ describe("buildTasks", () => {
     const w6 = byId.get("workflow:w6")!;
     assert.equal(w6.title, "Relire la PR");
     assert.equal(w6.step, undefined);
-    assert.equal(w6.cost_usd, 0.42);
+    assert.deepEqual([w6.cost_usd, w6.cost_estimated], [0.42, false]);
   });
 
   it("routine : seules les exécutions running, IA du council, ouverture des routines", () => {
     assert.deepEqual(byId.get("routine:rr1"), {
       id: "routine:rr1", kind: "routine", title: "Revue du matin", ais: ["claude", "codex"], state: "running",
-      since_ms: 2 * 60_000, cost_usd: null, open: { nav: "routines", id: "r1" },
+      since_ms: 2 * 60_000, cost_usd: 0.06, cost_estimated: true, open: { nav: "routines", id: "r1" },
     });
     assert.deepEqual(byId.get("routine:rr3")!.ais, []);
   });
@@ -339,14 +341,14 @@ describe("buildProjects", () => {
   const projects = Array.from({ length: 10 }, (_, i) => ({ id: `p${i + 1}`, name: `Projet ${i + 1}` }));
   const lifecycles = new Map<string, LifecycleInput | null>([
     ["p1", lc({ last_workflow: workflow({ id: "w1", dag: steps(9), current_step: 6 }) })],
-    ["p2", lc({ last_workflow: workflow({ id: "w2", status: "done", dag: steps(5), current_step: 3, cost_usd: 0.58 }) })],
+    ["p2", lc({ last_workflow: workflow({ id: "w2", status: "done", dag: steps(5), current_step: 3 }), spent_usd: 0.58, spent_kind: "real" })],
     ["p3", lc({ latest_mission: { id: "m", status: "executing", phase: "verify" } })],
     ["p4", lc({ latest_mission: { id: "m", status: "done", phase: "execute" } })],
     ["p5", lc({ latest_mission: { id: "m", status: "awaiting_plan_approval", phase: "plan" } })],
     ["p6", null],
     ["p7", lc({ latest_mission: { id: "m", status: "error", phase: null } })],
-    ["p8", lc({ last_workflow: workflow({ id: "w8", dag: [], cost_usd: 1.2 }), latest_mission: { id: "m", status: "done", phase: "deliver" } })],
-    ["p9", lc({ last_workflow: workflow({ id: "w9", status: "paused", dag: steps(3), current_step: 7, cost_usd: 0.3 }) })],
+    ["p8", lc({ last_workflow: workflow({ id: "w8", dag: [], cost_usd: 1.2 }), latest_mission: { id: "m", status: "done", phase: "deliver" }, spent_usd: 1.2, spent_kind: null })],
+    ["p9", lc({ last_workflow: workflow({ id: "w9", status: "paused", dag: steps(3), current_step: 7 }), spent_usd: 0.3, spent_kind: "estimated" })],
   ]);
   const task = (id: string, project_id: string, state: DashTask["state"]): DashTask =>
     ({ id, kind: "mission", title: id, project_id, ais: [], state, since_ms: 0, cost_usd: null, open: { nav: "engine-runs", id } });
@@ -365,11 +367,11 @@ describe("buildProjects", () => {
   it("avancement du dernier workflow, prochaine étape, tâches du projet", () => {
     assert.deepEqual(by.get("p1"), {
       id: "p1", name: "Projet 1", progress: { done: 6, total: 9 }, running: 1, waiting: 2,
-      next: "Pose le 12 novembre", spent_usd: null, last_mission: null,
+      next: "Pose le 12 novembre", spent_usd: null, spent_estimated: false, last_mission: null,
     });
     assert.deepEqual(by.get("p2")!.progress, { done: 5, total: 5 });
     assert.equal(by.get("p2")!.next, null);
-    assert.equal(by.get("p2")!.spent_usd, 0.58);
+    assert.deepEqual([by.get("p2")!.spent_usd, by.get("p2")!.spent_estimated], [0.58, false]);
   });
 
   it("sinon phase de la mission ; sinon avancement inconnu", () => {
@@ -379,11 +381,11 @@ describe("buildProjects", () => {
     assert.deepEqual(by.get("p4")!.progress, { done: 5, total: 5 });
     assert.deepEqual(by.get("p5")!.progress, { done: 0, total: 5 });
     assert.equal(by.get("p5")!.next, "Plan de mission à valider");
-    assert.deepEqual(by.get("p6"), { id: "p6", name: "Projet 6", progress: null, running: 0, waiting: 0, next: null, spent_usd: null, last_mission: null });
+    assert.deepEqual(by.get("p6"), { id: "p6", name: "Projet 6", progress: null, running: 0, waiting: 0, next: null, spent_usd: null, spent_estimated: false, last_mission: null });
     assert.equal(by.get("p3")!.last_mission, t("Dernière mission~: exécution"));
     assert.equal(by.get("p5")!.last_mission, t("Dernière mission~: plan à valider"));
     assert.equal(by.get("p7")!.progress, null);
-    // Workflow vide : on retombe sur la mission ; une mission a tourné, coût du projet non ventilé.
+    // Workflow vide : on retombe sur la mission ; montant du projet sans nature = non mesuré.
     assert.deepEqual(by.get("p8")!.progress, { done: 5, total: 5 });
     assert.equal(by.get("p8")!.spent_usd, null);
   });
@@ -393,11 +395,11 @@ describe("buildProjects", () => {
     assert.deepEqual(p9.progress, { done: 3, total: 3 });
     assert.equal(p9.next, null);
     assert.equal(p9.name, "Projet");
-    assert.equal(p9.spent_usd, 0.3);
+    assert.deepEqual([p9.spent_usd, p9.spent_estimated], [0.3, true]);
   });
 
   it("libellés : avancement, tâches, dépense", () => {
-    const base: DashProject = { id: "x", name: "x", progress: null, running: 0, waiting: 0, next: null, spent_usd: null, last_mission: null };
+    const base: DashProject = { id: "x", name: "x", progress: null, running: 0, waiting: 0, next: null, spent_usd: null, spent_estimated: false, last_mission: null };
     assert.equal(progressLabel(base), "avancement inconnu");
     assert.equal(progressLabel({ ...base, progress: { done: 6, total: 1200 } }), t("6 sur 1^200"));
     assert.equal(projectTasksLabel(base), "aucune tâche");
@@ -407,6 +409,11 @@ describe("buildProjects", () => {
     assert.equal(projectTasksLabel({ ...base, running: null, waiting: null }), "tâches non lues");
     assert.equal(spentLabel(null), "non suivi");
     assert.equal(spentLabel(0.42), t("0,42~$"));
+    assert.equal(costLabel(0.42), t("0,42~$"));
+    assert.equal(costLabel(0.42, true), t("0,42~$ estimé"));
+    assert.deepEqual(measuredCost(0, "real"), { usd: 0, estimated: false });
+    assert.equal(measuredCost(-0.1, "estimated"), null, "montant négatif : invalide");
+    assert.equal(measuredCost(0.1, "devine"), null);
     assert.equal(lastMissionLabel(null), null);
     assert.equal(lastMissionLabel({ last_workflow: null, latest_mission: { id: "m", status: "nouveau", phase: null } }), t("Dernière mission~: nouveau"));
   });

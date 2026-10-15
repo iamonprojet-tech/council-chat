@@ -15,7 +15,7 @@ import { api } from "../lib/api.ts";
 import type { DayTarget } from "../lib/my_day.ts";
 import type { ServerEvent } from "../lib/types.ts";
 import {
-  TASK_FILTERS, assemble, filterCounts, filterTasks, formatDuration, formatMoney, progressLabel, projectTasksLabel,
+  TASK_FILTERS, assemble, filterCounts, filterTasks, costLabel, formatDuration, progressLabel, projectTasksLabel,
   PENDING_SLOW, isProviderQuota, readFast, readSlow, slowWithQuotaUpdate, taskStateLabel, withEnginePhase, withQuotaUpdate,
   type CreditRow, type DashboardData, type DashProject, type DashTask, type FastReads, type SlowReads, type SpendWeek, type TaskFilter, type TaskSourceId,
 } from "../lib/dashboard.ts";
@@ -336,7 +336,7 @@ function TasksSection({ tasks, onSelect, onOpen }: TasksProps): React.ReactEleme
                 <span className="v2h-run__t"><b>{t.title}</b><span>{t.project ?? KIND_LABEL[t.kind]}</span></span>
                 <StateLabel task={t} />
                 <span className="v2h-run__time num" aria-label={`depuis ${formatDuration(t.since_ms)}`}>{formatDuration(t.since_ms)}</span>
-                {withCost && <span className="v2h-run__cost num">{t.cost_usd === null ? "" : formatMoney(t.cost_usd)}</span>}
+                {withCost && <span className="v2h-run__cost num">{t.cost_usd === null ? "" : costLabel(t.cost_usd, t.cost_estimated)}</span>}
               </button>
               <span className="v2h-run__end">
                 {t.state === "wait"
@@ -418,7 +418,7 @@ function ProjectRow({ project: p, tasks, open, onToggle, onSelect }: ProjectRowP
           </ul>
         )}
         <p className="v2h-muted">{p.last_mission ?? "Aucune mission sur ce projet."}</p>
-        {p.spent_usd !== null && <p className="v2h-muted">{`Dépensé : ${formatMoney(p.spent_usd)}`}</p>}
+        {p.spent_usd !== null && <p className="v2h-muted">{`Dépensé : ${costLabel(p.spent_usd, p.spent_estimated)}`}</p>}
       </div>
     </li>
   );
@@ -668,7 +668,7 @@ function TaskPanel({ task, gone, tick, onClose, onOpen, onStopped }: PanelProps)
       </div>
       <p className="v2h-muted">
         {`${task.project ?? KIND_LABEL[task.kind]} · ${taskStateLabel(task)} · depuis ${formatDuration(task.since_ms)}`}
-        {task.cost_usd !== null && ` · ${formatMoney(task.cost_usd)}`}
+        {task.cost_usd !== null && ` · ${costLabel(task.cost_usd, task.cost_estimated)}`}
       </p>
       {gone && <p className="v2h-note" role="status">Cette tâche n’est plus en cours.</p>}
       {!shown && <p className="v2h-muted" role="status">Lecture du détail…</p>}

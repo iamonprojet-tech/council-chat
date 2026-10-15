@@ -151,16 +151,18 @@ export interface AgenticRunInput {
   id: string; goal: string; model: string; status: string;
   iterations: number; tool_calls: number;
   created_at: string; updated_at: string; conversation_id?: string;
+  cost_usd?: unknown; cost_kind?: unknown;
 }
 export interface MissionInput {
   id: string; goal: string; status: string; phase: string | null;
   project_id: string | null; project_name: string | null; agentic_run_id: string | null;
   conversation_id: string; created_at: string; updated_at: string;
+  cost_usd?: unknown; cost_kind?: unknown;
 }
 export interface WorkflowInput {
   id: string; title: string; goal: string; status: string;
   current_step: number; dag: Array<{ index?: number; description?: string }>;
-  cost_usd: number; confirm_id: string | null;
+  cost_usd: number; cost_kind?: unknown; confirm_id: string | null;
   created_at: string; started_at: string | null;
 }
 export interface TaskSources {
@@ -187,7 +189,10 @@ export interface DashTask {
   /** `pct` null : pas de total connu (boucle agentique). */
   step?: { label: string; pct: number | null };
   since_ms: number;
+  /** null : coût non mesuré par le serveur. */
   cost_usd: number | null;
+  /** Coût estimé (et non réel) : à dire à l'affichage. */
+  cost_estimated?: boolean;
   open: { nav: DashNav; id: string; conversation_id?: string };
 }
 
@@ -211,8 +216,17 @@ const elapsed = (iso: string, now: number): number => {
   return Number.isFinite(t) ? Math.max(0, now - t) : 0;
 };
 
-/** Le serveur n'écrit jamais `workflows.cost_usd` : 0 veut dire « non suivi », pas « gratuit ». */
-const trackedCost = (usd: number): number | null => (usd > 0 ? usd : null);
+/** Coût mesuré par le serveur (montant et nature `real` ou `estimated`) ; sinon null, 0 non qualifié compris. */
+export function measuredCost(usd: unknown, kind: unknown): { usd: number; estimated: boolean } | null {
+  return num(usd) && usd >= 0 && (kind === "real" || kind === "estimated") ? { usd, estimated: kind === "estimated" } : null;
+}
+/** Champs de coût d'une tâche. */
+function taskCost(usd: unknown, kind: unknown): Pick<DashTask, "cost_usd" | "cost_estimated"> {
+  const c = measuredCost(usd, kind);
+  return c ? { cost_usd: c.usd, cost_estimated: c.estimated } : { cost_usd: null };
+}
+/** « 0,42 $ », « 0,42 $ estimé ». */
+export const costLabel = (usd: number, estimated?: boolean): string => `${formatMoney(usd)}${estimated ? " estimé" : ""}`;
 
 /** Index d'une étape du DAG : explicite (les propositions numérotent depuis 1), sinon sa position. */
 export const stepIndex = (d: { index?: number }, i: number): number => (typeof d.index === "number" ? d.index : i);
@@ -250,7 +264,7 @@ export function buildTasks(src: TaskSources, now: number): DashTask[] {
       state: wait ? "wait" : "running",
       ...(wait || i < 0 ? {} : { step: missionStep(i) }),
       since_ms: elapsed(runWaits ? run.updated_at : wait ? m.updated_at : m.created_at, now),
-      cost_usd: null,
+      ...taskCost(m.cost_usd, m.cost_kind),
       open: runWaits
         ? { nav: "agentic-runs", id: run.id, conversation_id: m.conversation_id }
         : { nav: "engine-runs", id: m.id, conversation_id: m.conversation_id },
@@ -266,7 +280,7 @@ export function buildTasks(src: TaskSources, now: number): DashTask[] {
       state: wait ? "wait" : "running",
       ...(wait ? {} : { step: { label: `${plural(r.iterations, "itération", "itérations")}, ${plural(r.tool_calls, "appel d’outil", "appels d’outils")}`, pct: null } }),
       since_ms: elapsed(wait ? r.updated_at : r.created_at, now),
-      cost_usd: null,
+      ...taskCost(r.cost_usd, r.cost_kind),
       // Un run lancé seul porte un identifiant synthétique « agentic:… » : aucune conversation à ouvrir.
       open: { nav: "agentic-runs", id: r.id, ...(r.conversation_id && !r.conversation_id.startsWith("agentic:") ? { conversation_id: r.conversation_id } : {}) },
     });
@@ -287,7 +301,7 @@ export function buildTasks(src: TaskSources, now: number): DashTask[] {
       state,
       ...(step ? { step } : {}),
       since_ms: elapsed(wf.started_at ?? wf.created_at, now),
-      cost_usd: trackedCost(wf.cost_usd),
+      ...taskCost(wf.cost_usd, wf.cost_kind),
       open: { nav: wf.status === "pending_approval" ? "proposals" : "workflows", id: wf.id },
     });
   }
@@ -300,7 +314,7 @@ export function buildTasks(src: TaskSources, now: number): DashTask[] {
         ais: routine.action.kind === "council_prompt" ? families(routine.action.agents) : [],
         state: "running",
         since_ms: elapsed(run.startedAt, now),
-        cost_usd: null,
+        ...taskCost(run.costUsd, run.costKind),
         open: { nav: "routines", id: routine.id },
       });
     }
@@ -341,6 +355,8 @@ export interface ProjectInput { id: string; name: string }
 export interface LifecycleInput {
   last_workflow: WorkflowInput | null;
   latest_mission: { id: string; status: string; phase: string | null } | null;
+  /** Coûts mesurés des missions et workflows du projet (serveur). */
+  spent_usd?: unknown; spent_kind?: unknown;
 }
 export interface DashProject {
   id: string;
@@ -351,8 +367,10 @@ export interface DashProject {
   running: number | null;
   waiting: number | null;
   next: string | null;
-  /** Coût du workflow du projet quand le serveur le suit ; null sinon (missions et discussions non ventilées). */
+  /** Somme des coûts mesurés des missions et workflows du projet ; null si aucun n'est mesuré. */
   spent_usd: number | null;
+  /** Une partie de cette somme est estimée. */
+  spent_estimated: boolean;
   /** État de la dernière mission du projet, pour le détail déplié ; null sans mission. */
   last_mission: string | null;
 }
@@ -400,7 +418,7 @@ export function buildProjects(
   const items = projects.slice(0, limit).map((p): DashProject => {
     const lc = lifecycles.get(p.id) ?? null;
     const mine = tasks ? tasks.filter((t) => t.project_id === p.id) : null;
-    const wf = lc?.last_workflow;
+    const spent = measuredCost(lc?.spent_usd, lc?.spent_kind);
     return {
       id: p.id,
       name: clean(p.name, "Projet"),
@@ -408,7 +426,8 @@ export function buildProjects(
       running: mine ? mine.filter((t) => !needsYou(t.state)).length : null,
       waiting: mine ? mine.filter((t) => needsYou(t.state)).length : null,
       next: projectNext(lc),
-      spent_usd: wf && !lc?.latest_mission ? trackedCost(wf.cost_usd) : null,
+      spent_usd: spent ? spent.usd : null,
+      spent_estimated: spent?.estimated === true,
       last_mission: lastMissionLabel(lc),
     };
   });

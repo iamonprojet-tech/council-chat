@@ -829,6 +829,19 @@ migrateAddColumn("ALTER TABLE engine_runs ADD COLUMN guard_level TEXT", "guard_l
 migrateAddColumn("ALTER TABLE engine_runs ADD COLUMN guard_reason TEXT", "guard_reason");
 // Spec 025 §6.1 : version du credential, incrémentée à chaque remplacement (rotation détectée par le courtier).
 migrateAddColumn("ALTER TABLE tools_credentials ADD COLUMN version INTEGER NOT NULL DEFAULT 1", "version");
+// Coût par tâche : montant USD et nature (`real` | `estimated`) ; NULL = non mesuré.
+// `workflows.cost_usd` vaut 0 par défaut : c'est `cost_kind` qui dit s'il est mesuré.
+migrateAddColumn("ALTER TABLE agentic_runs ADD COLUMN cost_usd REAL", "cost_usd");
+migrateAddColumn("ALTER TABLE agentic_runs ADD COLUMN cost_kind TEXT", "cost_kind");
+migrateAddColumn("ALTER TABLE workflows ADD COLUMN cost_kind TEXT", "cost_kind");
+db.exec("CREATE INDEX IF NOT EXISTS idx_agentic_runs_conv ON agentic_runs(conversation_id)");
+/** Runs déjà en pause avant ces colonnes : leur cumul estimé est dans `pending_json`. Idempotent. */
+export function backfillPausedRunCosts(): void {
+  db.exec(`UPDATE agentic_runs SET cost_usd = json_extract(pending_json, '$.cost_usd'), cost_kind = 'estimated'
+    WHERE cost_usd IS NULL AND json_valid(pending_json)
+      AND json_type(pending_json, '$.cost_usd') IN ('real', 'integer') AND json_extract(pending_json, '$.cost_usd') > 0`);
+}
+backfillPausedRunCosts();
 
 // V3.29 — migrations réversibles de continuité. Appel après `engine_runs`,
 // racine mission canonique référencée par toutes les tables d'extension.

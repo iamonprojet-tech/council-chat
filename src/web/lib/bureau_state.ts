@@ -8,6 +8,7 @@ import { lookFor, type LookKey } from "./pixel_avatars.ts";
 import type { DayTarget } from "./my_day.ts";
 import type { Place } from "./office_scene.ts";
 import type { ServerEvent } from "./types.ts";
+import { measuredCost } from "./dashboard.ts";
 
 export type AgentStatus = "working" | "meeting" | "waiting" | "cooldown" | "idle" | "unknown";
 export type Surface = "agentic" | "engine" | "workflow" | "discussion";
@@ -27,7 +28,10 @@ export interface Task {
   target: DayTarget | null;
   steps: Step[];
   detail: string | null;
+  /** Coût mesuré par le serveur ; null = non mesuré. */
   costUsd: number | null;
+  /** Ce coût est une estimation. */
+  costEstimated?: boolean;
   /**
    * Workflow arrêtable par sa route existante (`POST /api/workflows/:id/cancel`) : seulement en
    * pause, car cette route n'interrompt pas une exécution déjà lancée.
@@ -100,13 +104,19 @@ const time = (v: unknown): number | null => {
   return Number.isNaN(t) ? null : t;
 };
 
-export interface AgenticLite { id: string; goal: string; model: string; status: string; iterations: number; toolCalls: number; updatedAt: number | null }
+/** Coût mesuré d'un travail (voir `measuredCost`). */
+export type Cost = ReturnType<typeof measuredCost>;
+/** Champs de coût d'une tâche du bureau. */
+const taskCost = (c: Cost | undefined): Pick<Task, "costUsd" | "costEstimated"> => (c ? { costUsd: c.usd, costEstimated: c.estimated } : { costUsd: null });
+
+export interface AgenticLite { id: string; goal: string; model: string; status: string; iterations: number; toolCalls: number; updatedAt: number | null; cost?: Cost }
 export function parseAgentic(res: unknown): AgenticLite[] | null {
   const rows = list(res, "runs");
   if (!rows) return null;
   return rows.filter((r) => isStr(r.id) && isStr(r.status)).map((r) => ({
     id: r.id as string, goal: isStr(r.goal) ? r.goal : "", model: isStr(r.model) ? r.model : "", status: r.status as string,
     iterations: isNum(r.iterations) ? r.iterations : 0, toolCalls: isNum(r.tool_calls) ? r.tool_calls : 0, updatedAt: time(r.updated_at),
+    cost: measuredCost(r.cost_usd, r.cost_kind),
   }));
 }
 
@@ -123,17 +133,18 @@ export function missingRuns(engine: EngineLite[] | null, agentic: AgenticLite[] 
   return (engine ?? []).filter((r) => ACTIVE_ENGINE.has(r.status) && r.agenticRunId !== null && !have.has(r.agenticRunId)).map((r) => r.agenticRunId as string);
 }
 
-export interface EngineLite { id: string; goal: string; status: string; phase: string | null; agenticRunId: string | null; updatedAt: number | null }
+export interface EngineLite { id: string; goal: string; status: string; phase: string | null; agenticRunId: string | null; updatedAt: number | null; cost?: Cost }
 export function parseEngine(res: unknown): EngineLite[] | null {
   const rows = list(res, "runs");
   if (!rows) return null;
   return rows.filter((r) => isStr(r.id) && isStr(r.status)).map((r) => ({
     id: r.id as string, goal: isStr(r.goal) ? r.goal : "", status: r.status as string,
     phase: isStr(r.phase) ? r.phase : null, agenticRunId: isStr(r.agentic_run_id) ? r.agentic_run_id : null, updatedAt: time(r.updated_at),
+    cost: measuredCost(r.cost_usd, r.cost_kind),
   }));
 }
 
-export interface WorkflowLite { id: string; title: string; status: string; steps: string[]; current: number; costUsd: number | null }
+export interface WorkflowLite { id: string; title: string; status: string; steps: string[]; current: number; cost?: Cost }
 export function parseWorkflows(res: unknown): WorkflowLite[] | null {
   const rows = list(res, "workflows");
   if (!rows) return null;
@@ -143,7 +154,8 @@ export function parseWorkflows(res: unknown): WorkflowLite[] | null {
     status: w.status as string,
     steps: Array.isArray(w.dag) ? w.dag.map((s) => { const o = obj(s); return o && isStr(o.description) && o.description ? o.description : o && isStr(o.tool_id) ? o.tool_id : "étape"; }) : [],
     current: isNum(w.current_step) ? w.current_step : 0,
-    costUsd: isNum(w.cost_usd) ? w.cost_usd : null,
+    // `cost_usd` vaut 0 tant que rien n'est mesuré : seule sa nature (`cost_kind`) le qualifie.
+    cost: measuredCost(w.cost_usd, w.cost_kind),
   }));
 }
 
@@ -332,7 +344,7 @@ export function deriveBureau(src: Sources): BureauView {
     if (waiting && look) waitingFor.add(look);
     add(look, {
       id: `agentic:${r.id}`, surface: "agentic", title: r.goal || "Run agentique", status: waiting ? "attend votre accord" : "en cours",
-      target: { nav: "agentic-runs" }, steps: [], detail: steps(r), costUsd: null, cancelId: null, at: r.updatedAt,
+      target: { nav: "agentic-runs" }, steps: [], detail: steps(r), ...taskCost(r.cost), cancelId: null, at: r.updatedAt,
     });
   }
   // Missions : l'IA est celle du run agentique qu'elles pilotent, s'il est connu.
@@ -344,7 +356,7 @@ export function deriveBureau(src: Sources): BureauView {
     const at = Math.max(r.updatedAt ?? 0, run && run.updatedAt ? run.updatedAt : 0);
     add(look, {
       id: `engine:${r.id}`, surface: "engine", title: r.goal || "Mission", status: waiting ? "attend votre accord" : "en cours",
-      target: { nav: "engine-runs" }, steps: engineSteps(r.phase), detail: run ? steps(run) : null, costUsd: null, cancelId: null, at: at || null,
+      target: { nav: "engine-runs" }, steps: engineSteps(r.phase), detail: run ? steps(run) : null, ...taskCost(r.cost), cancelId: null, at: at || null,
     });
   }
   // Workflows : aucun champ ne dit quelle IA les fait.
@@ -356,7 +368,7 @@ export function deriveBureau(src: Sources): BureauView {
       // Seules les propositions en attente ont un écran (Propositions).
       target: w.status === "pending_approval" ? { nav: "proposals" } : null,
       steps: w.steps.map((label, i) => ({ label, state: i < w.current ? "done" : i === w.current ? "now" : "todo" })),
-      detail: null, costUsd: w.costUsd, cancelId: w.status === "paused" ? w.id : null, at: null,
+      detail: null, ...taskCost(w.cost), cancelId: w.status === "paused" ? w.id : null, at: null,
     });
   }
 

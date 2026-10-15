@@ -109,6 +109,8 @@ export interface RunRecorder {
   onEvent(e: AgenticToolEvent): void;
   /** Spec 007 — changement de palier du garde-fou (montée ou descente). */
   onGuard?(g: { level: GuardLevel; reason: string | null }): void;
+  /** Cumul estimé après chaque tour chiffré, pour qu'un run en cours montre sa dépense. */
+  onCost?(usd: number): void;
   onPause(p: {
     messages: Messages;
     pending: PendingState;
@@ -116,6 +118,8 @@ export interface RunRecorder {
     pending_tool_id: string;
     iterations: number;
     tool_calls: number;
+    /** Coût estimé cumulé ; null = non mesuré (aucun tour modèle, ou simulation). */
+    cost_usd: number | null;
   }): void;
   onTerminal(t: {
     status: AgenticStatus;
@@ -124,6 +128,7 @@ export interface RunRecorder {
     messages: Messages;
     iterations: number;
     tool_calls: number;
+    cost_usd: number | null;
   }): void;
 }
 
@@ -759,6 +764,8 @@ async function driveLoop(state: LoopState, deps: DriveDeps): Promise<AgenticResu
           // et dépense enfin visible du budget quotidien (`kind: "agentic"`).
           runCostLedger.note(deps.runKey, callUsd, deps.mission_id);
           if (callUsd > 0) recordAgentCall(agentNameForModel(deps.driverModel), "agentic", callUsd);
+          const cost = measuredCost(state);
+          if (cost !== null) deps.recorder?.onCost?.(cost);
           insertAuditEvent("agentic.cost", "agentic", {
             iteration: state.iteration,
             call_usd: Number(callUsd.toFixed(5)),
@@ -851,6 +858,7 @@ async function driveLoop(state: LoopState, deps: DriveDeps): Promise<AgenticResu
           pending_tool_id: head.tool_id,
           iterations: state.iteration,
           tool_calls: state.totalToolCalls,
+          cost_usd: measuredCost(state),
         });
       } catch {
         /* persistance best-effort */
@@ -871,6 +879,14 @@ async function driveLoop(state: LoopState, deps: DriveDeps): Promise<AgenticResu
   }
 }
 
+/**
+ * Un tour chiffré coûte toujours plus que 0 (son entrée n'est jamais vide) : 0 = aucun tour
+ * chiffré (aucun appel, appel en échec, ou simulation dont le coût est forcé à 0), donc non mesuré.
+ */
+function measuredCost(state: LoopState): number | null {
+  return state.costUsd > 0 ? state.costUsd : null;
+}
+
 function terminal(
   deps: DriveDeps,
   state: LoopState,
@@ -889,6 +905,7 @@ function terminal(
       messages: state.messages,
       iterations: state.iteration,
       tool_calls: state.totalToolCalls,
+      cost_usd: measuredCost(state),
     });
   } catch {
     /* persistance best-effort */

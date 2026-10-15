@@ -9,6 +9,7 @@ import { parseDriverIdentity, type DriverIdentity } from "./identity.ts";
 
 import { randomUUID } from "node:crypto";
 import { db } from "../db.ts";
+import type { CostKind } from "../billing/task_cost.ts";
 
 export type AgenticRunStatus =
   | "running"
@@ -60,6 +61,9 @@ export interface AgenticRunRow {
   /** Spec 007 — dernier palier du garde-fou (null : jamais évalué / run antérieur). */
   guard_level: string | null;
   guard_reason: string | null;
+  /** Coût cumulé du run ; null = non mesuré (aucun appel modèle chiffré). */
+  cost_usd: number | null;
+  cost_kind: CostKind | null;
   created_at: string;
   updated_at: string;
   finished_at: string | null;
@@ -109,6 +113,8 @@ interface DbRun {
   error: string | null;
   guard_level: string | null;
   guard_reason: string | null;
+  cost_usd: number | null;
+  cost_kind: CostKind | null;
   created_at: string;
   updated_at: string;
   finished_at: string | null;
@@ -203,6 +209,8 @@ function rowToRun(r: DbRun): AgenticRunRow {
     error: r.error,
     guard_level: r.guard_level ?? null,
     guard_reason: r.guard_reason ?? null,
+    cost_usd: r.cost_usd,
+    cost_kind: r.cost_kind,
     created_at: r.created_at,
     updated_at: r.updated_at,
     finished_at: r.finished_at,
@@ -314,7 +322,7 @@ export function countRuns(user_id: string, status?: string): number {
 const ALLOWED_RUN_FIELDS: ReadonlySet<string> = new Set([
   "status", "messages", "pending", "confirm_id", "pending_tool_id",
   "iterations", "tool_calls", "final_text", "error", "finished_at",
-  "guard_level", "guard_reason",
+  "guard_level", "guard_reason", "cost_usd", "cost_kind",
 ]);
 
 export function updateRun(
@@ -332,6 +340,8 @@ export function updateRun(
     finished_at: string | null;
     guard_level: string | null;
     guard_reason: string | null;
+    cost_usd: number | null;
+    cost_kind: CostKind | null;
   }>,
 ): void {
   const sets: string[] = [];

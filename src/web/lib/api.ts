@@ -142,6 +142,9 @@ export interface RoutineRun {
   finishedAt: string | null;
   output: string | null;
   error: string | null;
+  /** Coût compté par boby pour ce run ; absent ou null = non mesuré. */
+  costUsd?: number | null;
+  costKind?: "real" | "estimated" | null;
 }
 export interface RoutineCreate {
   name: string;

@@ -41,6 +41,7 @@ test("un terminal nettoie tout l'état de pause sans effacer sa trace", () => {
     messages: [],
     iterations: 1,
     tool_calls: 1,
+    cost_usd: null,
   });
 
   const saved = store.getRun(run.id)!;
@@ -49,4 +50,19 @@ test("un terminal nettoie tout l'état de pause sans effacer sa trace", () => {
   assert.equal(saved.confirm_id, null);
   assert.equal(saved.pending_tool_id, null);
   assert.equal(store.getLatestApprovalReceipt(run.id)?.decision, "denied");
+});
+
+test("coût du run : écrit estimé à la pause et en fin de run, rien quand il n'est pas mesuré", () => {
+  store._resetForTest();
+  const run = store.createRun({ user_id: "bibi", conversation_id: "c", goal: "g", model: "m" });
+  const rec = dbRecorder(run.id);
+  const pending = { queue: [], iteration: 1, total_tool_calls: 0, cost_usd: 0.012 };
+  rec.onPause({ messages: [], pending, confirm_id: "k", pending_tool_id: "t", iterations: 1, tool_calls: 0, cost_usd: 0.012 });
+  assert.deepEqual([store.getRun(run.id)!.cost_usd, store.getRun(run.id)!.cost_kind], [0.012, "estimated"]);
+  rec.onTerminal({ status: "done", final_text: "ok", messages: [], iterations: 2, tool_calls: 0, cost_usd: 0.03 });
+  assert.deepEqual([store.getRun(run.id)!.cost_usd, store.getRun(run.id)!.cost_kind], [0.03, "estimated"]);
+
+  const idle = store.createRun({ user_id: "bibi", conversation_id: "c", goal: "g", model: "m" });
+  dbRecorder(idle.id).onTerminal({ status: "aborted", final_text: null, messages: [], iterations: 0, tool_calls: 0, cost_usd: null });
+  assert.deepEqual([store.getRun(idle.id)!.cost_usd, store.getRun(idle.id)!.cost_kind], [null, null]);
 });

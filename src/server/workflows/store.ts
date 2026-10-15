@@ -2,6 +2,7 @@
 
 import { randomUUID } from "node:crypto";
 import { db } from "../db.ts";
+import type { CostKind } from "../billing/task_cost.ts";
 import { pushTrigger } from "../push/triggers.ts";
 import type {
   WorkflowRow,
@@ -22,6 +23,7 @@ interface DbWorkflow {
   confirm_id: string | null;
   test_mode: number;
   cost_usd: number;
+  cost_kind: CostKind | null;
   error: string | null;
   created_at: string;
   started_at: string | null;
@@ -102,6 +104,7 @@ function rowToWorkflow(r: DbWorkflow): WorkflowRow {
     confirm_id: r.confirm_id,
     test_mode: r.test_mode === 1,
     cost_usd: r.cost_usd,
+    cost_kind: r.cost_kind,
     error: r.error,
     created_at: r.created_at,
     started_at: r.started_at,
@@ -228,7 +231,7 @@ export function listSteps(workflow_id: string): WorkflowStepRow[] {
 // payload à runtime → injection SQL via key (ex: "1; DROP TABLE"). Cette
 // allowlist garantit que seuls les champs typés sont écrits, et throw sinon.
 const ALLOWED_WORKFLOW_FIELDS: ReadonlySet<string> = new Set([
-  "status", "current_step", "confirm_id", "cost_usd", "error",
+  "status", "current_step", "confirm_id", "cost_usd", "cost_kind", "error",
   "started_at", "finished_at", "payload_sha256", "proposal_message_id", "expires_at",
 ]);
 const ALLOWED_STEP_FIELDS: ReadonlySet<string> = new Set([
@@ -242,6 +245,7 @@ export function updateWorkflow(
     current_step: number;
     confirm_id: string | null;
     cost_usd: number;
+    cost_kind: CostKind | null;
     error: string | null;
     started_at: string | null;
     finished_at: string | null;

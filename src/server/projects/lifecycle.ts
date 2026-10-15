@@ -26,6 +26,7 @@ import {
 } from "./workspace.ts";
 import { getOrCreateFilesystemAdapter } from "../mcp/gateway/state.ts";
 import { getEngineRunLog, getLatestEngineRunForProject } from "../engine/store.ts";
+import { projectCost, type CostKind } from "../billing/task_cost.ts";
 
 export type ProjectStatus = "idle" | "planning" | "building" | "review" | "deployed" | "completed" | "failed" | "cancelled";
 
@@ -242,6 +243,9 @@ export interface ProjectStatusResult {
     log_truncated: boolean;
   } | null;
   steps_progress: { total: number; done: number; failed: number };
+  /** Coûts mesurés des missions et workflows du projet ; null = rien de mesuré. */
+  spent_usd: number | null;
+  spent_kind: CostKind | null;
 }
 
 export function getProjectStatus(project_id: string): ProjectStatusResult | null {
@@ -273,7 +277,8 @@ export function getProjectStatus(project_id: string): ProjectStatusResult | null
         log_truncated: missionLog?.truncated ?? false,
       }
     : null;
-  return { project, last_workflow: lastWorkflow, latest_mission, steps_progress };
+  const spent = projectCost(project_id);
+  return { project, last_workflow: lastWorkflow, latest_mission, steps_progress, spent_usd: spent.cost_usd, spent_kind: spent.cost_kind };
 }
 
 export function resumeProject(project_id: string): LaunchProjectResult {

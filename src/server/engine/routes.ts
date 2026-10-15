@@ -48,6 +48,7 @@ import {
 import { extractEnginePlanPreview } from "./plan_preview.ts";
 import { listMessages } from "../db.ts";
 import { goalFingerprint } from "../audit_goal.ts";
+import { missionCost } from "../billing/task_cost.ts";
 
 // Emit no-op pour POST /api/engine/run (déclencheur dry-run/test, non-streamé).
 // approve-plan, lui, streame l'exécution post-approbation via `broadcast` (la WS).
@@ -104,6 +105,7 @@ function presentEngineRun(
     workspace_retry_available: isWorkspaceRetryPlanAvailable(run, user_id),
     project_name: project?.name ?? null,
     project_slug: project?.slug ?? null,
+    ...missionCost(run.id),
   };
 }
 
