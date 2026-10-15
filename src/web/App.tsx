@@ -227,7 +227,8 @@ export function App(): React.ReactElement {
     }
     const expectedProjectId = currentProject?.id ?? null;
     const created = await handleCreateConversation(cancelled);
-    if (!created) return null;
+    // Annulée pendant la préparation (dossier de contexte…) : rien ne part.
+    if (!created || cancelled()) return null;
     // Envoi fait dans le composer pendant la préparation : la demande attend au lieu de doubler le tour.
     if (hold || !created.ready || selected.length === 0 || busyRef.current) {
       setComposerDraft(text);
@@ -494,16 +495,17 @@ export function App(): React.ReactElement {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [navLink, startupReady, featuresRead]);
 
-  // Nouvelle demande de l'app Mac : événement `boby:demande` { text, reply } (pris en charge =
-  // preventDefault), envoyé comme depuis l'Accueil. `reply` reçoit la conversation et si la
-  // demande est partie, ou null si rien n'a été créé ; la confirmation du coût se fait ici.
-  const [macAsk, setMacAsk] = useState<{ text: string; reply: (r: unknown) => void } | null>(null);
+  // Nouvelle demande de l'app Mac : événement `boby:demande` { text, reply, expired } (pris en
+  // charge = preventDefault), envoyé comme depuis l'Accueil. `reply` reçoit la conversation et si
+  // la demande est partie, ou null si rien n'est parti ; la confirmation du coût se fait ici.
+  // `expired()` vrai : l'app a renoncé à attendre, la demande ne doit plus partir.
+  const [macAsk, setMacAsk] = useState<{ text: string; reply: (r: unknown) => void; expired: () => boolean } | null>(null);
   useEffect(() => {
     const take = (e: Event): void => {
-      const d = (e as CustomEvent<{ text?: unknown; reply?: unknown } | null>).detail;
-      if (typeof d?.text !== "string" || typeof d.reply !== "function") return;
+      const d = (e as CustomEvent<{ text?: unknown; reply?: unknown; expired?: unknown } | null>).detail;
+      if (typeof d?.text !== "string" || typeof d.reply !== "function" || typeof d.expired !== "function") return;
       e.preventDefault();
-      setMacAsk({ text: d.text, reply: d.reply as (r: unknown) => void });
+      setMacAsk({ text: d.text, reply: d.reply as (r: unknown) => void, expired: d.expired as () => boolean });
     };
     window.addEventListener("boby:demande", take);
     return () => window.removeEventListener("boby:demande", take);
@@ -511,8 +513,9 @@ export function App(): React.ReactElement {
   useEffect(() => {
     if (!macAsk || !startupReady || !featuresRead) return;
     setMacAsk(null);
+    if (macAsk.expired()) return;
     const hold = previewAsk(macAsk.text, { mode, participantIds: selected, maxRounds, projectName: currentProject?.name ?? null }).confirm !== null;
-    void askInNew(macAsk.text, () => false, hold).then(macAsk.reply, () => macAsk.reply(null));
+    void askInNew(macAsk.text, macAsk.expired, hold).then(macAsk.reply, () => macAsk.reply(null));
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [macAsk, startupReady, featuresRead]);
 
@@ -1900,6 +1903,8 @@ export function App(): React.ReactElement {
             onSetContext={setContext}
             onCommand={handleCommand}
             focusSignal={composerFocusSignal}
+            draft={composerDraft}
+            onDraftUsed={() => setComposerDraft(null)}
             historyChars={messages.reduce((n, m) => n + m.content.length, 0)}
             projectTargetName={currentProject?.name ?? null}
             projectTargetId={currentProject?.id ?? null}

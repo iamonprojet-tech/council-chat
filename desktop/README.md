@@ -13,8 +13,8 @@ fenêtre Réglages (⌘,).
   (événement `boby:demande`, même envoi que l'Accueil ; aucune saisie simulée). États : IA prêtes
   (lues dans `GET /api/connectors`), envoi, « Envoyée · Ouvrir » seulement quand boby a enregistré
   le message (relu dans `GET /api/conversations/:id`), « Pas encore reçue par boby » avec Vérifier
-  (WebSocket coupée : le message attend dans la page), erreur avec Réessayer ; le texte est gardé
-  tant que boby ne l'a pas. Si boby garde la demande (aucune IA choisie, coût ou cible Projet à
+  (WebSocket coupée : le message attend dans la page ; page rechargée ou fermée entre-temps :
+  « Non envoyée », Réessayer), erreur avec Réessayer ; le texte est gardé tant que boby ne l'a pas. Si boby garde la demande (aucune IA choisie, coût ou cible Projet à
   confirmer, tour en cours), sa fenêtre passe devant. Le coût estimé n'est pas affiché : l'équipe
   et le mode sont ceux choisis dans boby, et l'API ne les expose pas.
 - **À valider** (menu, barre des menus, clic sur une notification) : lien direct `?nav=inbox`.

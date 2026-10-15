@@ -20,6 +20,6 @@ input:focus-visible { box-shadow: none; } /* seul champ de la fenêtre : le curs
 .ok { color: var(--ok); }
 .ok .btn, .err .btn, .pending .btn { color: var(--text-1); }
 .err { color: var(--danger); }
-.pending { color: var(--warn); }
+.pending { color: var(--text-3); }
 .err #err-text, .pending .msg-text { color: var(--text-2); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .foot.done .team, .foot.done .hints { display: none; }

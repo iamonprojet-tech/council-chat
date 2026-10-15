@@ -174,6 +174,33 @@ describe("app Mac : Nouvelle demande et À valider", { concurrency: 1 }, () => {
     assert.equal(await q.locator("#q").inputValue(), "");
   });
 
+  it("page boby rechargée avant de recevoir la demande : dite perdue, puis renvoyée une seule fois", async () => {
+    const block = () => app.evaluate(({ session }) => {
+      session.defaultSession.webRequest.onBeforeRequest({ urls: ["ws://127.0.0.1:8787/*"] }, (_d, cb) => cb({ cancel: true }));
+    });
+    const reloadMain = async () => {
+      const main = await mainPage();
+      await main.reload();
+      await main.locator(".bclaude__top").waitFor({ timeout: 30_000 });
+    };
+    await block();
+    await reloadMain();
+    const text = "Demande e2e 5 : file perdue au rechargement";
+    assert.equal((await submit(text)).state, "pending");
+    await reloadMain(); // la file en mémoire de la page disparaît avec elle
+    const q = await quickPage();
+    await q.locator("#pending button[type=submit]").click();
+    await q.waitForFunction(() => document.getElementById("sending").hidden, null, { timeout: 15_000 });
+    assert.equal(await q.locator("#err-text").textContent(), "Non envoyée : boby a été rechargé avant de la recevoir.");
+    assert.equal(await q.locator("#q").inputValue(), text, "texte gardé");
+
+    // Socket rétablie sans recharger (le labo limite les requêtes) : Réessayer renvoie le texte.
+    await app.evaluate(({ session }) => session.defaultSession.webRequest.onBeforeRequest(null));
+    await q.locator("#err button[type=submit]").click();
+    await q.locator("#ok").waitFor({ state: "visible", timeout: 15_000 });
+    assert.equal(userMessages().filter((m) => m === text).length, 1);
+  });
+
   it("cible ou coût à confirmer : la demande attend dans le composer de boby, rien n'est envoyé", async () => {
     const main = await mainPage();
     await main.locator("button[aria-controls][aria-expanded]").first().click();

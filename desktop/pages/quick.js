@@ -9,7 +9,8 @@ let sent = false;
 let pending = false;
 const ERR = {
   echec: "Non envoyée : boby ne répond pas. Votre texte est gardé.",
-  refusee: "Non envoyée : voyez la fenêtre boby. Votre texte est gardé.",
+  refusee: "Non envoyée : boby ne l'a pas prise. Raison dans sa fenêtre.",
+  perdue: "Non envoyée : boby a été rechargé avant de la recevoir.",
 };
 
 function show(state) {

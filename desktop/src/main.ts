@@ -33,6 +33,8 @@ let inbox: Inbox | null = null;
 let seen: Set<string> | null = null;
 let shortcutOk = false;
 let settings: AppSettings = parseSettings(null);
+/** Pages boby chargées ou fermées depuis le lancement (voir checkRequest). */
+let bobyLoads = 0;
 
 protocol.registerSchemesAsPrivileged([{ scheme: "boby", privileges: { standard: true, secure: true } }]);
 
@@ -143,7 +145,10 @@ function createMainWindow(): BrowserWindow {
     writeUserFile("window-state.json", JSON.stringify({ ...b, isMaximized: win.isMaximized() }));
   };
   win.on("close", save);
+  // Toute page boby rechargée ou fermée emporte la file d'envoi de sa WebSocket.
+  win.webContents.on("did-navigate", () => bobyLoads++);
   win.on("closed", () => {
+    bobyLoads++;
     if (mainWindow === win) mainWindow = null;
   });
   return win;
@@ -235,9 +240,9 @@ async function openInbox(): Promise<void> {
   if (win) await goTo(win, "inbox");
 }
 
-type SendResult = "envoyee" | "a-confirmer" | "en-attente" | "refusee" | "echec";
+type SendResult = "envoyee" | "a-confirmer" | "en-attente" | "perdue" | "refusee" | "echec";
 /** Demande partie mais pas encore vue par boby : « Vérifier » la recherche dans cette conversation. */
-let pendingRequest: { origin: string; conversationId: string; text: string } | null = null;
+let pendingRequest: { origin: string; conversationId: string; text: string; loads: number } | null = null;
 
 /** La demande est enregistrée par boby (GET /api/conversations/:id), relu jusqu'à `ms`. */
 async function received(p: NonNullable<typeof pendingRequest>, ms: number): Promise<boolean> {
@@ -249,7 +254,8 @@ async function received(p: NonNullable<typeof pendingRequest>, ms: number): Prom
     } catch {
       /* boby injoignable un instant : on relit */
     }
-    await new Promise((r) => setTimeout(r, 300));
+    // Une relecture par seconde : boby limite chaque session à 240 requêtes par minute.
+    await new Promise((r) => setTimeout(r, 1000));
   } while (Date.now() < end);
   return false;
 }
@@ -274,8 +280,10 @@ async function sendRequest(text: string): Promise<SendResult> {
   const raw: unknown = await page.executeJavaScript(`new Promise((resolve) => {
     const t0 = Date.now();
     const ask = () => {
-      const ev = new CustomEvent("boby:demande", { cancelable: true, detail: { text: ${JSON.stringify(text)}, reply: resolve } });
-      if (!dispatchEvent(ev)) return setTimeout(() => resolve("sans-reponse"), 20000);
+      // Sans réponse à temps, la page renonce à la demande (expired) : « refusee » est alors sûr.
+      let expired = false;
+      const ev = new CustomEvent("boby:demande", { cancelable: true, detail: { text: ${JSON.stringify(text)}, reply: resolve, expired: () => expired } });
+      if (!dispatchEvent(ev)) return setTimeout(() => { expired = true; resolve("sans-reponse"); }, 20000);
       if (Date.now() - t0 > 10000) return resolve("pas-pris");
       setTimeout(ask, 100);
     };
@@ -287,15 +295,26 @@ async function sendRequest(text: string): Promise<SendResult> {
     showMain();
     return reply ? "a-confirmer" : "refusee";
   }
-  pendingRequest = { origin: target.origin, conversationId: reply.conversationId, text };
+  pendingRequest = { origin: target.origin, conversationId: reply.conversationId, text, loads: bobyLoads };
   return checkRequest(text, 8000);
 }
 
-/** Relit la demande en attente ; « envoyee » dès que boby l'a. */
+/**
+ * Relit la demande en attente ; « envoyee » dès que boby l'a. Page boby rechargée ou fermée
+ * entre-temps sans qu'il l'ait : « perdue », le texte peut repartir sans doublon.
+ */
 async function checkRequest(text: string, ms: number): Promise<SendResult> {
   const p = pendingRequest;
   if (!p || p.text !== text) return "echec";
-  if (!(await received(p, ms))) return "en-attente";
+  const lost = (): boolean => bobyLoads !== p.loads;
+  if (!(await received(p, lost() ? 0 : ms))) {
+    if (!lost()) return "en-attente";
+    // Relue une dernière fois après la perte : envoyée juste avant le rechargement, elle compte.
+    if (!(await received(p, 0))) {
+      if (pendingRequest === p) pendingRequest = null;
+      return "perdue";
+    }
+  }
   if (pendingRequest === p) pendingRequest = null;
   return "envoyee";
 }
