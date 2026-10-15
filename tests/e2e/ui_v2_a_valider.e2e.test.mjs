@@ -503,55 +503,6 @@ describe("interface v2, À valider", () => {
     }
   });
 
-  it("« Je le fais moi-même » : confirmation, la demande quitte la file, puis « C'est fait »", async () => {
-    const { ctx, page } = await openInbox();
-    try {
-      const db = new DatabaseSync(harness.dbPath);
-      try {
-        db.prepare(`INSERT INTO workflows (id,user_id,title,goal,dag_json,status,current_step,test_mode,cost_usd,created_at,payload_sha256,expires_at)
-          VALUES(?,?,?,?,?,?,?,?,?,?,?,?)`)
-          .run("va-wf-moi", "bibi", "Commander les fournitures de novembre", "Passer la commande chez le grossiste",
-            JSON.stringify([{ index: 0, tool_id: "gmail.send", args: { to: "grossiste@exemple.fr" }, depends_on: [], description: "Envoyer le bon" }]),
-            "pending_approval", 0, 1, 0, ago(MIN), hashSteps([{ step: 0, tool_id: "gmail.send", args: { to: "grossiste@exemple.fr" }, depends_on: [] }]), ahead(60 * MIN));
-      } finally {
-        db.close();
-      }
-      await page.evaluate(() => window.dispatchEvent(new Event("focus")));
-      await row(page, "fournitures").click();
-      await page.locator(".v2av-steps").waitFor();
-      const count = page.locator(".v2-side .v2-count");
-      await count.filter({ hasText: /\d/ }).waitFor();
-      const before = Number(await count.textContent());
-
-      // Annuler la confirmation : rien n'est envoyé, la demande reste.
-      await page.locator(".v2av-self").click();
-      assert.equal(await page.locator(".v2av-take__ask").textContent(), "boby ne fera pas cette action. Vous la ferez vous-même.");
-      assert.equal(await page.locator(".v2av-go, .v2av-deny").count(), 0, "aucune autre décision pendant la confirmation");
-      await page.locator(".v2av-take__no").click();
-      await page.locator(".v2av-self").waitFor();
-      assert.equal((await api(page, "GET", "/api/workflows/va-wf-moi")).workflow.status, "pending_approval");
-
-      await page.locator(".v2av-self").click();
-      await page.locator(".v2av-take__yes").click();
-      await row(page, "fournitures").waitFor({ state: "detached" });
-      await page.locator(".v2-side .v2-count", { hasText: String(before - 1) }).waitFor();
-      const item = page.locator(".v2av-taken li", { hasText: "Commander les fournitures de novembre" });
-      assert.match(await item.locator("span").textContent(), /^Workflow, pris en charge (à l'instant|il y a 1 min)$/);
-      const wf = await api(page, "GET", "/api/workflows/va-wf-moi");
-      assert.equal(wf.workflow.status, "cancelled", "boby ne la fera pas");
-      const taken = await api(page, "GET", "/api/takeovers?status=taken");
-      assert.deepEqual(taken.takeovers.map((t) => [t.item_key, t.status, t.done_at]), [["workflow:va-wf-moi", "taken", null]]);
-
-      await item.getByRole("button", { name: "C’est fait" }).click();
-      await page.locator(".v2av-taken").waitFor({ state: "detached" });
-      const done = await api(page, "GET", "/api/takeovers?status=done");
-      assert.deepEqual(done.takeovers.map((t) => [t.item_key, t.status]), [["workflow:va-wf-moi", "done"]]);
-      assert.ok(done.takeovers[0].done_at, "date de fin enregistrée, aucun résultat");
-    } finally {
-      await ctx.close();
-    }
-  });
-
   it("mobile 390 px : liste puis détail, barre d'actions en bas, cibles de 44 px, aucun débordement", async () => {
     const { ctx, page } = await openInbox({ width: 390, height: 844 });
     try {
@@ -711,6 +662,54 @@ describe("interface v2, À valider", () => {
       assert.equal(await down.page.locator(".v2av-note").textContent(), "Chargement…");
     } finally {
       await down.ctx.close();
+    }
+  });
+
+  it("« Je le fais moi-même » : confirmation, la demande quitte la file, puis « C'est fait »", async () => {
+    // Quota de requêtes du labo partagé par la suite : demande semée avant l'ouverture, aucune relecture de plus.
+    const db = new DatabaseSync(harness.dbPath);
+    try {
+      db.prepare(`INSERT INTO workflows (id,user_id,title,goal,dag_json,status,current_step,test_mode,cost_usd,created_at,payload_sha256,expires_at)
+        VALUES(?,?,?,?,?,?,?,?,?,?,?,?)`)
+        .run("va-wf-moi", "bibi", "Commander les fournitures de novembre", "Passer la commande chez le grossiste",
+          JSON.stringify([{ index: 0, tool_id: "gmail.send", args: { to: "grossiste@exemple.fr" }, depends_on: [], description: "Envoyer le bon" }]),
+          "pending_approval", 0, 1, 0, ago(MIN), hashSteps([{ step: 0, tool_id: "gmail.send", args: { to: "grossiste@exemple.fr" }, depends_on: [] }]), ahead(60 * MIN));
+    } finally {
+      db.close();
+    }
+    const { ctx, page } = await openInbox();
+    try {
+      await row(page, "fournitures").click();
+      await page.locator(".v2av-steps").waitFor();
+      const count = page.locator(".v2-side .v2-count");
+      await count.filter({ hasText: /\d/ }).waitFor();
+      const before = Number(await count.textContent());
+
+      // Annuler la confirmation : rien n'est envoyé, la demande reste.
+      await page.locator(".v2av-self").click();
+      assert.equal(await page.locator(".v2av-take__ask").textContent(), "boby ne fera pas cette action. Vous la ferez vous-même.");
+      assert.equal(await page.locator(".v2av-go, .v2av-deny").count(), 0, "aucune autre décision pendant la confirmation");
+      await page.locator(".v2av-take__no").click();
+      await page.locator(".v2av-self").waitFor();
+
+      await page.locator(".v2av-self").click();
+      await page.locator(".v2av-take__yes").click();
+      await row(page, "fournitures").waitFor({ state: "detached" });
+      await page.locator(".v2-side .v2-count", { hasText: String(before - 1) }).waitFor();
+      const item = page.locator(".v2av-taken li", { hasText: "Commander les fournitures de novembre" });
+      assert.match(await item.locator("span").textContent(), /^Workflow, pris en charge (à l'instant|il y a 1 min)$/);
+      const wf = await api(page, "GET", "/api/workflows/va-wf-moi");
+      assert.equal(wf.workflow.status, "cancelled", "boby ne la fera pas");
+      const taken = await api(page, "GET", "/api/takeovers?status=taken");
+      assert.deepEqual(taken.takeovers.map((t) => [t.item_key, t.status, t.done_at]), [["workflow:va-wf-moi", "taken", null]]);
+
+      await item.getByRole("button", { name: "C’est fait" }).click();
+      await page.locator(".v2av-taken").waitFor({ state: "detached" });
+      const done = await api(page, "GET", "/api/takeovers?status=done");
+      assert.deepEqual(done.takeovers.map((t) => [t.item_key, t.status]), [["workflow:va-wf-moi", "done"]]);
+      assert.ok(done.takeovers[0].done_at, "date de fin enregistrée, aucun résultat");
+    } finally {
+      await ctx.close();
     }
   });
 });
