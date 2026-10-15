@@ -414,6 +414,18 @@ function removeJournal(path: string): void {
   fsyncDirectory(dirname(path));
 }
 
+/**
+ * flock(2) non bloquant sur le fd 3 hérité : le verrou suit la description de fichier ouverte,
+ * donc il reste détenu par ce processus après la sortie de l'outil. macOS n'a pas flock(1) :
+ * le même appel passe par le perl du système.
+ */
+export function runtimeLockCommand(platform: NodeJS.Platform): [string, string[]] {
+  if (platform === "darwin") {
+    return ["/usr/bin/perl", ["-MFcntl=:flock", "-e", "open(my $f, '<&=', 3) or exit 2; flock($f, LOCK_EX | LOCK_NB) or exit 1"]];
+  }
+  return ["/usr/bin/flock", ["-n", "3"]];
+}
+
 function acquireRuntimeLock(journalRoot: string): void {
   if (runtimeLockFd !== null) {
     if (runtimeLockRoot !== journalRoot) throw new Error("sandbox lifecycle: racine lock modifiée");
@@ -432,7 +444,8 @@ function acquireRuntimeLock(journalRoot: string): void {
         (typeof process.getuid === "function" && lockInfo.uid !== process.getuid())) {
       throw new Error("sandbox lifecycle: fichier lock non fiable");
     }
-    const locked = spawnSync("/usr/bin/flock", ["-n", "3"], {
+    const [lockBin, lockArgs] = runtimeLockCommand(process.platform);
+    const locked = spawnSync(lockBin, lockArgs, {
       stdio: ["ignore", "pipe", "pipe", lockFd],
       encoding: "utf8",
       timeout: 5_000,

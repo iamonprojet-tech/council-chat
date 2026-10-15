@@ -247,7 +247,7 @@ describe("admission avec sondes Docker positives", () => {
     const project = await makeProject("lifecycle-non-initialise");
     const bin = join(TMP, "fake-docker-bin");
     mkdirSync(bin);
-    writeFileSync(join(bin, "docker"), "#!/bin/sh\nexit 0\n", { mode: 0o700 });
+    writeFileSync(join(bin, "docker"), "#!/bin/sh\n[ \"$1\" = info ] && printf '[\"name=rootless\"]\\n'\nexit 0\n", { mode: 0o700 });
     const savedPath = process.env.PATH;
     const savedHost = process.env.DOCKER_HOST;
     process.env.PATH = bin;
@@ -263,6 +263,31 @@ describe("admission avec sondes Docker positives", () => {
       assert.throws(() => assertWriteAllowed({ project }),
         (error: unknown) => error instanceof WriteRefusedError &&
           error.reason === "runtime lifecycle non prêt ou identité daemon modifiée");
+    } finally {
+      if (savedPath === undefined) delete process.env.PATH; else process.env.PATH = savedPath;
+      if (savedHost === undefined) delete process.env.DOCKER_HOST; else process.env.DOCKER_HOST = savedHost;
+    }
+  });
+});
+
+describe("preuve rootless donnée par le daemon, jamais par le chemin du socket", () => {
+  it("refuse un daemon root derrière un socket qui ressemble à du rootless (Docker Desktop)", async () => {
+    const project = await makeProject("socket-trompeur");
+    const bin = join(TMP, "fake-docker-desktop-bin");
+    mkdirSync(bin);
+    writeFileSync(join(bin, "docker"), "#!/bin/sh\n[ \"$1\" = info ] && printf '[\"name=seccomp,profile=builtin\",\"name=cgroupns\"]\\n'\nexit 0\n", { mode: 0o700 });
+    const savedPath = process.env.PATH;
+    const savedHost = process.env.DOCKER_HOST;
+    process.env.PATH = bin;
+    process.env.DOCKER_HOST = "unix:///Users/bibi/.docker/run/docker.sock";
+    process.env.BOBY_SANDBOX_ACTIVE = "true";
+    try {
+      const status = getSandboxStatus();
+      assert.equal(status.dockerAvailable, true);
+      assert.equal(status.dockerRootless, false);
+      assert.equal(status.writeEnabled, false);
+      assert.throws(() => assertWriteAllowed({ project }),
+        (error: unknown) => error instanceof WriteRefusedError && /rootless requis/.test(error.reason));
     } finally {
       if (savedPath === undefined) delete process.env.PATH; else process.env.PATH = savedPath;
       if (savedHost === undefined) delete process.env.DOCKER_HOST; else process.env.DOCKER_HOST = savedHost;
