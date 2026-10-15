@@ -73,8 +73,11 @@ import {
   beginSandboxLifecycleDrain,
   getSandboxLifecycleActiveCount,
   initializeSandboxLifecycleRuntime,
+  markSandboxLifecycleAbsent,
   probeSandboxLifecycleResidues,
+  sandboxAbsentRequested,
   setSandboxLifecycleTaintHandler,
+  type SandboxResidueProbeResult,
 } from "./jobs/sandbox_lifecycle.ts";
 import { awaitShutdownQuiescence, awaitAllShutdownDrains } from "./security_shutdown.ts";
 import { expireOldQuestions } from "./questions/store.ts";
@@ -292,12 +295,22 @@ setSandboxLifecycleTaintHandler(function handleSandboxTaint(event) {
   void gracefulShutdown(`sandbox-taint:${event.kind}`, 1);
 });
 
-const lifecycleProbe = await initializeSandboxLifecycleRuntime({
-  dockerBin: sandboxDockerBin,
-  journalRoot: SANDBOX_RUNTIME_DIR,
-  keyRoot: SANDBOX_GW_KEY_DIR,
-  resultRoot: SANDBOX_RESULT_DIR,
-});
+// Poste sans cage (app Mac, `BOBY_SANDBOX_ABSENT=1`) : le serveur sert l'interface et la cage
+// est déclarée absente au lieu d'un arrêt fatal ; tout ce qui l'exige est refusé (fail-closed).
+// Ignoré dès que le daemon dédié est exigé (VPS) : là, une cage introuvable reste fatale.
+let lifecycleProbe: SandboxResidueProbeResult;
+if (sandboxAbsentRequested(process.env)) {
+  markSandboxLifecycleAbsent();
+  lifecycleProbe = { clean: false, reason: "poste sans cage (BOBY_SANDBOX_ABSENT=1)" };
+  log("event", { msg: "cage absente sur ce poste : actions confinées refusées", reason: lifecycleProbe.reason });
+} else {
+  lifecycleProbe = await initializeSandboxLifecycleRuntime({
+    dockerBin: sandboxDockerBin,
+    journalRoot: SANDBOX_RUNTIME_DIR,
+    keyRoot: SANDBOX_GW_KEY_DIR,
+    resultRoot: SANDBOX_RESULT_DIR,
+  });
+}
 if (!lifecycleProbe.clean) {
   log("error", { msg: "sandbox indisponible : réconciliation automatique non prouvée", reason: lifecycleProbe.reason });
   let degradedReason = lifecycleProbe.reason;

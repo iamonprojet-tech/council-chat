@@ -33,6 +33,7 @@ import { prepareVerificationInput } from "./verification_input.ts";
 import { collectStaticArtifact, type StaticArtifact } from "./static_artifact.ts";
 import {
   acquireSandboxLifecycleLease,
+  isSandboxLifecycleAbsent,
   strictCleanupSandboxRun,
   SANDBOX_MANAGED_LABEL,
   SANDBOX_OWNER_LABEL_KEY,
@@ -387,7 +388,8 @@ async function runDockerSousBail(
     // sur un daemon éphémère nommé par nonce, hors runtime Boby, où le cycle de
     // vie commun n'est pas monté. Partout ailleurs — et donc en PRODUCTION — on
     // refuse plutôt que d'exécuter hors journal.
-    if (verificationInput || !isExplicitTestWorkspaceSandboxWired()) {
+    // Poste sans cage : même la porte de test reste fermée.
+    if (verificationInput || isSandboxLifecycleAbsent() || !isExplicitTestWorkspaceSandboxWired()) {
       throw new SandboxNotReadyError(
         `journal lifecycle indisponible : ${(e as Error).message}`,
         { ...getSandboxStatus() },

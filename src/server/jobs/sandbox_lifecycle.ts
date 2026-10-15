@@ -119,9 +119,39 @@ let runtimeIdentity: {
   readDaemonEpoch: () => SandboxDockerDaemonEpoch;
 } | null = null;
 let runtimeTaint: SandboxLifecycleTaintEvent | null = null;
+/** Poste sans cage (app Mac) : motif de refus de toute admission, `null` ailleurs. */
+let absentReason: string | null = null;
 let runtimeTaintHandler: ((event: SandboxLifecycleTaintEvent) => void) | null = null;
 
 export type LifecycleDockerRunner = (args: string[]) => DockerCommandResultLike;
+
+/** Ce que voit l'utilisateur quand une action exige la cage absente de ce poste. */
+export const SANDBOX_ABSENT_MESSAGE =
+  "Cette action a besoin de l'espace isolé, pas encore disponible sur ce Mac";
+
+/**
+ * Démarrer sans cage n'est permis que sur demande explicite (`BOBY_SANDBOX_ABSENT=1`, posée
+ * par l'app Mac) et jamais quand l'environnement exige le daemon dédié (configuration du VPS).
+ */
+export function sandboxAbsentRequested(env: NodeJS.ProcessEnv): boolean {
+  return env.BOBY_SANDBOX_ABSENT === "1" && env.BOBY_DOCKER_REQUIRE_DEDICATED !== "1";
+}
+
+/**
+ * Marque la cage absente pour toute la vie du processus : aucune initialisation, aucune
+ * lease, aucun état « ready » ne peut plus être obtenu. Seulement avant toute initialisation.
+ */
+export function markSandboxLifecycleAbsent(): void {
+  if (runtimeInitialized || runtimeInitPromise || active.size > 0) {
+    throw new Error("sandbox lifecycle: absence déclarée après initialisation");
+  }
+  absentReason = SANDBOX_ABSENT_MESSAGE;
+  state = "degraded";
+}
+
+export function isSandboxLifecycleAbsent(): boolean {
+  return absentReason !== null;
+}
 
 export function setSandboxLifecycleTaintHandler(
   handler: ((event: SandboxLifecycleTaintEvent) => void) | null,
@@ -423,6 +453,7 @@ export function acquireSandboxLifecycleLease(
   external?: AbortSignal,
   persistence?: SandboxLifecyclePersistence,
 ): SandboxLifecycleLease {
+  if (absentReason) throw new Error(absentReason);
   if (state !== "ready") throw new Error(`sandbox lifecycle indisponible (${state})`);
   if (external?.aborted) throw new Error("sandbox lifecycle: exécution déjà annulée");
   if (persistence) {
@@ -652,7 +683,7 @@ export function getSandboxLifecycleState(): LifecycleState {
 
 /** Lecture seule : aucune admission avant boot, après fermeture ou dérive du daemon. */
 export function isSandboxLifecycleReady(): boolean {
-  if (state !== "ready" || !runtimeInitialized || runtimeLockFd === null || !runtimeIdentity) {
+  if (absentReason || state !== "ready" || !runtimeInitialized || runtimeLockFd === null || !runtimeIdentity) {
     return false;
   }
   if (endpointSha256(process.env.DOCKER_HOST ?? "") !== runtimeIdentity.endpointSha256) {
@@ -1030,6 +1061,7 @@ export async function initializeSandboxLifecycleRuntime(opts: {
   resultRoot: string;
   sleep?: (ms: number) => void;
 }): Promise<SandboxResidueProbeResult> {
+  if (absentReason) throw new Error(absentReason);
   const journalRoot = ensurePrivateRoot(opts.journalRoot, "sandbox-runtime");
   const boundary = resolveDaemonBoundary(opts.daemon);
   const daemonEpoch = boundary.readEpoch();
@@ -1115,6 +1147,9 @@ export function probeSandboxLifecycleResidues(opts: {
   resultRoot: string;
 }): SandboxResidueProbeResult {
   if (active.size > 0) throw new Error("sandbox lifecycle: probe avec run actif");
+  // Sans cage, aucun conteneur n'a pu être créé par ce processus : rien à prouver, et
+  // surtout aucun retour à « ready ».
+  if (absentReason) return { clean: true };
   if (runtimeTaint) {
     return { clean: false, reason: `runtime tainted (${runtimeTaint.kind})` };
   }
@@ -1169,4 +1204,5 @@ export function resetSandboxLifecycleForTests(): void {
   state = "ready";
   runtimeTaint = null;
   runtimeTaintHandler = null;
+  absentReason = null;
 }
