@@ -1757,7 +1757,7 @@ export function App(): React.ReactElement {
               mode={mode}
               onSwitchProject={switchProject}
               // Depuis l'Accueil (ou tout autre écran), choisir une discussion l'ouvre aussi à l'écran.
-              onSelectConversation={(id) => { void handleSelectConversation(id); setActiveNav("chats"); }}
+              onSelectConversation={(id) => { void handleSelectConversation(id).then((ok) => { if (ok) setActiveNav("chats"); }); }}
               onSwitchMode={(m: Mode) => setMode(m)}
               onExecuteCommand={handleCommand}
               onToggleRightPanel={toggleRightPanel}
