@@ -341,10 +341,13 @@ async function handleMessage(
         text: `Approval ${a.id} — ${a.subject}\nrequested: ${a.created_at}`,
         reply_markup: approvalKeyboard(a.id),
       });
-      // S.6 — ce message devient l'origine des boutons de l'approval. Décidée
-      // entre-temps : le clavier, sans origine, est retiré (best-effort).
-      if (!moveTelegramOrigin(a.id, chatId, sentMsg.message_id)) {
-        await client.editMessageReplyMarkup({ chat_id: chatId, message_id: sentMsg.message_id }).catch(() => undefined);
+      // S.6 — ce message devient l'origine des boutons de l'approval ; l'ancien
+      // clavier, désormais refusé, est retiré. Décidée entre-temps : c'est le
+      // nouveau clavier, sans origine, qui est retiré (best-effort).
+      const moved = moveTelegramOrigin(a.id, chatId, sentMsg.message_id);
+      const stale = moved ? { chat_id: a.tg_chat_id, message_id: a.tg_message_id } : { chat_id: chatId, message_id: sentMsg.message_id };
+      if (stale.chat_id !== null && stale.message_id !== null) {
+        await client.editMessageReplyMarkup({ chat_id: stale.chat_id, message_id: stale.message_id }).catch(() => undefined);
       }
     }
     return;
