@@ -4,9 +4,10 @@
 // la barre des menus, notifications natives, raccourci global « Nouvelle demande ».
 // Aucune API n'est exposée à la page boby : elle tourne comme dans un navigateur.
 
-import { app, BrowserWindow, globalShortcut, ipcMain, Menu, nativeImage, Notification, screen, session, shell, systemPreferences, Tray, type MenuItemConstructorOptions, type WebContents } from "electron";
+import { app, BrowserWindow, globalShortcut, ipcMain, Menu, nativeImage, Notification, protocol, screen, session, shell, systemPreferences, Tray, type MenuItemConstructorOptions, type WebContents } from "electron";
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
+import { readFile } from "node:fs/promises";
+import { extname, join, normalize, sep } from "node:path";
 import { badgeText, freshItems, parseDay, type Inbox } from "./inbox.ts";
 import { navigationAllowed, permissionAllowed, windowOpenDecision } from "./policy.ts";
 import { QUICK_ENTRY_SHORTCUT, quickEntryBounds, quickEntryText, registerQuickEntry } from "./quick-entry.ts";
@@ -28,6 +29,30 @@ let tray: Tray | null = null;
 let inbox: Inbox | null = null;
 let seen: Set<string> | null = null;
 let shortcutOk = false;
+
+// Pages de l'app servies par boby://app/… et non file:// : le fusible GrantFileProtocolExtraPrivileges
+// est coupé dans l'app empaquetée, et une origine propre se vérifie mieux (IPC, CSP 'self').
+const PAGE_ORIGIN = "boby://app";
+const PAGE_TYPES: Record<string, string> = { ".html": "text/html; charset=utf-8", ".js": "text/javascript", ".css": "text/css", ".woff2": "font/woff2" };
+protocol.registerSchemesAsPrivileged([{ scheme: "boby", privileges: { standard: true, secure: true } }]);
+
+function pageUrl(file: string, query?: Record<string, string>): string {
+  return `${PAGE_ORIGIN}/${file}${query ? `?${new URLSearchParams(query)}` : ""}`;
+}
+
+function servePages(): void {
+  protocol.handle("boby", async (req) => {
+    const u = new URL(req.url);
+    const file = normalize(join(PAGES, decodeURIComponent(u.pathname)));
+    const type = PAGE_TYPES[extname(file)];
+    if (u.host !== "app" || !file.startsWith(PAGES + sep) || !type) return new Response("", { status: 404 });
+    try {
+      return new Response(await readFile(file), { headers: { "content-type": type } });
+    } catch {
+      return new Response("", { status: 404 });
+    }
+  });
+}
 
 const userFile = (name: string): string => join(app.getPath("userData"), name);
 
@@ -111,7 +136,7 @@ function createMainWindow(): BrowserWindow {
   win.once("ready-to-show", () => win.show());
   // « Réessayer » depuis la page d'état : pour boby sur ce Mac, relancer aussi le serveur.
   win.webContents.on("will-navigate", (event) => {
-    if (target?.id === "local" && win.webContents.getURL().startsWith("file:")) {
+    if (target?.id === "local" && win.webContents.getURL().startsWith(PAGE_ORIGIN)) {
       event.preventDefault();
       openTarget();
     }
@@ -129,7 +154,7 @@ function createMainWindow(): BrowserWindow {
 }
 
 function showStatus(win: BrowserWindow, etat: "demarrage" | "injoignable"): void {
-  if (target) void win.loadFile(join(PAGES, "offline.html"), { query: { etat, cible: target.label, url: `${target.origin}/` } });
+  if (target) void win.loadURL(pageUrl("offline.html", { etat, cible: target.label, url: `${target.origin}/` }));
 }
 
 function openTarget(): void {
@@ -240,7 +265,7 @@ function localWindow(file: string, opts: Electron.BrowserWindowConstructorOption
   });
   hardenContents(win.webContents);
   win.once("ready-to-show", () => win.show());
-  void win.loadFile(join(PAGES, file));
+  void win.loadURL(pageUrl(file));
   return win;
 }
 
@@ -268,10 +293,10 @@ function showQuickEntry(): void {
   quickWindow.focus();
 }
 
-/** Seules nos pages locales (file://…/pages/) parlent au processus principal. */
+/** Seules nos pages locales (boby://app/…) parlent au processus principal. */
 function fromLocalPage(event: Electron.IpcMainEvent | Electron.IpcMainInvokeEvent, page: string): boolean {
   const url = event.senderFrame?.url ?? "";
-  return url.startsWith("file://") && url.split("?")[0].endsWith(`/pages/${page}`);
+  return url.split("?")[0] === pageUrl(page);
 }
 
 function wireIpc(): void {
@@ -458,6 +483,7 @@ if (!app.requestSingleInstanceLock()) {
   });
   void app.whenReady().then(() => {
     target = parseTargetConfig(readJson("target.json"));
+    servePages();
     hardenSession();
     wireIpc();
     shortcutOk = registerQuickEntry(globalShortcut, QUICK_ENTRY_SHORTCUT, toggleQuickEntry);
