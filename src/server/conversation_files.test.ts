@@ -3,7 +3,7 @@
 import "./test_helpers/force_test_db.ts";
 
 import assert from "node:assert/strict";
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, symlinkSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, symlinkSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Readable } from "node:stream";
@@ -116,15 +116,13 @@ test("taille > 20 Mo : 413 FILE_TOO_LARGE ; corps vide refusé", async () => {
   assert.equal((await upload(conv.id, "vide.txt", Buffer.alloc(0))).json().code, "FILE_EMPTY");
   // Corps en flux sans Content-Length : coupé au passage de la limite, rien ne reste.
   const chunk = Buffer.alloc(1024 * 1024, 0x41);
-  // Le flux est coupé : selon le moment, la réponse est 413 ou la connexion est fermée.
   const streamed = await app.inject({
     method: "POST",
     url: `/api/conversations/${conv.id}/files`,
     headers: { "content-type": "application/octet-stream", "x-file-name": "flux.txt" },
     payload: Readable.from((function* () { for (let i = 0; i < 21; i++) yield chunk; })()),
-  }).catch(() => null);
-  if (streamed) assert.equal(streamed.json().code, "FILE_TOO_LARGE");
-  await new Promise((r) => setTimeout(r, 200));
+  });
+  assert.equal(streamed.json().code, "FILE_TOO_LARGE");
   assert.deepEqual(stored(conv.id), []);
 });
 
@@ -142,6 +140,21 @@ test("au plus 10 fichiers en attente ; retrait d'une puce en attente seulement",
   assert.equal((await upload(conv.id, "f10.txt", Buffer.from("x"))).statusCode, 201);
   db.prepare("UPDATE conversation_files SET message_id = 'm' WHERE id = ?").run(ids[1]!);
   assert.equal((await del(conv.id, ids[1]!)).json().code, "FILE_NOT_FOUND");
+});
+
+test("dépôts simultanés : 10 au plus ; retrait refusé si le fichier ne peut pas partir", async () => {
+  const conv = createConversation("simultanés", "direct");
+  const all = await Promise.all(Array.from({ length: 11 }, (_, i) => upload(conv.id, `p${i}.txt`, Buffer.from("x"))));
+  assert.deepEqual(all.map((r) => r.statusCode).sort(), [...Array(10).fill(201), 409]);
+  assert.equal(stored(conv.id).length, 10);
+  chmodSync(storedDir(conv.id), 0o500);
+  try {
+    const res = await app.inject({ method: "DELETE", url: `/api/conversations/${conv.id}/files/${all.find((r) => r.statusCode === 201)!.json().file.id}` });
+    assert.equal(res.json().code, "STORAGE_REFUSED");
+  } finally {
+    chmodSync(storedDir(conv.id), 0o700);
+  }
+  assert.equal((await list(conv.id)).json().files.length, 10);
 });
 
 test("quota : 200 Mo par discussion, refus 413 QUOTA_EXCEEDED", async () => {

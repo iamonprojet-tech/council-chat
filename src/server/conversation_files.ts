@@ -66,6 +66,7 @@ class Refused extends Error {
 const typeRefused = () => new Refused(415, "FILE_TYPE_REFUSED", "Type refusé (pdf, txt, md, csv, png, jpg, docx, xlsx)");
 const tooLarge = () => new Refused(413, "FILE_TOO_LARGE", "Fichier trop gros (20 Mo maximum)");
 const quotaFull = () => new Refused(413, "QUOTA_EXCEEDED", "Espace des pièces jointes plein");
+const tooMany = () => new Refused(409, "TOO_MANY_FILES", `${MAX_PENDING_FILES} fichiers au plus par message`);
 
 /** Nom affichable sûr : ni séparateur, ni `..`, ni contrôle, ni bidi, ni balise, longueur bornée. */
 export function cleanFileName(raw: string): string {
@@ -95,7 +96,10 @@ function checked(ext: string, size: { n: number }) {
     let markerSeen = marker === "";
     for await (const chunk of source) {
       size.n += chunk.length;
-      if (size.n > MAX_FILE_BYTES) throw tooLarge();
+      // Au-delà de la limite, on draine sans écrire (la réponse 413 peut encore
+      // partir) ; on ne coupe la connexion qu'au-delà de 4 fois la limite.
+      if (size.n > 4 * MAX_FILE_BYTES) throw tooLarge();
+      if (size.n > MAX_FILE_BYTES) continue;
       if (head.length < sig.length) {
         head = Buffer.concat([head, chunk.subarray(0, sig.length - head.length)]);
         if (head.length === sig.length && !sig.every((b, i) => head[i] === b)) throw typeRefused();
@@ -111,6 +115,7 @@ function checked(ext: string, size: { n: number }) {
       }
       yield chunk;
     }
+    if (size.n > MAX_FILE_BYTES) throw tooLarge();
     if (size.n === 0) throw new Refused(400, "FILE_EMPTY", "Fichier vide");
     if (head.length < sig.length || !markerSeen) throw typeRefused();
     if (decoder) try { decoder.decode(); } catch { throw typeRefused(); }
@@ -136,6 +141,10 @@ function fail(reply: FastifyReply, status: number, code: string, error: string) 
 
 function publicFile(r: FileRow) {
   return { id: r.id, name: r.original_name, type: r.mime, size: r.size, created_at: r.created_at, message_id: r.message_id };
+}
+
+function pendingCount(convId: string): number {
+  return (db.prepare("SELECT COUNT(*) AS n FROM conversation_files WHERE conversation_id = ? AND message_id IS NULL").get(convId) as { n: number }).n;
 }
 
 /** Octets encore disponibles pour cette discussion (et sous le plafond global). */
@@ -168,8 +177,7 @@ export function registerConversationFileRoutes(app: FastifyInstance): void {
       const dot = name.lastIndexOf(".");
       const ext = dot > 0 ? name.slice(dot + 1).toLowerCase() : "";
       if (!MIME[ext]) return fail(reply, 415, "FILE_TYPE_REFUSED", "Type refusé (pdf, txt, md, csv, png, jpg, docx, xlsx)");
-      const pending = db.prepare("SELECT COUNT(*) AS n FROM conversation_files WHERE conversation_id = ? AND message_id IS NULL").get(id) as { n: number };
-      if (pending.n >= MAX_PENDING_FILES) return fail(reply, 409, "TOO_MANY_FILES", `${MAX_PENDING_FILES} fichiers au plus par message`);
+      if (pendingCount(id) >= MAX_PENDING_FILES) return fail(reply, 409, "TOO_MANY_FILES", tooMany().message);
       if (declared > quotaLeft(id)) return fail(reply, 413, "QUOTA_EXCEEDED", "Espace des pièces jointes plein");
 
       const row: FileRow = {
@@ -184,7 +192,9 @@ export function registerConversationFileRoutes(app: FastifyInstance): void {
         const size = { n: 0 };
         await pipeline(req.body as Readable, checked(ext, size), fh.createWriteStream());
         row.size = size.n;
-        // Relu après écriture : deux dépôts simultanés, ou corps sans Content-Length.
+        // Relus après écriture, sans await jusqu'à l'insertion : dépôts simultanés,
+        // ou corps sans Content-Length.
+        if (pendingCount(id) >= MAX_PENDING_FILES) throw tooMany();
         if (row.size > quotaLeft(id)) throw quotaFull();
         db.prepare(
           "INSERT INTO conversation_files (id,conversation_id,message_id,original_name,storage_name,mime,size,created_at) VALUES (?,?,?,?,?,?,?,?)",
@@ -208,10 +218,16 @@ export function registerConversationFileRoutes(app: FastifyInstance): void {
     scope.delete("/api/conversations/:id/files/:fileId", async (req, reply) => {
       const { id, fileId } = req.params as { id: string; fileId: string };
       const row = db.prepare(
-        "DELETE FROM conversation_files WHERE id = ? AND conversation_id = ? AND message_id IS NULL RETURNING storage_name",
+        "SELECT storage_name FROM conversation_files WHERE id = ? AND conversation_id = ? AND message_id IS NULL",
       ).get(fileId, id) as { storage_name: string } | undefined;
       if (!row) return fail(reply, 404, "FILE_NOT_FOUND", "Fichier introuvable ou déjà envoyé");
-      try { unlinkSync(join(conversationDir(id), row.storage_name)); } catch { /* ligne retirée : fichier resté sans effet */ }
+      try {
+        unlinkSync(join(conversationDir(id), row.storage_name));
+      } catch (e) {
+        // La ligne reste (et compte dans le quota) tant que le fichier n'est pas parti.
+        if ((e as NodeJS.ErrnoException).code !== "ENOENT") return fail(reply, 500, "STORAGE_REFUSED", "Stockage refusé");
+      }
+      db.prepare("DELETE FROM conversation_files WHERE id = ?").run(fileId);
       return { ok: true };
     });
   });
