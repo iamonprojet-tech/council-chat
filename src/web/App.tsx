@@ -957,6 +957,7 @@ export function App(): React.ReactElement {
       pushActivity({ kind: "system", text: "discussion stoppée" });
       void reloadUsage();
     } else if (e.type === "error") {
+      scheduleConnectorHealthRefresh();
       pushAlert(e.message);
       playErrorSound();
       pushActivity({ kind: "error", text: e.detail ? `${e.message} Détail technique : ${e.detail}` : e.message });

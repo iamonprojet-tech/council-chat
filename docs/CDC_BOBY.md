@@ -5802,3 +5802,7 @@ Les deux rendus du fil relisent les métadonnées persistées par discussion et 
 ### 17 octobre 2026 — L02 : fiches du catalogue accessibles
 
 Cartes activables au clavier, dialogue v3 avec Échap et retour du focus, remise à zéro des champs à chaque fermeture/ouverture. Reproduction navigateur avant correction et parcours dédiés sur base jetable ; preuves dans le dossier local audit/lot1/L02. Gates globales consignées séparément, aucun déploiement.
+## Session 17-octobre : débat avec au moins deux avis (audit L35)
+
+- Branche `fix/audit-l1-l35-20261017` : après admission et filtrage, moins de deux IA arrête le débat avant tout appel ; le refus propose explicitement « Chacun répond », sans bascule automatique. Après le premier tour, moins de deux réponses terminées et non vides arrête critiques et synthèse ; seuls les avis effectivement reçus participent à la suite.
+- L'interface relit la disponibilité des IA après un refus de débat. Tests déterministes sur connecteurs simulés et parcours navigateur contre une base de laboratoire neuve ; aucune inférence fournisseur réelle, aucune publication en production.

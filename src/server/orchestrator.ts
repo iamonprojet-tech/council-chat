@@ -1026,9 +1026,14 @@ async function runDebate(
   const { conversationId, text } = input;
   const question: ChatTurn = { role: "user", name: "Vous", content: text };
 
+  if (participants.length < 2) {
+    emit({ type: "error", conversationId, message: "Débat non lancé : il faut au moins deux IA disponibles. Aucun appel IA lancé. Pour une réponse simple, choisissez « Chacun répond » avec la seule IA disponible, puis renvoyez votre demande." });
+    return;
+  }
+
   // --- Round 1 : réponses indépendantes ---
   emit({ type: "round.start", round: 1, label: "Round 1 — réponses indépendantes", totalAgents: participants.length });
-  const r1 = await Promise.all(
+  const firstReplies = await Promise.all(
     participants.map((c) =>
       runConnector(
         c,
@@ -1042,6 +1047,12 @@ async function runDebate(
     ),
   );
   if (signal?.aborted) return;
+  const r1 = firstReplies.filter(m => m.status === "done" && m.content.trim().length > 0);
+  if (r1.length < 2) {
+    emit({ type: "error", conversationId, message: "Débat interrompu : moins de deux avis reçus. Aucune critique ni synthèse lancée. Les réponses reçues restent dans le fil. Pour une réponse simple, choisissez « Chacun répond » avec une IA disponible." });
+    return;
+  }
+  participants = participants.filter(c => r1.some(m => m.author_id === c.id));
 
   // P2 (frontier) — Consensus Star Chamber : lecture structurelle des positions
   // du round 1 (module consensus.ts, jusqu'ici mort). Purement ADDITIF (une
