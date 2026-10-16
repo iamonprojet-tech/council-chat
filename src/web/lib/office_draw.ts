@@ -7,7 +7,7 @@
 // accessoires sont mis en cache ; chaque image ne redessine que ce qui vit.
 
 import { runs, type Frame, type Grid, type Pose } from "./pixel_avatars.ts";
-import { SPRITE_W } from "./pixel_composer.ts";
+import { SPRITE_W, isSeated } from "./pixel_composer.ts";
 import { DESKS, SCENE_H as H, SCENE_W as W, type Season } from "./office_scene.ts";
 
 /** Ce que le dessin utilise du contexte 2D (un faux suffit aux tests). */
@@ -385,11 +385,10 @@ function blit(R: R, g: Grid, x: number, y: number, h: number): void {
 /**
  * Personnage 18 × 32 (pixel_composer) calé sur une place prévue pour l'ancien 16 × 24 : même centre,
  * buste assis à la même hauteur, pieds au même sol ; `h` (hauteur visible de l'ancien) garde la coupe
- * sous la table. L'ancien dessin (« Vous ») est recopié tel quel, décalé d'autant.
+ * sous la table.
  */
 function figure(R: R, a: DrawAgent, g: Grid): void {
-  if (g[0].length < SPRITE_W) return blit(R, g, 1, 9, a.h);
-  const top = a.frame === 3 || a.frame === 4 ? 2 : 0;
+  const top = isSeated(a.frame) ? 2 : 0;
   blit(R, g, 0, top, a.h + 9 - top);
 }
 
@@ -398,8 +397,8 @@ function figure(R: R, a: DrawAgent, g: Grid): void {
 function drawAgent(ctx: Ctx, R: R, cache: SceneCache, a: DrawAgent, t: number | null): void {
   const x = Math.round(a.x), y = Math.round(a.y);
   const g = a.sprite(a.pose, a.frame);
-  // Halo et anneau au centre du dessin : 18 × 32 dessiné de y − 9, ou l'ancien 16 × 24 (« Vous »).
-  const cx = x + 8, cy = g[0].length === SPRITE_W ? y + 6 : y + 12;
+  // Halo et anneau au centre du dessin 18 × 32, dessiné de y − 9.
+  const cx = x + 8, cy = y + 6;
   // halo de la couleur de l'IA, plus marqué si elle est sélectionnée, en un seul remplissage
   ctx.globalAlpha = a.selected ? 0.5 : 0.28;
   ctx.fillStyle = a.color;

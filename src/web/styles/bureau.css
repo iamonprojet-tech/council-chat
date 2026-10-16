@@ -118,7 +118,7 @@
 .v2-av-ed h2 { margin: 0 0 14px; font: 600 16px/1.3 var(--sans); }
 .v2-av-ed__body { display: grid; grid-template-columns: 120px 1fr; gap: 20px; }
 .v2-av-ed__preview { display: grid; place-items: center; background: var(--surface-2); border-radius: 10px; padding: 12px; align-self: start; }
-.v2-av-ed__preview svg { width: 96px; height: 144px; image-rendering: pixelated; }
+.v2-av-ed__preview svg { width: 108px; height: 192px; image-rendering: pixelated; }
 .v2-av-ed__row { border: 0; margin: 0 0 12px; padding: 0; display: flex; flex-wrap: wrap; gap: 6px; }
 .v2-av-ed__row legend { padding: 0; margin-bottom: 6px; font-size: 12.5px; color: var(--fg-muted); }
 .bclaude--v2 .v2-swatch { width: 28px; height: 28px; padding: 2px; border-radius: 50%; border: 0; background: var(--surface); box-shadow: 0 0 0 1px var(--border-strong); }

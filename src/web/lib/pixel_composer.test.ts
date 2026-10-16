@@ -1,11 +1,11 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { CAST, OUTLINE, PORTRAIT_H, SPRITE_H, SPRITE_W, WALK, hexOf, portrait, shades, sprite } from "./pixel_composer.ts";
+import { CAST, OUTLINE, PORTRAIT_H, READ, SPRITE_H, SPRITE_W, TYPE, WALK, hexOf, isSeated, portrait, shades, sprite } from "./pixel_composer.ts";
 import { LOOKS, type Frame, type LookKey, type Pose } from "./pixel_avatars.ts";
 
 const KEYS = Object.keys(LOOKS) as LookKey[];
-const POSES: Pose[] = ["front", "back"];
-const FRAMES: Frame[] = [0, 1, 2, 3, 4, 5];
+const POSES: Pose[] = ["front", "back", "side"];
+const FRAMES: Frame[] = [0, 1, 2, 3, 4, 5, 6, 7, 8, 9];
 const rowFilled = (g: ReturnType<typeof sprite>, y: number): boolean => g[y].some(Boolean);
 const firstRow = (g: ReturnType<typeof sprite>): number => g.findIndex((r) => r.some(Boolean));
 
@@ -29,7 +29,7 @@ test("tête de face : 10 px de peau en 3 tons, contour autour", () => {
     const g = sprite(key, "front", 0);
     // Sous les yeux, la ligne 11 de la tête : colonnes 4 à 13, rien que de la peau (cheveux longs exceptés).
     const row = g[11].slice(4, 14);
-    if (CAST[key].hair !== "frame") assert.ok(row.every((c) => c !== null && skin.includes(c)), `${key} : ${row.join(" ")}`);
+    if (!["bob", "curlylong"].includes(CAST[key].hair) && !CAST[key].beard) assert.ok(row.every((c) => c !== null && skin.includes(c)), `${key} : ${row.join(" ")}`);
     const tones = new Set(g.slice(4, 17).flatMap((r) => r.slice(4, 14)).filter((c) => c !== null && skin.includes(c)));
     assert.equal(tones.size, 3, `${key} : tons de peau`);
     // Le contour borde la silhouette : à gauche de la première case pleine de chaque ligne.
@@ -78,12 +78,70 @@ test("marche : 4 images distinctes, un pied levé d'1 px, puis le rebond d'1 px"
   assert.deepEqual(bob[31], stand[31], "les pieds restent au sol");
 });
 
-test("assis : buste sans jambes ; frappe : bras repliés", () => {
+test("assis : buste sans jambes ; frappe en 3 images, lecture en 2, debout", () => {
+  assert.deepEqual([TYPE, READ], [[4, 6, 7], [8, 9]]);
+  assert.deepEqual(FRAMES.filter(isSeated), [3, 4, 6, 7]);
   for (const pose of POSES) {
     const seated = sprite("codex", pose, 3);
     assert.ok(rowFilled(seated, 24) && !rowFilled(seated, 27), pose);
-    assert.notDeepEqual(sprite("codex", pose, 4), seated);
+    const typing = TYPE.map((f) => sprite("codex", pose, f));
+    assert.equal(new Set([seated, ...typing].map((g) => JSON.stringify(g))).size, 4, `${pose} : 3 images de frappe`);
+    assert.ok(typing.every((g) => !rowFilled(g, 27)), pose);
   }
+  const reading = READ.map((f) => sprite("grok", "front", f));
+  assert.notDeepEqual(reading[0], reading[1]);
+  for (const g of reading) {
+    assert.ok(rowFilled(g, 31), "debout");
+    assert.ok(g.slice(19, 24).flatMap((r) => r.slice(5, 13)).filter((c) => c === "#faf8f4").length >= 8, "page ouverte devant la poitrine");
+  }
+});
+
+const has = (g: ReturnType<typeof sprite>, x: number, y: number, hex: string): boolean => g[y][x] === hex.toLowerCase();
+const hairOf = (k: LookKey): string => hexOf(CAST[k].hairc);
+
+test("nos signes, repris de LOOKS : chacune les retrouve de face, de dos et de profil", () => {
+  for (const k of KEYS) assert.equal(CAST[k].hair, LOOKS[k].style, k);
+  for (const pose of POSES) {
+    const g = (k: LookKey): ReturnType<typeof sprite> => sprite(k, pose, 0);
+    const flat = (k: LookKey): string[] => g(k).flat().filter((c): c is string => c !== null);
+    // Casque de Codex : écouteurs orange ; bonnet de l'IA locale à sa couleur.
+    assert.ok(flat("codex").includes("#c9573a"), `${pose} : casque`);
+    assert.ok(flat("locale").includes(LOOKS.locale.color.toLowerCase()), `${pose} : bonnet`);
+    // Chignon de Claude au-dessus du crâne.
+    assert.ok(g("claude").slice(0, 2).some((r) => r.includes(hairOf("claude"))), `${pose} : chignon`);
+  }
+  for (const pose of ["front", "back"] as const) {
+    const g = sprite("gemini", pose, 0);
+    assert.ok(has(g, 2, 2, hairOf("gemini")) && has(g, 15, 2, hairOf("gemini")), `${pose} : deux macarons`);
+    const kimi = sprite("kimi", pose, 0);
+    const tones = shades(CAST.kimi.hairc).map(hexOf);
+    assert.ok([kimi[13][3], kimi[13][14]].every((c) => tones.includes(c as string)), `${pose} : carré jusqu'au menton`);
+  }
+  for (const k of ["deepseek", "grok"] as const) assert.ok(has(sprite(k, "front", 0), 8, 16, hairOf(k)) && has(sprite(k, "side", 0), 11, 16, hairOf(k)), `${k} : barbe`);
+  assert.ok(has(sprite("locale", "front", 0), 8, 21, LOOKS.locale.pants), "salopette");
+  assert.ok(has(sprite("claude", "side", 0), 13, 9, hexOf(shades(CAST.claude.hairc)[2])), "lunettes de profil");
+});
+
+test("silhouettes : sept têtes différentes ; Codex et l'IA locale nettement distinctes", () => {
+  const mask = (k: LookKey): string => sprite(k, "front", 0).slice(0, 18).map((r) => r.map((c) => (c ? 1 : 0)).join("")).join("/");
+  assert.equal(new Set(KEYS.map(mask)).size, KEYS.length);
+  const a = sprite("codex", "front", 0), b = sprite("locale", "front", 0);
+  const diff = a.flatMap((r, y) => r.filter((c, x) => c !== b[y][x])).length;
+  assert.ok(diff >= 150, `${diff} pixels différents`);
+});
+
+test("profil : un seul œil, le nez en avant, pas un miroir de la face", () => {
+  for (const k of KEYS) {
+    const side = sprite(k, "side", 0), front = sprite(k, "front", 0);
+    const skin = shades(CAST[k].skin).map(hexOf);
+    const pupils = side[9].filter((c, x) => c === hexOf(OUTLINE) && x > 5 && x < 14).length;
+    assert.equal(pupils, 1, `${k} : un œil`);
+    assert.ok(side[10][14] !== null && skin.includes(side[10][14] as string), `${k} : nez`);
+    assert.notDeepEqual(side, front.map((r) => [...r].reverse()), k);
+    assert.notDeepEqual(side, front, k);
+  }
+  // Marche de profil : jambes en ciseaux, 4 images distinctes.
+  assert.equal(new Set(WALK.map((f) => JSON.stringify(sprite("kimi", "side", f)))).size, 4);
 });
 
 test("portrait tiré du même tampon que le personnage assis de face, mis en cache", () => {

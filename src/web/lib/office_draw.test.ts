@@ -1,8 +1,8 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { drawScene, pixelScale, sceneCache, sceneFps, type Ctx, type DrawAgent, type SceneCache, type SceneConfig } from "./office_draw.ts";
-import { LOOKS, figure } from "./pixel_avatars.ts";
 import { sprite } from "./pixel_composer.ts";
+import { DEFAULT_AVATAR, avatarFigure } from "./user_avatar.ts";
 
 /**
  * Faux contexte 2D qui journalise chaque appel de dessin avec l'état du contexte. Un calque recopié
@@ -81,7 +81,7 @@ const lab = (over: Partial<SceneConfig> = {}): SceneConfig => cfg({
     agent({ id: "gemini", color: "#2F8077", sprite: (p, f) => sprite("gemini", p, f), x: 104, y: 158, pose: "front", frame: 0, h: 24, chairBack: false, hourglass: true }),
     agent({ id: "deepseek", color: "#5560A8", sprite: (p, f) => sprite("deepseek", p, f), x: 412, y: 82, pose: "front", frame: 3, h: 16, chairBack: false, mug: true }),
     agent({ id: "grok", color: "#55555F", sprite: (p, f) => sprite("grok", p, f), x: 236, y: 104, frame: 3 }),
-    agent({ id: "vous:{}", color: "#C4714F", sprite: (p, f) => figure(LOOKS.locale, p, f), x: 64, y: 62, pose: "front", frame: 3, h: 15, chairBack: false }),
+    agent({ id: "vous:{}", color: "#C4714F", sprite: (p, f) => avatarFigure(DEFAULT_AVATAR, p, f), x: 64, y: 62, pose: "front", frame: 3, h: 15, chairBack: false }),
   ],
   ...over,
 });
@@ -113,10 +113,10 @@ test("saisons, accessoires d'état, sélection et silhouette inconnue", () => {
   assert.ok(states.includes("#6e4630"), "tasse de café");
   assert.ok(states.includes("#e6c07a"), "sablier");
   assert.ok(states.includes("|0.45|"), "silhouette estompée");
-  // Anneau de sélection centré sur le personnage 18 × 32 (dessiné de y − 9), sur l'ancien dessin pour « Vous ».
+  // Anneau de sélection centré sur le personnage 18 × 32 (dessiné de y − 9), « Vous » compris.
   assert.ok(states.includes("\nI52,212|"), "anneau du personnage v3");
-  const you = draw({ agents: [agent({ id: "vous:{}", sprite: (p, f) => figure(LOOKS.locale, p, f), selected: true })] }, 900);
-  assert.ok(you.includes("\nI52,218|"), "anneau de « Vous »");
+  const you = draw({ agents: [agent({ id: "vous:{}", sprite: (p, f) => avatarFigure(DEFAULT_AVATAR, p, f), selected: true })] }, 900);
+  assert.ok(you.includes("\nI52,212|"), "anneau de « Vous »");
   const mug = { agents: [agent({ mug: true })] };
   assert.ok(!draw(mug, null).includes("rgba(255,255,255,.8)") && draw(mug, 900).includes("rgba(255,255,255,.8)"), "vapeur seulement animée");
 });
@@ -130,7 +130,7 @@ test("le cache ne change jamais l'image : chaque image égale un rendu sans cach
     [lab({ season: "noel" }), 3000], [lab({ season: "noel" }), 3600], [lab({ season: "noel" }), 3700],
     [lab({ agents: lab().agents.map((a, i) => (i === 0 ? { ...a, selected: true } : i === 1 ? { ...a, dim: true } : a)) }), 4000],
     [lab({ agents: lab().agents.map((a) => (a.id === "codex" ? { ...a, selected: true } : a)) }), 4000],
-    [lab({ agents: lab().agents.map((a) => (a.id.startsWith("vous") ? { ...a, id: "vous:{\"hair\":2}", sprite: (p, f) => figure(LOOKS.kimi, p, f) } : a)) }), 4000],
+    [lab({ agents: lab().agents.map((a) => (a.id.startsWith("vous") ? { ...a, id: "vous:{\"hair\":2}", sprite: (p, f) => avatarFigure({ ...DEFAULT_AVATAR, hair: 2 }, p, f) } : a)) }), 4000],
     [lab({ agents: lab().agents.map((a) => (a.id === "kimi" ? { ...a, x: 120.4, y: 262, pose: "front", frame: 1, h: 24, chairBack: false } : a)) }), 4030],
     [lab(), null], [lab(), null], [lab({ night: true }), null],
   ];

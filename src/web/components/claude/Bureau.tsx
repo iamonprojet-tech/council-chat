@@ -12,7 +12,7 @@ import { onServerEvent, onServerReconnect } from "../../lib/ws.ts";
 import { coalesce, liveTopic } from "../../lib/live_refresh.ts";
 import { AIAvatar } from "../PixelAvatar.tsx";
 import { LOOKS, runs, type Grid, type LookKey } from "../../lib/pixel_avatars.ts";
-import { PORTRAIT_H, SPRITE_W, portrait, sprite } from "../../lib/pixel_composer.ts";
+import { PORTRAIT_H, SPRITE_H, SPRITE_W, portrait, sprite } from "../../lib/pixel_composer.ts";
 import { avatarFigure, avatarPortrait, loadAvatar, randomAvatar, saveAvatar, HAIRS, SKINS, STYLES, TOPS, YOU_COLOR, type UserAvatar } from "../../lib/user_avatar.ts";
 import { CHEF_SPOT, SEASON_LABEL, assignSpots, isWalking, moveTo, pct, poseAt, seasonOf, spriteBox, SCENE_H, SCENE_W, type Motion, type Place, type Spot } from "../../lib/office_scene.ts";
 import { drawScene, pixelScale, sceneCache, sceneFps, type DrawAgent, type MakeLayer, type SceneCache, type SceneConfig } from "../../lib/office_draw.ts";
@@ -338,7 +338,7 @@ function OfficeScene(props: SceneProps): React.ReactElement {
       return m !== undefined && x >= m.spot.x - 4 && x <= m.spot.x + 20 && y >= m.spot.y - 9 && y <= m.spot.y + 26;
     });
     if (hit) props.onSelect(hit.key);
-    else if (x >= CHEF_SPOT.x - 4 && x <= CHEF_SPOT.x + 20 && y >= CHEF_SPOT.y && y <= CHEF_SPOT.y + 24) props.onChef();
+    else if (x >= CHEF_SPOT.x - 4 && x <= CHEF_SPOT.x + 20 && y >= CHEF_SPOT.y - 9 && y <= CHEF_SPOT.y + 24) props.onChef();
   };
 
   const ref = (key: string, part: "tag" | "bub") => (el: HTMLElement | null): void => {
@@ -531,7 +531,7 @@ function AvatarEditor({ initial, onSave, onClose }: AvatarEditorProps): React.Re
       <div ref={box} className="v2-av-ed" role="dialog" aria-modal="true" aria-labelledby="v2-av-ed-h">
         <h2 id="v2-av-ed-h">Modifier mon avatar</h2>
         <div className="v2-av-ed__body">
-          <div className="v2-av-ed__preview"><PixelSvg grid={avatarFigure(a, "front", 0)} w={16} h={24} /></div>
+          <div className="v2-av-ed__preview"><PixelSvg grid={avatarFigure(a, "front", 0)} w={SPRITE_W} h={SPRITE_H} /></div>
           <div>
             {swatches("Teint", SKINS, a.skin, (skin) => setA({ ...a, skin }))}
             {swatches("Cheveux", HAIRS, a.hair, (hair) => setA({ ...a, hair }))}
@@ -641,7 +641,7 @@ export default function Bureau({ connectors, onOpen, onInbox }: BureauProps): Re
       </div>
       {mode === "list" && (
         <p className="v2-office-note v2-office-note--list">
-          <span className="v2-me-av" aria-hidden="true"><PixelSvg grid={avatarPortrait(avatar)} w={14} h={15} /></span>
+          <span className="v2-me-av" aria-hidden="true"><PixelSvg grid={avatarPortrait(avatar)} w={SPRITE_W} h={PORTRAIT_H} /></span>
           <span>Vous êtes le chef de ce bureau.</span>
           <button type="button" className="v2-link" onClick={() => setEditing(true)}>Modifier mon avatar</button>
         </p>

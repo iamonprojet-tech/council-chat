@@ -1,14 +1,12 @@
 // Avatars pixel art des IA (interface v2), portés de la maquette validée
-// (design-v2/assets/pixel.js) : personnages dessinés pixel par pixel sur une
-// grille de 16 × 24, contour automatique, ombrage à droite. Aucun asset externe.
+// (design-v2/assets/pixel.js) : couleurs, coiffure et signes de chaque IA. Le
+// dessin (18 × 32) est fait par lib/pixel_composer.ts. Aucun asset externe.
 
 export type Cell = string | null;
 export type Grid = Cell[][];
 export type Pose = "front" | "back" | "side";
-/** 0 debout, 1 et 2 marche, 3 assis (sans jambes), 4 frappe au clavier, 5 rebond de la marche. */
-export type Frame = 0 | 1 | 2 | 3 | 4 | 5;
-
-export const OUT = "#2a2320";
+/** 0 debout, 1 et 2 marche, 3 assis (sans jambes), 4, 6 et 7 frappe au clavier, 5 rebond de la marche, 8 et 9 lecture. */
+export type Frame = 0 | 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 | 9;
 
 export type Style = "bun" | "short" | "twobuns" | "curly" | "bob" | "beanie" | "curlylong" | "pixie";
 type Accessory = "glasses" | "headphones" | "beard" | "overalls";
@@ -37,106 +35,6 @@ export const LOOKS = {
 } satisfies Record<string, Look>;
 
 export type LookKey = keyof typeof LOOKS;
-
-export const grid = (w: number, h: number): Grid => Array.from({ length: h }, () => Array<Cell>(w).fill(null));
-
-export function rect(g: Grid, x: number, y: number, w: number, h: number, c: Cell): void {
-  for (let j = y; j < y + h; j++) for (let i = x; i < x + w; i++) if (g[j] && i >= 0 && i < g[0].length) g[j][i] = c;
-}
-
-export function px(g: Grid, x: number, y: number, c: Cell): void {
-  if (g[y] && x >= 0 && x < g[0].length) g[y][x] = c;
-}
-
-/** Contour : toute case vide qui touche une case pleine prend la couleur `c`. */
-export function outline(g: Grid, c: string = OUT): Grid {
-  const h = g.length, w = g[0].length, o = grid(w, h);
-  for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
-    if (g[y][x]) { o[y][x] = g[y][x]; continue; }
-    if ([[1, 0], [-1, 0], [0, 1], [0, -1]].some(([dx, dy]) => g[y + dy]?.[x + dx])) o[y][x] = c;
-  }
-  return o;
-}
-
-function hair(g: Grid, L: Look, back: boolean): void {
-  const H = L.hair, S = L.hairS;
-  const full = (): void => { rect(g, 4, 2, 8, 9, H); rect(g, 11, 3, 1, 8, S); };
-  switch (L.style) {
-    case "bun":
-      rect(g, 6, 0, 4, 2, H); px(g, 9, 0, S); px(g, 9, 1, S);
-      if (back) { full(); px(g, 7, 9, S); px(g, 8, 9, S); break; }
-      rect(g, 4, 2, 8, 2, H); rect(g, 4, 4, 2, 1, H); rect(g, 10, 4, 2, 1, S); rect(g, 4, 5, 1, 4, H); rect(g, 11, 5, 1, 4, S); px(g, 11, 2, S); px(g, 11, 3, S);
-      break;
-    case "short":
-      if (back) { rect(g, 4, 2, 8, 8, H); rect(g, 11, 3, 1, 7, S); break; }
-      rect(g, 4, 2, 8, 2, H); rect(g, 5, 4, 4, 1, H); rect(g, 4, 4, 1, 2, H); rect(g, 11, 3, 1, 3, S);
-      break;
-    case "twobuns":
-      rect(g, 2, 1, 3, 3, H); rect(g, 11, 1, 3, 3, S);
-      if (back) { full(); break; }
-      rect(g, 4, 2, 8, 2, H); rect(g, 4, 4, 1, 5, H); rect(g, 11, 4, 1, 5, S); rect(g, 5, 4, 2, 1, H); px(g, 10, 4, S);
-      break;
-    case "curly":
-      [4, 6, 8, 10].forEach((x) => px(g, x, 1, H)); px(g, 11, 1, S);
-      if (back) { rect(g, 3, 2, 10, 8, H); rect(g, 12, 3, 1, 7, S); px(g, 5, 4, S); px(g, 8, 6, S); px(g, 10, 3, S); break; }
-      rect(g, 4, 2, 8, 2, H); rect(g, 3, 3, 1, 4, H); rect(g, 12, 3, 1, 4, S); px(g, 5, 4, H); px(g, 7, 4, H); px(g, 9, 4, H); px(g, 10, 4, S);
-      break;
-    case "bob":
-      if (back) { rect(g, 3, 2, 10, 9, H); rect(g, 12, 3, 1, 8, S); rect(g, 3, 10, 10, 1, S); break; }
-      rect(g, 4, 2, 8, 2, H); rect(g, 5, 4, 6, 1, H); rect(g, 3, 3, 2, 8, H); rect(g, 11, 3, 2, 8, S); px(g, 5, 5, H); px(g, 10, 5, S);
-      break;
-    case "beanie":
-      px(g, 7, 0, L.hatS!); px(g, 8, 0, L.hatS!);
-      rect(g, 4, 1, 8, 3, L.hat!); rect(g, 11, 1, 1, 3, L.hatS!); rect(g, 4, 4, 8, 1, L.hatS!);
-      if (back) { rect(g, 4, 5, 8, 5, H); rect(g, 11, 5, 1, 5, S); break; }
-      px(g, 4, 5, H); px(g, 11, 5, S);
-      break;
-    case "curlylong":
-      if (back) { rect(g, 2, 1, 12, 12, H); rect(g, 12, 2, 2, 11, S); [3, 6, 9].forEach((x) => px(g, x, 12, null)); px(g, 5, 4, S); px(g, 9, 7, S); break; }
-      rect(g, 3, 1, 10, 3, H); rect(g, 12, 1, 1, 3, S); px(g, 2, 2, H); px(g, 13, 2, S);
-      rect(g, 2, 3, 2, 10, H); rect(g, 12, 3, 2, 10, S); rect(g, 4, 4, 3, 1, H); px(g, 9, 4, H); px(g, 10, 4, S); px(g, 11, 4, S);
-      [2, 13].forEach((x) => px(g, x, 12, null));
-      break;
-    case "pixie":
-      if (back) { rect(g, 4, 2, 8, 8, H); rect(g, 11, 3, 1, 7, S); break; }
-      rect(g, 4, 2, 8, 2, H); rect(g, 4, 4, 4, 1, H); rect(g, 4, 5, 1, 2, H); rect(g, 11, 3, 1, 3, S); px(g, 10, 4, S);
-      break;
-  }
-}
-
-/** Personnage d'après une apparence ; `detail` dessine le col, de face seulement. */
-export function figure(L: Look, pose: Pose, frame: Frame, detail?: (g: Grid) => void): Grid {
-  const g = grid(16, 24);
-  const back = pose === "back";
-  // tête
-  rect(g, 5, 4, 6, 7, L.skin); rect(g, 10, 5, 1, 6, L.skinS);
-  px(g, 4, 7, L.skin); px(g, 11, 7, L.skinS);
-  rect(g, 7, 11, 2, 1, L.skinS);
-  // corps
-  rect(g, 5, 12, 6, 6, L.top); rect(g, 10, 12, 1, 6, L.topS);
-  rect(g, 4, 13, 1, 4, L.top); rect(g, 11, 13, 1, 4, L.topS);
-  const typing = frame === 4;
-  if (!typing) { px(g, 4, 17, L.skin); px(g, 11, 17, L.skinS); }
-  if (L.acc.includes("overalls") && !back) { rect(g, 6, 13, 4, 5, L.pants); px(g, 6, 12, L.pants); px(g, 9, 12, L.pants); px(g, 7, 14, "#c9a46a"); }
-  if (detail && !back) detail(g);
-  if (frame !== 3 && frame !== 4) {
-    rect(g, 5, 18, 6, 1, L.pants);
-    const lift = frame === 1 ? [0, 1] : frame === 2 ? [1, 0] : [0, 0];
-    rect(g, 5, 19, 2, 2 - lift[0], L.pants); rect(g, 9, 19, 2, 2 - lift[1], L.pants);
-    rect(g, 5, 21 - lift[0], 2, 1, L.shoes); rect(g, 9, 21 - lift[1], 2, 1, L.shoes);
-  }
-  // visage
-  if (!back) {
-    px(g, 6, 7, OUT); px(g, 9, 7, OUT);
-    px(g, 7, 9, L.skinS); px(g, 8, 9, L.skinS);
-    if (L.acc.includes("glasses")) { const f = "#6b5446"; [5, 6, 7, 8, 9, 10].forEach((x) => px(g, x, 6, f)); px(g, 5, 7, f); px(g, 7, 7, f); px(g, 8, 7, f); px(g, 10, 7, f); px(g, 6, 7, OUT); px(g, 9, 7, OUT); }
-    if (L.acc.includes("beard")) { rect(g, 5, 9, 6, 2, L.hair); rect(g, 10, 9, 1, 2, L.hairS); px(g, 7, 9, L.skinS); px(g, 8, 9, L.skinS); }
-  }
-  hair(g, L, back);
-  if (L.acc.includes("headphones")) { rect(g, 4, 1, 8, 1, "#5a5f68"); rect(g, 3, 2, 1, 4, "#5a5f68"); rect(g, 12, 2, 1, 4, "#454a52"); rect(g, 3, 6, 1, 3, "#c9573a"); rect(g, 12, 6, 1, 3, "#a8452d"); }
-  if (typing) { rect(g, 4, 13, 1, 3, L.top); rect(g, 11, 13, 1, 3, L.topS); }
-  return outline(g);
-}
 
 /** Plages horizontales d'une même couleur : un `<rect>` par plage. */
 export function runs(g: Grid): Array<{ x: number; y: number; w: number; fill: string }> {
