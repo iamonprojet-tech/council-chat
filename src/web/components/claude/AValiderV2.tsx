@@ -903,7 +903,7 @@ export function AValiderV2({ onOpen, stack = false }: AValiderV2Props): React.Re
               <SegmentedControl aria-label="Filtrer les demandes" onChange={pick} options={filters} value={tab} />
               {err && <p className="m-0! text-meta text-danger" role="alert">Impossible de charger les demandes : {err}</p>}
               {missing.length > 0 && <p className="m-0! text-meta text-danger" role="alert">Liste complète, mais détail indisponible pour l’instant : {missing.join(", ")}.</p>}
-              {items === null ? [0, 1, 2].map((i) => <div aria-hidden="true" className="h-11 animate-pulse rounded-md bg-fill-active motion-reduce:animate-none" key={i} />)
+              {items === null ? (err ? [] : [0, 1, 2]).map((i) => <div aria-hidden="true" className="h-11 animate-pulse rounded-md bg-fill-active motion-reduce:animate-none" key={i} />)
                 : visible.length === 0 ? <p className="m-0! p-2! text-meta text-ink-3">{tab === "questions" ? "Aucune question en attente." : "Aucune action en attente."}</p> : (
                   <ul aria-label="Demandes à valider" className="m-0! flex list-none flex-col p-0!" id="v2av-list">
                     {visible.map((it) => {
