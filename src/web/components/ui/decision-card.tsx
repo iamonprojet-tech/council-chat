@@ -51,7 +51,7 @@ export function DecisionCard(p: DecisionCardProps) {
       ref={p.ref}
       tabIndex={0}
     >
-      <header className="flex min-w-0 flex-col gap-0.5">
+      <header className="mb-0! flex min-w-0 flex-col gap-0.5">
         {p.meta && <div className="text-meta text-ink-3">{p.meta}</div>}
         <h3 className="m-0! text-section font-semibold text-ink-1 [overflow-wrap:anywhere]" id={p.titleId}>{p.title}</h3>
       </header>
