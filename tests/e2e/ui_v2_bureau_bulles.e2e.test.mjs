@@ -35,7 +35,10 @@ describe("interface v2 — Le bureau, bulles d'action", () => {
             await bubbleIs(page, agent, expected);
             delays.push(Date.now() - t0);
             // « Qui fait quoi » suit l'événement, sans attendre la fin d'une marche.
-            assert.ok((await row(page, agent).innerText()).includes(`En ce moment : ${expected === "." ? "réfléchit" : expected}`));
+            const line = await row(page, agent).innerText();
+            assert.ok(line.includes(`En ce moment : ${expected === "." ? "réfléchit" : expected}`));
+            // Gemini reprend le run qui attendait : la ligne d'attente relue ne la contredit plus.
+            if (agent === "gemini") assert.doesNotMatch(line, /attend votre accord/, line);
           },
         });
       } finally {
