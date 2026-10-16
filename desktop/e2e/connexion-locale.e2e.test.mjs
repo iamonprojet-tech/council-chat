@@ -163,8 +163,8 @@ describe("app Mac : connexion automatique à boby sur ce Mac", { concurrency: 1 
       await new Promise((r) => setTimeout(r, 500));
     }
     const { readdirSync } = await import("node:fs");
-    const saved = readFileSync(join(userData, "jeton-en-ligne.bin"));
+    const saved = readFileSync(join(userData, "jeton-127.0.0.1.bin"));
     assert.ok(!saved.includes(Buffer.from(token)), "jeton chiffré, pas en clair");
-    assert.ok(readdirSync(userData).includes("jeton-en-ligne.bin"));
+    assert.ok(readdirSync(userData).includes("jeton-127.0.0.1.bin"));
   });
 });

@@ -28,7 +28,7 @@ fenêtre Réglages (⌘,).
   et l'écran de connexion de boby reste le repli. Un serveur lancé à la main garde la connexion habituelle.
 - **Mon boby en ligne sans jeton à retaper** : le jeton est demandé une seule fois, dans une fenêtre de
   l'app (jamais dans la page de boby), puis gardé chiffré par `safeStorage` (Trousseau, fichier
-  `jeton-en-ligne.bin`). La session (12 h) est rouverte toute seule à l'expiration (contrôle chaque
+  `jeton-<hôte>.bin`, un par serveur). La session (12 h) est rouverte toute seule à l'expiration (contrôle chaque
   minute et au retour au premier plan), et le jeton est renouvelé par l'app via `POST /api/auth/rotate`
   dès 20 jours (le serveur l'expire à 30). Un jeton enregistré refusé est oublié et redemandé ; un
   renouvellement raté est signalé par une notification.

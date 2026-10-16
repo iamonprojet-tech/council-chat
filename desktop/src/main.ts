@@ -177,9 +177,12 @@ function openTarget(): void {
     if (!win.isDestroyed() && target) void win.loadURL(`${target.origin}/`);
   };
   if (target.id !== "local") {
+    const origin = target.origin;
     // Mon boby en ligne : session rouverte avec le jeton gardé chiffré ; sinon il est demandé une fois, dans une fenêtre de l'app.
-    void openSession(target.origin, readSavedToken, true).then((reason) => {
+    void openSession(target.origin, () => readSavedToken(origin), true).then(async (reason) => {
       if (reason !== null && needsToken(reason)) showTokenWindow(reason === "jeton absent" ? "" : "Le jeton enregistré n'est plus accepté : saisis le jeton actuel.");
+      // Session déjà ouverte (mise à jour, connexion dans la page) mais aucun jeton gardé : une saisie, pour que la suite soit automatique.
+      else if (reason === null && !(await readSavedToken(origin))) showTokenWindow("Saisis le jeton une fois : l'app pourra ensuite rouvrir la session seule.");
       open();
     });
     return;
@@ -198,10 +201,9 @@ function openTarget(): void {
 // --- Jeton d'accès et session ---------------------------------------------------------------
 // Le jeton ne vit que dans ce processus : Trousseau (serveur local) ou fichier chiffré par
 // safeStorage (en ligne). Jamais dans une page de boby, une URL ou un journal.
-const TOKEN_FILE = "jeton-en-ligne.bin";
 const KEEP_MS = 60_000;
-/** Jeton renouvelé mais pas encore écrit sur disque : ne jamais le perdre. */
-let memToken: string | null = null;
+/** Jetons (par origine) renouvelés ou saisis mais pas encore écrits sur disque : ne jamais les perdre. */
+const memTokens = new Map<string, string>();
 let keeping = false;
 let lastKeep = 0;
 /** Une connexion automatique a échoué : on cesse de réessayer (anti-verrouillage) jusqu'à la prochaine ouverture. */
@@ -211,25 +213,27 @@ let tokenMessage = "";
 /** Origine pour laquelle le jeton est demandé : il ne part jamais ailleurs, même si la cible change entre-temps. */
 let tokenOrigin: string | null = null;
 
-const tokenPath = (): string => join(app.getPath("userData"), TOKEN_FILE);
+// Un fichier par origine : le jeton d'un serveur ne part jamais vers un autre.
+const tokenPath = (origin: string): string => join(app.getPath("userData"), `jeton-${new URL(origin).hostname}.bin`);
 /** Pas de jeton utilisable (absent, illisible ou refusé) : il faut le redemander ; une panne réseau, non. */
 const needsToken = (reason: string): boolean => reason === "jeton absent" || reason === reasonOf(401);
 
-async function readSavedToken(): Promise<string | null> {
-  if (memToken) return memToken;
+async function readSavedToken(origin: string): Promise<string | null> {
+  const mem = memTokens.get(origin);
+  if (mem) return mem;
   try {
-    return safeStorage.isEncryptionAvailable() ? safeStorage.decryptString(readFileSync(tokenPath())) || null : null;
+    return safeStorage.isEncryptionAvailable() ? safeStorage.decryptString(readFileSync(tokenPath(origin))) || null : null;
   } catch {
     return null;
   }
 }
 
-function saveToken(token: string): boolean {
-  memToken = token;
+function saveToken(origin: string, token: string): boolean {
+  memTokens.set(origin, token);
   try {
     if (!safeStorage.isEncryptionAvailable()) return false;
-    writeFileSync(tokenPath(), safeStorage.encryptString(token), { mode: 0o600 });
-    memToken = null;
+    writeFileSync(tokenPath(origin), safeStorage.encryptString(token), { mode: 0o600 });
+    memTokens.delete(origin);
     return true;
   } catch {
     return false;
@@ -282,7 +286,7 @@ function notice(title: string, body: string): void {
 async function rotateToken(origin: string, online: boolean): Promise<void> {
   const a = authApi(origin);
   // Local : le serveur range lui-même le nouveau jeton dans le Trousseau, l'app le relit à chaque connexion.
-  const r = await rotateIfDue({ whoami: a.whoami, rotate: a.rotate, save: async (t) => (online ? saveToken(t) : true) });
+  const r = await rotateIfDue({ whoami: a.whoami, rotate: a.rotate, save: async (t) => (online ? saveToken(origin, t) : true) });
   if (r.kind === "echec") {
     console.error(`[boby] renouvellement du jeton impossible : ${r.reason}`);
     notice(ROTATE_NOTICE.title, `${ROTATE_NOTICE.body} (${r.reason})`);
@@ -296,8 +300,8 @@ async function openSession(origin: string, readToken: () => Promise<string | nul
   if (!r.ok) {
     console.error(`[boby] connexion automatique impossible : ${r.reason}`);
     if (online && r.refused) {
-      memToken = null;
-      rmSync(tokenPath(), { force: true });
+      memTokens.delete(origin);
+      rmSync(tokenPath(origin), { force: true });
     }
     if (!online) notice(FALLBACK_NOTICE.title, `${FALLBACK_NOTICE.body} (${r.reason})`);
     return r.reason;
@@ -317,11 +321,16 @@ async function keepSession(): Promise<void> {
     const origin = target.origin;
     const who = await authApi(origin).whoami();
     if (!who) return; // injoignable : rien à faire
+    if (online) {
+      const pending = memTokens.get(origin);
+      if (pending) saveToken(origin, pending); // écriture ratée plus tôt : on réessaie sans refaire tourner le jeton
+    }
     if (who.authenticated) return await rotateToken(origin, online);
-    if (online && !(await readSavedToken())) return;
-    const reason = await openSession(origin, online ? readSavedToken : readLocalToken, online);
+    if (online && !(await readSavedToken(origin))) return;
+    const reason = await openSession(origin, online ? () => readSavedToken(origin) : readLocalToken, online);
     if (reason !== null) {
-      keepBlocked = true;
+      // Panne passagère : on réessaie au prochain contrôle ; refus du jeton ou verrouillage : on s'arrête jusqu'à la prochaine ouverture.
+      keepBlocked = reason !== reasonOf(0);
       if (online && needsToken(reason)) showTokenWindow("Le jeton enregistré n'est plus accepté : saisis le jeton actuel.");
     } else if (mainWindow && !mainWindow.isDestroyed() && target && navigationAllowed(origin, mainWindow.webContents.getURL())) mainWindow.webContents.reload();
   } finally {
@@ -657,7 +666,7 @@ function wireIpc(): void {
     if (token.length < 8 || token.length > 512) return "Ce jeton n'a pas la bonne forme.";
     const status = await authApi(target.origin).login(token);
     if (status !== 200) return status === 401 ? "Ce jeton n'est pas accepté (ou il a expiré)." : status === 429 ? "Trop de tentatives : réessaie dans quelques minutes." : `boby ne répond pas (${reasonOf(status)}).`;
-    saveToken(token);
+    if (!saveToken(target.origin, token)) notice("Jeton non enregistré", "Connecté, mais le jeton n'a pas pu être gardé chiffré : il sera redemandé au prochain lancement.");
     tokenWindow?.close();
     openTarget();
     return null;
