@@ -667,8 +667,6 @@ export function AValiderV2({ onOpen, stack = false }: AValiderV2Props): React.Re
       // Workflow arrêté sur une étape : la liste relue le présente comme tel (source durable).
       else if (out.detail && out.detail.kind === "workflow" && out.detail.wf.checkpoint) void load();
       if (!out.done && shown.current === current.key) {
-        // Plan réémis : la nouvelle confirmation est vivante, « Renouveler » ne vaut plus.
-        if (out.detail) setRenew((keys) => new Set([...keys].filter((k) => k !== current.key)));
         stick.current = current;
         setActionErr(out.error);
         if (out.detail) setLoaded({ key: current.key, d: out.detail });
@@ -780,6 +778,7 @@ export function AValiderV2({ onOpen, stack = false }: AValiderV2Props): React.Re
       if (next !== step.current.at) stick.current = null;
       focusCard.current = true;
       setSelected(next);
+      setOpen(true); // téléphone : la carte choisie s'ouvre, pour que Entrée décide
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
@@ -803,6 +802,8 @@ export function AValiderV2({ onOpen, stack = false }: AValiderV2Props): React.Re
   const canDeny = detail !== null && deniable(detail);
   const canEdit = detail !== null && detail.kind === "broker" && brokerEditable(detail.effect);
   const note = detail ? noteOf(detail) : "";
+  // Plan expiré que le serveur réémet (même plan, sans approbation) : « Renouveler », sans aperçu requis.
+  const renewing = detail !== null && detail.kind === "engine_plan" && planPending(detail.run) && detail.run.plan_confirm_reissue_available;
   const heading = current && current.kind === "question" && detail && detail.kind === "question" && detail.q ? detail.q.question : current?.title;
   const decidedLines = decided.map((x) => (
     <DecidedLine id={`decided-${x.key}`} key={x.key} line={x.line} onUndo={x.undo ? () => void undo(x) : undefined} refused={x.refused} title={x.title} undoing={x.undoing} />
@@ -819,8 +820,8 @@ export function AValiderV2({ onOpen, stack = false }: AValiderV2Props): React.Re
       options={detail && detail.kind === "question" && detail.q ? detail.q.options : undefined}
       chosen={draft}
       onOption={(o) => { setDraft(o); void decide("approved", o); }}
-      primary={editing === null ? (primary && detail?.kind === "engine_plan" && renew.has(current.key) ? "Renouveler" : primary) : null}
-      primaryDisabled={busy || blocked}
+      primary={editing === null ? (primary && renewing ? "Renouveler" : primary) : null}
+      primaryDisabled={busy || (blocked && !renewing)}
       busy={busy}
       onPrimary={() => void decide("approved")}
       onDeny={canDeny ? () => void decide("denied") : undefined}

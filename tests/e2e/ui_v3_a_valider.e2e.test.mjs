@@ -25,8 +25,22 @@ const ago = (min) => new Date(Date.now() - min * 60_000).toISOString();
 const RUNS = { "av-a": "Relancer M. Lefèvre pour la facture F-2026-118", "av-b": "Envoyer le devis Perrin" };
 
 async function mock(page, opts) {
-  await page.route(/\/api\/(day$|day\/fiche\/agentic_run|agentic\/runs\/av-|tools\/pending)/, async (route) => {
+  await page.route(/\/api\/(day$|day\/fiche\/(agentic_run|engine_plan)|agentic\/runs\/av-|engine\/runs\/av-p|tools\/pending)/, async (route) => {
     const path = decodeURIComponent(new URL(route.request().url()).pathname);
+    const plan = opts.plan;
+    // Plan expiré (« à renouveler ») : le premier clic le fait réémettre, sans l'approuver (PLAN_CONFIRM_REISSUED).
+    const run = () => ({ id: "av-p", goal: "Mettre à jour 7 dépendances", status: "awaiting_plan_approval", access_mode: "WRITE", created_at: ago(90),
+      confirm_id: plan.sent.length ? "k2" : "k1", plan_preview: plan.sent.length ? "1. Monter les dépendances" : null, plan_confirm_reissue_available: !plan.sent.length });
+    if (plan && path.endsWith("/approve-plan")) {
+      plan.sent.push(route.request().postDataJSON());
+      return json(route, { ok: false, code: "PLAN_CONFIRM_REISSUED", error: "Le même plan a été réémis.", requires_reapproval: true, run: run() }, 409);
+    }
+    if (plan && path === "/api/engine/runs/av-p") return json(route, { ok: true, run: run() });
+    if (plan && path.includes("engine_plan")) {
+      const v = (valeur) => ({ valeur });
+      return json(route, { ok: true, fiche: { type: "engine_plan", id: "av-p", confirm_id: run().confirm_id, quoi: v("Exécuter le plan"), cible: v(null), cout: v(null),
+        reversible: v(null), prepare_par: v(null), apercu: v(run().plan_preview) } });
+    }
     const id = Object.keys(RUNS).find((k) => path.includes(k));
     if (path === "/api/day") {
       if (opts.slow) await new Promise((r) => setTimeout(r, 1_500));
@@ -35,7 +49,8 @@ async function mock(page, opts) {
       // av-b : confirmation expirée, « à renouveler » (contrat #271).
       const runs = Object.keys(RUNS).map((k, i) => ({ id: `agentic_run:${k}`, title: RUNS[k], status: "needs_confirm", at: ago(5 + i),
         target: { nav: "agentic-runs" }, agent_ids: [], state: k === "av-b" ? "to_renew" : "ready" }));
-      const items = opts.empty ? [] : [...runs, ...day.to_validate.items];
+      const items = opts.empty ? [] : plan ? [{ id: "engine_plan:av-p", title: "Mettre à jour 7 dépendances", status: "awaiting_plan_approval", at: ago(1),
+        target: { nav: "engine-runs" }, agent_ids: [], state: "to_renew" }] : [...runs, ...day.to_validate.items];
       return json(route, { ...day, to_validate: { items, total: items.length } });
     }
     if (path === "/api/tools/pending") return json(route, { ok: true, pending: [] });
@@ -117,6 +132,17 @@ describe("interface v3 : À valider", () => {
       assert.equal(await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth), 0);
       await page.getByRole("button", { name: "À valider", exact: true }).click();
       await rows(page).first().waitFor();
+    } finally { await ctx.close(); }
+  });
+
+  it("plan à renouveler : « Renouveler » le fait réémettre sans l'approuver, puis « Approuver le plan »", async () => {
+    const plan = { sent: [] };
+    const { ctx, page } = await openInbox({ plan });
+    try {
+      await rows(page).first().getByText("à renouveler").waitFor();
+      await page.locator("[data-slot=decision-card]").getByRole("button", { name: /^Renouveler/ }).click();
+      await page.locator("[data-slot=decision-card]").getByRole("button", { name: /^Approuver le plan/ }).waitFor();
+      assert.deepEqual(plan.sent, [{ decision: "approved", confirm_id: "k1" }]);
     } finally { await ctx.close(); }
   });
 });

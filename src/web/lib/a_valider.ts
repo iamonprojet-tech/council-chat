@@ -170,6 +170,8 @@ export interface EngineRun {
   plan_preview: string | null;
   planned_by_council: boolean | null;
   legacy_plan_upgrade_available: boolean;
+  /** Confirmation expirée que le serveur sait réémettre (même plan, sans appel IA). */
+  plan_confirm_reissue_available: boolean;
   created_at: string;
 }
 
@@ -235,6 +237,7 @@ export function parseEngineRun(j: unknown): EngineRun | null {
     access_mode: str(r.access_mode) ?? "", confirm_id: str(r.confirm_id), plan_preview: str(r.plan_preview) || null,
     planned_by_council: typeof r.planned_by_council === "boolean" ? r.planned_by_council : null,
     legacy_plan_upgrade_available: r.legacy_plan_upgrade_available === true, created_at: r.created_at as string,
+    plan_confirm_reissue_available: r.plan_confirm_reissue_available === true,
   };
 }
 
