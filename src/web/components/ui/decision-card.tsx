@@ -38,7 +38,7 @@ export function DecisionCard(p: DecisionCardProps) {
     if (!k || p.busy) return;
     event.preventDefault();
     if (k.kind === "option") p.onOption?.(options[k.index]);
-    else if (p.primary && !p.primaryDisabled) p.onPrimary();
+    else if (p.primary && !p.primaryDisabled && !p.footer) p.onPrimary(); // confirmation affichée : Entrée ne décide pas
   };
   return (
     <section

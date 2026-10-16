@@ -763,7 +763,7 @@ export function AValiderV2({ onOpen, stack = false }: AValiderV2Props): React.Re
   const decidedLines = decided.map((x) => <DecidedLine key={x.key} title={x.title} line={x.line} onUndo={x.undo ? () => void undo(x) : undefined} />);
   const decisionCard = current && (
     <DecisionCard
-      ref={card}
+      ref={(el) => { if (el) card.current = el; }} // la carte qui part (pile) ne l’efface pas
       titleId="v2av-h"
       meta={detail && <Crumb {...crumbOf(current, detail, now)} />}
       title={heading}
