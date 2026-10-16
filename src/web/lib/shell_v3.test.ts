@@ -12,7 +12,8 @@ test("spaceLabel : « Discuter » devient « Discussions », le reste ne change 
 
 test("v3Entries : la machinerie seulement en Expert, sauf l'écran où l'on est", () => {
   const simple = v3Entries(travaux, false, false, "projects").map((e) => e.nav);
-  assert.deepEqual(simple, ["projects", "bureau", "agentic-runs", "workorders", "routines"]);
+  assert.deepEqual(simple, ["projects", "bureau", "agentic-runs", "routines"]);
+  assert.equal(v3Entries(travaux, false, false, "projects").find((e) => e.nav === "agentic-runs")?.label, "Tâches autonomes");
   const expert = v3Entries(travaux, false, true, "projects").map((e) => e.nav);
   assert.deepEqual(expert, ["projects", "bureau", "engine-runs", "agentic-runs", "workorders", "routines", "editor"]);
   assert.ok(v3Entries(travaux, false, false, "editor").some((e) => e.nav === "editor"));

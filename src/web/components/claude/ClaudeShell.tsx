@@ -370,9 +370,24 @@ export function ClaudeShell(props: ClaudeShellProps): React.ReactElement {
               </button>
             </div>
             {convGroups.length === 0 && (
+              v3 ? (
+                // États vides v3 (SYSTEME v3 §1.6) : une phrase et une action.
+                <div className="bclaude__empty-list v3-empty">
+                  {convQuery.trim() ? (
+                    <><b>Rien pour « {convQuery.trim()} ».</b><span>La recherche porte sur les titres.</span>
+                      <button type="button" className="v3-empty__act" onClick={() => setConvQuery("")}>Effacer le filtre</button></>
+                  ) : showArchived ? (
+                    <><b>Aucune discussion archivée.</b></>
+                  ) : (
+                    <><b>Aucune discussion.</b><span>Posez une question à une ou plusieurs IA.</span>
+                      <button type="button" className="v3-empty__act" onClick={newRequest}>Nouvelle demande</button></>
+                  )}
+                </div>
+              ) : (
               <div className="bclaude__empty-list">
-                {v3 && convQuery.trim() ? `Aucune discussion pour « ${convQuery.trim()} ».` : showArchived ? "Aucune conversation archivée" : "Aucune conversation"}
+                {showArchived ? "Aucune conversation archivée" : "Aucune conversation"}
               </div>
+              )
             )}
             {convGroups.map((g) => (
               <div key={g.label}>
@@ -382,7 +397,7 @@ export function ClaudeShell(props: ClaudeShellProps): React.ReactElement {
                   // un bouton DANS un bouton (HTML invalide, clic capturé).
                   <div
                     key={c.id}
-                    className={`bclaude__conv-row ${props.conversationId === c.id ? "bclaude__conv-row--active" : ""}`}
+                    className={`bclaude__conv-row ${props.conversationId === c.id && (!v3 || props.activeNav === "chats") ? "bclaude__conv-row--active" : ""}`}
                   >
                     {showArchived ? (
                       <div className="bclaude__conv" title={c.title}>
@@ -396,7 +411,8 @@ export function ClaudeShell(props: ClaudeShellProps): React.ReactElement {
                       </div>
                     ) : (
                       <button
-                        className={`bclaude__conv ${props.conversationId === c.id ? "bclaude__conv--active" : ""}`}
+                        // v3 : hors de Discussions, seul l'espace est « ici » ; la discussion ouverte n'est pas surlignée en plus.
+                        className={`bclaude__conv ${props.conversationId === c.id && (!v3 || props.activeNav === "chats") ? "bclaude__conv--active" : ""}`}
                         // v3 : la liste est là sur tous les écrans ; choisir une discussion l'ouvre aussi à l'écran, une fois chargée.
                         onClick={() => {
                           setSideOpen(false);
@@ -404,7 +420,8 @@ export function ClaudeShell(props: ClaudeShellProps): React.ReactElement {
                           const from = navNow.current;
                           void Promise.resolve(props.onSelectConversation(c.id)).then((ok) => { if (v3 && ok !== false && navNow.current === from) props.onSelectNav("chats"); });
                         }}
-                        title={c.title}
+                        // v3 : jamais de `title` natif (SYSTEME v3 §1.4) ; le titre complet est dans la barre d'outils une fois ouverte.
+                        title={v3 ? undefined : c.title}
                       >
                         {/* Colonne de marque réservée même vide (§5.10) : la pastille dit qu'une réponse s'écrit. */}
                         {v3 && <span className="v3-conv__mark">{props.generating && props.conversationId === c.id && <V3StatusDot status="running" />}</span>}

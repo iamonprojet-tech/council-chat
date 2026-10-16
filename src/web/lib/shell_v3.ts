@@ -5,8 +5,16 @@
 import type { NavId } from "../components/NavDock.tsx";
 import { SPACES, spaceEntries, type Space, type SpaceEntry } from "./shell_v2.ts";
 
-/** Écrans de machinerie, montrés en mode Expert seulement (§1.1). */
-const EXPERT_ONLY = new Set<NavId>(["editor", "classroom", "engine-runs"]);
+/** Écrans de machinerie, montrés en mode Expert seulement (§1.1) ; les ordres de travail n'ont pas de nom métier. */
+const EXPERT_ONLY = new Set<NavId>(["editor", "classroom", "engine-runs", "workorders"]);
+
+/** Noms métier du mode Simple (SYSTEME v3 §1.8) pour les écrans qui portaient un nom technique. */
+const PLAIN: Partial<Record<NavId, string>> = {
+  "agentic-runs": "Tâches autonomes",
+  "engine-runs": "Améliorer boby",
+  connectors: "Services connectés",
+  memory: "Ce que boby a appris",
+};
 
 /** Libellé v3 d'un espace (« Discuter » devient « Discussions »). */
 export function spaceLabel(space: Space): string {
@@ -15,7 +23,9 @@ export function spaceLabel(space: Space): string {
 
 /** Écrans d'un espace visibles dans ce mode ; l'écran où l'on est reste toujours atteignable. */
 export function v3Entries(space: Space, showPacks: boolean, expert: boolean, here: NavId): SpaceEntry[] {
-  return spaceEntries(space, showPacks).filter((e) => expert || !EXPERT_ONLY.has(e.nav) || e.nav === here);
+  return spaceEntries(space, showPacks)
+    .filter((e) => expert || !EXPERT_ONLY.has(e.nav) || e.nav === here)
+    .map((e) => (PLAIN[e.nav] ? { ...e, label: PLAIN[e.nav] as string } : e));
 }
 
 /** Onglets à montrer en tête d'écran : seulement si l'espace en a plusieurs. */

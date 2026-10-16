@@ -62,7 +62,8 @@ describe("interface v3 : coquille", () => {
       await side.getByText("Relance facture F-118").waitFor({ state: "detached" });
       assert.equal(await side.getByText("Devis Lefèvre").count(), 1);
       await page.keyboard.type(" zzz");
-      await side.getByText("Aucune discussion pour « lefevre zzz ».").waitFor();
+      await side.getByText("Rien pour « lefevre zzz ».").waitFor();
+      await side.getByRole("button", { name: "Effacer le filtre" }).waitFor();
       await page.keyboard.press("Escape");
       assert.equal(await filter.inputValue(), "");
       await side.getByText("Relance facture F-118").waitFor();
