@@ -5,6 +5,7 @@ import { buildClaudeCliArgs } from "./claude-cli.ts";
 import { buildCodexCliArgs } from "./codex-cli.ts";
 import { buildGeminiCliArgs } from "./gemini-cli.ts";
 import { buildKimiCliArgs } from "./kimi-cli.ts";
+import { buildOpencodeArgs } from "./opencode-cli.ts";
 import { ClaudeCliConnector } from "./claude-cli.ts";
 
 const after = (args: string[], flag: string): string => args[args.indexOf(flag) + 1];
@@ -20,6 +21,7 @@ test("le modèle choisi arrive dans la commande lancée de chaque IA", () => {
   assert.ok(buildCodexCliArgs("/tmp", "gpt-6-luna").includes("model=gpt-6-luna"));
   assert.equal(after(buildGeminiCliArgs("p", "gemini-4-argon-low"), "--model"), "gemini-4-argon-low");
   assert.equal(after(buildKimiCliArgs("/tmp", "kimi-code/k3-256k"), "-m"), "kimi-code/k3-256k");
+  assert.equal(after(buildOpencodeArgs("opencode/glm-5.3-flash-free"), "-m"), "opencode/glm-5.3-flash-free");
 });
 
 test("Claude annonce le vrai modèle de l'alias (opus = claude-opus-5-5) et celui choisi", async () => {

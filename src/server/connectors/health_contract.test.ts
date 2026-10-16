@@ -267,9 +267,9 @@ test("une réponse témoin par le vrai chemin rend le connecteur opérationnel",
   assert.equal(registry.isConnectorOperational(c), true);
 });
 
-test("le roster Direct réel passe de 7 à 6 dès qu'une inférence échoue", () => {
+test("le roster Direct réel passe de 8 à 7 dès qu'une inférence échoue", () => {
   const roster = registry.listConnectors().filter((c) => !c.hideFromCouncil);
-  assert.equal(roster.length, 7);
+  assert.equal(roster.length, 8);
   for (const c of roster) registry.markConnectorInferenceSuccess(c);
   assert.deepEqual(
     registry.getOperationalConnectors().map((c) => c.id),
@@ -279,7 +279,7 @@ test("le roster Direct réel passe de 7 à 6 dès qu'une inférence échoue", ()
   const gemini = roster.find((c) => c.id === "gemini");
   assert.ok(gemini);
   registry.markConnectorInferenceFailure(gemini, new Error("provider failure"));
-  assert.equal(registry.getOperationalConnectors().length, 6);
+  assert.equal(registry.getOperationalConnectors().length, 7);
   assert.equal(registry.getOperationalConnectors().some((c) => c.id === "gemini"), false);
 });
 

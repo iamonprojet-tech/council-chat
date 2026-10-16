@@ -129,6 +129,7 @@ import { rescanSkills } from "./skills/scan.ts";
 import { registerUsageRoutes } from "./routes/usage.ts";
 import { auditWorkOrderPolicy } from "./policy/workorder_audit.ts";
 import { registerCodexConnectionRoutes } from "./connectors/codex_connection_routes.ts";
+import { registerIaRoutes } from "./ia_routes.ts";
 import { registerCliHooksRoutes } from "./cli_hooks/routes.ts";
 import { applyPatchProposal, PatchApplyError } from "./projects/apply.ts";
 import { reviewPatchWithCouncil } from "./projects/review.ts";
@@ -1245,6 +1246,7 @@ export async function buildApp(opts: BuildAppOptions = {}): Promise<BuiltApp> {
       { id: "codex", bin: process.env.CODEX_CLI || "codex" },
       { id: "gemini", bin: process.env.GEMINI_CLI || "agy" },
       { id: "kimi", bin: process.env.KIMI_CLI || "kimi" },
+      { id: "opencode", bin: process.env.OPENCODE_CLI || "opencode" },
       { id: "grok_api", bin: process.env.GROK_CLI || "grok" },
     ];
     const configuration = JSON.stringify(binairesConnecteurs.map(({ id, bin }) => [id, bin, isKilled(id)]));
@@ -1444,6 +1446,7 @@ export async function buildApp(opts: BuildAppOptions = {}): Promise<BuiltApp> {
   }));
 
   registerCodexConnectionRoutes(app);
+  registerIaRoutes(app);
 
   app.post("/api/connectors/test", async () => ({
     connectors: (await probeAllConnectorInfo()).filter((c) => !c.hideFromCouncil),

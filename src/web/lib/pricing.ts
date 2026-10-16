@@ -19,6 +19,7 @@ export const AGENT_RATES: Record<string, RatePerToken> = {
   codex: { input: 0.0000025, output: 0.000010 },
   gemini: { input: 0.00000125, output: 0.000005 },
   kimi: { input: 0.000001, output: 0.000004 },
+  opencode: { input: 0, output: 0 }, // modèles gratuits
   perplexity: { input: 0.000005, output: 0.000015 },
   deepseek_api: { input: 0.0000005, output: 0.0000015 },
   grok_api: { input: 0.000003, output: 0.000015 },

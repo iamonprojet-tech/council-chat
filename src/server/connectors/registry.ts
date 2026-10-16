@@ -15,6 +15,7 @@ import { CodexCliConnector } from "./codex-cli.ts";
 import { advanceCodexAuthEpoch, codexAuthEpoch, codexAuthFileStamp } from "./codex_auth_epoch.ts";
 import { GeminiCliConnector } from "./gemini-cli.ts";
 import { KimiCliConnector } from "./kimi-cli.ts";
+import { OpencodeCliConnector } from "./opencode-cli.ts";
 import { DeepSeekApiConnector } from "./deepseek_api.ts";
 import { GrokApiConnector } from "./grok_api.ts";
 import { GlmApiConnector } from "./glm_api.ts";
@@ -40,6 +41,7 @@ const CONNECTORS: Connector[] = [
   new CodexCliConnector(),
   new GeminiCliConnector(),
   new KimiCliConnector(),
+  new OpencodeCliConnector(),
   new DeepSeekApiConnector(),
   new GrokApiConnector(),
   new GlmApiConnector(),
@@ -282,6 +284,11 @@ const cooldowns = new Map<string, number>();
 // --- Kill switch -----------------------------------------------------------
 export function isKilled(id: string): boolean {
   return getSetting(`killswitch:${id}`) === "1";
+}
+/** Oublie la preuve de réponse d'une IA (clé ajoutée ou retirée) : le prochain test repart de zéro. */
+export function forgetInferenceHealth(id: string): void {
+  inferenceHealth.delete(id);
+  persistInferenceHealth();
 }
 export function setKilled(id: string, killed: boolean): void {
   inferenceHealth.delete(id);

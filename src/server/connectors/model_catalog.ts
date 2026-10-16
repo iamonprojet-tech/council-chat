@@ -59,6 +59,19 @@ export const MODEL_CATALOG: Record<string, ModelCatalogEntry> = {
       { id: "kimi-code/kimi-for-coding-highspeed", label: "Kimi for Coding (rapide)" },
     ],
   },
+  // Modèles gratuits d'OpenCode répondant en moins de 15 s, essayés le 2026-10-16 (opencode-ai 1.18.34).
+  // La liste de `opencode models` change d'un jour à l'autre ; nemotron-3-ultra-free et
+  // nemotron-3.5-lightning-free ne répondaient jamais : exclus.
+  opencode: {
+    default: "opencode/big-pickle",
+    recommended: "opencode/big-pickle",
+    options: [
+      { id: "opencode/big-pickle", label: "Big Pickle (gratuit)" },
+      { id: "opencode/deepseek-v4.1-flash-free", label: "DeepSeek V4.1 Flash (gratuit)" },
+      { id: "opencode/glm-5.3-flash-free", label: "GLM 5.3 Flash (gratuit)" },
+      { id: "opencode/mimo-v2.6-flash-free", label: "MiMo V2.6 Flash (gratuit)" },
+    ],
+  },
 };
 
 /** Le modèle demandé s'il est connu pour cette IA, sinon le repli (défaut du connecteur). */
@@ -72,7 +85,7 @@ export function hasModel(connectorId: string, model: string): boolean {
   return catalogFor(connectorId)?.options.some((o) => o.id === model) === true;
 }
 
-const ENV_MODEL: Record<string, string> = { claude: "CLAUDE_CLI_MODEL", codex: "CODEX_CLI_MODEL", gemini: "GEMINI_CLI_MODEL", kimi: "KIMI_CLI_MODEL" };
+const ENV_MODEL: Record<string, string> = { claude: "CLAUDE_CLI_MODEL", codex: "CODEX_CLI_MODEL", gemini: "GEMINI_CLI_MODEL", kimi: "KIMI_CLI_MODEL", opencode: "OPENCODE_CLI_MODEL" };
 
 /** Catalogue d'une IA tel que le serveur l'utilise : le modèle par défaut suit la configuration du serveur. */
 export function catalogFor(connectorId: string, env: NodeJS.ProcessEnv = process.env): ModelCatalogEntry | undefined {
