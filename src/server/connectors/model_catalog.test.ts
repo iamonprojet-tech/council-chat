@@ -65,3 +65,14 @@ test("le modèle choisi est lisible partout dans le tour (conseil du moteur comp
   });
   assert.equal(chosenModel("claude"), undefined);
 });
+
+test("un modèle réglé sur le serveur est aussi accepté à l'envoi", () => {
+  const avant = process.env.CODEX_CLI_MODEL;
+  process.env.CODEX_CLI_MODEL = "gpt-x";
+  try {
+    assert.equal(hasModel("codex", "gpt-x"), true);
+    assert.equal(resolveModel("codex", "gpt-x", "autre"), "gpt-x");
+  } finally {
+    if (avant === undefined) delete process.env.CODEX_CLI_MODEL; else process.env.CODEX_CLI_MODEL = avant;
+  }
+});

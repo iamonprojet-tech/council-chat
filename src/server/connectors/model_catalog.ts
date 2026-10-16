@@ -69,7 +69,7 @@ export function resolveModel(connectorId: string, requested: string | undefined,
 
 /** Vrai seulement pour une IA du catalogue (jamais une propriété héritée : `constructor`, `__proto__`) et un de ses modèles. */
 export function hasModel(connectorId: string, model: string): boolean {
-  return Object.hasOwn(MODEL_CATALOG, connectorId) && MODEL_CATALOG[connectorId].options.some((o) => o.id === model);
+  return catalogFor(connectorId)?.options.some((o) => o.id === model) === true;
 }
 
 const ENV_MODEL: Record<string, string> = { claude: "CLAUDE_CLI_MODEL", codex: "CODEX_CLI_MODEL", gemini: "GEMINI_CLI_MODEL", kimi: "KIMI_CLI_MODEL" };

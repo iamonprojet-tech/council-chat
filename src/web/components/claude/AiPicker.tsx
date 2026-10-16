@@ -28,6 +28,8 @@ interface AiPickerProps {
   onSetTeam: (ids: string[]) => void;
   /** Ouvre les réglages du mode (débat, discussion…), rangés à part. */
   onSettings: () => void;
+  /** Faux quand le mode choisi n'applique pas le choix du modèle. */
+  showModels?: boolean;
   /** Le récapitulatif cliquable, ancre du panneau. */
   children: ReactElement;
 }
@@ -122,7 +124,7 @@ export function AiPicker(p: AiPickerProps): ReactElement {
           ))}
           {items.length === 0 && g.toConnect.length === 0 && <p className="px-2! py-2! text-ui text-ink-3">Aucune IA ni équipe pour « {query.trim()} ».</p>}
         </div>
-        <div className="px-2! pb-1!"><ModelChoices connectors={p.connectors} selected={p.selected} /></div>
+        {p.showModels !== false && <div className="px-2! pb-1!"><ModelChoices connectors={p.connectors} selected={p.selected} /></div>}
         <div className="mt-1 flex items-center gap-2 border-t border-line pt-1!">
           {naming === null ? (
             <>

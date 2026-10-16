@@ -195,6 +195,7 @@ export function ComposerV2(p: ComposerV2Props): React.ReactElement {
               selected={p.selected}
               onToggle={p.onToggle}
               onSetTeam={p.onSetTeam}
+              showModels={p.mode !== "agentique"}
               onSettings={() => { setPicking(false); setOpen(true); }}
             >
               <button type="button" className="v2-route" aria-label={recap} aria-haspopup="dialog" aria-expanded={picking} aria-keyshortcuts="Meta+Shift+M">
@@ -286,7 +287,8 @@ export function ComposerV2(p: ComposerV2Props): React.ReactElement {
                 );
               })}
             </div>
-            <ModelChoices connectors={p.connectors} selected={p.selected} full />
+            {/* La tâche autonome utilise son propre moteur : le choix de modèle n'y serait pas appliqué. */}
+            {p.mode !== "agentique" && <ModelChoices connectors={p.connectors} selected={p.selected} full />}
             <div className="v2-adv__fields">{p.modeFields}</div>
           </section>
         )}

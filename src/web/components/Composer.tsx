@@ -596,6 +596,7 @@ export function Composer(props: Props): React.ReactElement {
     if (fileInput.current) fileInput.current.value = "";
   };
   // Un tour refusé ou sans IA compatible laisse les fichiers « en attente » côté serveur : la liste suit.
+  useEffect(() => { if (convId) void reconcilePendingFiles(convId); }, [convId]); // fichiers déposés avant un rechargement
   const wasBusy = useRef(false);
   useEffect(() => {
     if (wasBusy.current && !busy && convId) void reconcilePendingFiles(convId);
