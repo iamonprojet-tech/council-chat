@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { ACTION_STALE_MS, BUBBLE_GAP_MS, EMPTY_BUREAU_LIVE, VERBS, actionIcon, actionText, currentAction, latestAction, movesAction, nextChange, nextStale, parseBureauActions, reduceBureauLive, runIn, shownAction, taskRuns, waitingRuns, type BureauLive } from "./bureau_live.ts";
+import { ACTION_STALE_MS, BUBBLE_GAP_MS, EMPTY_BUREAU_LIVE, VERBS, actionIcon, actionText, currentAction, latestAction, movesAction, nextChange, nextStale, parseBureauActions, projectMessages, reduceBureauLive, runIn, shownAction, taskRuns, waitingRuns, type BureauLive } from "./bureau_live.ts";
 import type { EngineLite, Task } from "./bureau_state.ts";
 import { ICONS } from "./bureau_icons.ts";
 import type { ServerEvent } from "./types.ts";
@@ -163,4 +163,19 @@ test("vue d'un projet : une action ne s'y montre que si son run (ou le run qu'il
     [{ id: "m1", agenticRunId: "child" }, { id: "m2", agenticRunId: null }] as EngineLite[]);
   assert.deepEqual(runs, ["r1", "child"]);
   assert.deepEqual([runIn("r1", undefined, runs), runIn("agentic-cli", "child", runs), runIn("chat-x", undefined, runs), runIn("chat-x", "autre", runs)], [true, true, false, false]);
+});
+
+test("vue d'un projet : attente et refus d'un run piloté gardent le run parent ; choix parmi les actions du projet ; réflexion d'une discussion du projet", () => {
+  const sub = { runId: "agentic-cli", parentRunId: "r1" };
+  for (const e of [{ ...state("waiting_permission"), ...sub }, { ...hook("Bash", { decision: "deny" }), ...sub }]) {
+    assert.equal(currentAction(play([[T, e]]), "claude", T)?.parent, "r1", e.type);
+  }
+  // Deux runs de la même IA dans deux projets : l'action du projet choisi reste trouvable.
+  const s = play([[T, { ...hook("Read"), runId: "r1" }], [T + 10, { ...hook("Edit"), runId: "autre" }]]);
+  assert.equal(latestAction(s, "claude", T + 10)?.run, "autre");
+  assert.equal(latestAction(s, "claude", T + 10, (a) => runIn(a.run, a.parent, ["r1"]))?.run, "r1");
+  assert.equal(latestAction(s, "claude", T + 10, () => false), null);
+  const msgConv = { m1: { conv: "c1", author: "kimi" }, m2: { conv: "c2", author: "kimi" }, m3: { conv: "c3", author: "kimi" } };
+  assert.deepEqual(projectMessages(msgConv, { c1: "p1", c2: "p2" }, "p1"), ["m1"]);
+  assert.deepEqual(projectMessages(msgConv, null, "p1"), []);
 });

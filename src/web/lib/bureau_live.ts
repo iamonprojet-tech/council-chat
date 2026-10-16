@@ -5,7 +5,7 @@
 // suivi au plus d'un objet court déjà filtré par le serveur (D5). Jamais de texte du
 // modèle ni d'argument brut. Un événement sans IA identifiée ne fait parler personne.
 
-import { parseQuota, type EngineLite, type Task } from "./bureau_state.ts";
+import { parseQuota, type EngineLite, type LiveState, type Task } from "./bureau_state.ts";
 import { lookFor } from "./pixel_avatars.ts";
 import type { ServerEvent } from "./types.ts";
 
@@ -101,6 +101,8 @@ const end = (s: BureauLive, key: string, run: string, sources: Source[], now: nu
 };
 
 const act = (verb: Verb, source: Source, run: string, at: number, object?: string): LiveAction => ({ verb, source, run, at, ...(object ? { object } : {}) });
+/** Run agentique piloté par un run CLI (vue d'un projet). */
+const parentOf = (e: { parentRunId?: string }): { parent?: string } => (e.parentRunId ? { parent: e.parentRunId } : {});
 
 /** Applique un événement temps réel. */
 export function reduceBureauLive(s: BureauLive, e: ServerEvent | { type: "bureau.reset" }, now: number): BureauLive {
@@ -109,7 +111,7 @@ export function reduceBureauLive(s: BureauLive, e: ServerEvent | { type: "bureau
       return EMPTY_BUREAU_LIVE;
     case "cli.hook":
       if (!e.agent) return s;
-      if (e.decision === "deny") return set(s, keyOf(e.agent), act("refus", "tool", e.runId, now), now);
+      if (e.decision === "deny") return set(s, keyOf(e.agent), { ...act("refus", "tool", e.runId, now), ...parentOf(e) }, now);
       return e.event === "PreToolUse" ? set(s, keyOf(e.agent), { ...act(cliVerb(e.toolName), "tool", e.runId, now, e.object), ...(e.parentRunId ? { parent: e.parentRunId } : {}) }, now) : s;
     case "agentic.tool":
       // Trame mal formée (forme non vérifiée par `connectWs`) : ignorée.
@@ -119,7 +121,7 @@ export function reduceBureauLive(s: BureauLive, e: ServerEvent | { type: "bureau
     case "cli.state": {
       if (!e.agent) return s;
       const key = keyOf(e.agent);
-      if (Object.hasOwn(STATE_VERB, e.state)) return set(s, key, act(STATE_VERB[e.state], "state", e.runId, now), now);
+      if (Object.hasOwn(STATE_VERB, e.state)) return set(s, key, { ...act(STATE_VERB[e.state], "state", e.runId, now), ...parentOf(e) }, now);
       return end(s, key, e.runId, e.state === "ended" ? ["tool", "state"] : ["state"], now);
     }
     case "cooldown":
@@ -176,8 +178,9 @@ export function currentAction(s: BureauLive, key: string, now: number): LiveActi
   return a && now - a.at <= ACTION_STALE_MS ? a : null;
 }
 
-/** Action réelle de l'IA `key` en ce moment, sans le rythme des bulles (« Qui fait quoi »), ou `null`. */
-export const latestAction = (s: BureauLive, key: string, now: number): LiveAction | null => (s.agents[key] ? pick(s.agents[key].active, now) : null);
+/** Action réelle de l'IA `key` en ce moment, sans le rythme des bulles (« Qui fait quoi »), parmi celles que `keep` retient, ou `null`. */
+export const latestAction = (s: BureauLive, key: string, now: number, keep: (a: LiveAction) => boolean = () => true): LiveAction | null =>
+  (s.agents[key] ? pick(Object.fromEntries(Object.entries(s.agents[key].active).filter(([, a]) => keep(a))), now) : null);
 
 /** Délai (ms) avant que la prochaine action en cours ne soit périmée (`ACTION_STALE_MS`), ou `null`. */
 export function nextStale(s: BureauLive, now: number): number | null {
@@ -210,6 +213,9 @@ export const taskRuns = (tasks: Task[], engine: EngineLite[] | null): string[] =
   const run = t.surface === "agentic" ? t.id.slice("agentic:".length) : t.surface === "engine" ? engine?.find((r) => `engine:${r.id}` === t.id)?.agenticRunId : null;
   return run ? [run] : [];
 });
+/** Réponses en cours dans une conversation du projet : leur réflexion appartient au projet. */
+export const projectMessages = (msgConv: LiveState["msgConv"], convProjects: Record<string, string> | null | undefined, project: string): string[] =>
+  Object.entries(msgConv).filter(([, r]) => convProjects?.[r.conv] === project).map(([id]) => id);
 /** Le run (ou le run qu'il pilote) fait partie de `runs`. */
 export const runIn = (run: string, parent: string | undefined, runs: string[]): boolean => runs.includes(run) || (parent !== undefined && runs.includes(parent));
 

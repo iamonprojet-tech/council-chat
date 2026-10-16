@@ -19,7 +19,7 @@ import {
   EMPTY_LIVE, deriveBureau, liveMessages, missingRuns, parseAgentic, parseAgenticOne, parseConnectors, parseConvProjects, parseDay, parseEngine, parseProjects, parseQuotas, parseWorkflows,
   recentConversations, reduceLive, type AgentView, type BureauView, type ProjectLite, type Sources, type Task,
 } from "../../lib/bureau_state.ts";
-import { EMPTY_BUREAU_LIVE, actionIcon, actionText, currentAction, latestAction, movesAction, nextChange, nextStale, parseBureauActions, reduceBureauLive, runIn, shownAction, taskRuns, waitingRuns, VERBS, type BureauLive, type LiveAction } from "../../lib/bureau_live.ts";
+import { EMPTY_BUREAU_LIVE, actionIcon, actionText, currentAction, latestAction, movesAction, nextChange, nextStale, parseBureauActions, projectMessages, reduceBureauLive, runIn, shownAction, taskRuns, waitingRuns, VERBS, type BureauLive, type LiveAction } from "../../lib/bureau_live.ts";
 import { HIDDEN_BUBBLE, bubbleBusy, bubbleFloor, bubbleText, bubbleTo, clampRect, resolveBubbleOverlaps, stepBubble, type BubbleContent, type Rect } from "../../lib/bureau_bubbles.ts";
 import { ICONS } from "../../lib/bureau_icons.ts";
 import { internEnds, reduceInterns, seatInterns, subtasks, type Interns } from "../../lib/bureau_interns.ts";
@@ -223,16 +223,23 @@ function useBureauData(connectorList: ConnectorInfo[], chosen: string | null): {
   const project = chosen !== null && (projects === null || projects.some((p) => p.id === chosen)) ? chosen : null;
   // Filtre sur les données déjà lues : changer de projet ne relit rien.
   const view = useMemo(() => deriveBureau({ ...snap, connectors, live, now, project }), [snap, connectors, live, now, project]);
-  // Vue d'un projet : seule une action née d'un run de ce projet (ou du run qu'il pilote) s'y montre.
-  const runsOf = useMemo(() => new Map(view.agents.map((a) => [a.key, taskRuns(a.tasks, snap.engine)])), [view, snap.engine]);
+  // Vue d'un projet : seule une action née d'un run de ce projet (ou du run qu'il pilote), ou d'une réponse
+  // dans une de ses conversations, s'y montre.
+  const runsOf = useMemo(() => {
+    const msgs = project === null ? [] : projectMessages(live.msgConv, snap.convProjects, project);
+    return new Map(view.agents.map((a) => [a.key, [...taskRuns(a.tasks, snap.engine), ...msgs]]));
+  }, [view, snap.engine, snap.convProjects, live.msgConv, project]);
   const inView = (key: string, run: string, parent: string | undefined): boolean => project === null || runIn(run, parent, runsOf.get(key) ?? []);
-  // Bulles : au rythme de 1,5 s par IA ; « Qui fait quoi » : l'action réelle, tout de suite.
+  // Bulles : au rythme de 1,5 s par IA ; « Qui fait quoi » : l'action réelle, tout de suite. Action d'un autre
+  // projet : on se replie sur la plus récente de ce projet.
   const shown = (of: typeof currentAction): Map<string, LiveAction> => new Map(view.agents.flatMap((a) => {
-    const act = shownAction(of(acts, a.key, now), { status: a.status, waitingRuns: waitingRuns(a.tasks, snap.engine) }, polledAt);
-    return act && inView(a.key, act.run, act.parent) ? [[a.key, act] as const] : [];
+    const keep = (x: LiveAction): boolean => inView(a.key, x.run, x.parent);
+    const raw = of(acts, a.key, now);
+    const act = shownAction(raw === null || keep(raw) ? raw : latestAction(acts, a.key, now, keep), { status: a.status, waitingRuns: waitingRuns(a.tasks, snap.engine) }, polledAt);
+    return act && keep(act) ? [[a.key, act] as const] : [];
   }));
-  const actions = useMemo(() => shown(currentAction), [view, acts, now, polledAt, snap.engine]);
-  const doingNow = useMemo(() => shown(latestAction), [view, acts, now, polledAt, snap.engine]);
+  const actions = useMemo(() => shown(currentAction), [view, acts, now, polledAt, snap.engine, runsOf]);
+  const doingNow = useMemo(() => shown(latestAction), [view, acts, now, polledAt, snap.engine, runsOf]);
   const shownInterns = useMemo(() => (project === null ? interns
     : Object.fromEntries(Object.entries(interns).filter(([key, i]) => inView(i.agent, key.split("\n")[0], i.parent)))), [interns, runsOf, project]);
   return { view, reload: () => setTick((n) => n + 1), actions, doingNow, interns: shownInterns, projects, project };
