@@ -86,7 +86,7 @@ const settle = <T,>(p: Promise<unknown>, parse: (r: unknown) => T | null): Promi
 /** Vraies données : relues à chaque événement qui les touche, en filet toutes les 30 s (quotas : 60 s). */
 /** `chosen` : projet choisi (`null` : tous) ; appliqué une fois la liste des projets lue, s'il y figure. */
 function useBureauData(connectorList: ConnectorInfo[], chosen: string | null): {
-  view: BureauView; reload: () => void; actions: Map<string, LiveAction>; doingNow: Map<string, LiveAction>; interns: Interns; signals: Map<string, AgentSignals>; spent: Map<string, number> | null; settled: boolean; links: LinkBatch[]; projects: ProjectLite[] | null; project: string | null;
+  view: BureauView; reload: () => void; actions: Map<string, LiveAction>; doingNow: Map<string, LiveAction>; interns: Interns; signals: Map<string, AgentSignals>; spent: Map<string, number> | null; settled: boolean; links: LinkBatch[]; driven: ReadonlySet<string>; projects: ProjectLite[] | null; project: string | null;
 } {
   const [live, dispatch] = useReducer((s: typeof EMPTY_LIVE, e: Parameters<typeof reduceLive>[1]) => reduceLive(s, e, Date.now()), EMPTY_LIVE);
   // Action en cours de chaque IA : appliquée dès l'événement, sans attendre la scène.
@@ -291,9 +291,10 @@ function useBureauData(connectorList: ConnectorInfo[], chosen: string | null): {
   useEffect(() => {
     for (const a of view.agents) { const h = signals.get(a.key)?.halted ?? []; if (h.length && !sig.stopped[a.key]) dispatchSig({ type: "bureau.stopped", key: a.key, tasks: h, projects: [...new Set(a.tasks.filter((t) => h.includes(t.id)).flatMap((t) => t.projects ?? []))] }); }
   }, [signals]);
+  const driven = useMemo(() => new Set((snap.engine ?? []).flatMap((r) => (r.agenticRunId ? [r.agenticRunId] : []))), [snap.engine]);
   // Dans un projet, seuls les liens de ses runs ; les autres gardent leur numéro (rien ne vole en retard au retour) mais sans lien.
   const shownLinks = useMemo(() => links.map((b) => (linkVisible(b.scope, snap, project) ? b : { ...b, links: [] })), [links, snap, project]);
-  return { view, reload: () => setTick((n) => n + 1), actions, doingNow, interns: shownInterns, signals, spent, settled: loaded && !hydrating, links: shownLinks, projects, project };
+  return { view, reload: () => setTick((n) => n + 1), actions, doingNow, interns: shownInterns, signals, spent, settled: loaded && !hydrating, links: shownLinks, driven, projects, project };
 }
 
 function PixelSvg({ grid, w, h }: { grid: Grid; w: number; h: number }): React.ReactElement {
@@ -334,6 +335,8 @@ interface SceneProps {
   selected: string | null;
   /** Liens réels reçus : une enveloppe par lien, sauf scène figée. */
   links: LinkBatch[];
+  /** Runs agentiques que pilote une mission : leur fin n'est pas une livraison. */
+  driven: ReadonlySet<string>;
   onSelect: (key: string) => void;
   onChef: () => void;
   /** Projet choisi (`null` : tous) ; noms des projets connus. */
@@ -431,7 +434,7 @@ function OfficeScene(props: SceneProps): React.ReactElement {
   useEffect(() => {
     let timer: ReturnType<typeof setTimeout> | undefined;
     const off = onServerEvent((e) => {
-      if (!isDelivery(e)) return;
+      if (!isDelivery(e, latest.current.driven)) return;
       setPrinting(performance.now());
       clearTimeout(timer);
       timer = setTimeout(() => setPrinting(null), PRINT_MS);
@@ -1012,7 +1015,7 @@ export interface BureauProps {
 export default function Bureau({ connectors, onOpen, onInbox }: BureauProps): React.ReactElement {
   const root = useRef<HTMLDivElement>(null);
   const [chosenProject, setChosenProject] = useState(() => readPref(PROJECT_KEY) || null);
-  const { view, reload, actions: doing, doingNow, interns, signals, spent, settled, links, projects, project } = useBureauData(connectors, chosenProject);
+  const { view, reload, actions: doing, doingNow, interns, signals, spent, settled, links, driven, projects, project } = useBureauData(connectors, chosenProject);
   const projectNames = useMemo(() => new Map((projects ?? []).map((p) => [p.id, p.name])), [projects]);
   const pickProject = (id: string): void => { setChosenProject(id || null); writePref(PROJECT_KEY, id); };
   const tips = new Map(view.agents.map((a) => [a.key, tipRows({ ...a, place: PLACE_LABEL[a.place] }, doingNow.get(a.key) ?? null, spent?.get(a.connectorId))]));
@@ -1097,6 +1100,7 @@ export default function Bureau({ connectors, onOpen, onInbox }: BureauProps): Re
               settled={settled}
               selected={selected}
               links={links}
+              driven={driven}
               onSelect={pick}
               onChef={() => setEditing(true)}
               project={project}

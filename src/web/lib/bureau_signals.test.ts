@@ -9,7 +9,7 @@ const task = (id: string, status = "en cours"): Task => ({ id, surface: id.split
 const agent = (over: Partial<AgentView> = {}): AgentView => ({
   key: "claude", look: "claude", name: "Claude", connectorId: "claude", status: "idle", place: "desk", bubble: "", line: "", tasks: [], resumeAt: null, stale: false, ...over,
 });
-const act = (verb: Verb): LiveAction => ({ verb, source: "tool", run: "r", at: 0 });
+const act = (verb: Verb, run = "r"): LiveAction => ({ verb, source: "tool", run, at: 0 });
 const view = (s: Signals, agents: AgentView[], now: number): Signals => reduceSignals(s, { type: "bureau.view", agents }, now);
 const ev = (s: Signals, e: object, now: number): Signals => reduceSignals(s, e as ServerEvent, now);
 /** Claude a un outil réellement en cours (`PreToolUse` sans `PostToolUse`) sur le run « r ». */
@@ -34,8 +34,8 @@ test("écran éteint et aucune frappe sans travail réel ; écran réglé sur la
   // Outils parallèles d'une même CLI : la fin du premier ne coupe pas la frappe du second.
   const hook = (event: string, toolUseId: string) => ({ type: "cli.hook", runId: "p", kind: "chat", agent: "claude", seq: 1, ts: "", event, toolUseId });
   const two = ev(ev(EMPTY_SIGNALS, hook("PreToolUse", "t1"), 0), hook("PreToolUse", "t2"), 0);
-  assert.equal(sig(agent(), ev(two, hook("PostToolUse", "t1"), 1), act("modifier")).screen, "frappe");
-  assert.equal(sig(agent(), ev(ev(two, hook("PostToolUse", "t1"), 1), hook("PostToolUse", "t2"), 2), act("modifier")).screen, null);
+  assert.equal(sig(agent(), ev(two, hook("PostToolUse", "t1"), 1), act("modifier", "p")).screen, "frappe");
+  assert.equal(sig(agent(), ev(ev(two, hook("PostToolUse", "t1"), 1), hook("PostToolUse", "t2"), 2), act("modifier", "p")).screen, null);
   // Trame mal formée (identifiants non textuels) : ignorée, sans erreur.
   const bad = { type: "agentic.tool", runId: "x", agentIds: [null], fnName: "f", phase: "start", at: "" };
   assert.equal(ev(EMPTY_SIGNALS, bad, 0), EMPTY_SIGNALS);
@@ -79,7 +79,7 @@ test("glyphes : attente d'accord, garde-fou, rangement de la mémoire", () => {
   assert.equal(sig(agent(), view(gone, [agent({ status: "working", tasks: [task("agentic:r2")] })], 2_000)).glyph, null);
   // Un vrai travail hors du run arrêté (outil d'un chat, réponse) efface aussi l'arrêt retenu, sans attendre la relecture.
   const edit = ev(gone, { type: "cli.hook", runId: "chat-1", kind: "chat", agent: "claude", seq: 1, ts: "", event: "PreToolUse", toolName: "Edit" }, 2_000);
-  assert.deepEqual([sig(agent(), edit, act("modifier")).glyph, sig(agent(), edit, act("modifier")).screen], [null, "frappe"]);
+  assert.deepEqual([sig(agent(), edit, act("modifier", "chat-1")).glyph, sig(agent(), edit, act("modifier", "chat-1")).screen], [null, "frappe"]);
   const msg = { id: "m", conversation_id: "c", role: "assistant", author_id: "claude", status: "streaming" };
   assert.equal(sig(agent(), ev(gone, { type: "message.created", message: msg }, 2_000)).glyph, null);
 });
@@ -113,7 +113,7 @@ test("acclamation seulement après ≥ 60 s de vrai travail qui passe à « fini
   // Mission et workflow : leur propre fin.
   // Une IA arrivée en cours de mission (relecteur) compte depuis son arrivée.
   const late = view(view(EMPTY_SIGNALS, [agent({ tasks: [task("engine:e9")] })], 0), [agent({ tasks: [task("engine:e9")] }), agent({ key: "kimi", tasks: [task("engine:e9")] })], 50_000);
-  assert.deepEqual(ev(late, { type: "engine.run", runId: "e9", status: "done" }, 70_000).fx, { claude: { kind: "cheer", at: 70_000 }, kimi: { kind: "spark", at: 70_000 } });
+  assert.deepEqual(ev(late, { type: "engine.run", runId: "e9", status: "done" }, 70_000).fx, { claude: { kind: "cheer", at: 70_000, projects: [] }, kimi: { kind: "spark", at: 70_000, projects: [] } });
   const e = view(EMPTY_SIGNALS, [agent({ tasks: [task("engine:e1")] }), agent({ key: "kimi", tasks: [task("workflow:w1")] })], 0);
   const done = ev(ev(e, { type: "engine.run", runId: "e1", status: "done" }, 61_000), { type: "workflow.update", workflowId: "w1", status: "done" }, 61_000);
   assert.deepEqual(Object.keys(done.fx).sort(), ["claude", "kimi"]);
@@ -136,4 +136,30 @@ test("arrêt par le garde-fou : retenu avec son projet, visible dans ce projet e
   const again = reduceSignals(stop, { type: "bureau.reset" }, 1);
   assert.equal(agentSignals(agent(), undefined, again, { agentic: null, engine: null }, 1, "B").glyph, null);
   assert.equal(agentSignals(agent(), undefined, again, { agentic: null, engine: null }, 1, "A").glyph, "arret");
+});
+
+test("écran : un outil ouvert dans un autre run de l'IA n'anime pas l'action montrée d'un run fini", () => {
+  const open = (runId: string, event: string) => ({ type: "cli.hook", runId, kind: "chat", agent: "claude", seq: 1, ts: "", event, toolName: "Bash", toolUseId: "t" });
+  // Lecture finie dans A (PostToolUse), commande qui démarre dans B : l'action montrée est celle de A.
+  let s = ev(EMPTY_SIGNALS, open("A", "PreToolUse"), 0);
+  s = ev(s, open("A", "PostToolUse"), 1);
+  s = ev(s, open("B", "PreToolUse"), 2);
+  const fromA: LiveAction = { verb: "lire", source: "tool", run: "A", at: 0 };
+  assert.equal(sig(agent(), s, fromA).screen, null, "A est finie : écran éteint");
+  assert.equal(sig(agent(), s, { ...fromA, run: "B", verb: "commande" }).screen, "frappe", "l'action du run B, elle, tape");
+});
+
+test("fin de travail : l'effet (étincelle, acclamation) garde le projet de sa tâche et ne se montre pas dans un autre projet", () => {
+  const A = agent({ status: "working", tasks: [{ ...task("agentic:r1"), projects: ["A"] }] });
+  let s = view(EMPTY_SIGNALS, [A], 0);
+  s = ev(s, { type: "agentic.run", runId: "r1", status: "done" }, CHEER_MIN_BUSY_MS + 1);
+  const at = (project: string | null) => agentSignals(agent(), undefined, s, { agentic: null, engine: null }, CHEER_MIN_BUSY_MS + 2, project);
+  assert.notEqual(at("A").cheer, null, "projet A");
+  assert.notEqual(at(null).cheer, null, "vue globale");
+  assert.equal(at("B").cheer, null, "projet B : rien");
+  // Étincelle (travail de moins de 60 s) : même règle.
+  let t = view(EMPTY_SIGNALS, [A], 0);
+  t = ev(t, { type: "agentic.run", runId: "r1", status: "done" }, 1_000);
+  assert.equal(agentSignals(agent(), undefined, t, { agentic: null, engine: null }, 1_001, "A").glyph, "etincelle");
+  assert.equal(agentSignals(agent(), undefined, t, { agentic: null, engine: null }, 1_001, "B").glyph, null);
 });

@@ -485,7 +485,7 @@ pour toute petite commande seraient une formalité inutile. Les deux voies, pour
    risquent de n'être protégés par personne, donc copiables par un concurrent. Position du droit
    français à confirmer par l'avocat.
 
-Dans les deux cas : fichier `src/web/public/bureau/ATTRIBUTION.md` (auteur, contrat ou outil,
+Dans les deux cas : fichier `src/web/lib/office_ATTRIBUTION.md` (auteur, contrat ou outil,
 date, droits), chaque planche versionnée avec son empreinte SHA-256, et aucun dessin accepté sans
 ce fichier (test en PR A8).
 
@@ -831,7 +831,7 @@ réducteur client `src/web/lib/cli_hooks_view.ts` (modèle de projection pure).
   marque de chaque éditeur (Anthropic, OpenAI, Google, Moonshot, xAI, DeepSeek…), qui peuvent
   interdire de suggérer un partenariat, de modifier le logo ou de l'utiliser dans un personnage.
   *Parade* : (1) relever la charte officielle de chaque éditeur (URL et date de consultation
-  notées dans `src/web/public/bureau/ATTRIBUTION.md`) et la soumettre à une **revue juridique**
+  notées dans `src/web/lib/office_ATTRIBUTION.md`) et la soumettre à une **revue juridique**
   groupée avant la mise en vente ; (2) quand la charte l'autorise, utiliser **les logos fournis
   par l'éditeur, tels que la charte les prescrit** (fichiers officiels, proportions, zone de
   protection, sans déformation ni intégration au dessin du personnage), à côté du personnage, avec

@@ -166,9 +166,14 @@ export function parisClock(d: Date): string {
 /** Durée de l'animation de l'imprimante après une livraison (ms). */
 export const PRINT_MS = 2_400;
 
-/** Une livraison réelle : un run agentique, une mission ou un workflow terminé (statut « done » du serveur). */
-export function isDelivery(e: ServerEvent): boolean {
-  return (e.type === "agentic.run" || e.type === "engine.run" || e.type === "workflow.update") && e.status === "done";
+/**
+ * Une livraison réelle : un run autonome, une mission ou un workflow terminé (statut « done » du serveur).
+ * Le run agentique qu'une mission pilote (`driven`) termine avant la vérification et la revue : il n'imprime pas,
+ * c'est la mission qui livre.
+ */
+export function isDelivery(e: ServerEvent, driven: ReadonlySet<string> = new Set()): boolean {
+  if (e.type === "agentic.run") return e.status === "done" && !driven.has(e.runId);
+  return (e.type === "engine.run" || e.type === "workflow.update") && e.status === "done";
 }
 
 /** Position d'une étiquette en pourcentage de la scène. */

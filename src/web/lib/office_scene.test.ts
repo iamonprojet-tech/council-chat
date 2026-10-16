@@ -85,5 +85,9 @@ test("livraison réelle : seul un run, une mission ou un workflow terminé fait 
   assert.equal(isDelivery({ type: "workflow.update", workflowId: "w", status: "done" }), true);
   assert.equal(isDelivery({ type: "agentic.run", runId: "r", status: "running" }), false);
   assert.equal(isDelivery({ type: "engine.run", runId: "m", status: "aborted" }), false);
+  // Run agentique piloté par une mission : il termine avant la vérification et la revue, ce n'est pas la livraison.
+  assert.equal(isDelivery({ type: "agentic.run", runId: "enfant", status: "done" }, new Set(["enfant"])), false);
+  assert.equal(isDelivery({ type: "agentic.run", runId: "autonome", status: "done" }, new Set(["enfant"])), true);
+  assert.equal(isDelivery({ type: "engine.run", runId: "m", status: "done" }, new Set(["m"])), true, "la mission livre");
   assert.equal(isDelivery({ type: "routine.run", routineId: "x", runId: "y", status: "done" } as never), false);
 });

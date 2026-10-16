@@ -2,7 +2,7 @@
 // src/web/lib/office_atlas.ts) et la carte Tiled (office_map.json) qui décrit le plan actuel du bureau :
 // sols, murs, mobilier, collision, places et zones. La carte s'ouvre et se retouche dans Tiled.
 // Usage : node scripts/bureau-decor.ts   (réécrit les deux fichiers dans src/web/lib/ ; empreinte de l'atlas
-// à reporter dans src/web/public/bureau/ATTRIBUTION.md)
+// à reporter dans src/web/lib/office_ATTRIBUTION.md)
 
 import { createHash } from "node:crypto";
 import { writeFileSync } from "node:fs";
@@ -148,6 +148,6 @@ if (import.meta.url === `file://${process.argv[1]}`) {
   const image = png(atlasPixels(), ATLAS_COLS * 16, ATLAS_ROWS * 16);
   writeFileSync(new URL("office_atlas.png", DIR), image);
   writeFileSync(new URL("office_map.json", DIR), `${JSON.stringify(map)}\n`);
-  console.log(`empreinte à reporter dans src/web/public/bureau/ATTRIBUTION.md : ${createHash("sha256").update(image).digest("hex")}`);
+  console.log(`empreinte à reporter dans src/web/lib/office_ATTRIBUTION.md : ${createHash("sha256").update(image).digest("hex")}`);
   console.log(`atlas ${ATLAS_COLS}×${ATLAS_ROWS} tuiles, ${new Set(PLACED.map((p) => p[0])).size} sortes d'objets, ${PLACED.length} objets posés`);
 }

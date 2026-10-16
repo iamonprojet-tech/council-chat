@@ -19,7 +19,9 @@ export interface Signals {
   /** Palier du garde-fou reçu en direct par run (`agentic:<id>`, `engine:<id>`) ; prime sur les runs relus. */
   guards: Record<string, string>;
   /** Fin réelle d'un travail, par IA : acclamation ou étincelle, et sa date. */
-  fx: Record<string, { kind: "cheer" | "spark"; at: number }>;
+  fx: Record<string, { kind: "cheer" | "spark"; at: number; /** projets de la tâche finie : l'effet ne se montre que chez eux (et en vue globale) */ projects?: string[] }>;
+  /** Projets de chaque tâche en cours vue, pour dater la provenance d'une fin. */
+  taskProjects: Record<string, string[]>;
   /** Outils réellement en cours (`<IA>|<run>|<outil>`) : du début de l'outil à sa fin. */
   tools: Record<string, true>;
   /** Tâches mises en pause en direct : la relecture encore « en cours » ne relance pas leur compte. */
@@ -29,7 +31,7 @@ export interface Signals {
   /** Projets des tâches arrêtées au moment de l'arrêt, par IA : l'arrêt ne se montre que dans eux (et dans la vue globale). */
   stopProjects: Record<string, string[]>;
 }
-export const EMPTY_SIGNALS: Signals = { busy: {}, guards: {}, fx: {}, tools: {}, held: {}, stopped: {}, stopProjects: {} };
+export const EMPTY_SIGNALS: Signals = { busy: {}, guards: {}, fx: {}, tools: {}, held: {}, stopped: {}, stopProjects: {}, taskProjects: {} };
 export type SignalEvent = ServerEvent | { type: "bureau.view"; agents: AgentView[] } | { type: "bureau.reset" } | { type: "bureau.stopped"; key: string; tasks: string[]; projects?: string[] };
 
 /** Statuts où un run travaille encore (agentique, mission, workflow). */
@@ -43,17 +45,19 @@ export function reduceSignals(s: Signals, e: SignalEvent, now: number): Signals 
   if (e.type === "bureau.stopped") return s.stopped[e.key] ? s : { ...s, stopped: { ...s.stopped, [e.key]: e.tasks }, stopProjects: { ...s.stopProjects, [e.key]: e.projects ?? [] } };
   if (e.type === "bureau.view") {
     const busy: Signals["busy"] = {};
+    const taskProjects: Signals["taskProjects"] = {};
     const seen = new Set(e.agents.flatMap((a) => a.tasks.map((t) => t.id)));
     const held = Object.fromEntries(Object.keys(s.held).filter((id) => seen.has(id)).map((id) => [id, true as const]));
     for (const a of e.agents) for (const t of a.tasks) {
       if (t.status !== "en cours" || held[t.id]) continue;
       // Une IA arrivée en cours de route (relecteur) compte depuis son arrivée.
       busy[t.id] = { ...busy[t.id], [a.key]: s.busy[t.id]?.[a.key] ?? now };
+      taskProjects[t.id] = t.projects ?? [];
     }
     // Un autre travail en cours efface l'arrêt retenu.
     const stopped = Object.fromEntries(Object.entries(s.stopped).filter(([k, ids]) =>
       !e.agents.some((a) => a.key === k && a.tasks.some((t) => t.status === "en cours" && !ids.includes(t.id)))));
-    return JSON.stringify([busy, held, stopped]) === JSON.stringify([s.busy, s.held, s.stopped]) ? s : { ...s, busy, held, stopped };
+    return JSON.stringify([busy, held, stopped, taskProjects]) === JSON.stringify([s.busy, s.held, s.stopped, s.taskProjects]) ? s : { ...s, busy, held, stopped, taskProjects };
   }
   if (e.type === "cli.hook" || e.type === "cli.state" || e.type === "agentic.tool") {
     const next = tools(s.tools, e);
@@ -81,7 +85,7 @@ export function reduceSignals(s: Signals, e: SignalEvent, now: number): Signals 
   if (status !== "done") return { ...s, busy, held: { ...s.held, [id]: true } };
   // Fini : tenu hors du compte jusqu'à ce que la relecture ne montre plus la tâche (pas de seconde fête).
   if (!b) return { ...s, held: { ...s.held, [id]: true } };
-  const fx = Object.fromEntries(Object.entries(b).map(([k, since]) => [k, { kind: now - since >= CHEER_MIN_BUSY_MS ? "cheer" as const : "spark" as const, at: now }]));
+  const fx = Object.fromEntries(Object.entries(b).map(([k, since]) => [k, { kind: now - since >= CHEER_MIN_BUSY_MS ? "cheer" as const : "spark" as const, at: now, projects: s.taskProjects[id] ?? [] }]));
   return { ...s, busy, held: { ...s.held, [id]: true }, fx: { ...s.fx, ...fx } };
 }
 
@@ -139,13 +143,14 @@ export function agentSignals(a: AgentView, act: LiveAction | undefined, s: Signa
   const halted = perTask.filter((ids) => ids.some((id) => level(id) === "stopped")).flat();
   // Frappe ou lecture seulement pendant un outil réellement en cours ; outil de famille inconnue : écran
   // allumé, sans frappe. Attente ou fin reçue en direct : écran éteint sans attendre la relecture.
-  const toolOn = Object.keys(s.tools).some((k) => k.startsWith(`${a.key}|`));
+  // Un outil ouvert dans un autre run de la même IA n'allume pas l'écran de l'action montrée.
+  const toolOn = act !== undefined && Object.keys(s.tools).some((k) => k.startsWith(`${a.key}|${act.run}|`));
   // Un arrêt retenu après la fin du run ne se montre que dans le projet où il a eu lieu (et dans la vue globale).
   const stopped = halted.length > 0 || (!!s.stopped[a.key] && (project === null || !!s.stopProjects[a.key]?.includes(project)));
   const screen = stopped || (act && STOPPED.has(act.verb)) ? null
     : toolOn && act?.source === "tool" && act.verb !== "refus" ? FAMILY[act.verb] ?? "doc" : working ? "doc" : null;
   const fx = s.fx[a.key];
-  const live = (kind: "cheer" | "spark"): boolean => fx?.kind === kind && now - fx.at < FX_MS[kind];
+  const live = (kind: "cheer" | "spark"): boolean => fx?.kind === kind && now - fx.at < FX_MS[kind] && (project === null || !!fx.projects?.includes(project));
   const glyph: Glyph | null = a.status === "waiting" || act?.verb === "feuvert" || act?.verb === "question" ? "attente"
     : stopped ? "arret"
     : levels.includes("constrained") ? "freine"
