@@ -580,12 +580,18 @@ export function Composer(props: Props): React.ReactElement {
   // Fichiers de l'ordinateur : déposés tout de suite dans la discussion, joints au prochain envoi.
   const convId = props.conversationId ?? null;
   const filesOfConv = usePendingFiles((s) => (convId ? s.byConversation[convId] : undefined)) ?? [];
+  const localFiles = usePendingFiles((s) => s.local[convId ?? ""]) ?? [];
   const fileInput = useRef<HTMLInputElement>(null);
   const [fileNote, setFileNote] = useState<string | null>(null);
   const pickFiles = async (list: FileList | null): Promise<void> => {
-    if (!convId || !list) return;
+    if (!list) return;
     setFileNote(null);
     const files = Array.from(list);
+    if (!convId) {
+      usePendingFiles.getState().setLocal("", [...localFiles, ...files]);
+      if (fileInput.current) fileInput.current.value = "";
+      return;
+    }
     setUploading((n) => n + files.length);
     for (const file of files) {
       const r = await uploadConversationFile(fetch, convId, file);
@@ -602,16 +608,24 @@ export function Composer(props: Props): React.ReactElement {
     if (wasBusy.current && !busy && convId) void reconcilePendingFiles(convId);
     wasBusy.current = busy;
   }, [busy, convId]);
-  const attachFile = convId ? (
+  const attachFile = (
     <>
       <input ref={fileInput} type="file" multiple hidden aria-label="Choisir des fichiers à joindre" onChange={(e) => void pickFiles(e.target.files)} />
-      <button type="button" className="v2-quiet" aria-label="Joindre un document depuis cet ordinateur" title="Joindre un document depuis cet ordinateur" onClick={() => fileInput.current?.click()}>
+      <button type="button" className="v2-quiet" disabled={creating || props.holdSend} aria-label="Joindre un document depuis cet ordinateur" title="Joindre un document depuis cet ordinateur" onClick={() => fileInput.current?.click()}>
         <FileUp aria-hidden="true" />
       </button>
     </>
-  ) : null;
+  );
   const feedback = (
     <>
+      {localFiles.length > 0 && (
+        <div className="composer__hint" aria-label="Fichiers locaux à joindre" style={{ display: "flex", flexWrap: "wrap", gap: 6 }}>
+          {localFiles.map((f, i) => <span key={i} className="v2-chip">
+            {f.name}
+            <button type="button" disabled={creating || props.holdSend} aria-label={`Retirer ${f.name}`} onClick={() => usePendingFiles.getState().setLocal(convId ?? "", localFiles.filter((_, n) => n !== i))}>×</button>
+          </span>)}
+        </div>
+      )}
       {filesOfConv.length > 0 && (
         <div className="composer__hint" aria-label="Fichiers joints au prochain message" style={{ display: "flex", flexWrap: "wrap", gap: 6 }}>
           {filesOfConv.map((f) => (
@@ -625,7 +639,7 @@ export function Composer(props: Props): React.ReactElement {
           ))}
         </div>
       )}
-      {filesOfConv.length > 0 && selectedConnectors.some((c) => c.reads_attachments === false) && (
+      {filesOfConv.length + localFiles.length > 0 && selectedConnectors.some((c) => c.reads_attachments === false) && (
         <div className="composer__hint" role="status">
           {selectedConnectors.filter((c) => c.reads_attachments === false).map((c) => c.displayName).join(", ")} {selectedConnectors.filter((c) => c.reads_attachments === false).length > 1 ? "ne lisent pas les fichiers joints et seront retirées" : "ne lit pas les fichiers joints et sera retirée"} de ce message. Pour qu'une IA lise le fichier, choisissez Claude, Kimi ou une IA par clé API.
         </div>

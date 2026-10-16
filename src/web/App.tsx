@@ -62,12 +62,13 @@ import { Statusbar } from "./components/Statusbar.tsx";
 import { CommandCenter } from "./components/CommandCenter.tsx";
 import { playSuccessSound, playErrorSound, playCooldownSound } from "./lib/sounds.ts";
 import { useUIStore } from "./store/uiStore.ts";
-import { takePendingFileIds } from "./lib/pending_files.ts";
+import { takePendingFileIds, uploadRefusal, usePendingFiles } from "./lib/pending_files.ts";
+import { sendWithFiles, uploadConversationFile } from "./lib/send_with_files.ts";
 import { modelsForSend, useModelStore } from "./store/modelStore.ts";
 import { ClaudeShell } from "./components/claude/ClaudeShell.tsx";
 import { HALT_ALL } from "./components/claude/ShellV3.tsx";
 import { requestTitle } from "./lib/shell_v3.ts";
-import { draftStoreKey, saveDraft } from "./lib/draft_store.ts";
+import { draftStoreKey, loadDraft, saveDraft } from "./lib/draft_store.ts";
 import { EMPTY_HISTORY, markSeen, trackTurns, type LiveHistory } from "./lib/live_history.ts";
 import { classifyWhoami, resolveClassroomAuthGate, resolveV3AuthGate } from "./lib/v3_auth_gate.ts";
 import { takeNavLink, type NavLink } from "./lib/nav_link.ts";
@@ -281,20 +282,23 @@ export function App(): React.ReactElement {
         pushAlert("Demande non envoyée : vous avez ouvert une autre discussion. Elle vous attend dans « Nouvelle demande ».");
         return null;
       }
+      const localFiles = usePendingFiles.getState().local[""] ?? [];
+      usePendingFiles.getState().setLocal(created.id, localFiles);
+      usePendingFiles.getState().setLocal("", []);
       // Envoi fait dans le composer pendant la préparation : la demande attend au lieu de doubler le tour.
       if (hold || !created.ready || selected.length === 0 || busyRef.current) {
         setComposerDraft(text);
         pushAlert("Demande non envoyée : elle attend dans le composer.");
         return { conversationId: created.id, sent: false };
       }
-      sendTo(created.id, text, mode === "projet" ? { conversationId: created.id, expectedProjectId } : undefined);
-      return { conversationId: created.id, sent: true };
+      const sent = await sendFiles(created.id, text, mode === "projet" ? { conversationId: created.id, expectedProjectId } : undefined);
+      return { conversationId: created.id, sent };
     } finally {
       creatingNew.current = false;
       setCreatingNewShown(false);
     }
   };
-  const askFromHome = async (text: string, cancelled: () => boolean): Promise<boolean> => (await askInNew(text, cancelled)) !== null;
+  const askFromHome = async (text: string, cancelled: () => boolean): Promise<boolean> => (await askInNew(text, cancelled))?.sent === true;
   const [homeEvent, setHomeEvent] = useState<HomeEvent | null>(null);
   // Incrémenté pour redonner le focus au composer (création de conversation).
   const [composerFocusSignal, setComposerFocusSignal] = useState(0);
@@ -370,6 +374,9 @@ export function App(): React.ReactElement {
   // État du tour au moment où l'envoi de l'Accueil, asynchrone, reprend.
   const busyRef = useRef(busy);
   busyRef.current = busy;
+  const sendSettings = JSON.stringify([mode, selected, judgeId, maxRounds, currentProject?.id ?? null]);
+  const sendSettingsRef = useRef(sendSettings);
+  sendSettingsRef.current = sendSettings;
 
   const pushAlert = (text: string): void => {
     const id = Date.now() + Math.random();
@@ -1023,18 +1030,47 @@ export function App(): React.ReactElement {
   }
 
   // --- Actions ---
-  const send = (text: string, binding?: ComposerSendBinding): void => {
-    if (conversationId) sendTo(conversationId, text, binding);
+  const send = async (text: string, binding?: ComposerSendBinding): Promise<boolean> => {
+    return conversationId ? sendFiles(conversationId, text, binding) : false;
+  };
+  const sendFiles = async (target: string, text: string, binding?: ComposerSendBinding): Promise<boolean> => {
+    const draftBeforeUpload = loadDraft(draftStoreKey(target));
+    const { sent } = await sendWithFiles({
+      files: usePendingFiles.getState().local[target] ?? [],
+      uploadedIds: (usePendingFiles.getState().byConversation[target] ?? []).map((f) => f.id),
+      ensureConversation: async () => target,
+      upload: async (id, file) => {
+        const result = await uploadConversationFile(fetch, id, file);
+        const pending = usePendingFiles.getState();
+        if (result.ok) {
+          pending.add(id, { id: result.id, name: file.name });
+          pending.setLocal(id, (pending.local[id] ?? []).filter((f) => f !== file));
+        } else pushAlert(`« ${file.name} » : ${uploadRefusal(result.code)}.`);
+        return result;
+      },
+      send: async () => {
+        if (conversationIdRef.current !== target || sendSettingsRef.current !== sendSettings || busyRef.current) {
+          pushAlert("Demande non envoyée : la discussion ou les réglages ont changé. Le brouillon et les fichiers sont conservés.");
+          return false;
+        }
+        return sendTo(target, text, binding);
+      },
+    });
+    if (!sent && loadDraft(draftStoreKey(target)) === draftBeforeUpload) {
+      if (conversationIdRef.current === target) setComposerDraft(text);
+      else saveDraft(draftStoreKey(target), text);
+    }
+    return sent;
   };
   // La conversation est passée explicitement : l'Accueil envoie dans celle qu'il vient de créer.
   // `over` : « Relancer avec… » une autre IA ou le débat, sans attendre que l'état suive.
-  const sendTo = (target: string, text: string, binding?: ComposerSendBinding, over?: { mode: Mode; participantIds: string[]; judgeId?: string; maxRounds?: number }): void => {
-    if (!wsRef.current) return;
+  const sendTo = (target: string, text: string, binding?: ComposerSendBinding, over?: { mode: Mode; participantIds: string[]; judgeId?: string; maxRounds?: number }): boolean => {
+    if (!wsRef.current) return false;
     // Pendant qu'une relance prépare sa variante, seul son propre envoi (avec `over`) part :
     // un autre tour se mêlerait à elle et serait facturé en plus.
     if (relaunching.current && !over) {
       pushAlert("Une relance se prépare : attendez qu'elle s'ouvre.");
-      return;
+      return false;
     }
     const turnMode = over?.mode ?? mode;
     const ids = over?.participantIds ?? selected;
@@ -1042,11 +1078,11 @@ export function App(): React.ReactElement {
       const currentProjectId = currentProject?.id ?? null;
       if (!matchesConfirmedProjectBinding(binding, target, currentProjectId)) {
         pushAlert("La conversation ou la cible Projet a changé. Aucun appel IA lancé ; confirme de nouveau.");
-        return;
+        return false;
       }
     } else if (binding) {
       pushAlert("Le mode a changé depuis la confirmation. Message non envoyé.");
-      return;
+      return false;
     }
     const judge = over?.judgeId ?? judgeId;
     const payload: Record<string, unknown> = {
@@ -1075,6 +1111,7 @@ export function App(): React.ReactElement {
     wsRef.current.send(payload);
     setBusy(true);
     setTurnRunning(true);
+    return true;
   };
 
   const stopDiscussion = (): void => {

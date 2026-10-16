@@ -6,6 +6,9 @@ export interface PendingFile { id: string; name: string }
 
 interface State {
   byConversation: Record<string, PendingFile[]>;
+  /** Fichiers encore locaux ; la clé vide désigne la nouvelle demande. */
+  local: Record<string, File[]>;
+  setLocal: (conversationId: string, files: File[]) => void;
   add: (conversationId: string, file: PendingFile) => void;
   remove: (conversationId: string, id: string) => void;
   /** Remplace la liste par ce que le serveur garde encore « en attente ». */
@@ -14,6 +17,8 @@ interface State {
 
 export const usePendingFiles = create<State>((set) => ({
   byConversation: {},
+  local: {},
+  setLocal: (c, files) => set((s) => ({ local: { ...s.local, [c]: files } })),
   add: (c, f) => set((s) => ({ byConversation: { ...s.byConversation, [c]: [...(s.byConversation[c] ?? []), f] } })),
   reset: (c, files) => set((s) => ({ byConversation: { ...s.byConversation, [c]: files } })),
   remove: (c, id) => set((s) => ({ byConversation: { ...s.byConversation, [c]: (s.byConversation[c] ?? []).filter((f) => f.id !== id) } })),

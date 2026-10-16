@@ -18,6 +18,7 @@ import { ErrorBoundary } from "./ErrorBoundary.tsx";
 import { WorkflowApprovalBanner } from "./WorkflowApprovalBanner.tsx";
 import { QuestionBanner } from "./QuestionBanner.tsx";
 import { renderSafeHighlight } from "../lib/safe_highlight.ts";
+import { MessageFiles, MessageFilesProvider } from "./MessageFiles.tsx";
 
 // Lazy-load language grammars to keep the initial JS bundle small.
 // highlight.js/lib/common pulls ~35 langs (~170KB minified); lib/core ships none.
@@ -314,7 +315,7 @@ function MessageBubbleComponent({
         {hasThinking && <ThinkingBlock text={m.thinking as string} streaming={m.status === "streaming"} />}
         <div className={`msg__body ${m.status === "error" ? "msg__body--err" : ""}`}>
           {isUser ? (
-            <div className="msg__plain">{m.content}</div>
+            <><div className="msg__plain">{m.content}</div><MessageFiles message={m} /></>
           ) : (
             <ReactMarkdown
               remarkPlugins={[remarkGfm]}
@@ -602,17 +603,20 @@ export function ChatThread({
   // Rendu direct pour les threads courts (préserve Ctrl+F, évite jank streaming).
   if (!useVirt) {
     return (
+      <MessageFilesProvider messages={messages}>
       <div className="thread" ref={parentRef}>
         {items.map((item) => (
           <div key={item.id}>{renderItem(item)}</div>
         ))}
         {questionBanner}
       </div>
+      </MessageFilesProvider>
     );
   }
 
   // Rendu virtualisé pour les threads longs.
   return (
+    <MessageFilesProvider messages={messages}>
     <div className="thread" ref={parentRef}>
       <div
         style={{
@@ -644,5 +648,6 @@ export function ChatThread({
       </div>
       {questionBanner}
     </div>
+    </MessageFilesProvider>
   );
 }

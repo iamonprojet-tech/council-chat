@@ -16,6 +16,7 @@ import { useUIStore } from "../../store/uiStore.ts";
 import { AIAvatar } from "../PixelAvatar.tsx";
 import { QuestionBanner } from "../QuestionBanner.tsx";
 import { SafeMessageBubble } from "../ChatThread.tsx";
+import { MessageFiles, MessageFilesProvider } from "../MessageFiles.tsx";
 import { Elapsed } from "./Elapsed.tsx";
 import { ScrollToEnd } from "./ScrollToEnd.tsx";
 
@@ -122,6 +123,7 @@ export function ThreadV2({ messages, onFork, onRelaunch, relaunchWith, busy, pro
     atBottom.current = box.scrollHeight - box.scrollTop - box.clientHeight < 160;
   }, [lastTurn]);
   return (
+    <MessageFilesProvider messages={messages}>
     <div className="v2-thread" ref={ref}>
       {virt ? (
         <div className="v2-thread__window" style={{ height: virtualizer.getTotalSize() }}>
@@ -151,6 +153,7 @@ export function ThreadV2({ messages, onFork, onRelaunch, relaunchWith, busy, pro
       <div ref={end} className="v2-thread__end" />
       <ScrollToEnd end={end} />
     </div>
+    </MessageFilesProvider>
   );
 }
 
@@ -169,6 +172,7 @@ function TurnV2({ turn, last, showThinking, acts }: TurnProps): React.ReactEleme
       {turn.user && (
         <div className="v2-umsg" data-author="user">
           <div className="v2-umsg__bubble">{turn.user.content}</div>
+          <MessageFiles message={turn.user} />
           <p className="v2-umsg__meta">Vous, {messageTime(turn.user.created_at)}</p>
         </div>
       )}
