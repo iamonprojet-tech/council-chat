@@ -5751,3 +5751,7 @@ Bibi répond oui aux 11 questions de la spec 020 « IA embarquée » (llama.cpp 
 ## Session 16-octobre : le conseil en langage clair (vague 1.5, PR #314)
 
 - Branche `feat/ui-v3-conseil-20261015`. La lecture du 1er tour d'un débat et les tours se disent en clair (plus de « Consensus du council — UNANIME »), synthèse en Newsreader et avis en Hanken sous .v3, fondu au-dessus du composer, coût seul en mode Simple. Pourquoi : LibreChat 7 + Hermes 14 du plan v3.
+
+## Session 16-octobre : composer unique et création au premier envoi (vague 1.4a, PR #315)
+
+- Branche `feat/ui-v3-composer-20261015`. Nouvelle demande sans création, discussion créée au premier envoi et titrée par la demande, même composer à l'Accueil et dans le fil, brouillon gardé ; garde-fous contre les créations concurrentes et les envois dans une discussion qui n'est plus à l'écran. Pourquoi : Hermes 13 + LibreChat 10 du plan v3 (« rien n'est créé avant le premier envoi »).
