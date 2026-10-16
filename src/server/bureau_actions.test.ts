@@ -13,7 +13,7 @@ process.env.NODE_ENV = "test";
 const { buildApp, SESSION_COOKIE, SESSION_TTL } = await import("./app.ts");
 const { createAuthSession } = await import("./db.ts");
 const { emitLive } = await import("./live.ts");
-const { bureauActions, noteBureauAction } = await import("./bureau_actions.ts");
+const { bureauActions, bureauTasks, noteBureauAction } = await import("./bureau_actions.ts");
 import type { ServerEvent } from "./protocol.ts";
 after(() => rmSync(TMP, { recursive: true, force: true }));
 
@@ -35,6 +35,7 @@ test("route : un outil commencé avant l'ouverture du Bureau est relu, session e
     const mine = res.json().events.filter((x: { event: { runId: string } }) => x.event.runId === "avant");
     assert.deepEqual(mine.map((x: { event: unknown }) => x.event), [JSON.parse(JSON.stringify(tool("avant", "start")))]);
     assert.ok(mine[0].ageMs >= 0 && mine[0].ageMs < 5_000);
+    assert.deepEqual(res.json().tasks, [], "sous-tâches ouvertes relues à part");
     emitLive(tool("avant", "end"));
     const done = await app.inject({ method: "GET", url: "/api/bureau/actions", headers: { cookie } });
     assert.equal(done.json().events.some((x: { event: { runId: string } }) => x.event.runId === "avant"), false);
@@ -85,4 +86,30 @@ test("début gardé, fin retirée ; fin de run ; IA inconnue ignorée ; périmé
   assert.equal(kept[0], "agentic.tool:a50");
   for (let i = 0; i < 250; i++) noteBureauAction(tool(`a${i}`, "end"), T);
   assert.deepEqual(runs(T), []);
+});
+
+test("sous-tâches ouvertes gardées à part, sans péremption, jusqu'à leur fin ou celle du run", () => {
+  const T = 2_000_000;
+  const task = (runId: string, event: string, id: string, extra: Record<string, unknown> = {}) => hook(runId, event, { toolName: "Agent", toolUseId: id, ...extra });
+  const open = (now = T): string[] => bureauTasks(now).map(({ event: e }) => (e as { toolUseId: string }).toolUseId);
+  noteBureauAction(task("t", "PreToolUse", "A"), T);
+  noteBureauAction(task("t", "PreToolUse", "B", { toolName: "Task" }), T);
+  noteBureauAction(hook("t", "PreToolUse", { toolUseId: "R" }), T); // outil du sous-agent : l'action du run change, pas les sous-tâches
+  noteBureauAction(task("t", "PreToolUse", "D", { decision: "deny" }), T);
+  noteBureauAction(task("t", "PreToolUse", "N", { agent: undefined }), T);
+  noteBureauAction({ type: "cooldown", connectorId: "claude", connectorName: "Claude", reason: "", until: T } as ServerEvent, T);
+  assert.deepEqual(open(T + 3_600_000), ["A", "B"]);
+  assert.deepEqual(bureauTasks(T + 5_000).map((x) => x.ageMs), [5_000, 5_000]);
+  assert.equal(runs(T).includes("cli.hook:t"), false, "la pause efface l'action, pas les sous-tâches");
+  noteBureauAction(task("t", "PostToolUse", "B"), T);
+  assert.deepEqual(open(), ["A"]);
+  noteBureauAction(task("u", "PreToolUse", "C"), T);
+  noteBureauAction(state("t", "stopped"), T);
+  assert.deepEqual(open(), ["C"]);
+  noteBureauAction({ type: "cli.state", runId: "u", state: "ended" } as ServerEvent, T);
+  assert.deepEqual(open(), []);
+  for (let i = 0; i < 60; i++) noteBureauAction(task("v", "PreToolUse", `x${i}`), T);
+  assert.equal(open().length, 50);
+  assert.equal(open()[0], "x10");
+  noteBureauAction(state("v", "ended"), T);
 });

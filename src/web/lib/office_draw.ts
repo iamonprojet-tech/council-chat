@@ -86,6 +86,8 @@ export interface SceneConfig {
   /** Chaises sud de la salle de réunion occupées. */
   meetSouth: number[];
   agents: DrawAgent[];
+  /** Stagiaires (sous-tâches ouvertes, PR 12) : coin haut-gauche et couleur de leur IA. */
+  interns?: Array<{ x: number; y: number; color: string }>;
 }
 
 type R = (x: number, y: number, w: number, h: number, c: string) => void;
@@ -136,6 +138,7 @@ export function drawScene(ctx: Ctx, cfg: SceneConfig, t: number | null, cache: S
     const on = t === null ? 0 : Math.floor(t / 600) % 2;
     ctx.drawImage(stamp(cache, `garland${on}`, W, 12, (r) => garland(r, on)), 0, 0);
   }
+  for (const s of cfg.interns ?? []) ctx.drawImage(stamp(cache, `intern${s.color}`, INTERN_W, INTERN_H, (r) => intern(r, s.color)), s.x, s.y);
   // ---------- personnages, du fond vers l'avant ----------
   for (const a of [...cfg.agents].sort((p, q) => p.y - q.y)) drawAgent(ctx, R, cache, a, t);
   light(ctx, cfg, cache);
@@ -374,6 +377,17 @@ function noel(R: R): void {
 function garland(R: R, on: number): void {
   const bulbs = ["#e6c07a", "#b5512f", "#7fb685", "#a9c3d6"];
   for (let x = 12, i = 0; x < 516; x += 12, i++) R(x + 4, 8, 3, 3, bulbs[(i + on) % 4]);
+}
+
+export const INTERN_W = 10;
+export const INTERN_H = 11;
+/**
+ * Stagiaire assis de dos sur la chaise d'un poste : petit assistant de la couleur de son IA. Dessin
+ * provisoire du système actuel, à raccorder aux personnages v3 (pixel_composer) après leur fusion.
+ */
+function intern(R: R, color: string): void {
+  R(1, 0, 8, 6, "#2a2320"); R(2, 1, 6, 4, "#5d4a3e"); R(3, 1, 3, 1, "#7a6150");
+  R(0, 5, 10, 6, "#2a2320"); R(1, 6, 8, 4, color); R(1, 9, 8, 1, "rgba(0,0,0,.25)"); R(4, 5, 2, 1, "#d9a27e");
 }
 
 /** Dessine une grille de pixels, ligne par ligne, au plus `h` lignes. */

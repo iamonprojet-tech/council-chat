@@ -15,6 +15,15 @@ const SHOWN_STATES = new Set(["waiting_permission", "waiting_human", "compacting
 // Une action par run, comme le réducteur du client. Ordre d'insertion = ordre d'arrivée : le client les rejoue ainsi.
 const open = new Map<string, { e: ServerEvent; at: number }>();
 
+/**
+ * Sous-tâches ouvertes (outil `Task`, nommé `Agent` dans les versions récentes de Claude Code) : un stagiaire
+ * chacune, du début à la fin de l'outil ou du run, sans péremption ni pause (PR 12). Gardées à part : les
+ * outils des sous-agents, qui passent par le même run, ne les remplacent pas.
+ */
+const TASK_TOOLS = new Set(["Task", "Agent"]);
+const MAX_TASKS = 50;
+const tasks = new Map<string, { e: ServerEvent; at: number }>();
+
 function put(key: string, e: ServerEvent, now: number): void {
   open.delete(key);
   open.set(key, { e, at: now });
@@ -23,6 +32,15 @@ function put(key: string, e: ServerEvent, now: number): void {
 
 /** Note un événement diffusé : début d'outil ou état d'un run gardé, fin d'outil ou de run retirée. */
 export function noteBureauAction(e: ServerEvent, now = Date.now()): void {
+  if (e.type === "cli.hook" && e.agent && e.toolUseId) {
+    const key = `${e.runId}\n${e.toolUseId}`;
+    if (e.event === "PreToolUse" && e.decision !== "deny" && TASK_TOOLS.has(e.toolName ?? "")) {
+      if (!tasks.has(key)) tasks.set(key, { e, at: now });
+      if (tasks.size > MAX_TASKS) tasks.delete(tasks.keys().next().value as string);
+    } else if (e.event === "PostToolUse" || e.event === "PostToolUseFailure") tasks.delete(key);
+  } else if (e.type === "cli.state" && (e.state === "ended" || e.state === "stopped")) {
+    for (const [key, { e: x }] of tasks) if ((x as { runId: string }).runId === e.runId) tasks.delete(key);
+  }
   if (e.type === "cli.hook" && e.agent) {
     const kept = open.get(`cli:${e.runId}`)?.e;
     if (e.event === "PreToolUse" || e.decision === "deny") put(`cli:${e.runId}`, e, now);
@@ -46,3 +64,6 @@ export function bureauActions(now = Date.now()): Array<{ event: ServerEvent; age
   for (const [key, { at }] of open) if (now - at > STALE_MS) open.delete(key);
   return [...open.values()].map(({ e, at }) => ({ event: e, ageMs: now - at }));
 }
+
+/** Sous-tâches ouvertes avec leur âge (ms), de la plus ancienne à la plus récente. */
+export const bureauTasks = (now = Date.now()): Array<{ event: ServerEvent; ageMs: number }> => [...tasks.values()].map(({ e, at }) => ({ event: e, ageMs: now - at }));

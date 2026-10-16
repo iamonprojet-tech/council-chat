@@ -13,15 +13,16 @@ import { coalesce, liveTopic } from "../../lib/live_refresh.ts";
 import { AIAvatar } from "../PixelAvatar.tsx";
 import { LOOKS, person, portrait, runs, type Grid, type LookKey } from "../../lib/pixel_avatars.ts";
 import { avatarFigure, avatarPortrait, loadAvatar, randomAvatar, saveAvatar, HAIRS, SKINS, STYLES, TOPS, YOU_COLOR, type UserAvatar } from "../../lib/user_avatar.ts";
-import { CHEF_SPOT, SEASON_LABEL, assignSpots, isWalking, moveTo, pct, poseAt, seasonOf, spriteBox, SCENE_H, SCENE_W, type Motion, type Place, type Spot } from "../../lib/office_scene.ts";
+import { CHEF_SPOT, DESKS, SEASON_LABEL, assignSpots, deskSpot, isWalking, moveTo, pct, poseAt, seasonOf, spriteBox, SCENE_H, SCENE_W, type Motion, type Place, type Spot } from "../../lib/office_scene.ts";
 import { drawScene, pixelScale, sceneCache, sceneFps, type DrawAgent, type MakeLayer, type SceneCache, type SceneConfig } from "../../lib/office_draw.ts";
 import {
   EMPTY_LIVE, deriveBureau, liveMessages, missingRuns, parseAgentic, parseAgenticOne, parseConnectors, parseDay, parseEngine, parseQuotas, parseWorkflows, recentConversations, reduceLive,
   type AgentView, type BureauView, type Sources, type Task,
 } from "../../lib/bureau_state.ts";
-import { EMPTY_BUREAU_LIVE, actionIcon, actionText, currentAction, latestAction, movesAction, nextChange, nextStale, parseBureauActions, reduceBureauLive, shownAction, waitingRuns, type BureauLive, type LiveAction } from "../../lib/bureau_live.ts";
+import { EMPTY_BUREAU_LIVE, actionIcon, actionText, currentAction, latestAction, movesAction, nextChange, nextStale, parseBureauActions, reduceBureauLive, shownAction, waitingRuns, VERBS, type BureauLive, type LiveAction } from "../../lib/bureau_live.ts";
 import { HIDDEN_BUBBLE, bubbleBusy, bubbleFloor, bubbleText, bubbleTo, clampRect, resolveBubbleOverlaps, stepBubble, type BubbleContent, type Rect } from "../../lib/bureau_bubbles.ts";
 import { ICONS } from "../../lib/bureau_icons.ts";
+import { internEnds, reduceInterns, seatInterns, subtasks, type Interns } from "../../lib/bureau_interns.ts";
 import type { DayTarget } from "../../lib/my_day.ts";
 import type { ConnectorInfo, ServerEvent } from "../../lib/types.ts";
 import { useDrawerFocus } from "../../lib/useDrawerFocus.ts";
@@ -72,12 +73,15 @@ function useDarkShell(ref: React.RefObject<HTMLElement | null>): boolean {
 const settle = <T,>(p: Promise<unknown>, parse: (r: unknown) => T | null): Promise<T | null> => p.then(parse, () => null);
 
 /** Vraies données : relues à chaque événement qui les touche, en filet toutes les 30 s (quotas : 60 s). */
-function useBureauData(connectorList: ConnectorInfo[]): { view: BureauView; reload: () => void; actions: Map<string, LiveAction>; doingNow: Map<string, LiveAction> } {
+function useBureauData(connectorList: ConnectorInfo[]): { view: BureauView; reload: () => void; actions: Map<string, LiveAction>; doingNow: Map<string, LiveAction>; interns: Interns } {
   const [live, dispatch] = useReducer((s: typeof EMPTY_LIVE, e: Parameters<typeof reduceLive>[1]) => reduceLive(s, e, Date.now()), EMPTY_LIVE);
   // Action en cours de chaque IA : appliquée dès l'événement, sans attendre la scène.
   // `bureau.replay` : action relue de l'instantané du serveur, rejouée à sa date d'origine.
   const [acts, dispatchAct] = useReducer((s: BureauLive, e: Parameters<typeof reduceBureauLive>[1] | { type: "bureau.replay"; event: ServerEvent; at: number }) =>
     (e.type === "bureau.replay" ? reduceBureauLive(s, e.event, e.at) : reduceBureauLive(s, e, Date.now())), EMPTY_BUREAU_LIVE);
+  // Sous-tâches ouvertes (stagiaires), relues à part dans l'instantané : sans péremption, jusqu'à leur fin.
+  const [interns, dispatchIntern] = useReducer((s: Interns, e: Parameters<typeof reduceInterns>[1] | { type: "bureau.replay"; event: ServerEvent; at: number }) =>
+    (e.type === "bureau.replay" ? reduceInterns(s, e.event, e.at) : reduceInterns(s, e, Date.now())), {});
   // Début de la dernière relecture complète : une action plus récente l'emporte sur l'état relu.
   const [polledAt, setPolledAt] = useState(0);
   const [snap, setSnap] = useState<Omit<Sources, "live" | "now" | "connectors">>({ agentic: null, engine: null, workflows: null, day: null, quotas: null });
@@ -93,6 +97,8 @@ function useBureauData(connectorList: ConnectorInfo[]): { view: BureauView; relo
     let ended: Set<string> | null = null;
     // Runs dont un événement direct est arrivé pendant la relecture des actions en cours : il prime.
     let moved: Set<string> | null = null;
+    // Sous-tâches (ou runs, `run\n`) finies pendant la relecture : l'instantané ne les rouvre pas.
+    let gone: Set<string> | null = null;
     // Relectures numérotées : la réponse d'une relecture dépassée par une reconnexion n'est pas rejouée.
     let hydrations = 0;
     const hydrate = async (): Promise<void> => {
@@ -101,14 +107,23 @@ function useBureauData(connectorList: ConnectorInfo[]): { view: BureauView; relo
       ended = seen;
       const runs = new Set<string>();
       moved = runs;
+      const ends = new Set<string>();
+      gone = ends;
       dispatch({ type: "bureau.reset" });
       dispatchAct({ type: "bureau.reset" });
+      dispatchIntern({ type: "bureau.reset" });
       // Outils et attentes commencés avant l'ouverture, ou pendant une coupure (instantané du serveur).
       const snapshot = await api.bureau.actions().catch(() => null);
       for (const { event, at } of seq === hydrations ? parseBureauActions(snapshot, Date.now()) : []) {
         if (!runs.has((event as { runId: string }).runId)) dispatchAct({ type: "bureau.replay", event, at });
       }
+      const tasks = seq === hydrations ? parseBureauActions({ events: (snapshot as { tasks?: unknown } | null)?.tasks }, Date.now()) : [];
+      for (const { event, at } of tasks) {
+        const { runId, toolUseId } = event as { runId: string; toolUseId?: string };
+        if (!ends.has(`${runId}\n`) && !ends.has(`${runId}\n${toolUseId}`)) dispatchIntern({ type: "bureau.replay", event, at });
+      }
       if (moved === runs) moved = null;
+      if (gone === ends) gone = null;
       const ids = recentConversations(await api.listConversations("active").catch(() => null), Date.now());
       for (const id of ids) {
         for (const e of liveMessages(await api.conversation(id).catch(() => null))) {
@@ -125,8 +140,11 @@ function useBureauData(connectorList: ConnectorInfo[]): { view: BureauView; relo
       if (ended && (e.type === "turn.complete" || e.type === "discussion.stopped")) ended.add(e.conversationId);
       const run = moved && movesAction(e);
       if (moved && run) moved.add(run);
+      const end = gone && internEnds(e);
+      if (gone && end) gone.add(end);
       dispatch(e);
       dispatchAct(e);
+      dispatchIntern(e);
       setNow(Date.now());
     });
     const offReconnect = onServerReconnect(() => void hydrate());
@@ -202,7 +220,7 @@ function useBureauData(connectorList: ConnectorInfo[]): { view: BureauView; relo
   }));
   const actions = useMemo(() => shown(currentAction), [view, acts, now, polledAt, snap.engine]);
   const doingNow = useMemo(() => shown(latestAction), [view, acts, now, polledAt, snap.engine]);
-  return { view, reload: () => setTick((n) => n + 1), actions, doingNow };
+  return { view, reload: () => setTick((n) => n + 1), actions, doingNow, interns };
 }
 
 function PixelSvg({ grid, w, h }: { grid: Grid; w: number; h: number }): React.ReactElement {
@@ -230,6 +248,7 @@ function Face({ look, connectorId }: FaceProps): React.ReactElement {
 interface SceneProps {
   view: BureauView;
   actions: Map<string, LiveAction>;
+  interns: Interns;
   avatar: UserAvatar;
   night: boolean;
   season: SceneConfig["season"];
@@ -248,6 +267,10 @@ const makeLayer: MakeLayer = (w, h) => {
 function sceneLabel(a: AgentView): string {
   return `${a.name}, ${PLACE_LABEL[a.place]} : ${a.line}`;
 }
+
+const subtasksText = (n: number): string => `${n} sous-tâche${n > 1 ? "s" : ""} en cours`;
+/** Bulle d'un stagiaire : verbe fixe de la liste fermée, jamais le texte de la sous-tâche. */
+const INTERN_BUBBLE: BubbleContent = { text: VERBS.travaille[0], icon: VERBS.travaille[2] };
 
 const WAIT_VERBS = new Set(["feuvert", "question"]);
 // Au repos, une IA est au repos (spec 023 §A.3, ligne 15) : sans tâche suivie ni action, pas de bulle.
@@ -303,6 +326,19 @@ function OfficeScene(props: SceneProps): React.ReactElement {
   const latest = useRef(props);
   latest.current = props;
   const onScene = props.view.agents.filter((a) => a.look !== null);
+  // Stagiaires : sur la chaise d'un poste dont l'IA n'est pas à son bureau ; au-delà, « +n ». Apparition immédiate.
+  const seats = useRef(new Map<string, number>());
+  const atDesk = new Set(onScene.map((a) => (a.place === "desk" ? deskSpot(a.look as LookKey).desk : undefined)));
+  const looks = new Map(onScene.map((a) => [a.key, a.look as LookKey]));
+  const seated = seatInterns(Object.values(props.interns).filter((i) => looks.has(i.agent)), DESKS.map((_, d) => d).filter((d) => !atDesk.has(d)), seats.current);
+  seats.current = seated.seats;
+  const interns = [...seated.seats].map(([key, d]) => {
+    const agent = (props.interns[key] as { agent: string }).agent;
+    return { key, agent, x: DESKS[d][0] + 21 + (d % 2 ? 6 : -4), y: DESKS[d][1] + 24, color: LOOKS[looks.get(agent) as LookKey].color };
+  });
+  const internsAt = useRef(interns);
+  internsAt.current = interns;
+  const counts = subtasks(props.interns);
 
   // Places : recalculées à chaque nouvel état ; un changement de place lance la marche.
   useEffect(() => {
@@ -409,8 +445,10 @@ function OfficeScene(props: SceneProps): React.ReactElement {
       h: spriteBox(CHEF_SPOT, chef).h, chairBack: false, mug: false, hourglass: false, selected: false, dim: false,
     });
     place("vous", chef.x, chef.y, spriteBox(CHEF_SPOT, chef).below);
+    for (const k of anchors.current.keys()) if (k.startsWith("intern:")) anchors.current.delete(k);
+    for (const i of internsAt.current) anchors.current.set(`intern:${i.key}`, { x: i.x + 5, y: i.y - 1 });
     layoutBubbles();
-    drawScene(ctx, { night: p.night, season: p.season, screens, occupied, meetSouth, agents }, t, cache.current ??= sceneCache(makeLayer));
+    drawScene(ctx, { night: p.night, season: p.season, screens, occupied, meetSouth, agents, interns: internsAt.current }, t, cache.current ??= sceneCache(makeLayer));
   };
   const draw = useRef(render);
   draw.current = render;
@@ -446,7 +484,7 @@ function OfficeScene(props: SceneProps): React.ReactElement {
     cur[part] = el;
     tags.current.set(key, cur);
   };
-  const desc = `Plan du bureau. ${onScene.map(sceneLabel).join(". ")}.`;
+  const desc = `Plan du bureau. ${onScene.map((a) => sceneLabel(a) + (counts.has(a.key) ? `, ${subtasksText(counts.get(a.key) as number)}` : "")).join(". ")}.`;
   return (
     <div className="v2-office" data-frozen={props.frozen}>
       <canvas ref={canvas} width={SCENE_W} height={SCENE_H} role="img" aria-label={desc} onClick={onClick} />
@@ -476,6 +514,12 @@ function OfficeScene(props: SceneProps): React.ReactElement {
             </span>
           </span>
         ))}
+        {interns.map((i) => (
+          <span key={`intern:${i.key}`} data-intern={i.agent}>
+            <SceneBubble content={INTERN_BUBBLE} live wait={false} instant={props.frozen} bubRef={ref(`intern:${i.key}`, "bub")} onLayout={layoutBubbles} />
+          </span>
+        ))}
+        {seated.more > 0 && <span className="v2-ointerns-more" style={pct(344, 262)}>+{seated.more} sous-tâche{seated.more > 1 ? "s" : ""}</span>}
         <span ref={ref("vous", "tag")} className="v2-otag-at">
           <button type="button" className="v2-otag v2-otag--you" onClick={props.onChef} aria-label="Vous, à votre bureau : modifier mon avatar">Vous</button>
         </span>
@@ -536,6 +580,7 @@ function TaskBlock({ task, onOpen, onCancelled }: TaskBlockProps): React.ReactEl
 interface RosterProps {
   view: BureauView;
   actions: Map<string, LiveAction>;
+  subtasks: Map<string, number>;
   selected: string | null;
   onSelect: (key: string) => void;
   onOpen: (t: DayTarget) => void;
@@ -577,6 +622,7 @@ function Roster(props: RosterProps): React.ReactElement {
                 {/* La ligne relue (« Aucune tâche suivie… », pause, attente reprise) ne contredit pas l'action en cours (point de contrôle 1). */}
                 {!superseded(a, props.actions.get(a.key)) && <span className="v2-rrow__line">{a.line}</span>}
                 {props.actions.has(a.key) && <span className="v2-rrow__now">{rosterAction(props.actions.get(a.key) as LiveAction)}</span>}
+                {props.subtasks.has(a.key) && <span className="v2-rrow__now">{subtasksText(props.subtasks.get(a.key) as number)}</span>}
               </span>
             </button>
             {open && a.tasks.map((t) => <TaskBlock key={t.id} task={t} onOpen={props.onOpen} onCancelled={props.onChanged} />)}
@@ -681,7 +727,7 @@ export interface BureauProps {
 
 export default function Bureau({ connectors, onOpen, onInbox }: BureauProps): React.ReactElement {
   const root = useRef<HTMLDivElement>(null);
-  const { view, reload, actions: doing, doingNow } = useBureauData(connectors);
+  const { view, reload, actions: doing, doingNow, interns } = useBureauData(connectors);
   const narrow = useMedia("(max-width: 900px)");
   const reduced = useMedia("(prefers-reduced-motion: reduce)");
   const night = useDarkShell(root);
@@ -735,6 +781,7 @@ export default function Bureau({ connectors, onOpen, onInbox }: BureauProps): Re
           <div className="v2-bureau__scene">
             <OfficeScene
               actions={doing}
+              interns={interns}
               view={view}
               avatar={avatar}
               night={night}
@@ -751,7 +798,7 @@ export default function Bureau({ connectors, onOpen, onInbox }: BureauProps): Re
             </p>
           </div>
         )}
-        <Roster view={view} actions={doingNow} selected={selected} onSelect={pick} onOpen={onOpen} onInbox={onInbox} onChanged={reload} />
+        <Roster view={view} actions={doingNow} subtasks={subtasks(interns)} selected={selected} onSelect={pick} onOpen={onOpen} onInbox={onInbox} onChanged={reload} />
       </div>
       {mode === "list" && (
         <p className="v2-office-note v2-office-note--list">
