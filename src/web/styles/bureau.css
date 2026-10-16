@@ -140,6 +140,7 @@
   .bclaude--v2 .v2-qbtn { padding: 0 10px; }
   .v2-office-note { flex-wrap: wrap; gap: 8px; }
   .v2-av-ed__body { grid-template-columns: 1fr; }
+  .v2-av-ed__preview svg { width: 72px; height: 128px; }
 }
 @media (max-width: 600px) {
   .bclaude--v2 .v2-qbtn span { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
