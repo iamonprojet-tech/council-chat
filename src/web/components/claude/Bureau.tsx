@@ -435,9 +435,10 @@ function OfficeScene(props: SceneProps): React.ReactElement {
   const hitAt = (e: React.MouseEvent<HTMLCanvasElement>): { agent?: AgentView; chef: boolean } => {
     const r = e.currentTarget.getBoundingClientRect();
     const x = ((e.clientX - r.left) / r.width) * SCENE_W, y = ((e.clientY - r.top) / r.height) * SCENE_H;
+    // Position dessinée (en marche comprise), pas la place d'arrivée.
     const agent = onScene.find((a) => {
-      const m = motions.current.get(a.look as LookKey);
-      return m !== undefined && x >= m.spot.x - 4 && x <= m.spot.x + 20 && y >= m.spot.y - 2 && y <= m.spot.y + 26;
+      const at = anchors.current.get(a.key);
+      return at !== undefined && x >= at.x - 12 && x <= at.x + 12 && y >= at.y - 1 && y <= at.y + 27;
     });
     return { agent, chef: !agent && x >= CHEF_SPOT.x - 4 && x <= CHEF_SPOT.x + 20 && y >= CHEF_SPOT.y && y <= CHEF_SPOT.y + 24 };
   };
@@ -447,6 +448,17 @@ function OfficeScene(props: SceneProps): React.ReactElement {
     else if (hit.chef) props.onChef();
   };
   const hoverTo = (key: string | null): void => { setHover(key); setHushed(false); };
+  // Échap ferme l'info-bulle ouverte, au survol comme au focus, avant tout autre usage de la touche.
+  useEffect(() => {
+    if (!tip) return;
+    const onKey = (e: KeyboardEvent): void => {
+      if (e.key !== "Escape" || document.activeElement?.closest("[role='dialog']")) return;
+      e.stopPropagation();
+      setHushed(true);
+    };
+    window.addEventListener("keydown", onKey, true);
+    return () => window.removeEventListener("keydown", onKey, true);
+  }, [tip]);
 
   const ref = (key: string, part: "tag" | "bub") => (el: HTMLElement | null): void => {
     const cur = tags.current.get(key) ?? { tag: null, bub: null };
@@ -488,7 +500,6 @@ function OfficeScene(props: SceneProps): React.ReactElement {
                 onClick={() => props.onSelect(a.key)}
                 onFocus={() => { setFocused(a.key); setHushed(false); }}
                 onBlur={() => setFocused(null)}
-                onKeyDown={(e) => { if (e.key === "Escape" && tip === a.key) { e.stopPropagation(); setHushed(true); } }}
               >
                 {a.name}
               </button>

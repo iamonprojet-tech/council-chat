@@ -47,6 +47,12 @@ describe("interface v2 — Le bureau, survol et focus", () => {
       await page.locator("#v2-otip-claude").waitFor();
       assert.equal(await shownTips(page).count(), 1);
       assert.match(await page.locator("#v2-otip-claude").innerText(), /Claude[\s\S]*à son poste/);
+      // Échap la ferme aussi au survol, le focus étant ailleurs.
+      await page.keyboard.press("Escape");
+      await page.locator("#v2-otip-claude").waitFor({ state: "hidden" });
+      await page.mouse.move(b.x + 2, b.y + 2);
+      await page.mouse.move(b.x + ((58 + 8) / 528) * b.width, b.y + ((220 + 10) / 368) * b.height);
+      await page.locator("#v2-otip-claude").waitFor();
       await page.mouse.move(b.x + 2, b.y + 2);
       await page.locator("#v2-otip-claude").waitFor({ state: "hidden" });
       // Plaques et bulles : police d'interface, 11 px au moins ; plaque au-dessus des personnages, sous les bulles.
