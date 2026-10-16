@@ -1,6 +1,7 @@
-import React, { useEffect, useState } from "react";
+import React, { useEffect, useRef, useState } from "react";
 import { api } from "../lib/api.ts";
 import { errorMessage, formatApiError } from "../lib/api_error.ts";
+import { Dialog, DialogContent, DialogDescription, DialogTitle } from "./ui/dialog.tsx";
 import {
   Search,
   ExternalLink,
@@ -56,6 +57,12 @@ export function ConnectorsMarketplace(): React.ReactElement {
   const [installErr, setInstallErr] = useState<string | null>(null);
   const [listError, setListError] = useState<string | null>(null);
   const [formData, setFormData] = useState({ api_key: "", mcp_url: "" });
+  const opener = useRef<HTMLButtonElement | null>(null);
+  const closeDetail = () => {
+    setSelected(null);
+    setFormData({ api_key: "", mcp_url: "" });
+    setInstallErr(null);
+  };
 
   const fetchData = async () => {
     setLoading(true);
@@ -91,12 +98,10 @@ export function ConnectorsMarketplace(): React.ReactElement {
       const toolsInstalled = (res as { tools_installed?: number }).tools_installed ?? 0;
       const status = (res as { status?: string }).status;
       if (res.ok && !adapterErr && toolsInstalled > 0 && status === "ready") {
-        setSelected(null);
-        setFormData({ api_key: "", mcp_url: "" });
+        closeDetail();
         fetchData();
       } else if (res.ok && !adapterErr && selected.auth_type !== "mcp_url") {
-        setSelected(null);
-        setFormData({ api_key: "", mcp_url: "" });
+        closeDetail();
         fetchData();
       } else {
         const zeroTools = selected.auth_type === "mcp_url" && (toolsInstalled === 0 || status === "pending");
@@ -182,10 +187,17 @@ export function ConnectorsMarketplace(): React.ReactElement {
       )}
       <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
         {filtered.map(item => (
-          <div
+          <button
             key={item.id}
-            onClick={() => { setSelected(item); setInstallErr(null); }}
-            className="group bg-panel border border-border rounded-2xl p-5 hover:border-accent/50 hover:shadow-xl hover:shadow-accent/5 transition-all cursor-pointer flex flex-col justify-between"
+            type="button"
+            aria-label={`Ouvrir ${item.name}`}
+            onClick={(event) => {
+              opener.current = event.currentTarget;
+              setFormData({ api_key: "", mcp_url: "" });
+              setSelected(item);
+              setInstallErr(null);
+            }}
+            className="group bg-panel border border-border rounded-2xl p-5 hover:border-accent/50 hover:shadow-xl hover:shadow-accent/5 transition-all cursor-pointer flex flex-col justify-between text-left"
           >
             <div className="space-y-4">
               <div className="flex justify-between items-start">
@@ -224,17 +236,18 @@ export function ConnectorsMarketplace(): React.ReactElement {
                 {item.coming_soon ? <Clock size={18} /> : item.status === 'ready' ? <CheckCircle2 size={18} /> : <PlusCircle size={18} />}
               </div>
             </div>
-          </div>
+          </button>
         ))}
       </div>
 
       {selected && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-cc-bg-deep/90 backdrop-blur-md">
-          <div className="bg-panel border border-border rounded-3xl w-full max-w-lg shadow-2xl overflow-hidden animate-in zoom-in duration-200">
-            <div className="relative p-8 space-y-6">
+        <Dialog open onOpenChange={(open) => { if (!open) closeDetail(); }}>
+          <DialogContent aria-modal="true" className="w-[min(512px,calc(100vw-32px))]! bg-panel border border-border"
+            onCloseAutoFocus={(event) => { event.preventDefault(); opener.current?.focus(); }}>
+            <div className="relative space-y-6">
               <button
-                onClick={() => setSelected(null)}
-                className="absolute top-6 right-6 text-muted hover:text-text"
+                onClick={closeDetail}
+                className="absolute top-0 right-0 text-muted hover:text-text"
                 aria-label="Fermer"
               >
                 <X size={18} />
@@ -245,7 +258,7 @@ export function ConnectorsMarketplace(): React.ReactElement {
                    {selected.icon_url?.startsWith('http') ? <img src={selected.icon_url} alt={selected.name} className="w-10 h-10" /> : selected.icon_url}
                 </div>
                 <div>
-                  <h2 className="text-2xl font-bold text-text">{selected.name}</h2>
+                  <DialogTitle>{selected.name}</DialogTitle>
                   <div className="flex items-center gap-2">
                     <span className="text-xs text-muted font-bold uppercase tracking-wider">{selected.category}</span>
                     <span className="text-muted">•</span>
@@ -259,9 +272,9 @@ export function ConnectorsMarketplace(): React.ReactElement {
                 </div>
               </div>
 
-              <p className="text-sm text-muted leading-relaxed">
+              <DialogDescription>
                 {selected.description}
-              </p>
+              </DialogDescription>
 
               <div className="bg-cc-bg-deep rounded-2xl p-4 border border-border-soft space-y-3">
                 <h4 className="text-[10px] uppercase font-bold text-muted tracking-widest flex items-center gap-2">
@@ -391,15 +404,15 @@ export function ConnectorsMarketplace(): React.ReactElement {
                 ) : null}
 
                 <button
-                  onClick={() => setSelected(null)}
+                  onClick={closeDetail}
                   className="w-full text-xs text-muted hover:text-text py-2 transition-colors"
                 >
                   Annuler
                 </button>
               </div>
             </div>
-          </div>
-        </div>
+          </DialogContent>
+        </Dialog>
       )}
     </div>
   );

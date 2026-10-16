@@ -5778,3 +5778,7 @@ Bibi répond oui aux 11 questions de la spec 020 « IA embarquée » (llama.cpp 
 ## Session 16-octobre : sélecteur d'IA et équipes (vague 1.4b, PR #317)
 
 - Branche `feat/ui-v3-equipes-20261015`. Récapitulatif « mode · IA · coût » du composer, sélecteur d'IA à recherche (⌘⇧M), équipes enregistrées dans le navigateur appliquées en deux gestes. Pourquoi : SYSTEME v3 §1.2 (changer d'équipe en deux gestes), §5.15.
+
+### 17 octobre 2026 — L02 : fiches du catalogue accessibles
+
+Cartes activables au clavier, dialogue v3 avec Échap et retour du focus, remise à zéro des champs à chaque fermeture/ouverture. Reproduction navigateur avant correction et parcours dédiés sur base jetable ; preuves dans le dossier local audit/lot1/L02. Gates globales consignées séparément, aucun déploiement.
