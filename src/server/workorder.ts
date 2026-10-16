@@ -4,6 +4,7 @@
 import { Ajv } from "ajv";
 import { insertMessage, insertWorkOrder, listMessages, type WorkOrderRow } from "./db.ts";
 import { getConnector } from "./connectors/registry.ts";
+import { derivesFromAttachment, readsAttachmentSafely } from "./conversation_files.ts";
 
 export interface WorkOrder {
   project_name: string;
@@ -209,9 +210,14 @@ export async function generateWorkOrder(
     `projet, sans "..". Réponds UNIQUEMENT avec le JSON.\n\n` +
     `Discussion :\n${digest}`;
 
+  // Plan v3 2.5 — discussion qui reprend une pièce jointe : génération sans aucun outil, par une IA qui sait les couper.
+  const confined = derivesFromAttachment(usable);
+  if (confined && !readsAttachmentSafely(connector)) {
+    return { ok: false, errors: [`${connector.displayName} garde ses outils : cette discussion reprend une pièce jointe, générez l'ordre de travail avec Claude ou Kimi.`] };
+  }
   let raw = "";
   try {
-    const handle = await connector.sendMessage({ prompt, history: [] });
+    const handle = await connector.sendMessage({ prompt, history: [], noTools: confined });
     for await (const chunk of connector.fetchReply(handle)) raw += chunk.delta;
   } catch (err) {
     return { ok: false, errors: [`Échec génération : ${String(err)}`] };
@@ -227,7 +233,8 @@ export async function generateWorkOrder(
     ...parsed,
     project_path: projectPath,
     executor,
-    isolation: opts.isolation === "host" ? "host" : "sandbox",
+    // Une discussion qui reprend une pièce jointe ne s'exécute jamais hors bac à sable.
+    isolation: opts.isolation === "host" && !confined ? "host" : "sandbox",
     requires_human_approval: true,
   };
 

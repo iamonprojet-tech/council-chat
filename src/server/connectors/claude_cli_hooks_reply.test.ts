@@ -48,10 +48,10 @@ after(async () => {
   rmSync(TMP, { recursive: true, force: true });
 });
 
-async function reply(): Promise<string> {
+async function reply(noTools?: boolean): Promise<string> {
   const connector = new ClaudeCliConnector();
   const handle = await connector.sendMessage({
-    conversationId: "c1", prompt: "dis ok", history: [], participants: [], mode: "direct",
+    conversationId: "c1", prompt: "dis ok", history: [], participants: [], mode: "direct", noTools,
   } as never);
   let text = "";
   for await (const chunk of connector.fetchReply(handle)) text += chunk.delta;
@@ -94,5 +94,19 @@ test("gate ON : --settings en fin d'argv, BOBY_HOOK_* présents, hooks reçus en
   assert.equal(bridge.snapshot(runId).sessionId, "sess-chat-1");
   assert.equal(bridge.snapshot(runId).state, "ended");
   assert.equal(listCliHookEvents(runId).length, 3);
+  setSetting("cli_hooks.enabled", "false");
+});
+
+test("pièce jointe (noTools), gate ON : ni --settings ni BOBY_HOOK_*, session non persistée, réglages perso ignorés", async () => {
+  setSetting("cli_hooks.enabled", "true");
+  rmSync(RECORD, { force: true });
+  emitted.length = 0;
+  assert.equal(await reply(true), "ok");
+  const rec = JSON.parse(readFileSync(RECORD, "utf8")) as { argv: string[]; hookEnv: Record<string, string> };
+  assert.equal(rec.argv.includes("--settings"), false);
+  assert.deepEqual(rec.hookEnv, {});
+  assert.equal(emitted.length, 0);
+  for (const flag of ["--no-session-persistence", "--safe-mode", "--strict-mcp-config"]) assert.ok(rec.argv.includes(flag), flag);
+  assert.equal(rec.argv[rec.argv.indexOf("--tools") + 1], "");
   setSetting("cli_hooks.enabled", "false");
 });

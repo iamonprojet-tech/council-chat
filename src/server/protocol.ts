@@ -180,6 +180,8 @@ export interface SendCommand {
    * avant tout appel IA.
    */
   expectedProjectId?: string | null;
+  /** Plan v3 2.5 — pièces jointes déposées pour CE message (ids renvoyés par POST …/files). */
+  fileIds?: string[];
   /** Plafond total de prises de parole (mode discussion uniquement, 1-10). */
   maxRounds?: number;
   /**

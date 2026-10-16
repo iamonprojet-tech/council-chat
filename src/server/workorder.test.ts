@@ -104,6 +104,35 @@ describe("generateWorkOrder — garde sur conversation trop pauvre (#10b)", () =
     assert.equal(res.workOrder?.requires_human_approval, true);
     assert.equal(res.row?.conversation_id, conv.id);
   });
+
+  it("discussion qui reprend une pièce jointe : génération sans aucun outil", async () => {
+    const { getConnector } = await import("./connectors/registry.ts");
+    const mock = getConnector("mock")!;
+    const originalSend = mock.sendMessage;
+    const seen: Array<boolean | undefined> = [];
+    const isolation: Array<string | undefined> = [];
+    mock.sendMessage = async (req) => { seen.push(req.noTools); return originalSend.call(mock, req); };
+    try {
+      for (const marque of [false, true]) {
+        const conv = dbMod.createConversation("pj", "direct", null);
+        seedMessages(conv.id, 2);
+        if (marque) dbMod.updateMessage(dbMod.listMessages(conv.id)[0]!.id, { meta: { from_attachment: true } });
+        const res = await generateWorkOrder(conv.id, { connectorId: "mock", projectPath: "/tmp/boby-workorder-pj", executor: "codex", isolation: "host" });
+        isolation.push(res.workOrder?.isolation);
+      }
+    } finally {
+      mock.sendMessage = originalSend;
+    }
+    assert.deepEqual(seen, [false, true]);
+    assert.deepEqual(isolation, ["host", "sandbox"], "jamais hors bac à sable depuis une pièce jointe");
+    // Une IA en ligne de commande qui garde ses outils est refusée avant tout appel.
+    const conv = dbMod.createConversation("pj codex", "direct", null);
+    seedMessages(conv.id, 2);
+    dbMod.updateMessage(dbMod.listMessages(conv.id)[0]!.id, { meta: { from_attachment: true } });
+    const res = await generateWorkOrder(conv.id, { connectorId: "codex", projectPath: "/tmp/boby-workorder-pj", executor: "codex" });
+    assert.equal(res.ok, false);
+    assert.match((res.errors ?? []).join(" "), /garde ses outils/);
+  });
 });
 
 describe("extractJson — tolérance au texte autour du JSON (#10c)", () => {

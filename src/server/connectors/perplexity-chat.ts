@@ -25,6 +25,7 @@ import type {
   ReplyChunk,
   ReplyHandle,
 } from "./types.ts";
+import { FILES_BLOCK_HEADER } from "./types.ts";
 
 function resolveDefaultModel(): string {
   const fromEnv = process.env.PERPLEXITY_MODEL;
@@ -52,7 +53,9 @@ export class PerplexityChatConnector implements Connector {
     // n'apporte rien et fait dépasser le cap query 2000. On envoie
     // UNIQUEMENT le dernier message + une condensation du contexte si
     // nécessaire pour rester sous 1800 chars.
-    let query = req.prompt;
+    // Plan v3 2.5 — une pièce jointe ne part jamais dans une requête de recherche web.
+    const own = (t: string) => (req.noTools ? t.split(FILES_BLOCK_HEADER)[0]! : t);
+    let query = own(req.prompt);
     if (query.length > MAX_QUERY_LEN) {
       query = query.slice(query.length - MAX_QUERY_LEN);
     } else if (req.history.length > 0 && query.length < 200) {
@@ -60,7 +63,7 @@ export class PerplexityChatConnector implements Connector {
         .reverse()
         .find((t) => t.role === "user");
       if (lastUser) {
-        const ctx = lastUser.content;
+        const ctx = own(lastUser.content);
         const available = MAX_QUERY_LEN - query.length - 20;
         if (available > 0) {
           query = `${ctx.slice(0, available)}\n\n${query}`;
