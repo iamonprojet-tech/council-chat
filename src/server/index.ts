@@ -765,6 +765,14 @@ try {
   log("event", { msg: "health.monitor.bootstrap.failed", err: String(err).slice(0, 200) });
 }
 
+// Test réel et borné de chaque IA (état « répond » / « ne répond pas »), pas seulement « CLI présent ».
+try {
+  const { startConnectorProbes } = await import("./connectors/periodic_probe.ts");
+  startConnectorProbes();
+} catch (err) {
+  log("event", { msg: "connector.probe.bootstrap.failed", err: String(err).slice(0, 200) });
+}
+
 // Ancrage WORM de la tête de chaîne d'audit (suite 11) — GATED OFF par défaut :
 // ne démarre RIEN tant que WORM_R2_ENABLED + les creds R2_* (Doppler) sont absents
 // ET qu'une R2 bucket-lock rule n'est pas posée. Aucun effet/réseau aujourd'hui.

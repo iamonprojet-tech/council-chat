@@ -19,6 +19,7 @@ import type {
 import { cliAvailable, ENV_PROFILES, runCli, safeEnv } from "./process.ts";
 import { flattenPrompt } from "./prompt.ts";
 import { cliMissingDetail } from "./user_messages.ts";
+import { resolveModel } from "./model_catalog.ts";
 
 const CLI = process.env.KIMI_CLI || "kimi";
 // Modèle épinglé : sans `-m`, kimi suit `default_model` de ~/.kimi/config.toml
@@ -26,7 +27,10 @@ const CLI = process.env.KIMI_CLI || "kimi";
 // Clé telle que déclarée dans ce config. Override via KIMI_CLI_MODEL.
 const CLI_MODEL = process.env.KIMI_CLI_MODEL || "kimi-code/k3";
 // Idem claude-cli.ts : sous override, pas d'identité "K3" inventée.
-const MODEL_LABEL = CLI_MODEL === "kimi-code/k3" ? "Kimi K3" : CLI_MODEL;
+const labelOf = (model: string): string => (model === "kimi-code/k3" ? "Kimi K3" : model);
+// Raisonnement : désactivé par défaut (mesuré sur le VPS : +2,5 s sur une phrase
+// simple, +15 s sur une question de fond). KIMI_THINKING=1 le rétablit.
+const THINKING = process.env.KIMI_THINKING === "1";
 
 export function getKimiChatAgentPath(): string {
   return fileURLToPath(new URL("./kimi-boby-chat-agent.yaml", import.meta.url));
@@ -72,11 +76,11 @@ export function buildKimiCliEnv(): NodeJS.ProcessEnv {
   return env;
 }
 
-export function buildKimiCliArgs(workDir = tmpdir()): string[] {
+export function buildKimiCliArgs(workDir = tmpdir(), model = CLI_MODEL): string[] {
   return [
     "--print",
-    "-m", CLI_MODEL,
-    "--thinking",
+    "-m", model,
+    THINKING ? "--thinking" : "--no-thinking",
     "--input-format", "text",
     "--output-format", "stream-json",
     "--agent-file", getKimiChatAgentPath(),
@@ -117,12 +121,14 @@ export class KimiCliConnector implements Connector {
   }
 
   async sendMessage(req: AskRequest): Promise<ReplyHandle> {
+    const model = resolveModel(this.id, req.model, CLI_MODEL);
     return {
       connectorId: this.id,
       internal: {
+        model,
         prompt: flattenPrompt(req, {
           name: this.displayName,
-          model: `${MODEL_LABEL} (CLI Kimi Code — thinking activé)`,
+          model: `${labelOf(model)} (CLI Kimi Code)`,
         }),
         signal: req.signal,
       },
@@ -143,7 +149,7 @@ export class KimiCliConnector implements Connector {
         CLI,
         // Kimi n'expose pas de niveau high/medium : `--thinking` active son
         // raisonnement maximal disponible pour le modèle sélectionné.
-        buildKimiCliArgs(workDir),
+        buildKimiCliArgs(workDir, (handle.internal as { model?: string }).model),
         // Brief 1 v0.89.4 — bump 30→60s : kimi-cli stream-json + thinking
         // bloque 25-40s sur prompts longs.
         // PR-V099 — bump 60→120s : kimi en débat multi-round peut dépasser 60s
@@ -174,7 +180,7 @@ export class KimiCliConnector implements Connector {
     return ok
       ? {
           ok: true,
-          detail: `CLI \`${CLI}\` disponible (thinking activé). (Login : \`kimi\` puis \`/login\` si non fait.)`,
+          detail: `CLI \`${CLI}\` disponible. (Login : \`kimi\` puis \`/login\` si non fait.)`,
         }
       : {
           ok: false,

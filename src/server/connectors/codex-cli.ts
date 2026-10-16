@@ -13,6 +13,7 @@ import type {
 import { cliAvailable, ENV_PROFILES, runCli, safeEnv } from "./process.ts";
 import { flattenPrompt } from "./prompt.ts";
 import { cliMissingDetail } from "./user_messages.ts";
+import { resolveModel } from "./model_catalog.ts";
 import { codexAuthEpoch, codexAuthFileStamp } from "./codex_auth_epoch.ts";
 
 const CLI = process.env.CODEX_CLI || "codex";
@@ -33,10 +34,10 @@ export function codexConnectionConfig(): { model: string; effort: string } {
   return { model: CLI_MODEL, effort: REASONING };
 }
 
-export function buildCodexCliArgs(cwd: string): string[] {
+export function buildCodexCliArgs(cwd: string, model = CLI_MODEL): string[] {
   return [
     "exec",
-    "-c", `model=${CLI_MODEL}`,
+    "-c", `model=${model}`,
     "-c", `model_reasoning_effort=${REASONING}`,
     "--sandbox", "read-only",
     "--skip-git-repo-check",
@@ -77,8 +78,9 @@ function singleReplyChunkStream(
 async function runCodexReply(handle: ReplyHandle): Promise<ReplyChunk> {
   const authEpoch = codexAuthEpoch();
   const authStamp = codexAuthFileStamp();
-  const { prompt, contextPath, signal } = handle.internal as {
+  const { prompt, contextPath, signal, model } = handle.internal as {
     prompt: string;
+    model?: string;
     contextPath?: string;
     signal?: AbortSignal;
   };
@@ -87,7 +89,7 @@ async function runCodexReply(handle: ReplyHandle): Promise<ReplyChunk> {
   const cwd = contextPath ?? tmpdir();
   const r = await runCli(
     CLI,
-    buildCodexCliArgs(cwd),
+    buildCodexCliArgs(cwd, model),
     // Brief 1 v0.89.4 — bump 30→60s : codex exec --json peut bloquer
     // 25-45s sur prompts riches. PR-V099 — bump 60→120s cohérence CLI.
     {
@@ -127,12 +129,14 @@ export class CodexCliConnector implements Connector {
   }
 
   async sendMessage(req: AskRequest): Promise<ReplyHandle> {
+    const model = resolveModel(this.id, req.model, CLI_MODEL);
     return {
       connectorId: this.id,
       internal: {
+        model,
         prompt: flattenPrompt(req, {
           name: this.displayName,
-          model: `${CLI_MODEL} reasoning ${REASONING} (Codex CLI)`,
+          model: `${model} reasoning ${REASONING} (Codex CLI)`,
         }),
         contextPath: req.contextPath,
         signal: req.signal,

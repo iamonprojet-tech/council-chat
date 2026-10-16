@@ -62,6 +62,7 @@ import { Statusbar } from "./components/Statusbar.tsx";
 import { CommandCenter } from "./components/CommandCenter.tsx";
 import { playSuccessSound, playErrorSound, playCooldownSound } from "./lib/sounds.ts";
 import { useUIStore } from "./store/uiStore.ts";
+import { modelsForSend, useModelStore } from "./store/modelStore.ts";
 import { ClaudeShell } from "./components/claude/ClaudeShell.tsx";
 import { HALT_ALL } from "./components/claude/ShellV3.tsx";
 import { requestTitle } from "./lib/shell_v3.ts";
@@ -119,7 +120,7 @@ export function App(): React.ReactElement {
   const [authState, setAuthState] = useState<"checking" | "anon" | "authed" | "error">("checking");
   const [connectors, setConnectors] = useState<ConnectorInfo[]>([]);
   const [connected, setConnected] = useState(false);
-  const [mode, setMode] = useState<Mode>("direct");
+  const [mode, setMode] = useState<Mode>("boby");
   const [selected, setSelected] = useState<string[]>([]);
   const [judgeId, setJudgeId] = useState("");
   const [conversationId, setConversationId] = useState<string | null>(null);
@@ -214,6 +215,7 @@ export function App(): React.ReactElement {
       setFeaturesRead(true);
       setUiV3(v2 && r.features.some((f) => f.key === "ui.v3.enabled" && f.enabled));
       setUiExpert(r.features.some((f) => f.key === "ui.expert.enabled" && f.enabled));
+      useModelStore.getState().setExpert(r.features.some((f) => f.key === "ui.expert.enabled" && f.enabled));
       // Retour à l'interface actuelle : ses menus n'ont ni « À valider » ni, gate
       // éteinte, « Ma journée » ; sans redirection l'écran resterait vide.
       if (!v2) setActiveNav((nav) => navWithoutV2(nav, day));
@@ -486,6 +488,14 @@ export function App(): React.ReactElement {
   // `named` (v3) : titre tiré de la demande, jamais « Conseil 16:13 » ; le serveur l'affine au premier tour.
   const handleCreateConversation = async (cancelled?: () => boolean, named?: string): Promise<{ id: string; ready: boolean } | null> => {
     landedRef.current = true;
+    // Une discussion déjà ouverte et encore vide (même projet) sert de nouvelle demande :
+    // « Nouvelle demande » répété n'empile plus des « Conseil HH:MM » vides.
+    const openConv = conversations.find((c) => c.id === conversationId);
+    if (!named && conversationId && messages.length === 0 && openConv && (openConv.project_id ?? null) === (currentProject?.id ?? null)) {
+      setActiveNav("chats");
+      setComposerFocusSignal((n) => n + 1);
+      return { id: conversationId, ready: true };
+    }
     // Heure EN TÊTE : le titre est ellipsé dans la sidebar, un suffixe (HH:MM)
     // rendait toutes les nouvelles conversations visuellement identiques.
     const hhmm = new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
@@ -643,9 +653,9 @@ export function App(): React.ReactElement {
         localStorage.getItem("hermes.currentProjectId");
       // Aucun choix implicite : sans sélection persistée valide, le mode Projet
       // doit auto-créer une cible au lieu de réutiliser le premier vieux projet.
-      const initial = resolvePersistedProject(projList, lastId)
-        ?? projList.find((p) => convList.some((c) => c.project_id === p.id))
-        ?? null;
+      // (Retirer le repli « premier projet qui a une conversation » : il plaçait l'utilisateur
+      // dans un projet de test, « boby (self-audit) », à chaque ouverture sans choix mémorisé.)
+      const initial = resolvePersistedProject(projList, lastId);
       if (lastId && !initial) {
         localStorage.removeItem("boby.currentProjectId");
         localStorage.removeItem("hermes.currentProjectId");
@@ -664,9 +674,8 @@ export function App(): React.ReactElement {
         const matchingConv = convList.find((c) => c.id === convIdToLoad);
         if (matchingConv) {
           setContextPathState(matchingConv.context_path);
-          // Même raison qu'à la sélection manuelle : sans ça, la conversation
-          // restaurée au démarrage s'affiche en DIRECT quel que soit son mode.
-          if (matchingConv.mode) setMode(matchingConv.mode);
+          // Le mode par défaut reste « boby choisit » : y reprendre celui de la dernière
+          // conversation (Projet, 6 IA) imposait le mode le plus lourd à chaque ouverture.
         }
       } else {
         // Nouvelle conversation liée au projet (ou sans projet si aucun).
@@ -1005,6 +1014,8 @@ export function App(): React.ReactElement {
       participantIds: ids,
       judgeId: (!over || ids.includes(judge) ? judge : "") || ids[0],
     };
+    const chosenModels = modelsForSend(useModelStore.getState().models, connectors, ids);
+    if (chosenModels) payload.models = chosenModels;
     if (turnMode === "discussion") {
       payload.maxRounds = over?.maxRounds ?? maxRounds;
     }

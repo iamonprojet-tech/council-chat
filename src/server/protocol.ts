@@ -182,6 +182,8 @@ export interface SendCommand {
   expectedProjectId?: string | null;
   /** Plan v3 2.5 — pièces jointes déposées pour CE message (ids renvoyés par POST …/files). */
   fileIds?: string[];
+  /** Modèle choisi par IA (id de connecteur → id de modèle du catalogue) ; absent = modèle par défaut. */
+  models?: Record<string, string>;
   /** Plafond total de prises de parole (mode discussion uniquement, 1-10). */
   maxRounds?: number;
   /**

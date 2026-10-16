@@ -14,6 +14,7 @@ import type { TurnEstimateInput } from "../../lib/turn_estimate.ts";
 import { AIAvatar } from "../PixelAvatar.tsx";
 import { AppDialog } from "../AppDialog.tsx";
 import { AiPicker } from "./AiPicker.tsx";
+import { ModelChoices } from "./ModelChoices.tsx";
 import { recapLabel } from "../../lib/ai_picker.ts";
 
 /** `start` : conversation vide ; `reply` : barre de réponse sous le fil. */
@@ -282,6 +283,7 @@ export function ComposerV2(p: ComposerV2Props): React.ReactElement {
                 );
               })}
             </div>
+            <ModelChoices connectors={p.connectors} selected={p.selected} full />
             <div className="v2-adv__fields">{p.modeFields}</div>
           </section>
         )}
