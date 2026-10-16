@@ -147,14 +147,26 @@ export function reduceBureauLive(s: BureauLive, e: ServerEvent | { type: "bureau
 }
 
 const SNAPSHOT_TYPES = new Set(["cli.hook", "cli.state", "agentic.tool"]);
-/** Actions déjà en cours relues (`GET /api/bureau/actions`), à rejouer : les formes inattendues sont ignorées. */
-export function parseBureauActions(r: unknown): ServerEvent[] {
-  const events = (r as { events?: unknown } | null)?.events;
-  if (!Array.isArray(events)) return [];
-  return events.filter((e): e is ServerEvent => {
-    const x = e as { type?: unknown; runId?: unknown; toolName?: unknown } | null;
-    return !!x && typeof x === "object" && SNAPSHOT_TYPES.has(x.type as string) && typeof x.runId === "string" && (x.toolName === undefined || typeof x.toolName === "string");
+/**
+ * Actions déjà en cours relues (`GET /api/bureau/actions`), datées de leur âge pour être rejouées
+ * (la péremption part de l'événement d'origine) ; les formes inattendues sont ignorées.
+ */
+export function parseBureauActions(r: unknown, now: number): Array<{ event: ServerEvent; at: number }> {
+  const items = (r as { events?: unknown } | null)?.events;
+  if (!Array.isArray(items)) return [];
+  return items.flatMap((item) => {
+    const { event: x, ageMs } = (item ?? {}) as { event?: { type?: unknown; runId?: unknown; toolName?: unknown } | null; ageMs?: unknown };
+    const ok = !!x && typeof x === "object" && SNAPSHOT_TYPES.has(x.type as string) && typeof x.runId === "string"
+      && (x.toolName === undefined || typeof x.toolName === "string") && typeof ageMs === "number" && Number.isFinite(ageMs);
+    return ok ? [{ event: x as ServerEvent, at: now - (ageMs as number) }] : [];
   });
+}
+
+/** Run dont l'événement pose ou finit une action (il prime alors sur l'instantané en cours de relecture), sinon `null`. */
+export function movesAction(e: ServerEvent): string | null {
+  if (e.type === "cli.hook") return e.agent && (e.event === "PreToolUse" || e.decision === "deny") ? e.runId : null;
+  if (e.type === "cli.state") return e.agent ? e.runId : null;
+  return e.type === "agentic.tool" ? e.runId : null;
 }
 
 /** Action affichée maintenant pour l'IA `key` (personnage, sinon id du connecteur), ou `null`. */

@@ -32,8 +32,8 @@ export function noteBureauAction(e: ServerEvent, now = Date.now()): void {
   }
 }
 
-/** Actions en cours, de la plus ancienne à la plus récente ; les périmées sont oubliées. */
-export function bureauActions(now = Date.now()): ServerEvent[] {
+/** Actions en cours avec leur âge (ms), de la plus ancienne à la plus récente ; les périmées sont oubliées. */
+export function bureauActions(now = Date.now()): Array<{ event: ServerEvent; ageMs: number }> {
   for (const [key, { at }] of open) if (now - at > STALE_MS) open.delete(key);
-  return [...open.values()].map(({ e }) => e);
+  return [...open.values()].map(({ e, at }) => ({ event: e, ageMs: now - at }));
 }

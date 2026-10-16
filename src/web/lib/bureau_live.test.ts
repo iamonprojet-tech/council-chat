@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { ACTION_STALE_MS, BUBBLE_GAP_MS, EMPTY_BUREAU_LIVE, VERBS, actionIcon, actionText, currentAction, latestAction, nextChange, nextStale, parseBureauActions, reduceBureauLive, shownAction, waitingRuns, type BureauLive } from "./bureau_live.ts";
+import { ACTION_STALE_MS, BUBBLE_GAP_MS, EMPTY_BUREAU_LIVE, VERBS, actionIcon, actionText, currentAction, latestAction, movesAction, nextChange, nextStale, parseBureauActions, reduceBureauLive, shownAction, waitingRuns, type BureauLive } from "./bureau_live.ts";
 import type { EngineLite, Task } from "./bureau_state.ts";
 import { ICONS } from "./bureau_icons.ts";
 import type { ServerEvent } from "./types.ts";
@@ -138,12 +138,20 @@ test("icônes : 9 dessins de 9 × 9, une par icône de la liste", () => {
   for (const [k, g] of Object.entries(ICONS)) assert.ok(!g.flat().includes("#efe7da"), k);
 });
 
-test("actions déjà en cours (montage tardif, reconnexion) : rejouées, formes inattendues ignorées", () => {
+test("actions déjà en cours (montage tardif, reconnexion) : rejouées à leur âge, formes inattendues ignorées", () => {
   const events = [hook("Read", { object: "plan.md" }), tool("tavily__search", "start", ["gemini"]), { ...hook("Bash"), toolName: 5 },
     { ...tool("x__y", "start"), runId: null }, { type: "message.thinking", messageId: "m" }, null, "x"];
-  const kept = parseBureauActions({ events });
-  assert.deepEqual(kept, events.slice(0, 2));
-  const s = play(kept.map((e) => [T, e]), play([[T, { type: "bureau.reset" }]]));
+  const ages = [119_000, 1_000, 0, 0, 0, 0, 0];
+  const kept = parseBureauActions({ events: [...events.map((event, i) => ({ event, ageMs: ages[i] })), { event: hook("Read"), ageMs: "x" }, hook("Read")] }, T);
+  assert.deepEqual(kept, [{ event: events[0], at: T - 119_000 }, { event: events[1], at: T - 1_000 }]);
+  const s = play(kept.map(({ event, at }) => [at, event]), play([[T, { type: "bureau.reset" }]]));
   assert.deepEqual([text(s, "claude", T), text(s, "gemini", T)], ["lit plan.md", "cherche sur le web"]);
-  for (const bad of [null, {}, { events: "x" }, { error: "Non authentifié" }]) assert.deepEqual(parseBureauActions(bad), []);
+  // L'âge d'origine compte : l'action relue n'a pas 2 min de plus devant elle.
+  assert.equal(text(s, "claude", T + 1_001), null);
+  for (const bad of [null, {}, { events: "x" }, { error: "Non authentifié" }]) assert.deepEqual(parseBureauActions(bad, T), []);
+});
+
+test("course pendant la relecture : seuls les événements qui posent ou finissent une action priment", () => {
+  for (const e of [hook("Read"), hook("Bash", { event: "Notification", decision: "deny" }), state("working"), tool("x__y", "end")]) assert.equal(movesAction(e as ServerEvent), (e as { runId: string }).runId);
+  for (const e of [hook("Read", { event: "Notification" }), hook("Read", { event: "PostToolUse" }), { ...hook("Read"), agent: undefined }, { ...state("waiting_human"), agent: undefined }, { type: "message.thinking", messageId: "m" }]) assert.equal(movesAction(e as ServerEvent), null);
 });

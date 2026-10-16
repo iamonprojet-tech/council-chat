@@ -112,11 +112,11 @@ describe("interface v2 — Le bureau, bulles d'action", () => {
   it("actions déjà en cours : bulle dès l'ouverture, puis après une reconnexion", async () => {
     // Outil commencé avant l'ouverture du Bureau, puis un autre pendant une coupure : aucun événement direct.
     const hook = (toolName, object) => ({ type: "cli.hook", runId: "chat-avant", kind: "chat", agent: "claude", seq: 1, ts: new Date().toISOString(), event: "PreToolUse", decision: "allow", toolName, object });
-    let events = [hook("Read", "devis-perrin.pdf")];
+    let events = [{ event: hook("Read", "devis-perrin.pdf"), ageMs: 5_000 }];
     const { ctx, page, errors, box } = await openBureau({ before: (p) => p.route(/\/api\/bureau\/actions$/, (r) => json(r, { events })) });
     try {
       await bubbleIs(page, "claude", "lit devis-perrin.pdf");
-      events = [hook("Edit", "devis-perrin.md")];
+      events = [{ event: hook("Edit", "devis-perrin.md"), ageMs: 1_000 }];
       const first = box.socket;
       await first.close();
       // La page se reconnecte d'elle-même (1,5 s) et relit les actions en cours.

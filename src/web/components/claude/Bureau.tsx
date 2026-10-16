@@ -19,11 +19,11 @@ import {
   EMPTY_LIVE, deriveBureau, liveMessages, missingRuns, parseAgentic, parseAgenticOne, parseConnectors, parseDay, parseEngine, parseQuotas, parseWorkflows, recentConversations, reduceLive,
   type AgentView, type BureauView, type Sources, type Task,
 } from "../../lib/bureau_state.ts";
-import { EMPTY_BUREAU_LIVE, actionIcon, actionText, currentAction, latestAction, nextChange, nextStale, parseBureauActions, reduceBureauLive, shownAction, waitingRuns, type BureauLive, type LiveAction } from "../../lib/bureau_live.ts";
+import { EMPTY_BUREAU_LIVE, actionIcon, actionText, currentAction, latestAction, movesAction, nextChange, nextStale, parseBureauActions, reduceBureauLive, shownAction, waitingRuns, type BureauLive, type LiveAction } from "../../lib/bureau_live.ts";
 import { HIDDEN_BUBBLE, bubbleBusy, bubbleFloor, bubbleText, bubbleTo, clampRect, resolveBubbleOverlaps, stepBubble, type BubbleContent, type Rect } from "../../lib/bureau_bubbles.ts";
 import { ICONS } from "../../lib/bureau_icons.ts";
 import type { DayTarget } from "../../lib/my_day.ts";
-import type { ConnectorInfo } from "../../lib/types.ts";
+import type { ConnectorInfo, ServerEvent } from "../../lib/types.ts";
 import { useDrawerFocus } from "../../lib/useDrawerFocus.ts";
 import { formatUsd } from "../../lib/shell_v2.ts";
 
@@ -75,7 +75,9 @@ const settle = <T,>(p: Promise<unknown>, parse: (r: unknown) => T | null): Promi
 function useBureauData(connectorList: ConnectorInfo[]): { view: BureauView; reload: () => void; actions: Map<string, LiveAction>; doingNow: Map<string, LiveAction> } {
   const [live, dispatch] = useReducer((s: typeof EMPTY_LIVE, e: Parameters<typeof reduceLive>[1]) => reduceLive(s, e, Date.now()), EMPTY_LIVE);
   // Action en cours de chaque IA : appliquée dès l'événement, sans attendre la scène.
-  const [acts, dispatchAct] = useReducer((s: BureauLive, e: Parameters<typeof reduceBureauLive>[1]) => reduceBureauLive(s, e, Date.now()), EMPTY_BUREAU_LIVE);
+  // `bureau.replay` : action relue de l'instantané du serveur, rejouée à sa date d'origine.
+  const [acts, dispatchAct] = useReducer((s: BureauLive, e: Parameters<typeof reduceBureauLive>[1] | { type: "bureau.replay"; event: ServerEvent; at: number }) =>
+    (e.type === "bureau.replay" ? reduceBureauLive(s, e.event, e.at) : reduceBureauLive(s, e, Date.now())), EMPTY_BUREAU_LIVE);
   // Début de la dernière relecture complète : une action plus récente l'emporte sur l'état relu.
   const [polledAt, setPolledAt] = useState(0);
   const [snap, setSnap] = useState<Omit<Sources, "live" | "now" | "connectors">>({ agentic: null, engine: null, workflows: null, day: null, quotas: null });
@@ -99,8 +101,8 @@ function useBureauData(connectorList: ConnectorInfo[]): { view: BureauView; relo
       dispatch({ type: "bureau.reset" });
       dispatchAct({ type: "bureau.reset" });
       // Outils et attentes commencés avant l'ouverture, ou pendant une coupure (instantané du serveur).
-      for (const e of parseBureauActions(await api.bureau.actions().catch(() => null))) {
-        if (!runs.has((e as { runId: string }).runId)) dispatchAct(e);
+      for (const { event, at } of parseBureauActions(await api.bureau.actions().catch(() => null), Date.now())) {
+        if (!runs.has((event as { runId: string }).runId)) dispatchAct({ type: "bureau.replay", event, at });
       }
       if (moved === runs) moved = null;
       const ids = recentConversations(await api.listConversations("active").catch(() => null), Date.now());
@@ -117,7 +119,8 @@ function useBureauData(connectorList: ConnectorInfo[]): { view: BureauView; relo
     const offEvent = onServerEvent((e) => {
       if (ended && e.type === "message.done") ended.add(e.messageId);
       if (ended && (e.type === "turn.complete" || e.type === "discussion.stopped")) ended.add(e.conversationId);
-      if (moved && (e.type === "cli.hook" || e.type === "cli.state" || e.type === "agentic.tool")) moved.add(e.runId);
+      const run = moved && movesAction(e);
+      if (moved && run) moved.add(run);
       dispatch(e);
       dispatchAct(e);
       setNow(Date.now());

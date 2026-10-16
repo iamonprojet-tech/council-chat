@@ -22,7 +22,7 @@ const hook = (runId: string, event: string, extra: Record<string, unknown> = {})
 const state = (runId: string, st: string) => ({ type: "cli.state", runId, state: st, agent: "claude" }) as ServerEvent;
 const tool = (runId: string, phase: "start" | "end") =>
   ({ type: "agentic.tool", runId, agentIds: ["gemini"], fnName: "filesystem__read_text_file", phase, at: "", ...(phase === "start" ? { object: "plan.md" } : {}) }) as ServerEvent;
-const runs = (now?: number): string[] => bureauActions(now).map((e) => `${e.type}:${(e as { runId: string }).runId}`);
+const runs = (now?: number): string[] => bureauActions(now).map(({ event: e }) => `${e.type}:${(e as { runId: string }).runId}`);
 
 test("route : un outil commencé avant l'ouverture du Bureau est relu, session exigée", async () => {
   const { app } = await buildApp({ port: 0, labIsolated: true });
@@ -32,10 +32,12 @@ test("route : un outil commencé avant l'ouverture du Bureau est relu, session e
     assert.equal((await app.inject({ method: "GET", url: "/api/bureau/actions" })).statusCode, 401);
     const res = await app.inject({ method: "GET", url: "/api/bureau/actions", headers: { cookie } });
     assert.equal(res.statusCode, 200);
-    assert.deepEqual(res.json().events.filter((e: { runId: string }) => e.runId === "avant"), [JSON.parse(JSON.stringify(tool("avant", "start")))]);
+    const mine = res.json().events.filter((x: { event: { runId: string } }) => x.event.runId === "avant");
+    assert.deepEqual(mine.map((x: { event: unknown }) => x.event), [JSON.parse(JSON.stringify(tool("avant", "start")))]);
+    assert.ok(mine[0].ageMs >= 0 && mine[0].ageMs < 5_000);
     emitLive(tool("avant", "end"));
     const done = await app.inject({ method: "GET", url: "/api/bureau/actions", headers: { cookie } });
-    assert.equal(done.json().events.some((e: { runId: string }) => e.runId === "avant"), false);
+    assert.equal(done.json().events.some((x: { event: { runId: string } }) => x.event.runId === "avant"), false);
   } finally {
     await app.close();
   }
@@ -54,7 +56,7 @@ test("début gardé, fin retirée ; fin de run ; IA inconnue ignorée ; périmé
   assert.deepEqual(runs(T), []);
   // Refus : montré comme au direct, jusqu'à la fin du run.
   noteBureauAction(hook("d", "PreToolUse", { decision: "deny" }), T);
-  assert.deepEqual(runs(T + 120_000), ["cli.hook:d"]);
+  assert.deepEqual(bureauActions(T + 120_000).map((x) => x.ageMs), [120_000]);
   assert.deepEqual(runs(T + 120_001), []);
   for (let i = 0; i < 250; i++) noteBureauAction(tool(`a${i}`, "start"), T);
   const kept = runs(T);
