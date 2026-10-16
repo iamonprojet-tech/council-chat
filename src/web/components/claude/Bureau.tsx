@@ -337,6 +337,7 @@ function OfficeScene(props: SceneProps): React.ReactElement {
     return { key, agent, x: DESKS[d][0] + 21 + (d % 2 ? 6 : -4), y: DESKS[d][1] + 24, color: LOOKS[looks.get(agent) as LookKey].color };
   });
   const internsAt = useRef(interns);
+  const more = useRef<HTMLSpanElement>(null);
   internsAt.current = interns;
   const counts = subtasks(props.interns);
 
@@ -456,8 +457,18 @@ function OfficeScene(props: SceneProps): React.ReactElement {
   // Bulles : au-dessus de leur personnage, bornées dans la scène, sans chevauchement.
   const layoutBubbles = (): void => {
     const items: Array<{ el: HTMLElement; r: Rect; intern: boolean }> = [];
-    // Personnages : une bulle de stagiaire ne les couvre pas.
+    // Personnages, plaques et « +n » : une bulle de stagiaire ne les couvre pas.
     const taken: Rect[] = [];
+    const sceneRect = (el: HTMLElement, cx: boolean, cy: boolean): Rect | null => {
+      const box = el.offsetParent as HTMLElement | null;
+      if (!box) return null;
+      const k = SCENE_W / Math.max(1, box.offsetWidth), w = el.offsetWidth * k, h = el.offsetHeight * k;
+      return { x: el.offsetLeft * k - (cx ? w / 2 : 0), y: el.offsetTop * k - (cy ? h / 2 : 0), w, h };
+    };
+    for (const el of [more.current, ...[...tags.current.values()].map((t) => t.tag)]) {
+      const r = el && sceneRect(el, true, el === more.current);
+      if (r) taken.push(r);
+    }
     for (const [key, at] of anchors.current) {
       const intern = key.startsWith("intern:");
       if (!intern) taken.push({ x: at.x - 8, y: at.y + 1, w: 16, h: 24 });
@@ -530,7 +541,7 @@ function OfficeScene(props: SceneProps): React.ReactElement {
             <SceneBubble content={INTERN_BUBBLE} live wait={false} instant={props.frozen} bubRef={ref(`intern:${i.key}`, "bub")} onLayout={layoutBubbles} />
           </span>
         ))}
-        {seated.more > 0 && <span className="v2-obub v2-obub--more" style={pct(344, 262)}>+{seated.more} sous-tâche{seated.more > 1 ? "s" : ""}</span>}
+        {seated.more > 0 && <span ref={more} className="v2-obub v2-obub--more" style={pct(320, 348)}>+{seated.more} sous-tâche{seated.more > 1 ? "s" : ""}</span>}
         <span ref={ref("vous", "tag")} className="v2-otag-at">
           <button type="button" className="v2-otag v2-otag--you" onClick={props.onChef} aria-label="Vous, à votre bureau : modifier mon avatar">Vous</button>
         </span>

@@ -91,11 +91,19 @@ describe("interface v2 — Le bureau, stagiaires", () => {
       await internsAre(page, 3);
       await page.waitForTimeout(1_000);
       assert.deepEqual(await tops(), before, "bulles des IA à leur place");
-      const overlaps = await page.evaluate(() => {
-        const rs = [...document.querySelectorAll(".v2-obub")].filter((el) => !el.hidden && el.style.visibility !== "hidden" && el.style.opacity !== "0").map((el) => el.getBoundingClientRect());
-        return rs.flatMap((a, i) => rs.slice(i + 1).filter((b) => a.left < b.right && a.right > b.left && a.top < b.bottom && a.bottom > b.top)).length;
+      // Bulles de stagiaires et « +n » : jamais sur une autre bulle ni sur une plaque.
+      const overlaps = () => page.evaluate(() => {
+        const shown = (sel) => [...document.querySelectorAll(sel)].filter((el) => !el.hidden && el.style.visibility !== "hidden" && el.style.opacity !== "0");
+        const mine = shown("[data-intern] .v2-obub, .v2-obub--more");
+        const all = shown(".v2-obub, .v2-otag");
+        const hit = (a, b) => a.left < b.right && a.right > b.left && a.top < b.bottom && a.bottom > b.top;
+        return mine.flatMap((m) => all.filter((o) => o !== m && hit(m.getBoundingClientRect(), o.getBoundingClientRect())).map((o) => o.textContent));
       });
-      assert.equal(overlaps, 0);
+      assert.deepEqual(await overlaps(), []);
+      send(box, hook("kimi", "chat-k", "PreToolUse", "Agent", "D"), hook("kimi", "chat-k", "PreToolUse", "Agent", "E"));
+      await page.locator(".v2-obub--more").waitFor();
+      await page.waitForTimeout(300);
+      assert.deepEqual(await overlaps(), []);
       assert.deepEqual(errors, []);
     } finally {
       await ctx.close();
