@@ -93,7 +93,10 @@ function useBureauData(connectorList: ConnectorInfo[]): { view: BureauView; relo
     let ended: Set<string> | null = null;
     // Runs dont un événement direct est arrivé pendant la relecture des actions en cours : il prime.
     let moved: Set<string> | null = null;
+    // Relectures numérotées : la réponse d'une relecture dépassée par une reconnexion n'est pas rejouée.
+    let hydrations = 0;
     const hydrate = async (): Promise<void> => {
+      const seq = ++hydrations;
       const seen = new Set<string>();
       ended = seen;
       const runs = new Set<string>();
@@ -101,7 +104,8 @@ function useBureauData(connectorList: ConnectorInfo[]): { view: BureauView; relo
       dispatch({ type: "bureau.reset" });
       dispatchAct({ type: "bureau.reset" });
       // Outils et attentes commencés avant l'ouverture, ou pendant une coupure (instantané du serveur).
-      for (const { event, at } of parseBureauActions(await api.bureau.actions().catch(() => null), Date.now())) {
+      const snapshot = await api.bureau.actions().catch(() => null);
+      for (const { event, at } of seq === hydrations ? parseBureauActions(snapshot, Date.now()) : []) {
         if (!runs.has((event as { runId: string }).runId)) dispatchAct({ type: "bureau.replay", event, at });
       }
       if (moved === runs) moved = null;

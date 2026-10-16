@@ -142,7 +142,8 @@ test("actions déjà en cours (montage tardif, reconnexion) : rejouées à leur 
   const events = [hook("Read", { object: "plan.md" }), tool("tavily__search", "start", ["gemini"]), { ...hook("Bash"), toolName: 5 },
     { ...tool("x__y", "start"), runId: null }, { type: "message.thinking", messageId: "m" }, null, "x"];
   const ages = [119_000, 1_000, 0, 0, 0, 0, 0];
-  const kept = parseBureauActions({ events: [...events.map((event, i) => ({ event, ageMs: ages[i] })), { event: hook("Read"), ageMs: "x" }, hook("Read")] }, T);
+  const odd = [{ event: hook("Read"), ageMs: "x" }, hook("Read"), { event: { ...hook("Read"), agent: 1 }, ageMs: 0 }, { event: { ...state("compacting"), agent: {} }, ageMs: 0 }];
+  const kept = parseBureauActions({ events: [...events.map((event, i) => ({ event, ageMs: ages[i] })), ...odd] }, T);
   assert.deepEqual(kept, [{ event: events[0], at: T - 119_000 }, { event: events[1], at: T - 1_000 }]);
   const s = play(kept.map(({ event, at }) => [at, event]), play([[T, { type: "bureau.reset" }]]));
   assert.deepEqual([text(s, "claude", T), text(s, "gemini", T)], ["lit plan.md", "cherche sur le web"]);
