@@ -680,6 +680,23 @@ export function AValiderV2({ onOpen, stack = false }: AValiderV2Props): React.Re
     }
   };
 
+  // Demande d'outil expirée (rien à approuver ni refuser) : la seule issue était de la laisser traîner. On l'abandonne.
+  const expiredRun = detail !== null && detail.kind === "agentic_run" && !agenticDecidable(detail.pending) ? detail.run.id : null;
+  const abandon = async (): Promise<void> => {
+    if (!current || !expiredRun || busy) return;
+    setBusy(true);
+    setActionErr(null);
+    try {
+      const r = await postJson(`/api/agentic/runs/${encodeURIComponent(expiredRun)}/stop`, {});
+      if (r.status >= 200 && r.status < 300) done(current.key);
+      else setActionErr(errorOf(r));
+    } catch (e) {
+      setActionErr(e instanceof Error ? e.message : String(e));
+    } finally {
+      setBusy(false);
+    }
+  };
+
   const takeOver = async (): Promise<void> => {
     if (!current || busy) return;
     setBusy(true);
@@ -835,6 +852,7 @@ export function AValiderV2({ onOpen, stack = false }: AValiderV2Props): React.Re
       extra={<>
         {current.target && <Button variant="quiet" onClick={() => onOpen(current.target as DayTarget)}><ArrowUpRight aria-hidden="true" />Ouvrir</Button>}
         {canTakeOver(current.kind) && <Button variant="quiet" disabled={busy} onClick={() => setConfirmTake(true)}><Hand aria-hidden="true" />Je le fais moi-même</Button>}
+        {expiredRun && <Button variant="quiet" disabled={busy} onClick={() => void abandon()}><X aria-hidden="true" />Abandonner cette demande</Button>}
         {stack && visible.length > 1 && /* une demande qui ne se décide pas ici ne bloque pas la pile */ (
           <Button variant="quiet" onClick={() => setSelected(visible[(visible.indexOf(current) + 1) % visible.length].key)}>Suivante</Button>)}
         {canEdit && (editing === null
@@ -1052,6 +1070,11 @@ export function AValiderV2({ onOpen, stack = false }: AValiderV2Props): React.Re
                       <button type="button" className="v2av-btn v2av-btn--quiet v2av-self" aria-label="Je le fais moi-même" disabled={busy}
                         onClick={() => setConfirmTake(true)}>
                         <Hand aria-hidden="true" /><span className="v2av-long">Je le fais moi-même</span><span className="v2av-short">Moi-même</span>
+                      </button>
+                    )}
+                    {expiredRun && (
+                      <button type="button" className="v2av-btn v2av-btn--quiet v2av-btn--danger" disabled={busy} onClick={() => void abandon()}>
+                        <X aria-hidden="true" />Abandonner cette demande
                       </button>
                     )}
                     {canDeny && (

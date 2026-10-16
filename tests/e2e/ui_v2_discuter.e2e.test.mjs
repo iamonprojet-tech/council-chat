@@ -180,7 +180,7 @@ describe("interface v2, écran Discuter", () => {
       assert.equal(await route.getAttribute("aria-expanded"), "true");
       await panel.getByText(/^Prochain envoi : /).waitFor();
       const modes = panel.getByRole("group", { name: "Mode de session" });
-      assert.deepEqual(await modes.locator("b").allTextContents(), ["boby", "Direct", "Débat", "Discussion", "Agentique", "Projet"]);
+      assert.deepEqual(await modes.locator("b").allTextContents(), ["boby choisit", "Chacun répond", "Débat", "Discussion", "Tâche autonome", "Projet"]);
 
       await modes.getByRole("button", { name: /^Débat/ }).click();
       assert.equal(await modes.getByRole("button", { name: /^Débat/ }).getAttribute("aria-pressed"), "true");
@@ -220,7 +220,7 @@ describe("interface v2, écran Discuter", () => {
       await page.locator(".v2-start__h").click();
       await panel.waitFor({ state: "detached" });
       await route.click();
-      await modes.getByRole("button", { name: /^Direct/ }).click();
+      await modes.getByRole("button", { name: /^Chacun répond/ }).click();
       await page.locator(".v2-composer textarea").click();
       await panel.waitFor();
 

@@ -415,6 +415,8 @@ export function EngineRunsPanel({
   const startingRef = useRef(false);
   const startSelfAudit = useCallback(async () => {
     if (startingRef.current) return;
+    // Un clic ne lance pas, sans le dire, plusieurs IA sur le code de boby : coût variable, travail long.
+    if (!window.confirm("Lancer l'auto-audit de boby ?\n\nPlusieurs IA vont relire le code de boby et proposer des corrections dans une copie isolée. Cela peut durer longtemps et coûter de l'argent.")) return;
     startingRef.current = true;
     setStarting(true);
     setErr(null);

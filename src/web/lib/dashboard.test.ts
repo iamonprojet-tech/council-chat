@@ -301,6 +301,9 @@ describe("filtres", () => {
     assert.equal(needsYou("paused"), true);
   });
 
+  it("taskStateLabel : une demande sans réponse depuis plus de 30 jours est signalée périmée", () => {
+    assert.match(taskStateLabel({ ...list[0]!, since_ms: 137 * 86_400_000 }), /depuis longtemps/);
+  });
   it("taskStateLabel : accord, pause, erreur, étape ou « en cours »", () => {
     assert.equal(taskStateLabel(list[0]!), "attend votre accord");
     assert.equal(taskStateLabel(list[2]!), "en pause");

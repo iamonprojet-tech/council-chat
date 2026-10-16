@@ -100,3 +100,9 @@ test("la confirmation Projet nomme la cible ou annonce l'auto-création", () => 
   assert.match(describeEngineTarget("Ancien smoke test"), /projet existant.*Ancien smoke test/);
   assert.match(describeEngineTarget(null), /nouveau projet créé automatiquement/);
 });
+
+test("la confirmation de coût parle français : devise à la française, mode en clair", () => {
+  const msg = describeEstimate({ calls: 3, usd: 0.034 } as never, "debate");
+  assert.match(msg, /environ 0,03/);
+  assert.doesNotMatch(msg, /~\$|« debate »/);
+});
