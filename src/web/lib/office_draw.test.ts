@@ -47,6 +47,8 @@ class Fake {
   clip(): void { this.clips.push(this.path.join(" ")); }
   save(): void { this.saved.push([...this.clips]); }
   restore(): void { this.clips = this.saved.pop() ?? []; }
+  translate(x: number, y: number): void { this.ops.push(`T${x},${y}`); }
+  rotate(): void {}
   createRadialGradient(...a: number[]): { desc: string; addColorStop: (o: number, c: string) => void } {
     const g = { desc: `G${a.join(",")}`, addColorStop: (o: number, c: string) => { g.desc += `;${o}:${c}`; } };
     return g;
@@ -159,6 +161,19 @@ test("par image : au plus 300 appels de dessin, fond pré-rendu une seule fois, 
   frame(main, c, lab({ season: "noel" }), 2500);
   assert.ok(main.calls > before, "la guirlande change : nouvelle image");
   assert.equal(bg.calls, bgBefore, "le fond n'est pas redessiné pour une guirlande");
+});
+
+test("enveloppes : par-dessus la lumière, 16 en vol au plus sous 300 appels, une image par position", () => {
+  const main = new Fake();
+  const c = cache();
+  frame(main, c, lab({ night: true, season: "noel" }), 1000);
+  const ring = { x: 200, y: 120, rot: 0, alpha: 0.5, ring: 9, kind: "accord" } as const;
+  const before = main.calls;
+  frame(main, c, lab({ night: true, season: "noel", envelopes: Array.from({ length: 16 }, () => ring) }), 1000);
+  assert.ok(main.calls - before <= 300, `${main.calls - before} appels`);
+  const fly = frame(main, c, lab({ night: true, season: "noel", envelopes: [{ ...ring, ring: null, kind: "livraison" }] }), 1000);
+  assert.match(fly.split("\n").slice(-2).join(";"), /^T200,120;I-7,-5\|0\.5\|[^[]*\[.*#86b795/, "dernière chose dessinée, verte");
+  assert.equal(frame(main, c, lab({ night: true, season: "noel" }), 1000).length > 0, true, "l'enveloppe partie, l'image est refaite");
 });
 
 test("cadence : 30 images/s en marche, 12 pour la micro-vie, 0 sinon ; échelle entière à partir de 2", () => {

@@ -23,6 +23,8 @@ import {
 import { EMPTY_BUREAU_LIVE, actionIcon, actionText, currentAction, latestAction, nextChange, nextStale, reduceBureauLive, shownAction, waitingRuns, type BureauLive, type LiveAction } from "../../lib/bureau_live.ts";
 import { HIDDEN_BUBBLE, bubbleBusy, bubbleFloor, bubbleText, bubbleTo, clampRect, resolveBubbleOverlaps, stepBubble, type BubbleContent, type Rect } from "../../lib/bureau_bubbles.ts";
 import { ICONS } from "../../lib/bureau_icons.ts";
+import { EMPTY_LINKS, YOU, mentions, reduceLinks, type Link } from "../../lib/bureau_links.ts";
+import { envelopeAt, launch, type Envelope } from "../../lib/bureau_envelope.ts";
 import { parseSpent, tipRows } from "../../lib/bureau_tip.ts";
 import type { DayTarget } from "../../lib/my_day.ts";
 import type { ConnectorInfo } from "../../lib/types.ts";
@@ -35,6 +37,10 @@ const QUOTAS_MS = 60_000;
 const PAUSE_KEY = "boby.bureau.paused";
 const EVENTS_KEY = "boby.bureau.events";
 const VIEW_KEY = "boby.bureau.view";
+
+/** Liens réels d'un même événement (`seq` croissant) : enveloppes, ou mention en mouvement réduit. */
+interface LinkBatch { seq: number; links: Link[] }
+const MENTION_MS = 8_000;
 
 const PLACE_LABEL: Record<Place, string> = { desk: "à son poste", meeting: "salle de réunion", waiting: "à votre porte", kitchen: "cuisine" };
 
@@ -75,7 +81,7 @@ const settle = <T,>(p: Promise<unknown>, parse: (r: unknown) => T | null): Promi
 
 /** Vraies données : relues à chaque événement qui les touche, en filet toutes les 30 s (quotas : 60 s). */
 /** Vraies données ; `settled` : première lecture faite et aucune relecture des discussions en cours (aucune marche avant). */
-function useBureauData(connectorList: ConnectorInfo[]): { view: BureauView; reload: () => void; actions: Map<string, LiveAction>; doingNow: Map<string, LiveAction>; spent: Map<string, number> | null; settled: boolean } {
+function useBureauData(connectorList: ConnectorInfo[]): { view: BureauView; reload: () => void; actions: Map<string, LiveAction>; doingNow: Map<string, LiveAction>; spent: Map<string, number> | null; settled: boolean; links: LinkBatch[] } {
   const [live, dispatch] = useReducer((s: typeof EMPTY_LIVE, e: Parameters<typeof reduceLive>[1]) => reduceLive(s, e, Date.now()), EMPTY_LIVE);
   // Action en cours de chaque IA : appliquée dès l'événement, sans attendre la scène.
   const [acts, dispatchAct] = useReducer((s: BureauLive, e: Parameters<typeof reduceBureauLive>[1]) => reduceBureauLive(s, e, Date.now()), EMPTY_BUREAU_LIVE);
@@ -91,6 +97,11 @@ function useBureauData(connectorList: ConnectorInfo[]): { view: BureauView; relo
   const [tick, setTick] = useState(0);
   const [loaded, setLoaded] = useState(false);
   const [hydrating, setHydrating] = useState(true);
+  // Liens réels (enveloppes) : IA des runs lues dans la dernière relecture ; les 8 derniers événements gardés.
+  const known = useRef(snap);
+  known.current = snap;
+  const linkMemory = useRef(EMPTY_LINKS);
+  const [links, setLinks] = useState<LinkBatch[]>([]);
   useEffect(() => {
     // Une réponse commencée avant l'ouverture, ou pendant une coupure, n'a laissé aucun événement :
     // on oublie les discussions suivies et on relit les conversations récentes.
@@ -118,6 +129,9 @@ function useBureauData(connectorList: ConnectorInfo[]): { view: BureauView; relo
       if (ended && (e.type === "turn.complete" || e.type === "discussion.stopped")) ended.add(e.conversationId);
       dispatch(e);
       dispatchAct(e);
+      const r = reduceLinks(linkMemory.current, e, known.current);
+      linkMemory.current = r.memory;
+      if (r.links.length) setLinks((l) => [...l.slice(-7), { seq: (l.at(-1)?.seq ?? 0) + 1, links: r.links }]);
       setNow(Date.now());
     });
     const offReconnect = onServerReconnect(() => void hydrate());
@@ -199,7 +213,7 @@ function useBureauData(connectorList: ConnectorInfo[]): { view: BureauView; relo
   }));
   const actions = useMemo(() => shown(currentAction), [view, acts, now, polledAt, snap.engine]);
   const doingNow = useMemo(() => shown(latestAction), [view, acts, now, polledAt, snap.engine]);
-  return { view, reload: () => setTick((n) => n + 1), actions, doingNow, spent, settled: loaded && !hydrating };
+  return { view, reload: () => setTick((n) => n + 1), actions, doingNow, spent, settled: loaded && !hydrating, links };
 }
 
 function PixelSvg({ grid, w, h }: { grid: Grid; w: number; h: number }): React.ReactElement {
@@ -236,6 +250,8 @@ interface SceneProps {
   /** Données à jour : avant (ouverture, relecture après coupure), chacun est posé à sa place sans marcher. */
   settled: boolean;
   selected: string | null;
+  /** Liens réels reçus : une enveloppe par lien, sauf scène figée. */
+  links: LinkBatch[];
   onSelect: (key: string) => void;
   onChef: () => void;
 }
@@ -308,6 +324,9 @@ function OfficeScene(props: SceneProps): React.ReactElement {
   const [hushed, setHushed] = useState(false);
   const latest = useRef(props);
   latest.current = props;
+  const flying = useRef<Envelope[]>([]);
+  // Liens arrivés avant l'ouverture de la scène : déjà passés, rien ne vole.
+  const flown = useRef(props.links.at(-1)?.seq ?? 0);
   const onScene = props.view.agents.filter((a) => a.look !== null);
   // Seule une IA encore dans la scène a une info-bulle (une plaque retirée ne prévient pas toujours).
   const tip = hushed ? null : [hover, focused].find((k) => k !== null && onScene.some((a) => a.key === k)) ?? null;
@@ -350,6 +369,24 @@ function OfficeScene(props: SceneProps): React.ReactElement {
   // au retour), en vue liste (scène démontée), en pause ou en mouvement réduit.
   const kick = useRef<() => void>(() => {});
   useEffect(() => kick.current());
+  // Nouveaux liens : une enveloppe de chaque expéditeur vers chaque destinataire présent dans la scène.
+  useEffect(() => {
+    const fresh = props.links.filter((b) => b.seq > flown.current);
+    if (!fresh.length) return;
+    flown.current = fresh[fresh.length - 1].seq;
+    if (props.frozen) return;
+    const at = (id: string): { x: number; y: number } | undefined => {
+      const key = id === YOU ? "vous" : onScene.find((a) => a.connectorId === id)?.key;
+      const p = key ? anchors.current.get(key) : undefined;
+      return p && { x: p.x, y: p.y + 6 };
+    };
+    const t = performance.now();
+    for (const l of fresh.flatMap((b) => b.links)) {
+      const a = at(l.from), b = at(l.to);
+      if (a && b) flying.current = launch(flying.current, a, b, l.kind, t);
+    }
+    kick.current();
+  }, [props.links]);
   useEffect(() => {
     const cv = canvas.current as HTMLCanvasElement;
     const ctx = cv.getContext("2d");
@@ -363,7 +400,8 @@ function OfficeScene(props: SceneProps): React.ReactElement {
       if (document.hidden) return;
       const p = latest.current;
       const t = p.frozen ? null : now;
-      const walking = t !== null && [...motions.current.values()].some((m) => isWalking(m, t));
+      // Une enveloppe en vol bouge comme une marche : 30 images/s.
+      const walking = t !== null && ([...motions.current.values()].some((m) => isWalking(m, t)) || flying.current.length > 0);
       const lively = p.season === "noel" || p.view.agents.some((a) => (a.status === "working" && !a.stale) || a.status === "cooldown");
       const fps = sceneFps(p.frozen, walking, lively);
       // Fin de marche : l'image d'arrivée est dessinée même si plus rien ne bouge ensuite.
@@ -444,11 +482,13 @@ function OfficeScene(props: SceneProps): React.ReactElement {
     });
     place("vous", chef.x, chef.y, spriteBox(CHEF_SPOT, chef).below);
     layoutBubbles();
+    const envelopes = t === null ? [] : flying.current.map((e) => envelopeAt(e, t));
+    flying.current = flying.current.filter((_, i) => envelopes[i] !== null);
     if (pointer.current) {
       const k = agentAt(p.view.agents, pointer.current)?.key ?? null;
       if (k !== hover) hoverTo(k);
     }
-    drawScene(ctx, { night: p.night, season: p.season, screens, occupied, meetSouth, agents }, t, cache.current ??= sceneCache(makeLayer));
+    drawScene(ctx, { night: p.night, season: p.season, screens, occupied, meetSouth, agents, envelopes: envelopes.filter((f) => f !== null) }, t, cache.current ??= sceneCache(makeLayer));
   };
   const draw = useRef(render);
   draw.current = render;
@@ -774,7 +814,7 @@ export interface BureauProps {
 
 export default function Bureau({ connectors, onOpen, onInbox }: BureauProps): React.ReactElement {
   const root = useRef<HTMLDivElement>(null);
-  const { view, reload, actions: doing, doingNow, spent, settled } = useBureauData(connectors);
+  const { view, reload, actions: doing, doingNow, spent, settled, links } = useBureauData(connectors);
   const tips = new Map(view.agents.map((a) => [a.key, tipRows({ ...a, place: PLACE_LABEL[a.place] }, doingNow.get(a.key) ?? null, spent?.get(a.connectorId))]));
   const narrow = useMedia("(max-width: 900px)");
   const reduced = useMedia("(prefers-reduced-motion: reduce)");
@@ -790,6 +830,16 @@ export default function Bureau({ connectors, onOpen, onInbox }: BureauProps): Re
 
   const season = seasonOf(new Date());
   const frozen = paused || reduced;
+  // Scène figée : pas de vol, une mention courte du dernier lien réel à la place.
+  const [mention, setMention] = useState<string[]>([]);
+  const lastLinks = links.at(-1);
+  useEffect(() => {
+    if (!lastLinks || !frozen) { setMention([]); return; }
+    const name = (id: string): string | null => (id === YOU ? "Vous" : view.agents.find((a) => a.connectorId === id)?.name ?? null);
+    setMention(mentions(lastLinks.links, name).slice(0, 3));
+    const t = setTimeout(() => setMention([]), MENTION_MS);
+    return () => clearTimeout(t);
+  }, [lastLinks?.seq]);
   // Tant que vous n'avez rien choisi, le détail ouvert est celui de la première IA au travail.
   const busy = view.agents.find((a) => a.status === "working") ?? view.agents.find((a) => a.tasks.length > 0);
   const selected = chosen ? chosen.key : busy ? busy.key : null;
@@ -836,9 +886,11 @@ export default function Bureau({ connectors, onOpen, onInbox }: BureauProps): Re
               frozen={frozen}
               settled={settled}
               selected={selected}
+              links={links}
               onSelect={pick}
               onChef={() => setEditing(true)}
             />
+            <p className="v2-office-link" aria-live="polite">{frozen && mention.map((m) => <span key={m}>{m}</span>)}</p>
             <p className="v2-office-note">
               <Info aria-hidden="true" />
               <span>Les IA ne bougent que sur un vrai événement de leur travail. Les validations se font dans À valider, jamais depuis la scène.</span>

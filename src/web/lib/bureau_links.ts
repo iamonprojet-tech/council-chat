@@ -1,0 +1,76 @@
+// Le bureau v3 : liens explicites entre IA, ou vers « Vous », tirés des événements temps réel.
+// Une enveloppe ne part que sur un lien porté par les données : passage de phase d'une mission
+// (IA qui mènent chaque phase, `engine.phase.agents`), tour de débat (`round.start.links`), demande
+// d'accord, livraison. Jamais sur deux messages successifs. Une IA inconnue ne reçoit ni n'envoie rien.
+
+import type { LinkKind } from "./bureau_envelope.ts";
+import type { AgenticLite, EngineLite, WorkflowLite } from "./bureau_state.ts";
+import type { ServerEvent } from "./types.ts";
+
+export const YOU = "vous";
+/** `from` et `to` : identifiants de connecteur, ou `YOU`. */
+export interface Link { from: string; to: string; kind: LinkKind }
+/** `leads` : IA de la dernière phase connue de chaque mission ; `states` : dernier état de chaque run (une répétition n'est pas une nouvelle demande). */
+export interface LinkMemory { leads: Record<string, string[]>; states: Record<string, string> }
+export const EMPTY_LINKS: LinkMemory = { leads: {}, states: {} };
+/** Dernière relecture : IA de chaque run, mission et workflow. */
+export interface Known { agentic: AgenticLite[] | null; engine: EngineLite[] | null; workflows: WorkflowLite[] | null }
+
+const LABEL: Record<LinkKind, string> = { relais: "relais de mission", debat: "tour de débat", accord: "demande d'accord", livraison: "livraison" };
+const WAITING = new Set(["waiting_permission", "waiting_human"]);
+const ACCORD: Record<string, string> = { "agentic.run": "needs_confirm", "engine.run": "awaiting_plan_approval", "workflow.update": "pending_approval" };
+const isStr = (x: unknown): x is string => typeof x === "string" && x !== "";
+const pairs = (from: string[], to: string[], kind: LinkKind): Link[] => from.flatMap((f) => to.filter((t) => t !== f).map((t) => ({ from: f, to: t, kind })));
+/** Mémoire bornée : au-delà de 200 entrées, on repart de zéro (pire cas : un lien manqué, jamais inventé). */
+const put = <T,>(m: Record<string, T>, key: string, v: T): Record<string, T> => ({ ...(Object.keys(m).length >= 200 ? {} : m), [key]: v });
+
+/** Applique un événement ; renvoie les liens qu'il porte (souvent aucun). */
+export function reduceLinks(m: LinkMemory, e: ServerEvent, known: Known): { memory: LinkMemory; links: Link[] } {
+  switch (e.type) {
+    case "round.start": {
+      const links = Array.isArray(e.links) ? e.links.filter((l) => l && isStr(l.from) && isStr(l.to) && l.from !== l.to) : [];
+      return { memory: m, links: links.map((l) => ({ from: l.from, to: l.to, kind: "debat" })) };
+    }
+    case "engine.phase": {
+      const agents = Array.isArray(e.agents) ? e.agents.filter(isStr) : [];
+      const links = e.status !== "started" ? [] : e.phase === "deliver" ? pairs(agents, [YOU], "livraison") : pairs(m.leads[e.runId] ?? [], agents, "relais");
+      // Plan écarté ou phase sans IA connue : plus rien à relayer depuis la phase d'avant.
+      return { memory: e.agents === undefined ? m : { ...m, leads: put(m.leads, e.runId, agents) }, links };
+    }
+    case "cli.state": {
+      const key = `cli:${e.runId}`;
+      const fresh = WAITING.has(e.state) && m.states[key] !== e.state;
+      return { memory: { ...m, states: put(m.states, key, e.state) }, links: fresh && isStr(e.agent) ? [{ from: e.agent, to: YOU, kind: "accord" }] : [] };
+    }
+    case "agentic.run":
+    case "engine.run":
+    case "workflow.update": {
+      const id = e.type === "workflow.update" ? e.workflowId : e.runId;
+      const key = `${e.type}:${id}`;
+      if (m.states[key] === e.status) return { memory: m, links: [] };
+      const rows: Array<{ id: string; agentIds: string[] }> | null = e.type === "agentic.run" ? known.agentic : e.type === "engine.run" ? known.engine : known.workflows;
+      const agents = rows?.find((r) => r.id === id)?.agentIds ?? [];
+      // Une mission livre par sa phase « deliver » ; le run qu'elle pilote, fini, passe à la vérification.
+      const driven = e.type === "agentic.run" && (known.engine ?? []).some((r) => r.agenticRunId === id);
+      const kind: LinkKind | null = ACCORD[e.type] === e.status ? "accord" : e.status === "done" && e.type !== "engine.run" && !driven ? "livraison" : null;
+      return { memory: { ...m, states: put(m.states, key, e.status) }, links: kind ? pairs(agents, [YOU], kind) : [] };
+    }
+    default:
+      return { memory: m, links: [] };
+  }
+}
+
+/** Mention courte qui remplace le vol en mouvement réduit, une ligne par expéditeur et par sorte de lien. */
+export function mentions(links: Link[], name: (id: string) => string | null): string[] {
+  const lines = new Map<string, { from: string; to: string[]; kind: LinkKind }>();
+  for (const l of links) {
+    const from = name(l.from), to = name(l.to);
+    if (!from || !to) continue;
+    const k = `${l.from} ${l.kind}`;
+    const line = lines.get(k) ?? { from, to: [], kind: l.kind };
+    if (!line.to.includes(to)) line.to.push(to);
+    lines.set(k, line);
+  }
+  const list = (xs: string[]): string => (xs.length > 1 ? `${xs.slice(0, -1).join(", ")} et ${xs.at(-1)}` : xs[0]);
+  return [...lines.values()].map((l) => `${l.from} → ${list(l.to)} : ${LABEL[l.kind]}`);
+}

@@ -518,6 +518,11 @@ async function runConnector(
   }
 }
 
+/** Bureau v3 : réponses abouties transmises au début d'un tour, de leur auteur à chaque destinataire (sauf lui-même). */
+function relays(from: Message[], to: string[]): Array<{ from: string; to: string }> {
+  return to.flatMap((t) => [...new Set(from.filter((m) => m.status === "done" && m.author_id !== t).map((m) => m.author_id))].map((f) => ({ from: f, to: t })));
+}
+
 function asTurns(messages: Message[]): ChatTurn[] {
   return messages
     .filter((m) => m.status === "done")
@@ -925,7 +930,7 @@ async function runTurnInner(input: SendCommand, emit: Emit, signal?: AbortSignal
 }
 
 /** Mode débat : round 1 indépendant → round 2 critiques → round 3 juge. */
-async function runDebate(
+export async function runDebate(
   input: SendCommand,
   participants: Connector[],
   priorHistory: ChatTurn[],
@@ -992,7 +997,7 @@ async function runDebate(
   const chathamOn = getSetting("council.chatham_house.enabled") === "true";
 
   // --- Round 2 : critiques croisées ---
-  emit({ type: "round.start", round: 2, label: "Round 2 — critiques croisées", totalAgents: participants.length });
+  emit({ type: "round.start", round: 2, label: "Round 2 — critiques croisées", totalAgents: participants.length, links: relays(r1, participants.map((p) => p.id)) });
   const share = effectiveShareThinking(input) && !chathamOn;
   const r2: Message[] = [];
   for (const c of participants) {
@@ -1037,7 +1042,6 @@ async function runDebate(
   if (signal?.aborted) return;
 
   // --- Round 3 : synthèse du juge ---
-  emit({ type: "round.start", round: 3, label: "Round 3 — synthèse du juge", totalAgents: 1 });
   // Audit Codex P2 + Phase 3.1 P1 : si le juge demandé est en breaker open,
   // on fallback sur un participant sain. Sinon le round 3 est juste un
   // message d'erreur. IMPORTANT : on utilise getBreakerState() (read-only)
@@ -1061,6 +1065,7 @@ async function runDebate(
   // Si TOUS les participants ont leur breaker ouvert, on prend quand
   // même le premier — l'erreur sera explicit dans la bulle.
   if (!judge) judge = participants[0];
+  emit({ type: "round.start", round: 3, label: "Round 3 — synthèse du juge", totalAgents: 1, links: relays([...r1, ...r2], [judge.id]) });
   // P2 — le juge voit la lecture de consensus en tête du digest (si calculée).
   const digest =
     (consensusBannerText ? `${consensusBannerText}\n\n` : "") + buildDebateDigest([...r1, ...r2]);
@@ -1339,7 +1344,7 @@ export async function runDiscussion(
  * configuré n'est pas dans la liste, on tombe sur des fallbacks (boby-local
  * puis codex puis le 1er participant disponible).
  */
-async function runBoss(
+export async function runBoss(
   input: SendCommand,
   participants: Connector[],
   priorHistory: ChatTurn[],
@@ -1434,6 +1439,7 @@ async function runBoss(
     type: "round.start",
     round: 2,
     label: `Phase 2 — Audit (${auditors.length} auditeur${auditors.length > 1 ? "s" : ""})`,
+    links: relays([planMsg], auditors.map((a) => a.id)),
   });
 
   const auditSystem =
@@ -1476,6 +1482,7 @@ async function runBoss(
     type: "round.start",
     round: 3,
     label: `Phase 3 — Synthèse du chef`,
+    links: relays(auditResults.filter((m) => m.content.trim().length > 0), [chef.id]),
   });
 
   const synthSystem =

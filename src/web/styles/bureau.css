@@ -89,6 +89,9 @@
 .bclaude--v2 .v2-obub--wait { background: var(--primary); color: var(--primary-fg); border-color: var(--primary-hover); }
 .bclaude--v2 .v2-obub--wait::after { border-color: var(--primary-hover); }
 .v2-office-note { font-size: 12px; color: var(--fg-muted); margin: 10px 2px 0; display: flex; gap: 16px; align-items: center; }
+/* Mouvement réduit : la mention du dernier lien réel remplace le vol de l'enveloppe. */
+.v2-office-link { font-size: 12px; color: var(--fg-muted); margin: 8px 2px 0; display: flex; flex-direction: column; gap: 2px; }
+.v2-office-link:empty { margin: 0; }
 .v2-office-note > svg { width: 14px; height: 14px; flex: none; }
 .v2-office-note .v2-link { margin-left: auto; font-weight: 400; }
 .v2-office-note--list { margin: 0; gap: 10px; }

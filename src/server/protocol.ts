@@ -8,7 +8,8 @@ export type ServerEvent =
   | { type: "message.chunk.batch"; messageId: string; delta: string }
   | { type: "message.thinking"; messageId: string; delta: string }
   | { type: "message.done"; messageId: string; status: MsgStatus; thinking?: string | null }
-  | { type: "round.start"; round: number; label: string; totalAgents?: number }
+  /** `links` (bureau v3) : réponses abouties transmises au début du tour, de leur auteur à qui les reçoit. */
+  | { type: "round.start"; round: number; label: string; totalAgents?: number; links?: Array<{ from: string; to: string }> }
   | {
       type: "cooldown";
       connectorId: string;
@@ -49,6 +50,8 @@ export type ServerEvent =
       phase: "plan" | "execute" | "verify" | "review" | "deliver";
       status: "started" | "done" | "error";
       detail?: string;
+      /** Bureau v3 : IA qui mènent la phase (identifiants de connecteur), quand le moteur les connaît. */
+      agents?: string[];
     }
   | {
       // Spec 007 — changement de palier du garde-fou gradué (best-effort, badges).

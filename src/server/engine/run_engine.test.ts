@@ -182,11 +182,12 @@ test("runEngine fige par défaut le diff complet et livre le patch", async () =>
     const baseRef = execFileSync("git", ["-C", root, "rev-parse", "HEAD"], { encoding: "utf8" }).trim();
     writeFileSync(join(root, "index.html"), "<main>jeu</main>\n");
     const conv = createConversation("default diff", "projet", null);
+    const events: ServerEvent[] = [];
     const run = await runEngine({
       goal: "crée le jeu",
       conversationId: conv.id,
-      emit: () => undefined,
-      driver: mockDriver,
+      emit: (e) => events.push(e),
+      driver: { ...mockDriver, identity: { version: 1, provider: "cli", model: "opus", executable: "claude" } },
       workspaceProvider: async () => ({
         ...ws,
         projectId: "auto-project",
@@ -199,6 +200,8 @@ test("runEngine fige par défaut le diff complet et livre le patch", async () =>
     });
     assert.equal(run.status, "done", run.error ?? "");
     assert.equal(run.phase, "deliver");
+    // Bureau v3 : la livraison vient de l'IA qui a produit le patch.
+    assert.deepEqual(events.flatMap((e) => (e.type === "engine.phase" && e.phase === "deliver" && e.status === "started" ? [e.agents] : [])), [["claude"]]);
     assert.ok(run.patch_proposal_id);
     const patch = db.prepare("SELECT diff_text FROM patch_proposals WHERE id=?").get(
       run.patch_proposal_id,
@@ -704,26 +707,32 @@ test("attribution : la mission retient ses planificateurs dès leur choix, puis 
     async sendMessage() { return {}; },
     async *fetchReply() { yield { delta: `plan de ${id}` }; },
   }) as unknown as Connector;
+  // Bureau v3 : chaque phase dit quelles IA la mènent (relais planificateurs → exécutant).
+  const events: ServerEvent[] = [];
+  const phases = () => events.flatMap((e) => (e.type === "engine.phase" && e.agents ? [`${e.phase}:${e.status}:${e.agents.join("+")}`] : []));
   const planned = await runEngine({
     goal: "planifie seulement",
     conversationId: createConversation("t", "projet", null).id,
     participants: [council("gemini"), council("claude")],
-    emit: () => undefined,
+    emit: (e) => events.push(e),
     driver: mockDriver,
     workspaceProvider: async () => ws,
   });
   assert.equal(planned.status, "awaiting_plan_approval", planned.error ?? "");
   assert.deepEqual(planned.agent_ids, ["claude", "gemini"], "chef puis auditeurs");
+  assert.deepEqual(phases(), ["plan:done:claude+gemini"]);
   setSetting("engine.plan_approval.enabled", "false");
 
+  events.length = 0;
   const executed = await runEngine({
     goal: "exécute",
     conversationId: createConversation("t", "projet", null).id,
-    emit: () => undefined,
+    emit: (e) => events.push(e),
     testMode: true,
     driver: { ...mockDriver, identity: { version: 1, provider: "openrouter", model: "x-ai/grok-4", endpoint: "https://openrouter.ai/api/v1" } },
     workspaceProvider: async () => ws,
   });
   assert.equal(executed.status, "done", executed.error ?? "");
   assert.deepEqual(executed.agent_ids, ["grok_api"]);
+  assert.deepEqual(phases(), ["execute:started:grok_api"]);
 });

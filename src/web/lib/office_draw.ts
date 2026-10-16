@@ -8,11 +8,12 @@
 
 import { runs, type Frame, type Grid, type Pose } from "./pixel_avatars.ts";
 import { DESKS, SCENE_H as H, SCENE_W as W, type Season } from "./office_scene.ts";
+import { ENVELOPE_H, ENVELOPE_W, drawEnvelope, envelopePixels, type EnvelopeFrame } from "./bureau_envelope.ts";
 
 /** Ce que le dessin utilise du contexte 2D (un faux suffit aux tests). */
 export type Ctx = Pick<CanvasRenderingContext2D,
   "fillStyle" | "globalAlpha" | "globalCompositeOperation" | "imageSmoothingEnabled" | "fillRect" | "beginPath" | "moveTo" | "lineTo" |
-  "closePath" | "fill" | "rect" | "clip" | "save" | "restore" | "createRadialGradient" | "drawImage" | "clearRect">;
+  "closePath" | "fill" | "rect" | "clip" | "save" | "restore" | "createRadialGradient" | "drawImage" | "clearRect" | "translate" | "rotate">;
 
 /** Canvas hors écran : son contexte et l'image à recopier. */
 export interface Layer { ctx: Ctx; image: CanvasImageSource }
@@ -86,6 +87,8 @@ export interface SceneConfig {
   /** Chaises sud de la salle de réunion occupées. */
   meetSouth: number[];
   agents: DrawAgent[];
+  /** Enveloppes en vol (liens réels), par-dessus tout. */
+  envelopes?: EnvelopeFrame[];
 }
 
 type R = (x: number, y: number, w: number, h: number, c: string) => void;
@@ -139,6 +142,7 @@ export function drawScene(ctx: Ctx, cfg: SceneConfig, t: number | null, cache: S
   // ---------- personnages, du fond vers l'avant ----------
   for (const a of [...cfg.agents].sort((p, q) => p.y - q.y)) drawAgent(ctx, R, cache, a, t);
   light(ctx, cfg, cache);
+  for (const f of cfg.envelopes ?? []) drawEnvelope(ctx, f, stamp(cache, `env-${f.kind}`, ENVELOPE_W, ENVELOPE_H, (r) => envelopePixels(r, f.kind)));
 }
 
 /** Tout ce qui ne bouge pas : sols, murs, mobilier, décor de saison. */
