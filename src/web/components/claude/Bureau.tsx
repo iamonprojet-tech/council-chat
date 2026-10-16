@@ -19,7 +19,7 @@ import {
   EMPTY_LIVE, deriveBureau, liveMessages, missingRuns, parseAgentic, parseAgenticOne, parseConnectors, parseDay, parseEngine, parseQuotas, parseWorkflows, recentConversations, reduceLive,
   type AgentView, type BureauView, type Sources, type Task,
 } from "../../lib/bureau_state.ts";
-import { EMPTY_BUREAU_LIVE, actionIcon, actionText, currentAction, latestAction, nextChange, reduceBureauLive, shownAction, waitingRuns, type BureauLive, type LiveAction } from "../../lib/bureau_live.ts";
+import { EMPTY_BUREAU_LIVE, actionIcon, actionText, currentAction, latestAction, nextChange, nextStale, reduceBureauLive, shownAction, waitingRuns, type BureauLive, type LiveAction } from "../../lib/bureau_live.ts";
 import { HIDDEN_BUBBLE, bubbleBusy, bubbleText, bubbleTo, clampRect, resolveBubbleOverlaps, stepBubble, type BubbleContent, type Rect } from "../../lib/bureau_bubbles.ts";
 import { ICONS } from "../../lib/bureau_icons.ts";
 import type { DayTarget } from "../../lib/my_day.ts";
@@ -168,10 +168,12 @@ function useBureauData(connectorList: ConnectorInfo[]): { view: BureauView; relo
     const offReconnect = onServerReconnect(refresh);
     return () => { alive = false; clearInterval(t1); clearInterval(t2); offEvent(); offReconnect(); refresh.stop(); refreshQuotas.stop(); };
   }, [tick]);
-  // Bulle en attente de son tour (1,5 s par IA) : on revient la montrer à l'heure.
+  // Bulle en attente de son tour (1,5 s par IA), ou action bientôt périmée : on revient à l'heure.
   useEffect(() => {
-    const wait = nextChange(acts, Date.now());
-    if (wait === null) return;
+    const at = Date.now();
+    const waits = [nextChange(acts, at), nextStale(acts, at)].filter((d): d is number => d !== null);
+    if (!waits.length) return;
+    const wait = Math.min(...waits);
     const t = setTimeout(() => setNow(Date.now()), wait + 10);
     return () => clearTimeout(t);
   }, [acts, now]);

@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { ACTION_STALE_MS, BUBBLE_GAP_MS, EMPTY_BUREAU_LIVE, VERBS, actionIcon, actionText, currentAction, latestAction, nextChange, reduceBureauLive, shownAction, waitingRuns, type BureauLive } from "./bureau_live.ts";
+import { ACTION_STALE_MS, BUBBLE_GAP_MS, EMPTY_BUREAU_LIVE, VERBS, actionIcon, actionText, currentAction, latestAction, nextChange, nextStale, reduceBureauLive, shownAction, waitingRuns, type BureauLive } from "./bureau_live.ts";
 import type { EngineLite, Task } from "./bureau_state.ts";
 import { ICONS } from "./bureau_icons.ts";
 import type { ServerEvent } from "./types.ts";
@@ -100,6 +100,11 @@ test("réflexion : « … » pour l'auteur de la réponse, jamais son texte ; p�
   let s = play([[T, created], [T, { type: "message.thinking", messageId: "m", delta: "le mot de passe est…" }]]);
   assert.deepEqual([text(s, "kimi", T), JSON.stringify(s).includes("mot de passe")], ["…", false]);
   assert.equal(text(s, "kimi", T + ACTION_STALE_MS + 1), null);
+  // Le délai de péremption réveille la vue, même sans relecture ni bulle en attente.
+  assert.equal(nextStale(play([[T, hook("Read")]]), T + 1_000), ACTION_STALE_MS - 999);
+  assert.deepEqual([nextStale(EMPTY_BUREAU_LIVE, T), nextStale(play([[T, hook("Read")]]), T + ACTION_STALE_MS + 1)], [null, null]);
+  // Trame mal formée : ignorée, sans exception.
+  assert.equal(reduceBureauLive(EMPTY_BUREAU_LIVE, { type: "agentic.tool" } as unknown as ServerEvent, T), EMPTY_BUREAU_LIVE);
   s = play([[T + 2_000, { type: "message.done", messageId: "m", status: "done" }]], s);
   assert.deepEqual([text(s, "kimi", T + 2_000), s.authors], [null, {}]);
   assert.equal(play([[T, { type: "message.thinking", messageId: "?", delta: "x" }]]), EMPTY_BUREAU_LIVE);

@@ -112,6 +112,8 @@ export function reduceBureauLive(s: BureauLive, e: ServerEvent | { type: "bureau
       if (e.decision === "deny") return set(s, keyOf(e.agent), act("refus", "tool", e.runId, now), now);
       return e.event === "PreToolUse" ? set(s, keyOf(e.agent), { ...act(cliVerb(e.toolName), "tool", e.runId, now, e.object), ...(e.parentRunId ? { parent: e.parentRunId } : {}) }, now) : s;
     case "agentic.tool":
+      // Trame mal formée (forme non vérifiée par `connectWs`) : ignorée.
+      if (!Array.isArray(e.agentIds) || typeof e.fnName !== "string") return s;
       return [...new Set(e.agentIds.map(keyOf))].reduce((acc, k) => (e.phase === "start"
         ? set(acc, k, act(agenticVerb(e.fnName), "tool", e.runId, now, e.object), now) : end(acc, k, e.runId, ["tool"], now)), s);
     case "cli.state": {
@@ -152,6 +154,12 @@ export function currentAction(s: BureauLive, key: string, now: number): LiveActi
 
 /** Action réelle de l'IA `key` en ce moment, sans le rythme des bulles (« Qui fait quoi »), ou `null`. */
 export const latestAction = (s: BureauLive, key: string, now: number): LiveAction | null => (s.agents[key] ? pick(s.agents[key].active, now) : null);
+
+/** Délai (ms) avant que la prochaine action en cours ne soit périmée (`ACTION_STALE_MS`), ou `null`. */
+export function nextStale(s: BureauLive, now: number): number | null {
+  const left = Object.values(s.agents).flatMap((x) => Object.values(x.active)).map((a) => a.at + ACTION_STALE_MS + 1 - now).filter((d) => d > 0);
+  return left.length ? Math.min(...left) : null;
+}
 
 /** Délai (ms) avant le prochain changement de bulle en attente, ou `null`. */
 export function nextChange(s: BureauLive, now: number): number | null {
