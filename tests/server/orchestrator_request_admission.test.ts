@@ -156,3 +156,10 @@ test("la demande garde le mode du tour, pour que Relancer le rejoue", async () =
   assert.equal(user.meta.mode, "direct");
   assert.equal(user.meta.max_rounds, undefined);
 });
+
+test("une discussion sans plafond dans la commande enregistre le plafond appliqué", async () => {
+  const conversation = db.createConversation("Plafond", "discussion", null);
+  await runTurn({ type: "send", conversationId: conversation.id, mode: "discussion", text: "Bonjour", participantIds: [c.id] }, () => {});
+  const user = db.listMessages(conversation.id).find((m) => m.role === "user")!;
+  assert.equal(user.meta.max_rounds, 3);
+});

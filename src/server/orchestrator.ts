@@ -606,6 +606,9 @@ export async function runTurn(input: SendCommand, emit: Emit, signal?: AbortSign
   return runWithSkillInvocations(input.text, () => runTurnInner(input, emit, signal));
 }
 
+/** Plafond total de prises de parole d'une discussion : 3 par défaut, entre 1 et 10. */
+const discussionCap = (maxRounds: number | undefined): number => Math.max(1, Math.min(maxRounds ?? 3, 10));
+
 async function runTurnInner(input: SendCommand, emit: Emit, signal?: AbortSignal): Promise<void> {
   const { conversationId, mode, text } = input;
   try {
@@ -680,7 +683,8 @@ async function runTurnInner(input: SendCommand, emit: Emit, signal?: AbortSignal
     if (input.judgeId) userMeta.judge_id = input.judgeId;
     // Relancer rejoue le tour tel qu'il a été demandé, même si le mode a changé depuis.
     userMeta.mode = mode;
-    if (mode === "discussion" && input.maxRounds !== undefined) userMeta.max_rounds = input.maxRounds;
+    // Le plafond effectif, même quand la commande l'omet (reprise, ancien client) : la relance rejoue le même tour.
+    if (mode === "discussion") userMeta.max_rounds = discussionCap(input.maxRounds);
     const userMsg = insertMessage({
       conversation_id: conversationId,
       role: "user",
@@ -1125,7 +1129,7 @@ export async function runDiscussion(
     .map((p) => `@${p.id} (${p.displayName})`)
     .join(", ");
 
-  const max = Math.max(1, Math.min(maxRounds ?? 3, 10));
+  const max = discussionCap(maxRounds);
   const maxTotalMessages = max;
   let messagesSpoken = 0;
   let consecutivePasses = 0;
