@@ -105,6 +105,7 @@ test("réflexion : « … » pour l'auteur de la réponse, jamais son texte ; p�
   assert.deepEqual([nextStale(EMPTY_BUREAU_LIVE, T), nextStale(play([[T, hook("Read")]]), T + ACTION_STALE_MS + 1)], [null, null]);
   // Trame mal formée : ignorée, sans exception.
   assert.equal(reduceBureauLive(EMPTY_BUREAU_LIVE, { type: "agentic.tool" } as unknown as ServerEvent, T), EMPTY_BUREAU_LIVE);
+  assert.equal(reduceBureauLive(EMPTY_BUREAU_LIVE, { ...tool("x", "start"), agentIds: [null] } as unknown as ServerEvent, T), EMPTY_BUREAU_LIVE);
   s = play([[T + 2_000, { type: "message.done", messageId: "m", status: "done" }]], s);
   assert.deepEqual([text(s, "kimi", T + 2_000), s.authors], [null, {}]);
   assert.equal(play([[T, { type: "message.thinking", messageId: "?", delta: "x" }]]), EMPTY_BUREAU_LIVE);

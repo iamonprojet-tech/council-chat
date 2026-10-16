@@ -113,7 +113,7 @@ export function reduceBureauLive(s: BureauLive, e: ServerEvent | { type: "bureau
       return e.event === "PreToolUse" ? set(s, keyOf(e.agent), { ...act(cliVerb(e.toolName), "tool", e.runId, now, e.object), ...(e.parentRunId ? { parent: e.parentRunId } : {}) }, now) : s;
     case "agentic.tool":
       // Trame mal formée (forme non vérifiée par `connectWs`) : ignorée.
-      if (!Array.isArray(e.agentIds) || typeof e.fnName !== "string") return s;
+      if (!Array.isArray(e.agentIds) || !e.agentIds.every((id) => typeof id === "string") || typeof e.fnName !== "string") return s;
       return [...new Set(e.agentIds.map(keyOf))].reduce((acc, k) => (e.phase === "start"
         ? set(acc, k, act(agenticVerb(e.fnName), "tool", e.runId, now, e.object), now) : end(acc, k, e.runId, ["tool"], now)), s);
     case "cli.state": {
