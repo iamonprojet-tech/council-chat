@@ -65,12 +65,37 @@ describe("interface v2 — Le bureau, stagiaires", () => {
       // Trois postes libres (Claude, Codex et Kimi sont à leur bureau) : au-delà, « +n ».
       send(box, ...["D", "E", "F"].map((id) => hook("kimi", "chat-k", "PreToolUse", "Agent", id)));
       assert.deepEqual(await internsAre(page, 3), ["claude", "codex", "kimi"]);
-      assert.equal(await page.locator(".v2-ointerns-more").innerText(), "+2 sous-tâches");
+      assert.equal(await page.locator(".v2-obub--more").innerText(), "+2 sous-tâches");
       // Fin du run de Kimi, échec de la sous-tâche de Codex : il ne reste que celle de Claude.
       send(box, { type: "cli.state", runId: "chat-k", agent: "kimi", state: "ended" }, hook("codex", "chat-x", "PostToolUseFailure", "Task", "C"));
       assert.deepEqual(await internsAre(page, 1), ["claude"]);
-      assert.equal(await page.locator(".v2-ointerns-more").count(), 0);
+      assert.equal(await page.locator(".v2-obub--more").count(), 0);
       assert.doesNotMatch(await row(page, "codex").innerText(), /sous-tâches? en cours/);
+      assert.deepEqual(errors, []);
+    } finally {
+      await ctx.close();
+    }
+  });
+
+  it("390 px : les bulles des stagiaires ne déplacent jamais celles des IA ni ne couvrent une bulle", async () => {
+    const { ctx, page, errors, box } = await openBureau({ width: 390, height: 844 });
+    try {
+      await page.getByRole("button", { name: "Scène" }).click();
+      await page.locator(".v2-otag[data-agent='kimi']").waitFor();
+      // D'abord la même bulle « confie une sous-tâche » sans identifiant d'outil (donc sans stagiaire) : seule la place change ensuite.
+      send(box, hook("claude", "chat-c", "PreToolUse", "Task"), hook("codex", "chat-x", "PreToolUse", "Task"));
+      await page.waitForTimeout(1_700);
+      const tops = () => page.locator(".v2-otag-at").evaluateAll((els) => els.map((el) => el.previousElementSibling?.style.top ?? null));
+      const before = await tops();
+      send(box, hook("claude", "chat-c", "PreToolUse", "Task", "A"), hook("claude", "chat-c", "PreToolUse", "Task", "B"), hook("codex", "chat-x", "PreToolUse", "Task", "C"));
+      await internsAre(page, 3);
+      await page.waitForTimeout(1_000);
+      assert.deepEqual(await tops(), before, "bulles des IA à leur place");
+      const overlaps = await page.evaluate(() => {
+        const rs = [...document.querySelectorAll(".v2-obub")].filter((el) => !el.hidden && el.style.visibility !== "hidden" && el.style.opacity !== "0").map((el) => el.getBoundingClientRect());
+        return rs.flatMap((a, i) => rs.slice(i + 1).filter((b) => a.left < b.right && a.right > b.left && a.top < b.bottom && a.bottom > b.top)).length;
+      });
+      assert.equal(overlaps, 0);
       assert.deepEqual(errors, []);
     } finally {
       await ctx.close();

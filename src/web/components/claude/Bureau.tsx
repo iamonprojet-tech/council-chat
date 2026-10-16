@@ -446,7 +446,7 @@ function OfficeScene(props: SceneProps): React.ReactElement {
     });
     place("vous", chef.x, chef.y, spriteBox(CHEF_SPOT, chef).below);
     for (const k of anchors.current.keys()) if (k.startsWith("intern:")) anchors.current.delete(k);
-    for (const i of internsAt.current) anchors.current.set(`intern:${i.key}`, { x: i.x + 5, y: i.y - 1 });
+    for (const i of internsAt.current) anchors.current.set(`intern:${i.key}`, { x: i.x + 5, y: i.y - 1, floor: i.y - 1 });
     layoutBubbles();
     drawScene(ctx, { night: p.night, season: p.season, screens, occupied, meetSouth, agents, interns: internsAt.current }, t, cache.current ??= sceneCache(makeLayer));
   };
@@ -455,17 +455,28 @@ function OfficeScene(props: SceneProps): React.ReactElement {
 
   // Bulles : au-dessus de leur personnage, bornées dans la scène, sans chevauchement.
   const layoutBubbles = (): void => {
-    const items: Array<{ el: HTMLElement; r: Rect }> = [];
+    const items: Array<{ el: HTMLElement; r: Rect; intern: boolean }> = [];
+    // Personnages : une bulle de stagiaire ne les couvre pas.
+    const taken: Rect[] = [];
     for (const [key, at] of anchors.current) {
+      const intern = key.startsWith("intern:");
+      if (!intern) taken.push({ x: at.x - 8, y: at.y + 1, w: 16, h: 24 });
       const el = tags.current.get(key)?.bub;
       const box = el?.offsetParent as HTMLElement | null | undefined;
       if (!el || !box || el.hidden) continue;
       const k = SCENE_W / Math.max(1, box.offsetWidth);
       const w = el.offsetWidth * k, h = el.offsetHeight * k;
-      items.push({ el, r: clampRect({ x: at.x - w / 2, y: at.floor - h * 1.33, w, h }, SCENE_W, SCENE_H) });
+      items.push({ el, r: clampRect({ x: at.x - w / 2, y: at.floor - h * 1.33, w, h }, SCENE_W, SCENE_H), intern });
     }
-    const lifts = resolveBubbleOverlaps(items.map((i) => i.r));
-    items.forEach(({ el, r }, i) => Object.assign(el.style, pct(r.x, r.y - lifts[i])));
+    const main = items.filter((i) => !i.intern);
+    const lifts = resolveBubbleOverlaps(main.map((i) => i.r));
+    main.forEach(({ el, r }, i) => { Object.assign(el.style, pct(r.x, r.y - lifts[i])); taken.push({ ...r, y: r.y - lifts[i] }); });
+    // Stagiaires : leur bulle cède toujours (masquée si elle touche une autre bulle ou un personnage), sans rien pousser.
+    for (const { el, r } of items.filter((i) => i.intern)) {
+      const free = !taken.some((p) => r.x < p.x + p.w && r.x + r.w > p.x && r.y < p.y + p.h && r.y + r.h > p.y);
+      Object.assign(el.style, pct(r.x, r.y), { visibility: free ? "" : "hidden" });
+      if (free) taken.push(r);
+    }
   };
 
   const onClick = (e: React.MouseEvent<HTMLCanvasElement>): void => {
@@ -519,7 +530,7 @@ function OfficeScene(props: SceneProps): React.ReactElement {
             <SceneBubble content={INTERN_BUBBLE} live wait={false} instant={props.frozen} bubRef={ref(`intern:${i.key}`, "bub")} onLayout={layoutBubbles} />
           </span>
         ))}
-        {seated.more > 0 && <span className="v2-ointerns-more" style={pct(344, 262)}>+{seated.more} sous-tâche{seated.more > 1 ? "s" : ""}</span>}
+        {seated.more > 0 && <span className="v2-obub v2-obub--more" style={pct(344, 262)}>+{seated.more} sous-tâche{seated.more > 1 ? "s" : ""}</span>}
         <span ref={ref("vous", "tag")} className="v2-otag-at">
           <button type="button" className="v2-otag v2-otag--you" onClick={props.onChef} aria-label="Vous, à votre bureau : modifier mon avatar">Vous</button>
         </span>
