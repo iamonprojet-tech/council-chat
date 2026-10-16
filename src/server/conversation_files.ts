@@ -15,7 +15,7 @@ import { pipeline } from "node:stream/promises";
 import type { FastifyInstance, FastifyReply } from "fastify";
 import { dataRoot } from "./data_root.ts";
 import { FILES_BLOCK_HEADER } from "./connectors/types.ts";
-import { db, getConversation } from "./db.ts";
+import { db, getConversation, type Message } from "./db.ts";
 import { redact } from "./redact.ts";
 import { neutralizeToolOutput, UNTRUSTED_TOOL_OUTPUT_GUARD } from "./security/tool_output_guard.ts";
 
@@ -295,4 +295,18 @@ export function claimPendingFiles(conversationId: string, messageId: string, fil
     return `${head}${notes ? ` — ${notes}` : ""} :\n<fichier nom="${name}">\n${neutralizeToolOutput(clean.text).replace(/<\s*\/\s*fichier/gi, "<\\/fichier")}\n</fichier>`;
   });
   return `${FILES_BLOCK_HEADER}${UNTRUSTED_TOOL_OUTPUT_GUARD}\n${parts.join("\n")}`;
+}
+
+/** Rend en attente les fichiers d'un tour arrêté avant qu'une IA les lise (aucune IA compatible). */
+export function releaseClaimedFiles(conversationId: string, messageId: string): void {
+  db.prepare("UPDATE conversation_files SET message_id = NULL WHERE conversation_id = ? AND message_id = ?").run(conversationId, messageId);
+}
+
+/**
+ * Provenance persistée dans `meta` du message de Bibi dont le tour a lu une pièce jointe.
+ * Les réponses qui la reprennent reviennent dans l'historique de chaque tour suivant (et
+ * celles de ces tours aussi) : la discussion entière reste confinée, copie « Repartir d'ici » comprise.
+ */
+export function derivesFromAttachment(messages: Message[]): boolean {
+  return messages.some((m) => m.meta?.from_attachment === true);
 }

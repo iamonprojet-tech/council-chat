@@ -104,6 +104,25 @@ describe("generateWorkOrder — garde sur conversation trop pauvre (#10b)", () =
     assert.equal(res.workOrder?.requires_human_approval, true);
     assert.equal(res.row?.conversation_id, conv.id);
   });
+
+  it("discussion qui reprend une pièce jointe : génération sans aucun outil", async () => {
+    const { getConnector } = await import("./connectors/registry.ts");
+    const mock = getConnector("mock")!;
+    const originalSend = mock.sendMessage;
+    const seen: Array<boolean | undefined> = [];
+    mock.sendMessage = async (req) => { seen.push(req.noTools); return originalSend.call(mock, req); };
+    try {
+      for (const marque of [false, true]) {
+        const conv = dbMod.createConversation("pj", "direct", null);
+        seedMessages(conv.id, 2);
+        if (marque) dbMod.updateMessage(dbMod.listMessages(conv.id)[0]!.id, { meta: { from_attachment: true } });
+        await generateWorkOrder(conv.id, { connectorId: "mock", projectPath: "/tmp/boby-workorder-pj", executor: "codex" });
+      }
+    } finally {
+      mock.sendMessage = originalSend;
+    }
+    assert.deepEqual(seen, [false, true]);
+  });
 });
 
 describe("extractJson — tolérance au texte autour du JSON (#10c)", () => {

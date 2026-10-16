@@ -13,7 +13,7 @@ import {
 } from "./db.ts";
 import { deriveConversationTitle } from "./conversation_title.ts";
 import { AsyncLocalStorage } from "node:async_hooks";
-import { claimPendingFiles } from "./conversation_files.ts";
+import { claimPendingFiles, derivesFromAttachment, releaseClaimedFiles } from "./conversation_files.ts";
 import { UNTRUSTED_TOOL_OUTPUT_GUARD } from "./security/tool_output_guard.ts";
 import { log } from "./logger.ts";
 import type { Emit, SendCommand } from "./protocol.ts";
@@ -209,7 +209,10 @@ async function runConnector(
   // d'où l'ordre final [BOBY_CONTEXT] [MEMORY] [SKILLS] [Consigne]. No-op strict
   // si skills.enabled est OFF. Les jetons `$nom` viennent du texte de Bibi (runTurn).
   req = { ...req, system: withSkillsPrefix(req.system ?? "", { conversationId }) };
-  req = attachmentRequest(req, attachmentTurn.getStore()?.files === true);
+  const files = attachmentTurn.getStore()?.files === true;
+  req = attachmentRequest(req, files);
+  // Jamais d'outil proposé depuis une pièce jointe, ni depuis un historique qui la reprend.
+  if (files) parseProposal = false;
   // PR4 — injection mémoire projet V1 (no-op si pas de projectId ou pas
   // d'items active). Touch last_used_at sur les items inclus.
   if (projectId) {
@@ -667,8 +670,11 @@ async function runTurnInner(input: SendCommand, emit: Emit, signal?: AbortSignal
     }
     // Plan v3 2.5 — pas d'agent outillé sur la base d'une pièce jointe
     // (docs/AUDIT_CODEX_ATTACHMENTS.md P3) : refus net, les fichiers restent en attente.
-    if (input.fileIds?.length && (mode === "agentique" || mode === "projet")) {
-      emit({ type: "error", message: "Pièces jointes non lues dans ce mode : choisissez une réponse des IA. Aucun appel IA lancé." });
+    // Une discussion où une IA a lu une pièce jointe reste confinée : ses réponses
+    // reviennent dans l'historique de chaque tour suivant.
+    const confined = derivesFromAttachment(listMessages(conversationId));
+    if ((input.fileIds?.length || confined) && (mode === "agentique" || mode === "projet")) {
+      emit({ type: "error", message: "Pièces jointes non lues dans ce mode (discussion avec pièce jointe) : choisissez une réponse des IA ou ouvrez une nouvelle discussion. Aucun appel IA lancé." });
       emit({ type: "turn.complete", conversationId });
       return;
     }
@@ -812,8 +818,8 @@ async function runTurnInner(input: SendCommand, emit: Emit, signal?: AbortSignal
     // aucun outil de lecture (dossier de contexte) n'est ouvert à ce tour.
     const promptText = filesBlock ? `${text}${filesBlock}` : text;
     const answerInput = filesBlock ? { ...input, text: promptText } : input;
-    const answerContextPath = filesBlock ? undefined : contextPath;
-    if (filesBlock) {
+    const answerContextPath = filesBlock || confined ? undefined : contextPath;
+    if (filesBlock || confined) {
       const store = attachmentTurn.getStore();
       if (store) store.files = true;
       // Les IA en ligne de commande qui ne savent pas couper leurs outils sont
@@ -827,9 +833,15 @@ async function runTurnInner(input: SendCommand, emit: Emit, signal?: AbortSignal
         emit({ type: "error", message: `${removed.map((p) => p.displayName).join(", ")} : pièces jointes non lues sans outils, retiré(s) de ce tour.` });
       }
       if (participants.length === 0) {
+        if (filesBlock) {
+          releaseClaimedFiles(conversationId, userMsg.id);
+          emit({ type: "error", message: "Aucune IA de ce tour ne lit les pièces jointes : elles restent en attente, renvoyez avec une IA compatible (Claude, Kimi ou une IA par API)." });
+        }
         emit({ type: "turn.complete", conversationId });
         return;
       }
+      // Provenance persistée avant tout appel : tous les tours suivants restent confinés.
+      if (filesBlock) updateMessage(userMsg.id, { meta: { ...userMsg.meta, from_attachment: true } });
     }
 
     // PR4 — projectId pour l'injection mémoire (no-op si null).
@@ -842,7 +854,7 @@ async function runTurnInner(input: SendCommand, emit: Emit, signal?: AbortSignal
       await routeAndRun({
         text,
         emit,
-        canAct: isEngineEnabled() && !filesBlock,
+        canAct: isEngineEnabled() && !filesBlock && !confined,
         runAct: () =>
           runEngine({ goal: text, projectId, conversationId, participants, emit, signal }).then(() => {}),
         runAnswer: async (decision) => {
@@ -878,7 +890,7 @@ async function runTurnInner(input: SendCommand, emit: Emit, signal?: AbortSignal
                 emit,
                 "assistant",
                 projectId,
-                !filesBlock, // parseProposal — jamais d'outil proposé depuis une pièce jointe
+                true, // parseProposal
               ),
             ),
           );
@@ -937,7 +949,7 @@ async function runTurnInner(input: SendCommand, emit: Emit, signal?: AbortSignal
               emit,
               "assistant",
               projectId,
-              !filesBlock, // parseProposal — jamais d'outil proposé depuis une pièce jointe
+              true, // parseProposal
             ),
           ),
         );
@@ -1566,7 +1578,7 @@ async function runBoss(
     emit,
     "assistant",
     projectId,
-    !text.includes(FILES_BLOCK_HEADER), // parseProposal — synthèse du chef, jamais depuis une pièce jointe
+    true, // parseProposal — synthèse du chef uniquement
   );
 
   insertAuditEvent("boss.done", "orchestrator", {

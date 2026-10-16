@@ -13,7 +13,7 @@ import { getConnector } from "./connectors/registry.ts";
 import { PerplexityChatConnector } from "./connectors/perplexity-chat.ts";
 import { FILES_BLOCK_HEADER, type AskRequest, type Connector, type ReplyChunk, type ReplyHandle } from "./connectors/types.ts";
 import { registerConversationFileRoutes } from "./conversation_files.ts";
-import { createConversation, listMessages, setContextPath, setSetting } from "./db.ts";
+import { createConversation, db, listMessages, setContextPath, setSetting } from "./db.ts";
 import { upsertEntry } from "./mcp/gateway/tools_registry.ts";
 import { applyFastPool } from "./council/fast_pool.ts";
 import { attachmentParticipants, attachmentRequest, runTurn } from "./orchestrator.ts";
@@ -103,8 +103,68 @@ test("une IA en ligne de commande qui ne coupe pas ses outils est retirée du to
     const id = (await upload(conv.id, "n.txt", Buffer.from("note"))).json().file.id;
     await runTurn({ type: "send", conversationId: conv.id, mode: "direct", text: "lis", participantIds: ["mock"], fileIds: [id] }, (e) => events.push(e));
     assert.match(String(events.find((e) => e.type === "error")?.message), /retiré\(s\) de ce tour/);
+    assert.match(String(events.filter((e) => e.type === "error").at(-1)?.message), /restent en attente/);
     assert.equal(listMessages(conv.id).filter((m) => m.role === "assistant").length, 0);
+    // Aucune IA ne l'a lu : le fichier reste en attente, une relance avec une IA compatible l'annonce.
+    assert.equal((await list(conv.id)).json().files[0].message_id, null);
+    Object.defineProperty(mock, "kind", { value: originalKind, configurable: true });
+    const prompts: string[] = [];
+    const originalSend = mock.sendMessage;
+    mock.sendMessage = async (req: AskRequest): Promise<ReplyHandle> => { prompts.push(req.prompt); return { connectorId: mock.id, internal: req }; };
+    try {
+      await runTurn({ type: "send", conversationId: conv.id, mode: "direct", text: "lis", participantIds: ["mock"], fileIds: [id] }, () => {});
+    } finally {
+      mock.sendMessage = originalSend;
+    }
+    assert.ok(prompts[0]?.includes("n.txt"), "la relance annonce le fichier");
   } finally {
+    Object.defineProperty(mock, "kind", { value: originalKind, configurable: true });
+  }
+});
+
+test("tours suivants : l'historique qui reprend une pièce jointe reste confiné (aucun outil, IA à outils retirées)", async () => {
+  const mock = getConnector("mock")!;
+  const originalSend = mock.sendMessage;
+  const originalFetch = mock.fetchReply;
+  const originalKind = mock.kind;
+  const seen: AskRequest[] = [];
+  mock.sendMessage = async (req: AskRequest): Promise<ReplyHandle> => { seen.push(req); return { connectorId: mock.id, internal: req }; };
+  // Le connecteur cite le document dans sa réponse : cette réponse revient dans l'historique.
+  mock.fetchReply = async function* (h: ReplyHandle): AsyncGenerator<ReplyChunk> {
+    const p = (h.internal as AskRequest).prompt;
+    yield { delta: p.includes("CITATION-DOC") ? "le document dit CITATION-DOC" : "ok" };
+  };
+  try {
+    const conv = createConversation("suite", "direct");
+    setContextPath(conv.id, tmpdir());
+    const send = (text: string, fileIds?: string[]) =>
+      runTurn({ type: "send", conversationId: conv.id, mode: "direct", text, participantIds: ["mock"], fileIds }, () => {});
+    await send("lis", [(await upload(conv.id, "d.txt", Buffer.from("CITATION-DOC"))).json().file.id]);
+    await send("et donc ?");
+    const second = seen[1]!;
+    assert.ok(second.history.some((t) => t.content.includes("CITATION-DOC")), "la citation revient dans l'historique");
+    assert.deepEqual([second.noTools, second.contextPath], [true, undefined]);
+    assert.match(second.system ?? "", /DONNÉES NON FIABLES/);
+    // La provenance est en base (meta du message) : elle survit à un redémarrage.
+    assert.ok(listMessages(conv.id).some((m) => m.meta?.from_attachment === true));
+    // Une IA en ligne de commande qui garde ses outils est retirée, comme au tour du fichier.
+    Object.defineProperty(mock, "kind", { value: "cli", configurable: true });
+    const events: Array<{ type: string; message?: unknown }> = [];
+    await runTurn({ type: "send", conversationId: conv.id, mode: "direct", text: "encore", participantIds: ["mock"] }, (e) => events.push(e));
+    assert.equal(seen.length, 2, "aucun appel avec outils");
+    assert.match(String(events.find((e) => e.type === "error")?.message), /retiré\(s\) de ce tour/);
+    Object.defineProperty(mock, "kind", { value: originalKind, configurable: true });
+    // Mode outillé refusé tant que la discussion contient une pièce jointe.
+    events.length = 0;
+    await runTurn({ type: "send", conversationId: conv.id, mode: "agentique", text: "agis", participantIds: ["mock"] }, (e) => events.push(e));
+    assert.match(String(events.find((e) => e.type === "error")?.message), /pièce jointe/);
+    // Témoin : une discussion sans pièce jointe garde ses outils.
+    const plain = createConversation("témoin", "direct");
+    await runTurn({ type: "send", conversationId: plain.id, mode: "direct", text: "salut", participantIds: ["mock"] }, () => {});
+    assert.equal(seen.at(-1)!.noTools, undefined);
+  } finally {
+    mock.sendMessage = originalSend;
+    mock.fetchReply = originalFetch;
     Object.defineProperty(mock, "kind", { value: originalKind, configurable: true });
   }
 });
@@ -172,8 +232,11 @@ test("annonce dans le tour : fichiers désignés seulement, rattachés au messag
     assert.ok(!prompts[0]!.includes("brouillon.txt") && !prompts[0]!.includes("ailleurs.txt"));
     const userMsg = listMessages(conv.id).find((m) => m.role === "user")!;
     assert.equal(userMsg.content, "compare les prix");
+    // Égalité d'horodatage simulée : la liste trie par (created_at, id), la vérification se fait par identifiant.
+    db.prepare("UPDATE conversation_files SET created_at = ? WHERE id = ?").run("2000-01-01T00:00:00.000Z", abandoned);
     const files = (await list(conv.id)).json().files as Array<{ id: string; message_id: string | null }>;
-    assert.deepEqual(files.map((f) => f.message_id), [userMsg.id, userMsg.id, null]);
+    const attached = (fid: string) => files.find((f) => f.id === fid)?.message_id;
+    assert.deepEqual([...ids, abandoned].map(attached), [userMsg.id, userMsg.id, null]);
     assert.equal((await list(other.id)).json().files[0].message_id, null);
 
     await send("et ensuite ?", ids);

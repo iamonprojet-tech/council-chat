@@ -15,7 +15,7 @@ const TMP = mkdtempSync(join(tmpdir(), "boby-summarize-restart-"));
 process.env.BOBY_DB_PATH = join(TMP, "test.sqlite");
 
 const { buildApp, SESSION_TTL, SESSION_COOKIE } = await import("../app.ts");
-const { createAuthSession, createConversation, insertMessage, listMessages } = await import("../db.ts");
+const { createAuthSession, createConversation, insertMessage, listMessages, updateMessage } = await import("../db.ts");
 const { historyTurns } = await import("../orchestrator.ts");
 
 let app: Awaited<ReturnType<typeof buildApp>>["app"];
@@ -103,6 +103,15 @@ describe("#49 repartir d'un résumé", () => {
       headers: { cookie },
     });
     assert.equal(listMessages(id).length, avant, "rien ne doit être supprimé ni modifié");
+  });
+
+  it("la provenance « pièce jointe » passe à la suite : elle reste confinée", async () => {
+    const id = conversationGarnie(2);
+    const marque = listMessages(id)[0]!;
+    updateMessage(marque.id, { meta: { from_attachment: true } });
+    const res = await app.inject({ method: "POST", url: `/api/conversations/${id}/summarize-restart`, headers: { cookie } });
+    const j = res.json() as { conversation: { id: string } };
+    assert.equal(listMessages(j.conversation.id)[0]!.meta?.from_attachment, true);
   });
 
   it("refuse une conversation vide au lieu d'en créer une sans amorce", async () => {

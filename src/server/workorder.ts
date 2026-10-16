@@ -4,6 +4,7 @@
 import { Ajv } from "ajv";
 import { insertMessage, insertWorkOrder, listMessages, type WorkOrderRow } from "./db.ts";
 import { getConnector } from "./connectors/registry.ts";
+import { derivesFromAttachment } from "./conversation_files.ts";
 
 export interface WorkOrder {
   project_name: string;
@@ -211,7 +212,8 @@ export async function generateWorkOrder(
 
   let raw = "";
   try {
-    const handle = await connector.sendMessage({ prompt, history: [] });
+    // Plan v3 2.5 — discussion qui reprend une pièce jointe : génération sans aucun outil.
+    const handle = await connector.sendMessage({ prompt, history: [], noTools: derivesFromAttachment(usable) });
     for await (const chunk of connector.fetchReply(handle)) raw += chunk.delta;
   } catch (err) {
     return { ok: false, errors: [`Échec génération : ${String(err)}`] };

@@ -76,7 +76,7 @@ import { bootstrapToolsRegistry } from "./mcp/gateway/bootstrap.ts";
 import { registerMcpExternalRoutes } from "./mcp/external/routes.ts";
 import { registerMcpMarketplaceRoutes } from "./mcp/marketplace/routes.ts";
 import { registerMediaRoutes } from "./media/routes.ts";
-import { MAX_PENDING_FILES, registerConversationFileRoutes } from "./conversation_files.ts";
+import { derivesFromAttachment, MAX_PENDING_FILES, registerConversationFileRoutes } from "./conversation_files.ts";
 import { bootstrapMediaModels } from "./media/bootstrap.ts";
 import { registerIntegrationsRoutes } from "./integrations/routes.ts";
 import { bootstrapIntegrationsTools } from "./integrations/bootstrap.ts";
@@ -2261,7 +2261,8 @@ export async function buildApp(opts: BuildAppOptions = {}): Promise<BuiltApp> {
     const conv = getConversation(id);
     if (!conv) return reply.code(404).send({ ok: false, error: "Conversation introuvable" });
 
-    const turns = messagesToHistoryTurns(listMessages(id));
+    const source = listMessages(id);
+    const turns = messagesToHistoryTurns(source);
     if (turns.length === 0) {
       return reply.code(400).send({ ok: false, error: "Conversation vide : rien à résumer." });
     }
@@ -2283,6 +2284,8 @@ export async function buildApp(opts: BuildAppOptions = {}): Promise<BuiltApp> {
       tier: 1,
       content: resume.content,
       status: "done",
+      // Plan v3 2.5 — le résumé reprend des réponses issues d'une pièce jointe : la suite reste confinée.
+      meta: derivesFromAttachment(source) ? { from_attachment: true } : undefined,
     });
     if (conv.context_path) {
       updateConversation(suite.id, { contextPath: conv.context_path });
