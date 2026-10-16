@@ -1,37 +1,75 @@
-// Connexion automatique à « boby sur ce Mac » : le serveur local lancé par l'app
-// a son jeton d'accès dans le Trousseau ; le processus principal l'y lit et ouvre
-// la session lui-même. Le jeton ne sort jamais d'ici : ni page, ni URL, ni
-// preload, ni journal (seul le motif d'échec est journalisé).
+// Connexion automatique à boby : le processus principal ouvre la session lui-même avec le jeton
+// d'accès (Trousseau pour le serveur local lancé par l'app, jeton chiffré par safeStorage pour
+// myboby.org), la rouvre quand elle expire et fait tourner le jeton avant ses 30 jours. Le jeton
+// ne sort jamais du processus principal : ni page de boby, ni URL, ni preload boby, ni journal
+// (seuls les motifs d'échec, jamais le jeton, sont journalisés).
 
-export type LoginOutcome = { ok: true; already: boolean } | { ok: false; reason: string };
+export type LoginOutcome = { ok: true; already: boolean } | { ok: false; reason: string; refused: boolean };
+export interface Who {
+  authenticated: boolean;
+  /** Âge du jeton en jours (whoami), `null` si inconnu. */
+  ageDays: number | null;
+}
 
 export interface LoginDeps {
-  /** Jeton du Trousseau, ou `null` s'il n'y est pas (encore). */
+  /** Jeton disponible, ou `null` (Trousseau vide, rien d'enregistré). */
   readToken(): Promise<string | null>;
-  /** Vrai si la session de l'app est déjà ouverte sur le serveur. */
-  signedIn(): Promise<boolean>;
+  whoami(): Promise<Who | null>;
   /** POST /api/auth/login : code HTTP, ou 0 si le serveur ne répond pas. */
   login(token: string): Promise<number>;
   sleep(ms: number): Promise<void>;
 }
 
+export function reasonOf(status: number): string {
+  return status === 0 ? "serveur injoignable" : status === 401 ? "jeton refusé ou expiré" : status === 429 ? "trop de tentatives" : `réponse ${status}`;
+}
+
 /** Un serveur tout juste lancé crée son jeton un instant après avoir ouvert son port : on réessaie brièvement. */
 export async function autoLogin(deps: LoginDeps, tries = 6, waitMs = 500): Promise<LoginOutcome> {
-  let reason = "jeton absent du Trousseau";
+  let reason = "jeton absent";
+  let refused = false;
   for (let i = 0; i < tries; i++) {
     if (i > 0) await deps.sleep(waitMs);
-    if (await deps.signedIn()) return { ok: true, already: true };
+    if ((await deps.whoami())?.authenticated) return { ok: true, already: true };
     const token = await deps.readToken();
     if (!token) continue;
     const status = await deps.login(token);
     if (status === 200) return { ok: true, already: false };
-    reason = status === 0 ? "serveur injoignable" : status === 401 ? "jeton refusé ou expiré" : status === 429 ? "trop de tentatives" : `réponse ${status}`;
-    if (status === 401 || status === 429) break; // retenter ne servirait qu'à déclencher le verrouillage anti force brute
+    reason = reasonOf(status);
+    if (status === 401 || status === 429) {
+      refused = status === 401;
+      break; // retenter ne servirait qu'à déclencher le verrouillage anti force brute
+    }
   }
-  return { ok: false, reason };
+  return { ok: false, reason, refused };
+}
+
+/** Le jeton expire à 30 jours côté serveur : on le renouvelle bien avant. */
+export const ROTATE_AFTER_DAYS = 20;
+
+export type RotateOutcome = { kind: "non" } | { kind: "fait" } | { kind: "echec"; reason: string };
+
+export interface RotateDeps {
+  whoami(): Promise<Who | null>;
+  /** POST /api/auth/rotate avec la session ouverte : nouveau jeton, ou `null`. */
+  rotate(): Promise<string | null>;
+  /** Garde le nouveau jeton (chiffré, ou déjà rangé par le serveur dans le Trousseau) ; faux si impossible. */
+  save(token: string): Promise<boolean>;
+}
+
+export async function rotateIfDue(deps: RotateDeps, afterDays = ROTATE_AFTER_DAYS): Promise<RotateOutcome> {
+  const who = await deps.whoami();
+  if (!who?.authenticated || who.ageDays === null || who.ageDays < afterDays) return { kind: "non" };
+  const token = await deps.rotate();
+  if (!token) return { kind: "echec", reason: "rotation refusée par le serveur" };
+  return (await deps.save(token)) ? { kind: "fait" } : { kind: "echec", reason: "le nouveau jeton n'a pas pu être enregistré" };
 }
 
 export const FALLBACK_NOTICE = {
   title: "Connexion automatique impossible",
-  body: "Boby démarre, mais la session n'a pas pu s'ouvrir toute seule. Utilise l'écran de connexion de boby avec ton jeton d'accès.",
+  body: "La session n'a pas pu s'ouvrir toute seule. Utilise l'écran de connexion de boby avec ton jeton d'accès.",
+};
+export const ROTATE_NOTICE = {
+  title: "Renouvellement du jeton impossible",
+  body: "Le jeton d'accès arrive à expiration et n'a pas pu être renouvelé automatiquement. Sur le serveur : npm run rotate-token, puis saisis le nouveau jeton dans boby.",
 };

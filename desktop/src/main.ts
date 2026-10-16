@@ -4,12 +4,12 @@
 // la barre des menus, notifications natives, raccourci global « Nouvelle demande ».
 // Aucune API n'est exposée à la page boby : elle tourne comme dans un navigateur.
 
-import { app, BrowserWindow, globalShortcut, ipcMain, Menu, nativeImage, nativeTheme, Notification, protocol, screen, session, shell, systemPreferences, Tray, type MenuItemConstructorOptions, type WebContents } from "electron";
+import { app, BrowserWindow, globalShortcut, ipcMain, Menu, nativeImage, nativeTheme, Notification, protocol, safeStorage, screen, session, shell, systemPreferences, Tray, type MenuItemConstructorOptions, type WebContents } from "electron";
 import { execFile } from "node:child_process";
-import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { readFile } from "node:fs/promises";
 import { join } from "node:path";
-import { autoLogin, FALLBACK_NOTICE } from "./local-login.ts";
+import { autoLogin, FALLBACK_NOTICE, reasonOf, rotateIfDue, ROTATE_NOTICE, type Who } from "./local-login.ts";
 import { isPage, isWaitingPage, PAGE_ORIGIN, pageUrl, resolvePage } from "./pages.ts";
 import { badgeText, freshItems, parseDay, type Inbox } from "./inbox.ts";
 import { navigationAllowed, permissionAllowed, windowOpenDecision } from "./policy.ts";
@@ -141,7 +141,10 @@ function createMainWindow(): BrowserWindow {
     else if (action === "log") shell.showItemInFolder(logFile());
     else if (action === "choose") showSettings();
   });
-  win.on("focus", () => void refreshInbox());
+  win.on("focus", () => {
+    void refreshInbox();
+    void keepSession();
+  });
   const save = (): void => {
     const b = win.getNormalBounds();
     writeUserFile("window-state.json", JSON.stringify({ ...b, isMaximized: win.isMaximized() }));
@@ -167,23 +170,70 @@ function serverGaveUp(): void {
 
 function openTarget(): void {
   if (!target) return showChooser();
+  keepBlocked = false;
   if (!mainWindow || mainWindow.isDestroyed()) mainWindow = createMainWindow();
   const win = mainWindow;
-  if (target.id !== "local") return void win.loadURL(`${target.origin}/`);
+  const open = (): void => {
+    if (!win.isDestroyed() && target) void win.loadURL(`${target.origin}/`);
+  };
+  if (target.id !== "local") {
+    // Mon boby en ligne : session rouverte avec le jeton gardé chiffré ; sinon il est demandé une fois, dans une fenêtre de l'app.
+    void openSession(target.origin, readSavedToken, true).then((reason) => {
+      if (reason !== null && !hasSavedToken()) showTokenWindow(reason === "jeton absent" ? "" : "Le jeton enregistré n'est plus accepté : saisis le jeton actuel.");
+      open();
+    });
+    return;
+  }
   // boby sur ce Mac : démarré par l'app s'il ne répond pas déjà.
   showStatus(win, "demarrage");
-  void ensureLocalServer(serverGaveUp).then((ok) => {
+  void ensureLocalServer(serverGaveUp).then(async (ok) => {
     if (win.isDestroyed() || target?.id !== "local") return;
     if (!ok) return showStatus(win, "injoignable");
     // Serveur lancé par l'app : session ouverte ici, avant le chargement. Un serveur lancé à la main garde l'écran de connexion.
-    const origin = target.origin;
-    void (ownsServer() ? loginLocal(origin) : Promise.resolve()).then(() => {
-      if (!win.isDestroyed() && target?.id === "local") void win.loadURL(`${origin}/`);
-    });
+    if (ownsServer()) await openSession(target.origin, readLocalToken, false);
+    open();
   });
 }
 
-/** Jeton du serveur local dans le Trousseau (service council-chat) ; `null` s'il n'y est pas. Jamais journalisé. */
+// --- Jeton d'accès et session ---------------------------------------------------------------
+// Le jeton ne vit que dans ce processus : Trousseau (serveur local) ou fichier chiffré par
+// safeStorage (en ligne). Jamais dans une page de boby, une URL ou un journal.
+const TOKEN_FILE = "jeton-en-ligne.bin";
+const KEEP_MS = 60_000;
+/** Jeton renouvelé mais pas encore écrit sur disque : ne jamais le perdre. */
+let memToken: string | null = null;
+let keeping = false;
+let lastKeep = 0;
+/** Une connexion automatique a échoué : on cesse de réessayer (anti-verrouillage) jusqu'à la prochaine ouverture. */
+let keepBlocked = false;
+let tokenWindow: BrowserWindow | null = null;
+let tokenMessage = "";
+
+const tokenPath = (): string => join(app.getPath("userData"), TOKEN_FILE);
+const hasSavedToken = (): boolean => memToken !== null || existsSync(tokenPath());
+
+async function readSavedToken(): Promise<string | null> {
+  if (memToken) return memToken;
+  try {
+    return safeStorage.isEncryptionAvailable() ? safeStorage.decryptString(readFileSync(tokenPath())) || null : null;
+  } catch {
+    return null;
+  }
+}
+
+function saveToken(token: string): boolean {
+  memToken = token;
+  try {
+    if (!safeStorage.isEncryptionAvailable()) return false;
+    writeFileSync(tokenPath(), safeStorage.encryptString(token), { mode: 0o600 });
+    memToken = null;
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/** Jeton du serveur local dans le Trousseau (service council-chat) ; `null` s'il n'y est pas. */
 function readLocalToken(): Promise<string | null> {
   return new Promise((resolve) => {
     // Hors app empaquetée seulement : le coffre-fichier de labo (BOBY_KEYCHAIN_FILE) que le serveur d'essai utilise aussi.
@@ -201,20 +251,84 @@ function readLocalToken(): Promise<string | null> {
   });
 }
 
-/** Ouvre la session du serveur local dans la session Electron (cookie posé pour 127.0.0.1 seulement) ; sinon prévient et laisse l'écran de connexion. */
-async function loginLocal(origin: string): Promise<void> {
-  const ses = session.defaultSession;
+/** Appels d'authentification de l'app vers `origin`, avec la session Electron (cookie propre à cette origine). */
+function authApi(origin: string) {
   const call = (path: string, init?: RequestInit): Promise<Response | null> =>
-    ses.fetch(`${origin}${path}`, { credentials: "include", signal: AbortSignal.timeout(5000), ...init }).catch(() => null);
-  const r = await autoLogin({
-    readToken: readLocalToken,
-    signedIn: async () => ((await (await call("/api/auth/whoami"))?.json().catch(() => null)) as { authenticated?: boolean } | null)?.authenticated === true,
-    login: async (token) => (await call("/api/auth/login", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ token }) }))?.status ?? 0,
-    sleep: (ms) => new Promise((res) => setTimeout(res, ms)),
-  });
-  if (r.ok) return;
-  console.error(`[boby] connexion automatique impossible : ${r.reason}`);
-  if (Notification.isSupported()) new Notification({ title: FALLBACK_NOTICE.title, body: `${FALLBACK_NOTICE.body} (${r.reason})` }).show();
+    session.defaultSession.fetch(`${origin}${path}`, { credentials: "include", signal: AbortSignal.timeout(5000), ...init }).catch(() => null);
+  const post = (path: string, body: unknown): Promise<Response | null> => call(path, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
+  return {
+    whoami: async (): Promise<Who | null> => {
+      const j = (await (await call("/api/auth/whoami"))?.json().catch(() => null)) as { authenticated?: unknown; tokenAgeDays?: unknown } | null;
+      return j ? { authenticated: j.authenticated === true, ageDays: typeof j.tokenAgeDays === "number" ? j.tokenAgeDays : null } : null;
+    },
+    login: async (token: string): Promise<number> => (await post("/api/auth/login", { token }))?.status ?? 0,
+    rotate: async (): Promise<string | null> => {
+      const r = await post("/api/auth/rotate", {});
+      if (r?.status !== 200) return null;
+      const j = (await r.json().catch(() => null)) as { newToken?: unknown } | null;
+      return typeof j?.newToken === "string" && j.newToken ? j.newToken : null;
+    },
+  };
+}
+
+function notice(title: string, body: string): void {
+  if (Notification.isSupported()) new Notification({ title, body }).show();
+}
+
+/** Renouvelle le jeton avant ses 30 jours (session valide requise) ; le nouveau est gardé tout de suite. */
+async function rotateToken(origin: string, online: boolean): Promise<void> {
+  const a = authApi(origin);
+  // Local : le serveur range lui-même le nouveau jeton dans le Trousseau, l'app le relit à chaque connexion.
+  const r = await rotateIfDue({ whoami: a.whoami, rotate: a.rotate, save: async (t) => (online ? saveToken(t) : true) });
+  if (r.kind === "echec") {
+    console.error(`[boby] renouvellement du jeton impossible : ${r.reason}`);
+    notice(ROTATE_NOTICE.title, `${ROTATE_NOTICE.body} (${r.reason})`);
+  }
+}
+
+/** Ouvre la session de `origin` ; `null` si elle est ouverte, sinon le motif de l'échec. */
+async function openSession(origin: string, readToken: () => Promise<string | null>, online: boolean): Promise<string | null> {
+  const a = authApi(origin);
+  const r = await autoLogin({ readToken, whoami: a.whoami, login: a.login, sleep: (ms) => new Promise((res) => setTimeout(res, ms)) }, online ? 1 : 6);
+  if (!r.ok) {
+    console.error(`[boby] connexion automatique impossible : ${r.reason}`);
+    if (online && r.refused) {
+      memToken = null;
+      rmSync(tokenPath(), { force: true });
+    }
+    if (!online) notice(FALLBACK_NOTICE.title, `${FALLBACK_NOTICE.body} (${r.reason})`);
+    return r.reason;
+  }
+  await rotateToken(origin, online);
+  return null;
+}
+
+/** Session expirée (12 h) : rouverte sans rien demander ; sinon rotation du jeton si elle est due. */
+async function keepSession(): Promise<void> {
+  if (keeping || keepBlocked || !target || Date.now() - lastKeep < 10_000) return;
+  const online = target.id !== "local";
+  if (!online && !ownsServer()) return;
+  keeping = true;
+  lastKeep = Date.now();
+  try {
+    const origin = target.origin;
+    const who = await authApi(origin).whoami();
+    if (!who) return; // injoignable : rien à faire
+    if (who.authenticated) return await rotateToken(origin, online);
+    if (online && !hasSavedToken()) return;
+    const reason = await openSession(origin, online ? readSavedToken : readLocalToken, online);
+    if (reason !== null) keepBlocked = true;
+    else if (mainWindow && !mainWindow.isDestroyed() && target && navigationAllowed(origin, mainWindow.webContents.getURL())) mainWindow.webContents.reload();
+  } finally {
+    keeping = false;
+  }
+}
+
+function showTokenWindow(message: string): void {
+  tokenMessage = message;
+  if (tokenWindow && !tokenWindow.isDestroyed()) return tokenWindow.focus();
+  tokenWindow = localWindow("token.html", { width: 520, height: 400, resizable: false, fullscreenable: false, titleBarStyle: "hiddenInset", trafficLightPosition: { x: 16, y: 18 }, title: "Jeton d'accès boby" });
+  tokenWindow.on("closed", () => (tokenWindow = null));
 }
 
 function showMain(): BrowserWindow | null {
@@ -529,6 +643,18 @@ function wireIpc(): void {
     chooserWindow?.close();
     showMain();
   });
+  ipcMain.handle("boby:token-info", (e) => (fromLocalPage(e, "token.html") ? tokenMessage : null));
+  ipcMain.handle("boby:token-submit", async (e, raw: unknown) => {
+    if (!fromLocalPage(e, "token.html") || !target) return "Action refusée.";
+    const token = typeof raw === "string" ? raw.trim() : "";
+    if (token.length < 8 || token.length > 512) return "Ce jeton n'a pas la bonne forme.";
+    const status = await authApi(target.origin).login(token);
+    if (status !== 200) return status === 401 ? "Ce jeton n'est pas accepté (ou il a expiré)." : status === 429 ? "Trop de tentatives : réessaie dans quelques minutes." : `boby ne répond pas (${reasonOf(status)}).`;
+    saveToken(token);
+    tokenWindow?.close();
+    openTarget();
+    return null;
+  });
   ipcMain.handle("boby:settings", (e) => (fromLocalPage(e, "settings.html") ? settingsPayload() : null));
   ipcMain.handle("boby:set-target", (e, id: unknown) => {
     if (!fromLocalPage(e, "settings.html")) return null;
@@ -771,5 +897,6 @@ if (!app.requestSingleInstanceLock()) {
     else if (target.id === "local") void ensureLocalServer(serverGaveUp);
     void refreshInbox();
     setInterval(() => void refreshInbox(), POLL_MS);
+    setInterval(() => void keepSession(), KEEP_MS);
   });
 }
