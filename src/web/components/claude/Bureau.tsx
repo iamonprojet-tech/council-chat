@@ -412,6 +412,10 @@ function OfficeScene(props: SceneProps): React.ReactElement {
     });
     place("vous", chef.x, chef.y, spriteBox(CHEF_SPOT, chef).below);
     layoutBubbles();
+    if (pointer.current) {
+      const k = agentAt(p.view.agents, pointer.current)?.key ?? null;
+      if (k !== hover) hoverTo(k);
+    }
     drawScene(ctx, { night: p.night, season: p.season, screens, occupied, meetSouth, agents }, t, cache.current ??= sceneCache(makeLayer));
   };
   const draw = useRef(render);
@@ -432,22 +436,24 @@ function OfficeScene(props: SceneProps): React.ReactElement {
     items.forEach(({ el, r }, i) => Object.assign(el.style, pct(r.x, r.y - lifts[i])));
   };
 
-  const hitAt = (e: React.MouseEvent<HTMLCanvasElement>): { agent?: AgentView; chef: boolean } => {
+  const toScene = (e: React.MouseEvent<HTMLCanvasElement>): { x: number; y: number } => {
     const r = e.currentTarget.getBoundingClientRect();
-    const x = ((e.clientX - r.left) / r.width) * SCENE_W, y = ((e.clientY - r.top) / r.height) * SCENE_H;
-    // Position dessinée (en marche comprise), pas la place d'arrivée.
-    const agent = onScene.find((a) => {
-      const at = anchors.current.get(a.key);
-      return at !== undefined && x >= at.x - 12 && x <= at.x + 12 && y >= at.y - 1 && y <= at.y + 27;
-    });
-    return { agent, chef: !agent && x >= CHEF_SPOT.x - 4 && x <= CHEF_SPOT.x + 20 && y >= CHEF_SPOT.y && y <= CHEF_SPOT.y + 24 };
+    return { x: ((e.clientX - r.left) / r.width) * SCENE_W, y: ((e.clientY - r.top) / r.height) * SCENE_H };
   };
+  // Position dessinée (en marche comprise), pas la place d'arrivée.
+  const agentAt = (agents: AgentView[], { x, y }: { x: number; y: number }): AgentView | undefined => agents.find((a) => {
+    const at = a.look ? anchors.current.get(a.key) : undefined;
+    return at !== undefined && x >= at.x - 12 && x <= at.x + 12 && y >= at.y - 1 && y <= at.y + 27;
+  });
   const onClick = (e: React.MouseEvent<HTMLCanvasElement>): void => {
-    const hit = hitAt(e);
-    if (hit.agent) props.onSelect(hit.agent.key);
-    else if (hit.chef) props.onChef();
+    const pt = toScene(e);
+    const hit = agentAt(onScene, pt);
+    if (hit) props.onSelect(hit.key);
+    else if (pt.x >= CHEF_SPOT.x - 4 && pt.x <= CHEF_SPOT.x + 20 && pt.y >= CHEF_SPOT.y && pt.y <= CHEF_SPOT.y + 24) props.onChef();
   };
   const hoverTo = (key: string | null): void => { setHover(key); setHushed(false); };
+  // Dernière position du pointeur sur la toile : une IA qui arrive dessous, ou qui s'en va, change le survol.
+  const pointer = useRef<{ x: number; y: number } | null>(null);
   // Échap ferme l'info-bulle ouverte, au survol comme au focus, avant tout autre usage de la touche.
   useEffect(() => {
     if (!tip) return;
@@ -471,7 +477,8 @@ function OfficeScene(props: SceneProps): React.ReactElement {
     <div className="v2-office" data-frozen={props.frozen}>
       <canvas
         ref={canvas} width={SCENE_W} height={SCENE_H} role="img" aria-label={desc} onClick={onClick}
-        onMouseMove={(e) => { const k = hitAt(e).agent?.key ?? null; if (k !== hover) hoverTo(k); }} onMouseLeave={() => hoverTo(null)}
+        onMouseMove={(e) => { pointer.current = toScene(e); const k = agentAt(onScene, pointer.current)?.key ?? null; if (k !== hover) hoverTo(k); }}
+        onMouseLeave={() => { pointer.current = null; hoverTo(null); }}
       />
       <div className="v2-office__labels">
         <span ref={ring} className="v2-oring" hidden={!chosen} style={{ "--ai": chosen ? LOOKS[chosen.look as LookKey].color : undefined } as CSSProperties} />

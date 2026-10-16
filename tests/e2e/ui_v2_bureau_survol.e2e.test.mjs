@@ -7,7 +7,7 @@
 import { strict as assert } from "node:assert";
 import { describe, it } from "node:test";
 
-import { setupLab, openBureau, tag } from "./ui_v2_bureau_lab.mjs";
+import { setupLab, openBureau, startDebate, tag } from "./ui_v2_bureau_lab.mjs";
 
 setupLab(8887);
 
@@ -21,7 +21,7 @@ const wordsPerLine = (page) => page.locator(".v2-rrow--task b").evaluate((b) => 
 
 describe("interface v2 — Le bureau, survol et focus", () => {
   it("1440 : une info-bulle par personnage, au survol et au focus ; Échap ; plaques ; anneau", async () => {
-    const { ctx, page, errors } = await openBureau();
+    const { ctx, page, errors, box } = await openBureau();
     try {
       await tag(page, "kimi").and(page.locator("[data-status='working']")).waitFor();
       assert.equal(await page.locator(".v2-office [role='tooltip']").count(), await page.locator(".v2-otag[data-agent]").count());
@@ -54,6 +54,13 @@ describe("interface v2 — Le bureau, survol et focus", () => {
       await page.locator("#v2-otip-claude").waitFor();
       await page.mouse.move(b.x + 2, b.y + 2);
       await page.locator("#v2-otip-claude").waitFor({ state: "hidden" });
+      // Pointeur immobile sur Codex, qui part en réunion : l'info-bulle s'en va avec lui.
+      const p = await tag(page, "codex").boundingBox();
+      await page.mouse.move(p.x + p.width / 2, p.y - 8);
+      await page.locator("#v2-otip-codex").waitFor();
+      startDebate(box);
+      await page.locator("#v2-otip-codex").waitFor({ state: "hidden" });
+      await page.mouse.move(b.x + 2, b.y + 2);
       // Plaques et bulles : police d'interface, 11 px au moins ; plaque au-dessus des personnages, sous les bulles.
       for (const sel of [".v2-otag", ".v2-obub"]) {
         const f = await page.locator(sel).first().evaluate((el) => [parseFloat(getComputedStyle(el).fontSize), getComputedStyle(el).fontFamily]);
