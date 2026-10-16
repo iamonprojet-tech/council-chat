@@ -359,6 +359,31 @@ est la vue par défaut sous 640 px de large et quand l'utilisateur choisit « An
 (réglable). La scène elle-même est navigable au clavier : chaque personnage est un `<button>` avec
 un nom accessible complet (« Claude, au poste, modifie un fichier, tâche : Promo d'hiver »).
 
+### A.6 bis Vue par projet (décision D4 de Bibi, 15 octobre 2026)
+
+Pas d'activité inventée : la scène montre le vrai travail, projet par projet. Un sélecteur
+« Projet » propose « Tous les projets » et les projets actifs ; le choix reste dans le navigateur et
+ne s'applique qu'une fois la liste des projets lue et s'il y figure (sinon « Tous »).
+
+- **Projet d'un travail**, seulement d'après ce qui est en base, jamais déduit : mission
+  (`engine_runs.project_id`) ; run agentique (projet de sa conversation, `project_id` de
+  `GET /api/agentic/runs`) ; workflow (liens projet ↔ workflow, et projet de la conversation de sa
+  proposition : `project_ids` de `GET /api/workflows`) ; discussion (projet de la conversation, suivi
+  en direct par `conversation.project_bound`). Sans projet connu : visible dans « Tous » seulement.
+  Routines et sorties CLI des discussions (`chat-…` sans conversation) : pas de projet aujourd'hui.
+- **Vue d'un projet** : une IA n'y travaille que si un travail réel de ce projet porte son id ; une
+  action ou une sous-tâche ne s'y montre que si son run (ou le run agentique qu'il pilote, ou la
+  réponse d'une conversation du projet) en fait partie. Les autres IA restent assises à leur poste,
+  écran éteint, sans frappe ni verbe de travail, avec « au repos » écrit à côté de leur nom (pas de bulle,
+  A.3 ligne 15) ; une pause du fournisseur sans travail du projet n'y est pas montrée.
+- **Portée dite** en tête de « Qui fait quoi » : « Vue du projet X » ou « Rien en cours dans X » (une
+  fois les travaux et les conversations lus, toutes les IA connues au repos), attentes dans le projet
+  et hors du projet (demandes de votre accord, avec ou sans IA), lien « Voir tous les projets ».
+- **Vue « Tous »** : chacun à sa place réelle ; plaque du projet à côté du nom de l'IA qui y travaille
+  (îlot = ses postes), projet écrit aussi dans sa ligne ; une plaque cède à une bulle qui la couvre ;
+  plaques masquées sous 700 px de scène.
+- **Changement de projet** : filtre sur les données déjà lues, aucune requête, aucune marche.
+
 ### A.7 Rendu et performances
 
 **Choix technique.** Deux voies mesurées le 13 octobre 2026 :
