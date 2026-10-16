@@ -24,10 +24,14 @@ function countFrames() {
   }
 }
 
-async function framesDuring(page, ms) {
-  // L'horloge murale redessine une image à chaque nouvelle minute : la mesure l'évite.
+/** L'horloge murale redessine une image à chaque nouvelle minute : laisse passer la minute si elle tombe dans `ms`. */
+async function clearOfMinute(page, ms) {
   const left = 60_000 - (Date.now() % 60_000);
-  if (left < ms + 1_500) await page.waitForTimeout(left + 500);
+  if (left < ms) await page.waitForTimeout(left + 500);
+}
+
+async function framesDuring(page, ms) {
+  await clearOfMinute(page, ms + 1_500);
   const a = await page.evaluate(() => window.__frames);
   await page.waitForTimeout(ms);
   return (await page.evaluate(() => window.__frames)) - a;
@@ -81,7 +85,8 @@ describe("interface v2 — Le bureau, moteur", () => {
       const a = await canvasShot(page);
       assert.equal(await framesDuring(page, 2_000), 0, "rien ne bouge : aucune image");
       assert.equal(await canvasShot(page), a);
-      // Livraison réelle (run terminé) : l'imprimante s'anime, puis la scène se rendort.
+      // Livraison réelle (run terminé) : l'imprimante s'anime, puis la scène se rendort (hors bascule de minute).
+      await clearOfMinute(page, 9_000);
       box.socket.send(JSON.stringify({ type: "agentic.run", runId: "b-livre", status: "done" }));
       const printing = await framesDuring(page, 1_000);
       assert.ok(printing >= 4 && printing <= 14, `${printing} images pendant l'impression`);
