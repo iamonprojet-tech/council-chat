@@ -522,7 +522,7 @@ export function AValiderV2({ onOpen, stack = false }: AValiderV2Props): React.Re
   const agenticShown = useRef<string | null>(null);
   const load = useCallback(async () => {
     const mine = ++generation.current;
-    void loadTaken();
+    if (!stack) void loadTaken(); // Accueil : les prises en charge ne s’y affichent pas
     try {
       // Courtier : gate éteinte, la route répond 404 et rien n'en est affiché.
       const [day, qs, broker, workflows, pending] = await Promise.all([
@@ -560,7 +560,7 @@ export function AValiderV2({ onOpen, stack = false }: AValiderV2Props): React.Re
     } catch {
       if (mine === generation.current) setErr("serveur injoignable");
     }
-  }, [loadTaken]);
+  }, [loadTaken, stack]);
 
   useEffect(() => {
     void load();
