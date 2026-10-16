@@ -249,8 +249,8 @@ SOFTWARE.
   quelle par Munder Difflin dans `pathfinding.ts`), machine de fondu des bulles
   (`office/characters/ToolBubble.ts`, reprise par Munder Difflin dans `ToolBubble.ts` et
   `ThoughtBubble.ts`) et machine d'état du personnage (`office/characters/Character.ts`, adaptée
-  par Munder Difflin), dans boby `src/web/lib/bureau_path.ts`, `bureau_bubbles.ts` et
-  `bureau_actor.ts`.
+  par Munder Difflin, dont le halo de travail), dans boby `src/web/lib/bureau_path.ts`,
+  `bureau_bubbles.ts`, `bureau_actor.ts` et `office_fx.ts`.
 - Modifications : voir le bloc Munder Difflin ci-dessus.
 
 ```

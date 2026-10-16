@@ -8,6 +8,7 @@
 
 import { runs, type Frame, type Grid, type Pose } from "./pixel_avatars.ts";
 import { DESKS, SCENE_H as H, SCENE_W as W, type Season } from "./office_scene.ts";
+import { confetti, drawGlyph, halo, type Glyph } from "./office_fx.ts";
 
 /** Ce que le dessin utilise du contexte 2D (un faux suffit aux tests). */
 export type Ctx = Pick<CanvasRenderingContext2D,
@@ -54,7 +55,8 @@ const C = {
   shadow: "rgba(60,40,25,.16)",
 };
 
-export type Screen = "doc" | null;
+/** Écran d'un poste : allumé sans outil connu (`doc`, immobile), frappe ou lecture ; `null` : éteint. */
+export type Screen = "doc" | "frappe" | "lecture" | null;
 
 export interface DrawAgent {
   /** Identifie le dessin du personnage (clé du cache) : change avec son apparence. */
@@ -74,6 +76,11 @@ export interface DrawAgent {
   selected: boolean;
   /** État inconnu : silhouette estompée. */
   dim: boolean;
+  /** Au travail : le halo respire. */
+  breathe?: boolean;
+  glyph?: Glyph;
+  /** Acclamation en cours depuis tant de ms (confettis). */
+  cheer?: number;
 }
 
 export interface SceneConfig {
@@ -124,7 +131,10 @@ function stamp(cache: SceneCache, key: string, w: number, h: number, draw: (R: R
 export function drawScene(ctx: Ctx, cfg: SceneConfig, t: number | null, cache: SceneCache): void {
   const slot = Math.floor(Date.now() / 900_000);
   // Ce qui change avec le temps : défilement des écrans, vapeur du café, guirlande (le reste est dans `cfg`).
-  const phase = t === null ? null : [cfg.screens.some(Boolean) && Math.floor(t / 420) % 3, cfg.agents.some((a) => a.mug) && Math.floor(t / 300) % 3, cfg.season === "noel" && Math.floor(t / 600) % 2];
+  // Signaux : halo, glyphes, confettis ; le « ! » seul ne change que toutes les 0,4 s.
+  const fx = cfg.agents.some((a) => a.breathe || a.cheer !== undefined || (a.glyph && a.glyph !== "attente" && a.glyph !== "arret")) ? Math.floor(t ?? 0) : cfg.agents.some((a) => a.glyph === "attente") && Math.floor((t ?? 0) / 400) % 2;
+  const typing = cfg.screens.includes("frappe"), reading = cfg.screens.includes("lecture");
+  const phase = t === null ? null : [typing && Math.floor(t / 420) % 3, typing && Math.floor(t / 530) % 2, reading && Math.floor(t / 800) % 3, cfg.agents.some((a) => a.mug) && Math.floor(t / 300) % 3, cfg.season === "noel" && Math.floor(t / 600) % 2, fx];
   const sig = JSON.stringify([cfg, slot, phase]);
   if (sig === cache.last) return;
   cache.last = sig;
@@ -133,7 +143,7 @@ export function drawScene(ctx: Ctx, cfg: SceneConfig, t: number | null, cache: S
   // Fond pré-rendu : refait au changement de thème, de saison, d'occupation ou de tranche de 15 min.
   const bgKey = JSON.stringify([cfg.night, cfg.season, cfg.screens, [...cfg.occupied].sort(), [...cfg.meetSouth].sort(), slot]);
   ctx.drawImage(keyed(cache, "bg", bgKey, (c) => drawStatic(c, cfg)), 0, 0);
-  DESKS.forEach(([dx, dy], i) => { if (cfg.screens[i]) screenLines(R, dx, dy, t); });
+  DESKS.forEach(([dx, dy], i) => { const s = cfg.screens[i]; if (s) screenLines(R, dx, dy, s, t); });
   if (cfg.season === "noel") {
     const on = t === null ? 0 : Math.floor(t / 600) % 2;
     ctx.drawImage(stamp(cache, `garland${on}`, W, 12, (r) => garland(r, on)), 0, 0);
@@ -142,6 +152,17 @@ export function drawScene(ctx: Ctx, cfg: SceneConfig, t: number | null, cache: S
   // ---------- personnages, du fond vers l'avant ----------
   for (const a of [...cfg.agents].sort((p, q) => p.y - q.y)) drawAgent(ctx, R, cache, a, t);
   light(ctx, cfg, cache);
+  // Signaux par-dessus la lumière : lisibles le soir comme le jour.
+  for (const a of cfg.agents) {
+    // Pastille à gauche de la tête : la bulle est au-dessus, le sablier à droite.
+    if (a.glyph) drawGlyph(ctx, a.glyph, Math.round(a.x) - 7, Math.round(a.y) + 1, t);
+    if (a.cheer === undefined || t === null) continue;
+    for (const p of confetti(Math.round(a.x * 31 + a.y), a.cheer)) {
+      ctx.globalAlpha = p.alpha;
+      R(a.x + 8 + p.x, a.y + p.y, 2, 2, p.c);
+    }
+    ctx.globalAlpha = 1;
+  }
 }
 
 /** Tout ce qui ne bouge pas : sols, murs, mobilier, décor de saison. */
@@ -330,11 +351,13 @@ function desk(R: R, x: number, y: number, screen: Screen): void {
   R(x + 42, y + 4, 5, 6, "#f6f1e8"); R(x + 43, y + 5, 3, 3, "#6e4630");
 }
 
-/** Lignes qui défilent sur un écran allumé, à chaque image, par-dessus le fond. */
-function screenLines(R: R, x: number, y: number, t: number | null): void {
-  const off = Math.floor((t ?? 0) / 420) % 3;
-  for (let i = 0; i < 3; i++) R(x + 20, y - 5 + i * 3, 10 + ((i + off) % 3) * 2, 1, C.scrL);
+/** Lignes d'un écran allumé : la frappe allonge les lignes sous un curseur (0,53 s), la lecture les fait défiler. */
+function screenLines(R: R, x: number, y: number, s: Exclude<Screen, null>, t: number | null): void {
+  const k = t === null ? 0 : t;
+  const off = s === "frappe" ? Math.floor(k / 420) % 3 : s === "lecture" ? Math.floor(k / 800) % 3 : 0;
+  for (let i = 0; i < 3; i++) R(x + 20, y - 5 + ((i + (s === "lecture" ? off : 0)) % 3) * 3, 10 + ((i + (s === "frappe" ? off : 0)) % 3) * 2, 1, C.scrL);
   R(x + 30, y - 5, 4, 4, "#e6c07a");
+  if (s === "frappe" && Math.floor(k / 530) % 2 === 0) R(x + 32, y + 1, 1, 2, C.scrL);
 }
 
 function emptyChair(R: R, x: number, y: number): void {
@@ -401,10 +424,12 @@ function drawAgent(ctx: Ctx, R: R, cache: SceneCache, a: DrawAgent, t: number | 
   const x = Math.round(a.x), y = Math.round(a.y);
   const cx = x + 8, cy = y + 12;
   // halo de la couleur de l'IA, plus marqué si elle est sélectionnée, en un seul remplissage
-  ctx.globalAlpha = a.selected ? 0.5 : 0.28;
+  const hl = a.breathe && !a.selected ? halo(t) : { alpha: a.selected ? 0.5 : 0.28, scale: 1 };
+  const rr = Math.round(12 * hl.scale);
+  ctx.globalAlpha = hl.alpha;
   ctx.fillStyle = a.color;
   ctx.beginPath();
-  for (let j = -12; j <= 12; j++) { const w = Math.round(Math.sqrt(144 - j * j)); ctx.rect(cx - w, cy + j, w * 2, 1); }
+  for (let j = -rr; j <= rr; j++) { const w = Math.round(Math.sqrt(rr * rr - j * j)); ctx.rect(cx - w, cy + j, w * 2, 1); }
   ctx.fill();
   ctx.globalAlpha = 1;
   if (a.selected) {
