@@ -30,3 +30,10 @@ test("dépense du jour par IA : seul un nombre compté par boby fait foi", () =>
   assert.equal(parseSpent(null).size, 0);
   assert.equal(parseSpent({ providers: "x" }).size, 0);
 });
+
+test("info-bulle : une action longue (titre de tâche reçu tel quel) est bornée", () => {
+  const long = "x".repeat(500);
+  const action = tipRows({ ...agent, line: long }, null, null)[1][1];
+  assert.equal(action.length, 120);
+  assert.ok(action.endsWith("…"));
+});

@@ -7,11 +7,14 @@ import { formatUsd } from "./shell_v2.ts";
 
 const SOURCE: Record<LiveAction["source"], string> = { tool: "outil utilisé par l'IA", state: "état signalé par l'IA", thinking: "réponse en cours" };
 
+/** Texte reçu du serveur (titre de tâche) : borné à 120 caractères. */
+const clip = (t: string): string => (t.length > 120 ? `${t.slice(0, 119)}…` : t);
+
 /** Lignes [libellé, valeur] ; `act` : action réelle en cours ; `spentUsd` : dépense du jour comptée par boby. */
 export function tipRows(a: { place: string; line: string; status: string }, act: LiveAction | null, spentUsd: number | null | undefined): Array<[string, string]> {
   return [
     ["Lieu", a.place],
-    ["Action", act ? (act.verb === "reflechit" ? "réfléchit" : actionText(act)) : a.line],
+    ["Action", act ? (act.verb === "reflechit" ? "réfléchit" : actionText(act)) : clip(a.line)],
     ["Depuis", act ? parisTime(act.at) : "inconnu"],
     ["Coût du jour", typeof spentUsd === "number" ? formatUsd(spentUsd) : "inconnu"],
     ["Source", act ? SOURCE[act.source] : a.status === "unknown" ? "inconnu" : "état relu par boby"],
