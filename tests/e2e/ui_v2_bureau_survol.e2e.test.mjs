@@ -32,14 +32,26 @@ const platesHidden = (page) => page.evaluate(() => {
 });
 /** Chaque plaque au focus : son info-bulle, seule visible, tient dans la largeur de la scène. */
 async function tipsInside(page) {
-  const office = await page.locator(".v2-office").boundingBox();
   for (const key of await page.locator(".v2-otag[data-agent]").evaluateAll((els) => els.map((el) => el.dataset.agent))) {
     await tag(page, key).focus();
     await page.waitForTimeout(120);
+    const office = await page.locator(".v2-office").boundingBox();
     const r = await page.locator(`#v2-otip-${key}`).boundingBox();
     assert.ok(r && r.x >= office.x - 1 && r.x + r.width <= office.x + office.width + 1, `${key} : ${JSON.stringify(r)} hors de ${JSON.stringify(office)}`);
   }
 }
+/** Bulles posées sur le personnage d'une autre IA (silhouette de 16 × 24 px de scène au-dessus de sa plaque). */
+const bubblesOnOthers = (page) => page.evaluate(() => {
+  const k = document.querySelector(".v2-office").getBoundingClientRect().width / 528;
+  const at = [...document.querySelectorAll(".v2-otag-at")];
+  const bodies = at.map((el) => { const p = el.firstElementChild.getBoundingClientRect(); const cx = p.left + p.width / 2; return { el, r: { left: cx - 8 * k, right: cx + 8 * k, top: p.top - 25 * k, bottom: p.top - k } }; });
+  return at.flatMap((own) => {
+    const bub = own.previousElementSibling;
+    if (!bub || bub.hidden || bub.style.opacity === "0") return [];
+    const a = bub.getBoundingClientRect();
+    return bodies.filter(({ el, r }) => el !== own && a.left < r.right && a.right > r.left && a.top < r.bottom && a.bottom > r.top).map(({ el }) => el.textContent);
+  });
+});
 const ROWS = ".v2-rrow b, .v2-rrow__line, .v2-rrow__now, .v2-roster__note";
 const isolated = (counts) => counts.filter((c) => c.length > 1 && c.includes(1));
 
@@ -88,6 +100,7 @@ describe("interface v2 — Le bureau, survol et focus", () => {
       await page.locator("#v2-otip-codex").waitFor({ state: "hidden" });
       await page.mouse.move(b.x + 2, b.y + 2);
       assert.equal(await platesHidden(page), 0, "aucune plaque sous une bulle");
+      assert.deepEqual(await bubblesOnOthers(page), [], "aucune bulle sur le personnage d'une autre IA");
       // Plaques et bulles : police d'interface, 11 px au moins ; plaque au-dessus des personnages, sous les bulles.
       for (const sel of [".v2-otag", ".v2-obub"]) {
         const f = await page.locator(sel).first().evaluate((el) => [parseFloat(getComputedStyle(el).fontSize), getComputedStyle(el).fontFamily]);
@@ -131,6 +144,7 @@ describe("interface v2 — Le bureau, survol et focus", () => {
       await tag(page, "kimi").waitFor();
       await page.waitForTimeout(800);
       assert.equal(await platesHidden(page), 0, "aucune plaque sous une bulle");
+      assert.deepEqual(await bubblesOnOthers(page), [], "aucune bulle sur le personnage d'une autre IA");
       await tipsInside(page);
       assert.deepEqual(errors, []);
     } finally {

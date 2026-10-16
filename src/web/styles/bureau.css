@@ -69,7 +69,8 @@
 }
 .v2-otip[hidden] { display: none; }
 .v2-otip b { font-weight: 600; }
-.v2-otip > span > span { opacity: .72; margin-right: 6px; }
+.v2-otip > span { display: grid; grid-template-columns: max-content 1fr; column-gap: 6px; }
+.v2-otip > span > span { opacity: .72; }
 .v2-otag-at[data-tip-x="l"] .v2-otip { left: auto; right: calc(100% + 6px); }
 .v2-otag-at[data-tip-y="u"] .v2-otip { top: auto; bottom: 0; }
 .bclaude--v2 .v2-obub {
@@ -162,6 +163,9 @@
 /* ── Mobile < 900 px : actions dans l'écran, cibles de 44 px, une colonne ── */
 @media (max-width: 900px) {
   .v2-bureau__wrap, .v2-bureau--list .v2-bureau__wrap { grid-template-columns: minmax(0, 1fr); padding: 4px 12px 12px; }
+  /* Scène étroite : elle garde une taille où bulles, plaques et personnages tiennent à 11 px, et défile. */
+  .v2-bureau__scene { overflow-x: auto; }
+  .v2-office { min-width: 760px; }
   .v2-bureau > .v2-bureau__actions { padding: 8px 12px 4px; }
   .bclaude--v2 .v2-seg button, .bclaude--v2 .v2-qbtn, .bclaude--v2 .v2-rrow, .bclaude--v2 .v2-focus__btns .v2-btn,
   .bclaude--v2 .v2-link, .bclaude--v2 .v2-chip, .bclaude--v2 .v2-av-ed__btns .v2-btn { min-height: 44px; }
