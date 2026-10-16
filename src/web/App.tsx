@@ -85,6 +85,8 @@ const LazyFallback = (): React.ReactElement => (
 
 
 interface WoState {
+  conversationId?: string | null;
+  loading?: boolean;
   generating: boolean;
   result: GenerateResult | null;
   status: string;
@@ -165,7 +167,10 @@ export function App(): React.ReactElement {
     { round: number; label: string; total: number; done: number } | null
   >(null);
   const [settings, setSettings] = useState<Settings | null>(null);
-  const [wo, setWo] = useState<WoState>({ generating: false, result: null, status: "" });
+  const [woState, setWo] = useState<WoState>({ generating: false, result: null, status: "" });
+  const wo: WoState = woState.conversationId === conversationId ? woState : { generating: false, result: null, status: "" };
+  const woRequestSeq = useRef(0);
+  const woIntent = useRef<"read" | "mutation">("read");
   const [exec, setExec] = useState<ExecState | null>(null);
   /** Dernier échec de lancement d'executor, affiché dans le panneau (P0 #6). */
   const [runError, setRunError] = useState<string | null>(null);
@@ -338,6 +343,30 @@ export function App(): React.ReactElement {
   // Lecture synchrone par les callbacks async : un event A ne doit jamais
   // réappliquer le projet A après que l'utilisateur a ouvert B.
   conversationIdRef.current = conversationId;
+  const readingWO = (id: string | null): boolean => conversationIdRef.current === id && woIntent.current === "read";
+  const readWO = (conversationId: string | null): void => {
+    woIntent.current = "read";
+    const seq = ++woRequestSeq.current;
+    setWo({ conversationId, loading: Boolean(conversationId), generating: false, result: null, status: "" });
+    if (!conversationId) return;
+    const current = (): boolean => seq === woRequestSeq.current && conversationIdRef.current === conversationId;
+    void api.latestWorkOrder(conversationId).then((result) => {
+      if (!current()) return;
+      if (!result.ok || (result.row && result.row.conversation_id !== conversationId)) {
+        throw new Error(result.error ?? "Le plan reçu ne correspond pas à cette discussion.");
+      }
+      setWo({ conversationId, generating: false, result: result.row ? result : null, status: result.row?.status ?? "" });
+    }).catch((error: unknown) => {
+      if (current()) setWo({ conversationId, generating: false, result: { ok: false, errors: [`Lecture du plan impossible : ${errorMessage(error)}`] }, status: "" });
+    });
+  };
+  useEffect(() => {
+    readWO(conversationId);
+    setExec(null);
+    setRunError(null);
+    setRunPending(false);
+    return () => { woRequestSeq.current++; };
+  }, [conversationId]);
   // État du tour au moment où l'envoi de l'Accueil, asynchrone, reprend.
   const busyRef = useRef(busy);
   busyRef.current = busy;
@@ -551,6 +580,11 @@ export function App(): React.ReactElement {
   // l'écran et du mode de la nouvelle demande, qui sinon serait remplacée ou mal réglée).
   const [navLink, setNavLink] = useState<NavLink | null>(null);
   const [startupReady, setStartupReady] = useState(false);
+  useEffect(() => {
+    if (!startupReady) return;
+    if (conversationId) localStorage.setItem("boby.currentConversationId", conversationId);
+    else localStorage.removeItem("boby.currentConversationId");
+  }, [conversationId, startupReady]);
   const [featuresRead, setFeaturesRead] = useState(false);
   useEffect(() => {
     const take = (): void => {
@@ -670,7 +704,8 @@ export function App(): React.ReactElement {
 
       // Si une conversation existe déjà pour ce projet, on charge la plus récente
       const projectConvs = convList.filter((c) => c.project_id === (initial?.id ?? null));
-      let convIdToLoad = projectConvs[0]?.id ?? null;
+      const savedConversation = localStorage.getItem("boby.currentConversationId");
+      let convIdToLoad = projectConvs.find((c) => c.id === savedConversation)?.id ?? projectConvs[0]?.id ?? null;
 
       if (convIdToLoad) {
         setConversationId(convIdToLoad);
@@ -928,12 +963,14 @@ export function App(): React.ReactElement {
       });
       scheduleConnectorHealthRefresh();
     } else if (e.type === "executor.log") {
+      if (!e.workOrderId || e.workOrderId !== wo.result?.row?.id || wo.result.row.conversation_id !== conversationIdRef.current) return;
       setExec((x) =>
         x
           ? { ...x, runId: x.runId || e.runId, logs: [...x.logs, { stream: e.stream, line: e.line }] }
           : { runId: e.runId, status: "running", logs: [{ stream: e.stream, line: e.line }] },
       );
     } else if (e.type === "executor.status") {
+      if (!e.workOrderId || e.workOrderId !== wo.result?.row?.id || wo.result.row.conversation_id !== conversationIdRef.current) return;
       setExec((x) =>
         x
           ? { ...x, runId: x.runId || e.runId, status: e.status }
@@ -1139,25 +1176,34 @@ export function App(): React.ReactElement {
     executor: string,
     isolation: Isolation = "sandbox",
   ): Promise<void> => {
-    if (!conversationId || wo.deciding) return;
+    if (!conversationId || wo.deciding || runPending) return;
+    woIntent.current = "mutation";
+    const seq = ++woRequestSeq.current;
+    const current = (): boolean => seq === woRequestSeq.current && conversationIdRef.current === conversationId;
     if (!projectPath.trim()) {
       const result: GenerateResult = {
         ok: false,
         errors: ["Dossier projet cible requis avant de générer."],
       };
-      setWo({ generating: false, result, status: "" });
+      setWo({ conversationId, generating: false, result, status: "" });
       pushAlert(result.errors![0]!);
       return;
     }
-    setWo({ generating: true, result: null, status: "" });
+    setWo({ conversationId, generating: true, result: null, status: "" });
     setExec(null);
+    setRunError(null);
     try {
       const response = await api.generateWorkOrder({ conversationId, projectPath, executor, isolation });
+      if (!current()) {
+        if (response.ok && response.row?.conversation_id === conversationId && readingWO(conversationId)) readWO(conversationId);
+        return;
+      }
+      if (response.ok && response.row?.conversation_id !== conversationId) throw new Error("Le plan reçu ne correspond pas à cette discussion.");
       const result = response.ok ? response : {
         ...response,
         errors: response.errors ?? [response.error ?? "Échec réseau pendant la génération."],
       };
-      setWo({ generating: false, result, status: result.ok ? "draft" : "" });
+      setWo({ conversationId, generating: false, result, status: result.ok ? response.row?.status ?? "draft" : "" });
       if (!result.ok) {
         const firstError = Array.isArray(result.errors) && result.errors.length > 0
           ? result.errors[0]
@@ -1165,17 +1211,28 @@ export function App(): React.ReactElement {
         pushAlert(firstError);
       }
     } catch (error) {
+      if (!current()) return;
       const message = `Génération indisponible : ${errorMessage(error)}`;
-      setWo({ generating: false, result: { ok: false, errors: [message] }, status: "" });
+      setWo({ conversationId, generating: false, result: { ok: false, errors: [message] }, status: "" });
       pushAlert(message);
     }
   };
   const decideWO = async (d: "approved" | "rejected"): Promise<void> => {
     const id = wo.result?.row?.id;
-    if (!id || wo.deciding) return;
+    if (!id || wo.deciding || wo.result?.row?.conversation_id !== conversationId || wo.status !== "draft") return;
+    woIntent.current = "mutation";
+    const seq = ++woRequestSeq.current;
+    const current = (): boolean => seq === woRequestSeq.current && conversationIdRef.current === conversationId;
     setWo((w) => ({ ...w, deciding: true, decisionError: undefined }));
     try {
       const response = await api.decideWorkOrder(id, d);
+      if (!current()) {
+        if (response?.ok === true && response.httpStatus && response.httpStatus >= 200 && response.httpStatus < 300) {
+          if (readingWO(conversationId)) readWO(conversationId);
+          else setWo((w) => w.conversationId === conversationId && w.result?.row?.id === id && w.status === "draft" ? { ...w, status: d } : w);
+        }
+        return;
+      }
       if (response?.ok !== true || !response.httpStatus || response.httpStatus < 200 || response.httpStatus >= 300) {
         throw new Error(response?.error ?? "Décision non confirmée par le serveur. Réessayez.");
       }
@@ -1183,6 +1240,7 @@ export function App(): React.ReactElement {
       if (d === "approved") playSuccessSound();
       else playCooldownSound();
     } catch (error) {
+      if (!current()) return;
       setWo((w) => ({ ...w, deciding: false, decisionError: `Décision non enregistrée : ${errorMessage(error)}` }));
     }
   };
@@ -1364,12 +1422,16 @@ export function App(): React.ReactElement {
 
   const runExecutor = async (): Promise<void> => {
     const id = wo.result?.row?.id;
-    if (!id) return;
+    if (!id || wo.result?.row?.conversation_id !== conversationId || wo.status !== "approved") return;
+    woIntent.current = "mutation";
+    const seq = ++woRequestSeq.current;
+    const current = (): boolean => seq === woRequestSeq.current && conversationIdRef.current === conversationId;
     setRunError(null);
     setRunPending(true);
     setExec({ runId: "", status: "queued", logs: [] });
     try {
       const r = await api.runExecutor(id);
+      if (!current()) return;
       if (!r.ok) {
         const detail = r.error ?? "Échec du lancement de l'executor.";
         setRunError(detail);
@@ -1382,12 +1444,13 @@ export function App(): React.ReactElement {
         throw new Error("Réponse de lancement incomplète");
       }
     } catch (error) {
+      if (!current()) return;
       const detail = `Lancement indisponible : ${errorMessage(error)}`;
       setRunError(detail);
       pushAlert(detail);
       setExec(null);
     } finally {
-      setRunPending(false);
+      if (current()) setRunPending(false);
     }
   };
   // v3 : pas de changement de projet pendant un tour ou une création (le fil affiché resterait sous un autre projet).
@@ -1807,8 +1870,10 @@ export function App(): React.ReactElement {
       : activeNav === "engine-runs" ? <Suspense fallback={<LazyFallback />}><EngineRunsPanel onClose={() => setActiveNav("chats")} conversationId={conversationId} refreshTick={engineTick} onStarted={(cid) => void handleSelectConversation(cid)} /></Suspense>
       : activeNav === "workorders" ? (
           <WorkOrderPanel
+            key={conversationId}
             asPage
             generating={wo.generating} result={wo.result} woStatus={wo.status} exec={exec}
+            loading={wo.loading}
             decisionPending={wo.deciding} decisionError={wo.decisionError}
             allowedRoots={settings?.allowedRoots ?? []} runError={runError} runPending={runPending}
             savedDraft={settings?.workOrderDraft} onSaveDraft={saveWorkOrderDraft}
@@ -2230,6 +2295,8 @@ export function App(): React.ReactElement {
             </Suspense>
           ) : activeNav === "workorders" ? (
             <WorkOrderPanel
+              key={conversationId}
+              loading={wo.loading}
               generating={wo.generating}
               result={wo.result}
               woStatus={wo.status}

@@ -382,7 +382,7 @@ describe("lot4 — ordres de travail", () => {
             ? json(route, { ok: false, errors: ["génération refusée par le serveur"] }, 400)
             : json(route, {
                 ok: true,
-                row: { id: "wo-1", status: "draft" },
+                row: { id: "wo-1", status: "draft", conversation_id: CONV.id },
                 workOrder: {
                   project_name: "Projet Alpha",
                   project_path: "/tmp/boby-proj-alpha",

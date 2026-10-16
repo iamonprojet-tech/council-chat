@@ -5783,3 +5783,9 @@ Bibi répond oui aux 11 questions de la spec 020 « IA embarquée » (llama.cpp 
 
 - Branche `fix/audit-l1-l00-20261017`. Le statut et le son de décision changent uniquement après une réponse HTTP 2xx portant `ok: true`. Un refus 409/500 ou une coupure conserve le plan et son statut, affiche l'erreur dans le panneau et permet une nouvelle tentative ; les deux décisions sont bloquées pendant l'attente.
 - Reproduction navigateur sur SQLite jetable : 409 réel, 500 et rupture réseau injectés ; génération simulée, décisions positives enregistrées par le vrai serveur. Captures avant/après en clair/sombre, 1440×900 et 390×844, hors dépôt dans le dossier de preuves L00. Aucun lancement d'exécutant ni fournisseur réel.
+
+## Session 17-octobre : L37, ordre rattaché à sa discussion
+
+- Branche `fix/audit-l1-l37-20261017`, basée sur L00. Lecture du dernier ordre par discussion, sans génération ; état serveur et cible restitués au retour et après rechargement. La sélection de discussion est retenue dans le navigateur.
+- Le rendu, les décisions et le lancement vérifient le rattachement à la discussion ; les lectures, générations et décisions tardives ne remplacent pas la discussion désormais ouverte. Un ordre consommé ne redevient pas décidable. Le plan enregistré est validé par le schéma existant lors de sa lecture.
+- Reproduction et preuve en laboratoire : A vers B, retour A, rechargement, statuts draft/approved/rejected/consumed, réponses tardives, lecture refusée, session requise et séparation des conversations. Lancement arrêté à la frontière HTTP de test après vérification de l'identifiant A ; aucun exécutant ou fournisseur réel.

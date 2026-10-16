@@ -35,6 +35,7 @@ export interface ExecState {
 }
 
 interface Props {
+  loading?: boolean;
   generating: boolean;
   result: GenerateResult | null;
   woStatus: string;
@@ -133,6 +134,11 @@ export function WorkOrderPanel(props: Props): React.ReactElement {
 
   const { result, woStatus, exec } = props;
   const wo = result?.workOrder;
+  useEffect(() => {
+    if (!wo) return;
+    setProjectPath(wo.project_path);
+    setExecutor(normalizeExecutor(wo.executor));
+  }, [result?.row?.id]);
 
   const logEndRef = useRef<HTMLDivElement>(null);
   const logBoxRef = useRef<HTMLDivElement>(null);
@@ -283,14 +289,14 @@ export function WorkOrderPanel(props: Props): React.ReactElement {
             )}
             <button
               className="btn btn--primary"
-              disabled={props.generating || props.decisionPending || noAllowedRoots || missingProjectPath}
+              disabled={props.loading || props.generating || props.decisionPending || props.runPending || noAllowedRoots || missingProjectPath}
               title={noAllowedRoots
                 ? "Configure d'abord un dossier autorisé"
                 : missingProjectPath ? "Choisis un dossier projet cible" : undefined}
               onClick={() => props.onGenerate(projectPath.trim(), executor, isolation)}
               style={{ width: "100%", justifyContent: "center" }}
             >
-              {props.generating ? (
+              {props.loading ? "Chargement du plan…" : props.generating ? (
                 <>
                   <span className="spinner-mini" /> Génération du plan…
                 </>
@@ -417,7 +423,7 @@ export function WorkOrderPanel(props: Props): React.ReactElement {
                 <div className="row-actions" style={{ marginTop: 12 }}>
                   <button
                     className="btn btn--success"
-                    disabled={props.decisionPending || woStatus === "approved" || woStatus === "rejected"}
+                    disabled={props.decisionPending || woStatus !== "draft"}
                     onClick={() => props.onDecide("approved")}
                     style={{ flex: 1, justifyContent: "center" }}
                   >
@@ -425,7 +431,7 @@ export function WorkOrderPanel(props: Props): React.ReactElement {
                   </button>
                   <button
                     className="btn btn--danger"
-                    disabled={props.decisionPending || woStatus === "approved" || woStatus === "rejected"}
+                    disabled={props.decisionPending || woStatus !== "draft"}
                     onClick={() => props.onDecide("rejected")}
                     style={{ flex: 1, justifyContent: "center" }}
                   >
