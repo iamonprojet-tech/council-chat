@@ -556,7 +556,8 @@ export function ClaudeShell(props: ClaudeShellProps): React.ReactElement {
             heading={{ conversationTitle: conversationTitle(props.conversations, props.conversationId), modeLabel: MODE_LABEL[props.mode], inboxTotal: shellStatus.inboxTotal, inboxOldestAt: shellStatus.inboxOldestAt, now: new Date() }}
             // v3 Simple : le coût seulement ; jetons et contexte en mode Expert.
             meta={!isChat ? null : v3 && !expert ? simpleCost(props.sessionCost) : chatMeta(props.tokenCount, budget, historyChars, props.sessionCost)}
-            metaWarn={contexteTendu}
+            // En Simple, seul le coût est montré : l'alerte de contexte ne le colore pas.
+            metaWarn={contexteTendu && !(v3 && !expert)}
             sideOpen={sideOpen}
             sysOpen={sysOpen}
             dark={dark}
