@@ -10,6 +10,8 @@
 .v2-bureau__wrap {
   display: grid; grid-template-columns: minmax(0, 1056px) 340px; gap: 16px;
   padding: 4px 16px 16px; flex: 1; min-height: 0; align-items: start; overflow: auto;
+  /* Rangées à la hauteur de leur contenu : sinon la liste, rognée à la hauteur visible, déborde sous ce qui la suit. */
+  grid-auto-rows: max-content;
 }
 .v2-bureau--list .v2-bureau__wrap { grid-template-columns: minmax(0, 720px); }
 
@@ -106,7 +108,7 @@
 }
 .bclaude--v2 .v2-rrow:hover { background: var(--row-hover); }
 .bclaude--v2 .v2-rrow[aria-expanded="true"] { background: var(--row-active); }
-.bclaude--v2 .v2-rrow--waiting { background: var(--wait-row); }
+.v2-rrow-wrap--waiting { background: var(--wait-row); }
 .v2-rrow__av { width: 24px; height: 24px; display: inline-grid; }
 .v2-rrow__txt { display: grid; gap: 1px; min-width: 0; }
 .v2-rrow b { font-weight: 500; font-size: 13px; display: flex; flex-wrap: wrap; gap: 0 8px; align-items: baseline; }

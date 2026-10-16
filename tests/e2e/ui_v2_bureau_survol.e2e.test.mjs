@@ -57,6 +57,8 @@ describe("interface v2 — Le bureau, survol et focus", () => {
       await page.keyboard.press("Escape");
       await page.locator("#v2-otip-claude").waitFor({ state: "hidden" });
       await page.mouse.move(b.x + 2, b.y + 2);
+      await page.waitForTimeout(200);
+      assert.equal(await shownTips(page).count(), 0, "Échap vaut aussi pour la plaque qui garde le focus");
       await page.mouse.move(b.x + ((58 + 8) / 528) * b.width, b.y + ((220 + 10) / 368) * b.height);
       await page.locator("#v2-otip-claude").waitFor();
       await page.mouse.move(b.x + 2, b.y + 2);
@@ -98,6 +100,9 @@ describe("interface v2 — Le bureau, survol et focus", () => {
       await h.scrollIntoViewIfNeeded();
       const covered = await h.evaluate((el) => { const r = el.getBoundingClientRect(); return !el.contains(document.elementFromPoint(r.left + 20, r.top + r.height / 2)); });
       assert.equal(covered, false);
+      // La note du chef suit la liste, sans la recouvrir.
+      const [roster, note] = await Promise.all([page.locator(".v2-roster").boundingBox(), page.locator(".v2-office-note--list").boundingBox()]);
+      assert.ok(note.y >= roster.y + roster.height, `note à ${note.y}, liste jusqu'à ${roster.y + roster.height}`);
       assert.deepEqual(isolated(await wordsPerLine(page, ROWS)), [], "aucun mot seul sur sa ligne");
       assert.deepEqual(errors, []);
     } finally {

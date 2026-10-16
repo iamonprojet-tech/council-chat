@@ -295,10 +295,11 @@ function OfficeScene(props: SceneProps): React.ReactElement {
   const [hover, setHover] = useState<string | null>(null);
   const [focused, setFocused] = useState<string | null>(null);
   const [hushed, setHushed] = useState(false);
-  const tip = hushed ? null : hover ?? focused;
   const latest = useRef(props);
   latest.current = props;
   const onScene = props.view.agents.filter((a) => a.look !== null);
+  // Seule une IA encore dans la scène a une info-bulle (une plaque retirée ne prévient pas toujours).
+  const tip = hushed ? null : [hover, focused].find((k) => k !== null && onScene.some((a) => a.key === k)) ?? null;
 
   // Places : recalculées à chaque nouvel état ; un changement de place lance la marche.
   useEffect(() => {
@@ -451,7 +452,8 @@ function OfficeScene(props: SceneProps): React.ReactElement {
     if (hit) props.onSelect(hit.key);
     else if (pt.x >= CHEF_SPOT.x - 4 && pt.x <= CHEF_SPOT.x + 20 && pt.y >= CHEF_SPOT.y && pt.y <= CHEF_SPOT.y + 24) props.onChef();
   };
-  const hoverTo = (key: string | null): void => { setHover(key); setHushed(false); };
+  // Échap vaut jusqu'au prochain focus ou à la prochaine IA survolée, pas à la sortie du pointeur.
+  const hoverTo = (key: string | null): void => { setHover(key); if (key !== null) setHushed(false); };
   // Dernière position du pointeur sur la toile : une IA qui arrive dessous, ou qui s'en va, change le survol.
   const pointer = useRef<{ x: number; y: number } | null>(null);
   // Échap ferme l'info-bulle ouverte, au survol comme au focus, avant tout autre usage de la touche.
@@ -604,7 +606,7 @@ function Roster(props: RosterProps): React.ReactElement {
       {view.agents.map((a) => {
         const open = props.selected === a.key;
         return (
-          <div key={a.key} className="v2-rrow-wrap">
+          <div key={a.key} className={`v2-rrow-wrap${a.status === "waiting" ? " v2-rrow-wrap--waiting" : ""}`}>
             <button
               type="button"
               className={`v2-rrow v2-rrow--${a.status}`}
