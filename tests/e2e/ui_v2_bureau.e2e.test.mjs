@@ -107,6 +107,9 @@ describe("interface v2 — Le bureau", () => {
       await pause.click();
       const resume = page.getByRole("button", { name: "Reprendre les animations" });
       assert.equal(await resume.getAttribute("aria-pressed"), "true");
+      // L'image figée est dessinée juste après la validation de React : on l'attend (état gelé posé, puis deux images) avant de comparer.
+      await page.locator(".v2-office[data-frozen=true]").waitFor();
+      await page.evaluate(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))));
       const a = await canvasShot(page);
       await page.waitForTimeout(800);
       assert.equal(await canvasShot(page), a, "rien ne bouge en pause");
@@ -118,6 +121,8 @@ describe("interface v2 — Le bureau", () => {
       const frozen = page.getByRole("button", { name: "Animations réduites par votre appareil" });
       await frozen.waitFor();
       assert.equal(await frozen.isDisabled(), true);
+      await page.locator(".v2-office[data-frozen=true]").waitFor();
+      await page.evaluate(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))));
       const b = await canvasShot(page);
       await page.waitForTimeout(800);
       assert.equal(await canvasShot(page), b);
