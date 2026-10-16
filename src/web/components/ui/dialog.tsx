@@ -22,7 +22,8 @@ export function DialogContent({ className, children, ...props }: ComponentProps<
       <D.Overlay className="fixed inset-0 z-(--z-modal) bg-scrim data-[state=open]:animate-[v3-fade-in_var(--dur-3)_var(--ease-out)]" />
       <D.Content
         className={cn(
-          "fixed top-1/2 left-1/2 z-(--z-modal) w-[min(440px,calc(100vw-32px))] -translate-x-1/2 -translate-y-1/2",
+          // Jamais plus haut que l'écran : au-delà, le dialogue défile (titre et actions restent atteignables).
+          "fixed top-1/2 left-1/2 z-(--z-modal) max-h-[calc(100dvh-32px)] w-[min(440px,calc(100vw-32px))] -translate-x-1/2 -translate-y-1/2 overflow-y-auto",
           "rounded-xl bg-surface p-5! font-ui text-ink-1 shadow-(--shadow-overlay) outline-none",
           "data-[state=open]:animate-[v3-fade-in_var(--dur-3)_var(--ease-out)]",
           className,

@@ -23,7 +23,7 @@ describe("interface v3 : primitives, partie B", () => {
     const { ctx, page } = await harness.newPage({ path: "/?echantillons", readySelector: "[data-echantillons]" });
     try {
       // Menu : ouvert au clavier, éléments de 30 px, Échap rend le focus au déclencheur.
-      const actions = page.getByRole("button", { name: "Actions" });
+      const actions = page.getByRole("button", { name: "Actions", exact: true });
       await actions.focus();
       await page.keyboard.press("Enter");
       const menu = page.getByRole("menu");
@@ -50,6 +50,29 @@ describe("interface v3 : primitives, partie B", () => {
       await settle(page);
       assert.match(await tip.textContent(), /^Nouvelle discussion/);
       assert.equal((await box(tip)).radius, "4px");
+
+      // Un menu fermé par Échap rend le focus à son bouton-icône sans rouvrir l'infobulle.
+      await page.getByRole("button", { name: "Plus d'actions" }).focus();
+      await page.keyboard.press("Enter");
+      await page.getByRole("menu").waitFor();
+      await page.keyboard.press("Escape");
+      await page.getByRole("menu").waitFor({ state: "detached" });
+      assert.equal(await page.evaluate(() => document.activeElement.getAttribute("aria-label")), "Plus d'actions", "focus rendu au bouton-icône");
+      await page.waitForTimeout(400);
+      assert.equal(await tip.count(), 0, "pas d'infobulle après Échap");
+
+      // Écran bas : le dialogue tient dans la fenêtre et défile.
+      await page.setViewportSize({ width: 1440, height: 180 });
+      await page.getByRole("button", { name: "Renommer", exact: true }).click();
+      await settle(page);
+      const petit = await page.getByRole("dialog").evaluate((e) => {
+        const r = e.getBoundingClientRect();
+        return { top: r.top, bottom: r.bottom, scrolls: e.scrollHeight > e.clientHeight && getComputedStyle(e).overflowY === "auto" };
+      });
+      assert.ok(petit.top >= 0 && petit.bottom <= 180 && petit.scrolls, `dialogue hors écran ${JSON.stringify(petit)}`);
+      await page.keyboard.press("Escape");
+      await page.getByRole("dialog").waitFor({ state: "detached" });
+      await page.setViewportSize({ width: 1440, height: 900 });
 
       // Une infobulle ouverte dans un dialogue passe au-dessus de son voile.
       await page.getByRole("button", { name: "Renommer", exact: true }).click();

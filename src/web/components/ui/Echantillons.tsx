@@ -1,6 +1,6 @@
 // Page d'échantillons interne (`/?echantillons`) : chaque primitive v3 dans ses
 // états, en clair et en sombre. Sert aux mesures E2E et à la critique design.
-import { Archive, Pencil, Plus, Settings, Trash2, X } from "lucide-react";
+import { Archive, Ellipsis, Pencil, Plus, Settings, Trash2, X } from "lucide-react";
 import { type ReactNode, useEffect, useState } from "react";
 
 import { confirm } from "../../lib/confirm.ts";
@@ -109,6 +109,10 @@ export default function Echantillons() {
               <DropdownMenuSeparator />
               <DropdownMenuItem tone="danger"><Trash2 />Supprimer</DropdownMenuItem>
             </DropdownMenuContent>
+          </DropdownMenu>
+          <DropdownMenu>
+            <DropdownMenuTrigger asChild><IconButton aria-label="Plus d'actions" icon={<Ellipsis />} /></DropdownMenuTrigger>
+            <DropdownMenuContent><DropdownMenuItem><Archive />Archiver</DropdownMenuItem></DropdownMenuContent>
           </DropdownMenu>
           <Popover>
             <PopoverTrigger asChild><Button>Choisir les IA</Button></PopoverTrigger>
