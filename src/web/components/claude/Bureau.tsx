@@ -434,7 +434,7 @@ function OfficeScene(props: SceneProps): React.ReactElement {
 
   // Bulles : au-dessus de leur personnage, bornées dans la scène, sans chevauchement entre elles ni sur plaques et personnages.
   const layoutBubbles = (): void => {
-    const items: Array<{ el: HTMLElement; r: Rect }> = [];
+    const items: Array<{ el: HTMLElement; r: Rect; head: Rect }> = [];
     const plates: Rect[] = [];
     for (const { tag } of tags.current.values()) {
       const box = tag?.offsetParent, plate = tag?.firstElementChild;
@@ -450,12 +450,19 @@ function OfficeScene(props: SceneProps): React.ReactElement {
       if (!el || !box || el.hidden) continue;
       const k = SCENE_W / Math.max(1, box.offsetWidth);
       const w = el.offsetWidth * k, h = el.offsetHeight * k;
-      items.push({ el, r: clampRect({ x: at.x - w / 2, y: at.floor - h * 1.33, w, h }, SCENE_W, SCENE_H) });
+      const above = (y: number): Rect => clampRect({ x: at.x - w / 2, y: y - h * 1.33, w, h }, SCENE_W, SCENE_H);
+      items.push({ el, r: above(at.floor), head: above(at.y) });
     }
-    const lifts = resolveBubbleOverlaps(items.map((i) => i.r), 2, 1, plates);
+    const far = (r: Rect, lift: number): boolean => Math.abs(lift) > r.h + 2;
+    let lifts = resolveBubbleOverlaps(items.map((i) => i.r), 2, 1, plates);
+    // Pas de place au-dessus de l'écran du poste : la bulle revient au-dessus de la tête plutôt que de s'effacer.
+    if (items.some((it, i) => far(it.r, lifts[i]))) {
+      items.forEach((it, i) => { if (far(it.r, lifts[i])) it.r = it.head; });
+      lifts = resolveBubbleOverlaps(items.map((i) => i.r), 2, 1, plates);
+    }
     // Une bulle chassée à plus d'une hauteur de bulle pointerait vers une autre IA : elle s'efface
     // (son texte reste dans « Qui fait quoi » et dans l'info-bulle).
-    items.forEach(({ el, r }, i) => Object.assign(el.style, pct(r.x, r.y - lifts[i]), { visibility: Math.abs(lifts[i]) > r.h + 2 ? "hidden" : "" }));
+    items.forEach(({ el, r }, i) => Object.assign(el.style, pct(r.x, r.y - lifts[i]), { visibility: far(r, lifts[i]) ? "hidden" : "" }));
   };
 
   const toScene = (e: React.MouseEvent<HTMLCanvasElement>): { x: number; y: number } => {
