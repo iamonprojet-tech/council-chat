@@ -97,6 +97,12 @@ describe("interface v2 — Le bureau, bulles d'action", () => {
       assert.deepEqual([...seen], ["a terminé, à relire"]);
       assert.equal((await bubble("codex")).shown, false);
       assert.match(await row(page, "codex").innerText(), /Aucune tâche suivie : connectée, prête pour une demande/);
+      // DeepSeek en pause agit de nouveau (action plus récente que la relecture) : « Limite atteinte » ne la contredit plus.
+      box.socket.send(JSON.stringify({ ...hook("Read", "tarifs.csv"), runId: "chat-deepseek", agent: "deepseek" }));
+      await bubbleIs(page, "deepseek", "lit tarifs.csv");
+      const pause = await row(page, "deepseek").innerText();
+      assert.match(pause, /En ce moment : lit tarifs\.csv/);
+      assert.doesNotMatch(pause, /Limite atteinte/, pause);
       assert.deepEqual(errors, []);
     } finally {
       await ctx.close();

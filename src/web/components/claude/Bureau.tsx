@@ -526,7 +526,7 @@ interface RosterProps {
   onChanged: () => void;
 }
 
-const superseded = (a: AgentView, act: LiveAction | undefined): boolean => !!act && (a.status === "idle" || (a.status === "waiting" && !WAIT_VERBS.has(act.verb)));
+const superseded = (a: AgentView, act: LiveAction | undefined): boolean => !!act && (a.status === "idle" || a.status === "cooldown" || (a.status === "waiting" && !WAIT_VERBS.has(act.verb)));
 const rosterAction = (act: LiveAction): string => `En ce moment : ${act.verb === "reflechit" ? "réfléchit" : actionText(act)}`;
 
 function waitingText(n: number): string {
@@ -557,7 +557,7 @@ function Roster(props: RosterProps): React.ReactElement {
               <span className="v2-rrow__av"><Face look={a.look} connectorId={a.connectorId} /></span>
               <span className="v2-rrow__txt">
                 <b>{a.name}<span>{PLACE_LABEL[a.place]}</span></b>
-                {/* La ligne relue (« Aucune tâche suivie… », attente reprise) ne contredit pas l'action en cours (point de contrôle 1). */}
+                {/* La ligne relue (« Aucune tâche suivie… », pause, attente reprise) ne contredit pas l'action en cours (point de contrôle 1). */}
                 {!superseded(a, props.actions.get(a.key)) && <span className="v2-rrow__line">{a.line}</span>}
                 {props.actions.has(a.key) && <span className="v2-rrow__now">{rosterAction(props.actions.get(a.key) as LiveAction)}</span>}
               </span>
