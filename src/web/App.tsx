@@ -797,7 +797,8 @@ export function App(): React.ReactElement {
       void reloadConversations();
     }
     if (e.type === "message.created") {
-      setMessages((m) => (m.some((x) => x.id === e.message.id) ? m : [...m, e.message]));
+      // Seuls les messages de la discussion affichée entrent dans le fil : le serveur diffuse ceux de toutes.
+      if (e.message.conversation_id === conversationIdRef.current) setMessages((m) => (m.some((x) => x.id === e.message.id) ? m : [...m, e.message]));
       pushActivity({
         kind: "msg",
         actor: e.message.author_name,

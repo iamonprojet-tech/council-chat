@@ -162,6 +162,7 @@ describe("interface v3 : composer unique", () => {
       // Le premier message titre la discussion (règle du serveur) : « Chantier Garnier » devient « E2E_STOP_PROBE chantier ».
       const row = side.locator(".bclaude__conv", { hasText: "E2E_STOP_PROBE chantier" });
       await row.locator('[data-slot="status-dot"][aria-label="en cours"]').waitFor();
+      assert.equal(await watcher.page.locator(".v2-umsg__bubble", { hasText: "E2E_STOP_PROBE chantier" }).count(), 0, "le fil ouvert ne reçoit pas les messages d'une autre discussion");
 
       await writer.page.getByRole("button", { name: "Arrêter", exact: true }).click();
       await side.getByText("Terminées, non lues · 1").waitFor();
