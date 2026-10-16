@@ -209,6 +209,10 @@ function useBureauData(connectorList: ConnectorInfo[]): { view: BureauView; relo
   const actions = useMemo(() => shown(currentAction), [view, acts, now, polledAt, snap.engine]);
   const doingNow = useMemo(() => shown(latestAction), [view, acts, now, polledAt, snap.engine]);
   const signals = useMemo(() => new Map(view.agents.map((a) => [a.key, agentSignals(a, doingNow.get(a.key), sig, snap, now)])), [view, doingNow, sig, snap, now]);
+  // Arrêt par le garde-fou montré : retenu au-delà de la fin du run (la relecture ne le montre plus).
+  useEffect(() => {
+    for (const a of view.agents) if (signals.get(a.key)?.glyph === "arret" && !sig.stopped[a.key]) dispatchSig({ type: "bureau.stopped", key: a.key, tasks: a.tasks.map((t) => t.id) });
+  }, [signals]);
   return { view, reload: () => setTick((n) => n + 1), actions, doingNow, signals };
 }
 

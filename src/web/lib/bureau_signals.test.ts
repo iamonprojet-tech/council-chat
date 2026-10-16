@@ -64,6 +64,15 @@ test("glyphes : attente d'accord, garde-fou, rangement de la mémoire", () => {
   const runs = { agentic: [{ ...run, id: "a9", guard: undefined, agentIds: ["claude"] }], engine: [{ id: "e1", goal: "", status: "executing", phase: null, agenticRunId: "a9", updatedAt: null, agentIds: ["claude", "kimi"] }] };
   assert.equal(agentSignals(m, undefined, s, runs, 0).glyph, "arret");
   assert.equal(agentSignals({ ...m, key: "kimi", connectorId: "kimi" }, undefined, s, runs, 0).glyph, null);
+  // Arrêt par le garde-fou : dit encore après la fin du run (la tâche quitte la relecture), écran éteint ;
+  // effacé quand l'IA reprend un autre travail.
+  const live = view(ev(EMPTY_SIGNALS, { type: "run.guard", surface: "agentic", runId: "r1", level: "stopped", reason: null }, 0), [a], 0);
+  assert.deepEqual([sig(a, live).glyph, sig(a, live).screen], ["arret", null]);
+  // Le Bureau retient l'arrêt montré (`bureau.stopped`) avec les tâches de l'IA à ce moment.
+  const stop = reduceSignals(live, { type: "bureau.stopped", key: "claude", tasks: ["agentic:r1"] }, 0);
+  const gone = view(stop, [agent()], 1_000);
+  assert.equal(sig(agent(), gone).glyph, "arret");
+  assert.equal(sig(agent(), view(gone, [agent({ status: "working", tasks: [task("agentic:r2")] })], 2_000)).glyph, null);
 });
 
 test("acclamation seulement après ≥ 60 s de vrai travail qui passe à « fini » ; sinon étincelle ; jamais sur un échec", () => {

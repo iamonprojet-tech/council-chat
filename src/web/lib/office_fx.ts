@@ -11,8 +11,8 @@ import type { Ctx } from "./office_draw.ts";
 export type Glyph = "attente" | "freine" | "arret" | "rangement" | "etincelle";
 
 // Encres d'au moins 3:1 sur le fond crème de la pastille.
-const INK = { bord: "#2a2320", fond: "#fbf7ef", attente: "#c2412b", freine: "#a8461f", freineOff: "#d8cfc2", arret: "#8f2a1a", rangement: "#8e4f7c", etincelle: "#8a5a0b" };
-const CONFETTI = ["#e6c07a", "#b5512f", "#6b7a36", "#4f6d8f", "#8e4f7c"];
+const INK = { bord: "#2a2320", fond: "#fbf7ef", attente: "#c2412b", freine: "#a8461f", freineOff: "#9c8f7e", arret: "#8f2a1a", rangement: "#8e4f7c", etincelle: "#8a5a0b" };
+const CONFETTI = ["#e6c07a", "#2f8077", "#6b7a36", "#4f6d8f", "#8e4f7c"];
 export const CHEER_MS = 1_600;
 
 /** Halo de travail qui respire (période 1,2 s) ; figé : opacité et taille du halo immobile. */
@@ -37,7 +37,7 @@ export function drawGlyph(ctx: Ctx, g: Glyph, x: number, y: number, t: number | 
   if (g === "attente") {
     R(4, 2, 2, 4, INK.attente); R(4, 7, 2, 2, INK.attente);
   } else if (g === "arret") {
-    R(2, 3, 6, 6, INK.arret); // carré « stop » : travail arrêté par le garde-fou
+    R(2, 3, 6, 6, INK.arret); R(3, 5, 4, 2, INK.fond); // sens interdit : travail arrêté par le garde-fou
   } else if (g === "etincelle") {
     const k = 1 + Math.round(((s === null ? 1 : Math.sin(s * 6)) + 1)); // 1 à 3 px, moins d'un battement par seconde
     R(4, 5 - k, 2, 2 + 2 * k, INK.etincelle); R(4 - k, 5, 2 + 2 * k, 2, INK.etincelle);

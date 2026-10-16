@@ -74,6 +74,9 @@ describe("interface v2 — Le bureau, signaux au poste", () => {
       // Le garde-fou dit en clair, dans la scène et dans « Qui fait quoi ».
       assert.equal(await bubble(page, "claude"), "garde-fou : travail freiné");
       assert.ok((await row(page, "claude").innerText()).includes("Garde-fou : travail freiné"));
+      box.socket.send(JSON.stringify({ type: "run.guard", surface: "agentic", runId: "b-claude", level: "stopped", reason: null }));
+      await page.waitForTimeout(300);
+      assert.equal(await bubble(page, "claude"), "garde-fou : travail arrêté");
       const shot = await canvasShot(page);
       assert.equal(await framesDuring(page, 2_000), 0, "aucune image : tout est figé");
       assert.equal(await canvasShot(page), shot);
