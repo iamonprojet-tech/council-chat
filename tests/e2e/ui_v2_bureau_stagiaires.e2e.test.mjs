@@ -6,6 +6,7 @@
 import { strict as assert } from "node:assert";
 import { describe, it } from "node:test";
 
+import { DESKS } from "../../src/web/lib/office_scene.ts";
 import { setupLab, openBureau, json, row } from "./ui_v2_bureau_lab.mjs";
 
 setupLab(8907);
@@ -46,6 +47,11 @@ describe("interface v2 — Le bureau, stagiaires", () => {
     try {
       await page.locator(".v2-otag[data-agent='codex'][data-status='idle']").waitFor();
       assert.deepEqual(await internsAre(page, 0), []);
+      // Au repos, aucun rendu continu (une relecture de fond peut redessiner une image, pas davantage).
+      await page.waitForTimeout(500);
+      const rest = await page.evaluate(() => window.__frames);
+      await page.waitForTimeout(1_500);
+      assert.ok(await page.evaluate(() => window.__frames) - rest <= 1, "au repos : pas d'animation");
       // Deux sous-tâches simultanées de Claude, une de Codex ; l'outil d'un sous-agent n'en ouvre aucune.
       send(box, hook("claude", "chat-c", "PreToolUse", "Agent", "A"), hook("claude", "chat-c", "PreToolUse", "Agent", "B"),
         hook("codex", "chat-x", "PreToolUse", "Task", "C"), hook("claude", "chat-c", "PreToolUse", "Read", "R"));
@@ -54,11 +60,19 @@ describe("interface v2 — Le bureau, stagiaires", () => {
       assert.ok((await row(page, "claude").innerText()).includes("2 sous-tâches en cours"));
       assert.ok((await row(page, "codex").innerText()).includes("1 sous-tâche en cours"));
       assert.match(await page.locator(".v2-office canvas").getAttribute("aria-label"), /Claude, [^.]*, 2 sous-tâches en cours/);
-      // Rien ne bouge : aucun rendu continu (une relecture de fond peut redessiner une image, pas davantage).
-      await page.waitForTimeout(500);
+      // Les stagiaires ne bougent pas. L'IA qui travaille, elle, respire (halo, signaux Bureau v3) : le rendu
+      // continu de la scène n'est donc plus la mesure ; on compare les pixels de leurs seuls emplacements
+      // (postes libres 1, 4 et 5, dans l'ordre d'ouverture, mêmes formules que Bureau.tsx).
+      const spots = [1, 4, 5].map((d) => [DESKS[d][0] + 21 + (d % 2 ? 6 : -4), DESKS[d][1] + 24, 10, 11]);
+      const internPixels = () => page.evaluate((rs) => {
+        const cv = document.querySelector(".v2-office canvas"), k = cv.width / 528, c = cv.getContext("2d");
+        return rs.map(([x, y, w, h]) => Array.from(c.getImageData(x * k, y * k, w * k, h * k).data).join()).join("|");
+      }, spots);
       const f0 = await page.evaluate(() => window.__frames);
+      const still = await internPixels();
       await page.waitForTimeout(2_000);
-      assert.ok(await page.evaluate(() => window.__frames) - f0 <= 1, "stagiaires immobiles : pas d'animation");
+      assert.ok(await page.evaluate(() => window.__frames) - f0 > 1, "garde-fou du test : la scène tourne bien (l'IA au travail respire)");
+      assert.equal(await internPixels(), still, "stagiaires immobiles : mêmes pixels");
       // Fin désordonnée : B avant A.
       send(box, hook("claude", "chat-c", "PostToolUse", "Agent", "B"));
       assert.deepEqual(await internsAre(page, 2), ["claude", "codex"]);
@@ -77,33 +91,19 @@ describe("interface v2 — Le bureau, stagiaires", () => {
     }
   });
 
-  it("390 px : les bulles des stagiaires ne déplacent jamais celles des IA ni ne couvrent une bulle", async () => {
+  it("390 px : scène étroite sans bulles (spec 023 A.10) ; les stagiaires restent comptés dans la liste", async () => {
     const { ctx, page, errors, box } = await openBureau({ width: 390, height: 844 });
     try {
       await page.getByRole("button", { name: "Scène" }).click();
       await page.locator(".v2-otag[data-agent='kimi']").waitFor();
-      // D'abord la même bulle « confie une sous-tâche » sans identifiant d'outil (donc sans stagiaire) : seule la place change ensuite.
-      send(box, hook("claude", "chat-c", "PreToolUse", "Task"), hook("codex", "chat-x", "PreToolUse", "Task"));
-      await page.waitForTimeout(1_700);
-      const tops = () => page.locator(".v2-otag-at").evaluateAll((els) => els.map((el) => el.previousElementSibling?.style.top ?? null));
-      const before = await tops();
-      send(box, hook("claude", "chat-c", "PreToolUse", "Task", "A"), hook("claude", "chat-c", "PreToolUse", "Task", "B"), hook("codex", "chat-x", "PreToolUse", "Task", "C"));
-      await internsAre(page, 3);
-      await page.waitForTimeout(1_000);
-      assert.deepEqual(await tops(), before, "bulles des IA à leur place");
-      // Bulles de stagiaires et « +n » : jamais sur une autre bulle ni sur une plaque.
-      const overlaps = () => page.evaluate(() => {
-        const shown = (sel) => [...document.querySelectorAll(sel)].filter((el) => !el.hidden && el.style.visibility !== "hidden" && el.style.opacity !== "0");
-        const mine = shown("[data-intern] .v2-obub, .v2-obub--more");
-        const all = shown(".v2-obub, .v2-otag");
-        const hit = (a, b) => a.left < b.right && a.right > b.left && a.top < b.bottom && a.bottom > b.top;
-        return mine.flatMap((m) => all.filter((o) => o !== m && hit(m.getBoundingClientRect(), o.getBoundingClientRect())).map((o) => o.textContent));
-      });
-      assert.deepEqual(await overlaps(), []);
-      send(box, hook("kimi", "chat-k", "PreToolUse", "Agent", "D"), hook("kimi", "chat-k", "PreToolUse", "Agent", "E"));
-      await page.locator(".v2-obub--more").waitFor();
-      await page.waitForTimeout(300);
-      assert.deepEqual(await overlaps(), []);
+      send(box, hook("claude", "chat-c", "PreToolUse", "Agent", "A"), hook("claude", "chat-c", "PreToolUse", "Agent", "B"), hook("codex", "chat-x", "PreToolUse", "Task", "C"));
+      assert.deepEqual(await internsAre(page, 3), ["claude", "claude", "codex"]);
+      send(box, ...["D", "E", "F", "G"].map((id) => hook("kimi", "chat-k", "PreToolUse", "Agent", id)));
+      await page.waitForFunction(() => document.querySelector(".v2-obub--more"), null, { timeout: 2_000 });
+      // Aucune bulle (IA, stagiaire, « +n ») ne couvre une plaque ou un personnage : elles ne sont pas affichées.
+      const shown = await page.locator(".v2-obub").evaluateAll((els) => els.filter((el) => getComputedStyle(el).display !== "none").length);
+      assert.equal(shown, 0, "à 390 px aucune bulle n'est affichée");
+      assert.ok((await row(page, "claude").innerText()).includes("2 sous-tâches en cours"));
       assert.deepEqual(errors, []);
     } finally {
       await ctx.close();

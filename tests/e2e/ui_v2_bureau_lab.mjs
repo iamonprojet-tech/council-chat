@@ -87,9 +87,13 @@ export async function goBureau(page, width) {
   const side = page.locator(".v2-side");
   if (width < 900) { await page.getByRole("button", { name: "Ouvrir le menu" }).click(); await page.waitForTimeout(400); }
   await side.getByRole("button", { name: "Travaux" }).click();
-  if (width < 900) { await page.waitForTimeout(400); await page.getByRole("button", { name: "Ouvrir le menu" }).click(); await page.waitForTimeout(400); }
-  // v3 (allumée par défaut) : « Le bureau » est un onglet de Travaux ; v2 : une entrée du menu.
-  await page.locator("button, [role=tab], a").filter({ hasText: /^Le bureau$/ }).first().click();
+  // v3 (allumée par défaut) : « Le bureau » est un onglet de Travaux, le menu se referme seul ; v2 : une entrée du menu, à rouvrir.
+  const entry = page.locator("button, [role=tab], a").filter({ hasText: /^Le bureau$/ }).first();
+  if (width < 900) {
+    await page.locator("[aria-label='Ouvrir le menu'][aria-expanded=false]").waitFor();
+    if (!(await entry.waitFor({ state: "visible", timeout: 3000 }).then(() => true, () => false))) await page.getByRole("button", { name: "Ouvrir le menu" }).click();
+  }
+  await entry.click();
   await page.locator(".v2-roster").waitFor();
 }
 
