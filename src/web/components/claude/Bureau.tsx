@@ -556,7 +556,8 @@ function Roster(props: RosterProps): React.ReactElement {
               <span className="v2-rrow__av"><Face look={a.look} connectorId={a.connectorId} /></span>
               <span className="v2-rrow__txt">
                 <b>{a.name}<span>{PLACE_LABEL[a.place]}</span></b>
-                <span className="v2-rrow__line">{a.line}</span>
+                {/* « Aucune tâche suivie… » contredirait une action en cours (point de contrôle 1). */}
+                {!(a.status === "idle" && props.actions.has(a.key)) && <span className="v2-rrow__line">{a.line}</span>}
                 {props.actions.has(a.key) && <span className="v2-rrow__now">{rosterAction(props.actions.get(a.key) as LiveAction)}</span>}
               </span>
             </button>

@@ -82,6 +82,7 @@ describe("interface v2 — Le bureau, bulles d'action", () => {
       await bubbleIs(page, "codex", "a terminé, à relire");
       const line = await row(page, "codex").innerText();
       assert.match(line, /En ce moment : a terminé, à relire/);
+      assert.doesNotMatch(line, /Aucune tâche suivie/, line);
       // Fin de session : la bulle tient son tour (1,5 s), s'attarde, s'efface, et rien ne la remplace.
       box.socket.send(JSON.stringify({ type: "cli.state", runId: "chat-codex", agent: "codex", state: "ended" }));
       const seen = new Set();
