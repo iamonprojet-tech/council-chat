@@ -186,7 +186,7 @@ describe("interface v2, écran Discuter", () => {
       assert.equal(await modes.getByRole("button", { name: /^Débat/ }).getAttribute("aria-pressed"), "true");
       assert.match(await route.textContent(), /^Débat, 1 IA, /);
       await panel.getByText("Juge — produit la synthèse du round 3").waitFor();
-      await panel.locator("select").selectOption("claude");
+      await panel.locator("select:not([aria-label^=\"Modèle de\"])").selectOption("claude");
 
       await modes.getByRole("button", { name: /^Discussion/ }).click();
       const rounds = panel.getByLabel(/^Prises de parole max : \d+$/);
@@ -407,7 +407,7 @@ describe("interface v2, écran Discuter", () => {
       await panel.getByRole("button", { name: /^Débat/ }).click();
       await panel.getByText("Juge — produit la synthèse du round 3").waitFor();
       assert.deepEqual(await small(), [], "cibles des réglages");
-      const sel = await panel.locator("select").evaluate((el) => el.getBoundingClientRect().height);
+      const sel = await panel.locator("select:not([aria-label^=\"Modèle de\"])").evaluate((el) => el.getBoundingClientRect().height);
       assert.ok(sel >= 44, `liste du juge (${sel})`);
       const r = await panel.evaluate((el) => { const b = el.getBoundingClientRect(); return [b.left, b.right, b.bottom]; });
       assert.ok(r[0] >= 0 && r[1] <= 390, `panneau dans l'écran (${r})`);

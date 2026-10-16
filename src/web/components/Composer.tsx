@@ -594,8 +594,8 @@ export function Composer(props: Props): React.ReactElement {
   const attachFile = convId ? (
     <>
       <input ref={fileInput} type="file" multiple hidden aria-label="Choisir des fichiers à joindre" onChange={(e) => void pickFiles(e.target.files)} />
-      <button type="button" className="v2-quiet" aria-label="Joindre un document depuis cet ordinateur" onClick={() => fileInput.current?.click()}>
-        <FileUp aria-hidden="true" /><span>Document</span>
+      <button type="button" className="v2-quiet" aria-label="Joindre un document depuis cet ordinateur" title="Joindre un document depuis cet ordinateur" onClick={() => fileInput.current?.click()}>
+        <FileUp aria-hidden="true" />
       </button>
     </>
   ) : null;
