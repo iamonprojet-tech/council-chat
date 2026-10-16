@@ -94,6 +94,9 @@ describe("interface v3 : coquille", () => {
       await tabs.getByRole("button", { name: "Projets" }).waitFor();
       assert.equal(await tabs.getByRole("button", { name: "Studio" }).count(), 0);
       assert.equal(await tabs.getByRole("button", { name: "Missions" }).count(), 0);
+      // Noms métier en Simple, les mêmes dans l'onglet et dans la barre d'outils.
+      await tabs.getByRole("button", { name: "Tâches autonomes" }).click();
+      await page.locator(".v2-tbar__sub", { hasText: "Tâches autonomes" }).waitFor();
       assert.equal(await page.locator(".cc-terminal").isVisible(), false, "pas de terminal en Simple");
 
       const mode = page.getByRole("radiogroup", { name: "Affichage" });

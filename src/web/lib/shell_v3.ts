@@ -28,6 +28,12 @@ export function v3Entries(space: Space, showPacks: boolean, expert: boolean, her
     .map((e) => (PLAIN[e.nav] ? { ...e, label: PLAIN[e.nav] as string } : e));
 }
 
+/** Titre et sous-titre de la barre d'outils aux noms de la v3 (« Discussions », noms métier en Simple). */
+export function v3Heading(nav: NavId, h: { title: string; sub: string }): { title: string; sub: string } {
+  const title = h.title === "Discuter" ? "Discussions" : h.title;
+  return { title, sub: PLAIN[nav] ?? h.sub };
+}
+
 /** Onglets à montrer en tête d'écran : seulement si l'espace en a plusieurs. */
 export function spaceTabs(here: NavId, showPacks: boolean, expert: boolean): SpaceEntry[] {
   const space = SPACES.find((s) => s.entries.some((e) => e.nav === here));

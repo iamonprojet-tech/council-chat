@@ -2,7 +2,7 @@ import { strict as assert } from "node:assert";
 import { test } from "node:test";
 
 import { SPACES } from "./shell_v2.ts";
-import { filterByTitle, spaceLabel, spaceTabs, v3Entries } from "./shell_v3.ts";
+import { filterByTitle, spaceLabel, spaceTabs, v3Entries, v3Heading } from "./shell_v3.ts";
 
 const travaux = SPACES.find((s) => s.id === "travaux")!;
 
@@ -35,4 +35,10 @@ test("filterByTitle : sans casse ni accents, tous les mots, vide = tout", () => 
   assert.deepEqual(filterByTitle(items, "ETE"), [items[2]]);
   assert.deepEqual(filterByTitle(items, "relance 118"), [items[1]]);
   assert.deepEqual(filterByTitle(items, "relance devis"), []);
+});
+
+test("v3Heading : la barre d'outils dit les mêmes noms que la navigation", () => {
+  assert.deepEqual(v3Heading("agentic-runs", { title: "Travaux", sub: "Runs agentiques" }), { title: "Travaux", sub: "Tâches autonomes" });
+  assert.deepEqual(v3Heading("chats", { title: "Discuter", sub: "Direct" }), { title: "Discussions", sub: "Direct" });
+  assert.deepEqual(v3Heading("projects", { title: "Travaux", sub: "Projets" }), { title: "Travaux", sub: "Projets" });
 });

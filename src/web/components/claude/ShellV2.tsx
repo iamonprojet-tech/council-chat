@@ -203,12 +203,14 @@ interface ToolbarProps {
   onToggleSys: () => void;
   onToggleTheme: () => void;
   onHaltChange: (halted: boolean) => void;
+  /** v3 : titre et sous-titre aux noms de la v3. */
+  relabel?: (h: { title: string; sub: string }) => { title: string; sub: string };
 }
 
 export const TOOLBAR_SLOT = "v2-tbar-slot";
 
 export function V2Toolbar(props: ToolbarProps): React.ReactElement {
-  const { title, sub } = screenHeading(props.nav, props.heading);
+  const { title, sub } = (props.relabel ?? ((h) => h))(screenHeading(props.nav, props.heading));
   return (
     <header className="bclaude__top v2-tbar">
       <button className="bclaude__icon-btn bclaude__menu-btn" onClick={props.onMenu} aria-label="Ouvrir le menu" aria-expanded={props.sideOpen}>

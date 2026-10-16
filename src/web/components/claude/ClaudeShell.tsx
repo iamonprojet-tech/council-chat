@@ -21,13 +21,22 @@ import { ThreadV2, type RelaunchChoice } from "./ThreadV2.tsx";
 import { V2Me, V2SettingsButton, V2SideNav, V2StatusBar, V2Toolbar, useNewRequestShortcut, useShellStatus } from "./ShellV2.tsx";
 import { chatMeta, conversationTitle, groupRecents, projectLine } from "../../lib/shell_v2.ts";
 import { V3ConvSearch, V3ModeSwitch, V3SideNav, V3SpaceTabs } from "./ShellV3.tsx";
-import { filterByTitle } from "../../lib/shell_v3.ts";
+import { filterByTitle, v3Heading } from "../../lib/shell_v3.ts";
+import { EmptyState } from "../ui/empty-state.tsx";
+import { Button } from "../ui/button.tsx";
+import { Tip } from "../ui/tooltip.tsx";
 import { StatusDot as V3StatusDot } from "../ui/status-dot.tsx";
 import type { RoundProgress } from "../../lib/discuter_v2.ts";
 import { Composer, type ComposerSendBinding } from "../Composer.tsx";
 import { isConnectorSelectable, selectableConnectorIds } from "../../lib/connector_selection.ts";
 import { formatEstimatedUsd } from "../../lib/pricing.ts";
 import { systemHealth } from "../../lib/system_health.ts";
+
+
+/** v3 : titre complet en infobulle quand la ligne le coupe (≈ 28 caractères dans 240 px), jamais de `title` natif. */
+function TitleTip({ on, title, children }: { on: boolean; title: string; children: React.ReactElement }): React.ReactElement {
+  return on && title.length > 28 ? <Tip label={title} side="right">{children}</Tip> : children;
+}
 
 type LucideIcon = ComponentType<LucideProps>;
 
@@ -371,18 +380,18 @@ export function ClaudeShell(props: ClaudeShellProps): React.ReactElement {
             </div>
             {convGroups.length === 0 && (
               v3 ? (
-                // États vides v3 (SYSTEME v3 §1.6) : une phrase et une action.
-                <div className="bclaude__empty-list v3-empty">
-                  {convQuery.trim() ? (
-                    <><b>Rien pour « {convQuery.trim()} ».</b><span>La recherche porte sur les titres.</span>
-                      <button type="button" className="v3-empty__act" onClick={() => setConvQuery("")}>Effacer le filtre</button></>
-                  ) : showArchived ? (
-                    <><b>Aucune discussion archivée.</b></>
-                  ) : (
-                    <><b>Aucune discussion.</b><span>Posez une question à une ou plusieurs IA.</span>
-                      <button type="button" className="v3-empty__act" onClick={newRequest}>Nouvelle demande</button></>
-                  )}
-                </div>
+                // États vides v3 (SYSTEME v3 §1.6) : une phrase et une action, par la primitive.
+                convQuery.trim() ? (
+                  <EmptyState className="min-h-0" title={`Rien pour « ${convQuery.trim()} ».`} description="La recherche porte sur les titres.">
+                    <Button variant="text" onClick={() => setConvQuery("")}>Effacer le filtre</Button>
+                  </EmptyState>
+                ) : showArchived ? (
+                  <EmptyState className="min-h-0" title="Aucune discussion archivée." />
+                ) : (
+                  <EmptyState className="min-h-0" title="Aucune discussion." description="Posez une question à une ou plusieurs IA.">
+                    <Button variant="text" onClick={newRequest}>Nouvelle demande</Button>
+                  </EmptyState>
+                )
               ) : (
               <div className="bclaude__empty-list">
                 {showArchived ? "Aucune conversation archivée" : "Aucune conversation"}
@@ -410,6 +419,7 @@ export function ClaudeShell(props: ClaudeShellProps): React.ReactElement {
                         </div>
                       </div>
                     ) : (
+                      <TitleTip on={v3} title={c.title}>
                       <button
                         // v3 : hors de Discussions, seul l'espace est « ici » ; la discussion ouverte n'est pas surlignée en plus.
                         className={`bclaude__conv ${props.conversationId === c.id && (!v3 || props.activeNav === "chats") ? "bclaude__conv--active" : ""}`}
@@ -437,6 +447,7 @@ export function ClaudeShell(props: ClaudeShellProps): React.ReactElement {
                           </span>
                         </div>
                       </button>
+                      </TitleTip>
                     )}
                     {showArchived && props.onRestoreConversation ? (
                       <button
@@ -525,6 +536,7 @@ export function ClaudeShell(props: ClaudeShellProps): React.ReactElement {
             onToggleSys={() => setSysOpen((v) => !v)}
             onToggleTheme={() => setDark((v) => !v)}
             onHaltChange={shellStatus.setHalted}
+            relabel={v3 ? (h) => v3Heading(props.activeNav, h) : undefined}
           />
         ) : (
         <header className="bclaude__top">

@@ -316,8 +316,5 @@
 .v3-conv__mark { flex: none; width: 24px; display: grid; place-items: center; }
 .v3 .bclaude--v2 .bclaude__side-foot { flex-wrap: wrap; }
 .v3 .bclaude--v2 .bclaude__side-foot > [data-slot="segmented-control"] { flex-basis: 100%; margin-bottom: 4px; }
-/* États vides de la liste (§1.6) ; onglets qui débordent au téléphone : fondu à droite. */
-.v3-empty { display: grid; gap: 4px; padding: 8px; font-size: 12px; color: var(--text-3); }
-.v3-empty b { font-weight: 500; font-size: 13px; color: var(--text-2); }
-.v3-empty__act { justify-self: start; margin-top: 4px; padding: 0; border: 0; background: none; font: 500 13px/18px var(--sans); color: var(--accent); }
+/* Onglets qui débordent au téléphone : fondu à droite. */
 @media (max-width: 600px) { .v3 [aria-label="Écrans de l'espace"] { mask-image: linear-gradient(to right, #000 calc(100% - 32px), transparent); } }
