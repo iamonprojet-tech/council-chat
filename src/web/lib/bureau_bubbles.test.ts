@@ -85,3 +85,13 @@ test("au poste, la bulle se pose au-dessus de l'écran ; ailleurs, au-dessus de 
   const walking = { x: 100, y: 150, pose: "front", frame: 1, seated: false, walking: true } as const;
   assert.equal(bubbleFloor(deskSpot("claude"), walking), 150);
 });
+
+test("anti-chevauchement : les plaques de nom sont des obstacles fixes", () => {
+  const plate = { x: 100, y: 120, w: 30, h: 8 };
+  const bubble = { x: 95, y: 115, w: 60, h: 10 };
+  // La bulle monte au-dessus de la plaque, qui ne bouge pas.
+  assert.deepEqual(resolveBubbleOverlaps([bubble], 2, 1, [plate]), [bubble.y - (plate.y - bubble.h - 2)]);
+  assert.deepEqual(resolveBubbleOverlaps([bubble], 2, 1, []), [0]);
+  // Sans place au-dessus, elle descend sous la plaque.
+  assert.deepEqual(resolveBubbleOverlaps([{ ...bubble, y: 5 }], 2, 1, [{ ...plate, y: 6 }]), [5 - (6 + 8 + 2)]);
+});

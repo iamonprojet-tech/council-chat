@@ -91,11 +91,12 @@ export const clampRect = (r: Rect, boundsW: number, boundsH: number): Rect => ({
  * autres montent au-dessus ; ajout de boby : sous le bord `top` de la scène, elles descendent sous
  * la bulle gênante. Calculé depuis les rectangles de base : stable d'une image à l'autre.
  * Renvoie le décalage vers le haut de chaque bulle (négatif : vers le bas), dans l'ordre reçu.
+ * Ajout de boby : `fixed` (plaques de nom) sont des obstacles qui ne bougent pas.
  */
-export function resolveBubbleOverlaps(rects: Rect[], pad = 2, top = 1): number[] {
+export function resolveBubbleOverlaps(rects: Rect[], pad = 2, top = 1, fixed: Rect[] = []): number[] {
   const lifts = rects.map(() => 0);
   const order = rects.map((r, i) => ({ ...r, i })).sort((a, b) => (b.y + b.h) - (a.y + a.h) || a.x - b.x || a.i - b.i);
-  const placed: Rect[] = [];
+  const placed: Rect[] = [...fixed];
   for (const it of order) {
     let y = it.y;
     let moved = true, down = false;

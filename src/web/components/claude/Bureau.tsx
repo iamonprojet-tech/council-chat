@@ -422,9 +422,16 @@ function OfficeScene(props: SceneProps): React.ReactElement {
   const draw = useRef(render);
   draw.current = render;
 
-  // Bulles : au-dessus de leur personnage, bornées dans la scène, sans chevauchement.
+  // Bulles : au-dessus de leur personnage, bornées dans la scène, sans chevauchement entre elles ni sur les plaques.
   const layoutBubbles = (): void => {
     const items: Array<{ el: HTMLElement; r: Rect }> = [];
+    const plates: Rect[] = [];
+    for (const { tag } of tags.current.values()) {
+      const box = tag?.offsetParent, plate = tag?.firstElementChild;
+      if (!box || !plate) continue;
+      const b = box.getBoundingClientRect(), r = plate.getBoundingClientRect(), k = SCENE_W / Math.max(1, b.width);
+      plates.push({ x: (r.left - b.left) * k, y: (r.top - b.top) * k, w: r.width * k, h: r.height * k });
+    }
     for (const [key, at] of anchors.current) {
       const el = tags.current.get(key)?.bub;
       const box = el?.offsetParent as HTMLElement | null | undefined;
@@ -433,7 +440,7 @@ function OfficeScene(props: SceneProps): React.ReactElement {
       const w = el.offsetWidth * k, h = el.offsetHeight * k;
       items.push({ el, r: clampRect({ x: at.x - w / 2, y: at.floor - h * 1.33, w, h }, SCENE_W, SCENE_H) });
     }
-    const lifts = resolveBubbleOverlaps(items.map((i) => i.r));
+    const lifts = resolveBubbleOverlaps(items.map((i) => i.r), 2, 1, plates);
     items.forEach(({ el, r }, i) => Object.assign(el.style, pct(r.x, r.y - lifts[i])));
   };
 

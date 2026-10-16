@@ -23,6 +23,13 @@ const wordsPerLine = (page, sel) => page.locator(sel).evaluateAll((els) => els.m
   for (const b of boxes.sort((x, y) => x.top - y.top)) { const last = lines.at(-1); if (last && b.top < last.bottom - 2) last.n++; else lines.push({ bottom: b.bottom, n: 1 }); }
   return lines.map((l) => l.n);
 }));
+/** Paires bulle visible / plaque de nom qui se recouvrent. */
+const platesHidden = (page) => page.evaluate(() => {
+  const box = (el) => el.getBoundingClientRect();
+  const bubs = [...document.querySelectorAll(".v2-obub")].filter((el) => !el.hidden && el.style.opacity !== "0").map(box);
+  const plates = [...document.querySelectorAll(".v2-otag")].map(box);
+  return bubs.flatMap((a) => plates.filter((b) => a.left < b.right && a.right > b.left && a.top < b.bottom && a.bottom > b.top)).length;
+});
 const ROWS = ".v2-rrow b, .v2-rrow__line, .v2-rrow__now, .v2-roster__note";
 const isolated = (counts) => counts.filter((c) => c.length > 1 && c.includes(1));
 
@@ -70,6 +77,7 @@ describe("interface v2 — Le bureau, survol et focus", () => {
       startDebate(box);
       await page.locator("#v2-otip-codex").waitFor({ state: "hidden" });
       await page.mouse.move(b.x + 2, b.y + 2);
+      assert.equal(await platesHidden(page), 0, "aucune plaque sous une bulle");
       // Plaques et bulles : police d'interface, 11 px au moins ; plaque au-dessus des personnages, sous les bulles.
       for (const sel of [".v2-otag", ".v2-obub"]) {
         const f = await page.locator(sel).first().evaluate((el) => [parseFloat(getComputedStyle(el).fontSize), getComputedStyle(el).fontFamily]);
@@ -104,6 +112,11 @@ describe("interface v2 — Le bureau, survol et focus", () => {
       const [roster, note] = await Promise.all([page.locator(".v2-roster").boundingBox(), page.locator(".v2-office-note--list").boundingBox()]);
       assert.ok(note.y >= roster.y + roster.height, `note à ${note.y}, liste jusqu'à ${roster.y + roster.height}`);
       assert.deepEqual(isolated(await wordsPerLine(page, ROWS)), [], "aucun mot seul sur sa ligne");
+      // Scène à 390 : textes à 11 px sur une toile étroite, aucune plaque cachée par une bulle.
+      await page.getByRole("button", { name: "Scène" }).click();
+      await tag(page, "kimi").waitFor();
+      await page.waitForTimeout(800);
+      assert.equal(await platesHidden(page), 0, "aucune plaque sous une bulle");
       assert.deepEqual(errors, []);
     } finally {
       await ctx.close();
