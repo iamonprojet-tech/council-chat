@@ -57,9 +57,13 @@ test("collision : les places debout sont libres et reliées entre elles (grille 
 
 test("les trajets passent les murs par les portes de la carte", () => {
   const spots = [CHEF_SPOT, deskSpot("claude"), deskSpot("grok"), ...at("meeting").slice(0, 5), at("kitchen")[1], at("waiting")[0]];
-  for (const a of spots) for (const b of spots) for (const [x, y] of route(a, b)) {
-    if (y < 160 || y >= 184) continue;
-    assert.ok(!SOLIDS.some(([ox, oy, ow, oh]) => x < ox + ow && ox < x + 16 && y < oy + oh && oy <= y), `${a.room} → ${b.room} : ${x},${y} dans un mur`);
+  const map = JSON.parse(readFileSync(new URL("./office_map.json", import.meta.url), "utf8")) as { layers: Array<{ name: string; objects?: Array<{ name: string; x: number; y: number; width: number; height: number }> }> };
+  const furniture = (map.layers.find((l) => l.name === "collision")?.objects ?? []).filter((o) => o.name === "meuble");
+  const hit = (x: number, y: number, w: number, h: number): boolean => SOLIDS.some(([ox, oy, ow, oh]) => x < ox + ow && ox < x + w && y < oy + oh && oy < y + h);
+  for (const a of spots) for (const b of spots) for (const [x, y] of route(a, b).slice(1, -1)) {
+    if (y >= 160 && y < 184) assert.ok(!hit(x, y, 16, 1), `${a.room} → ${b.room} : ${x},${y} dans un mur`);
+    // Abords des portes (bande des murs et rangée qui la suit) : aucun meuble sur le passage du personnage.
+    if (y >= 160 && y < 200) assert.ok(!furniture.some(({ x: ox, y: oy, width: ow, height: oh }) => x + 4 < ox + ow && ox < x + 12 && y + 4 < oy + oh && oy < y + 24), `${a.room} → ${b.room} : ${x},${y} sur un meuble`);
   }
 });
 

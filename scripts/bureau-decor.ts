@@ -78,7 +78,7 @@ const PLACED: Array<[string, number, number]> = [
   ["plante-a", 12, 186], ["porte-manteau", 16, 226], ["fontaine", 350, 186], ["imprimante", 330, 232], ["armoire", 336, 296],
   ["rayonnage", 40, 330], ["plante-b", 100, 324], ["plante-c", 126, 338], ["banc", 160, 344], ["corbeille", 224, 346], ["cartons", 300, 332],
   ["plante-a", 12, 336], ["plante-a", 352, 336],
-  ["plante-b", 384, 188], ["etagere", 436, 164], ["etagere", 480, 164], ["chariot", 494, 232], ["lampadaire", 464, 272], ["fauteuil", 486, 296],
+  ["plante-b", 386, 330], ["etagere", 436, 164], ["etagere", 480, 164], ["chariot", 494, 232], ["lampadaire", 464, 272], ["fauteuil", 486, 296],
   ["table-basse", 420, 300], ["pouf", 468, 318], ["pile-livres", 404, 318], ["plante-a", 504, 338],
 ];
 
