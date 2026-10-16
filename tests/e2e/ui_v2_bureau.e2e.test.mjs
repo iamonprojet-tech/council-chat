@@ -76,7 +76,8 @@ describe("interface v2 — Le bureau", () => {
       box.socket.send(JSON.stringify({ type: "message.done", messageId: "m-codex", status: "done" }));
       box.socket.send(JSON.stringify({ type: "turn.complete", conversationId: "conv-debat" }));
       await tag(page, "codex").and(page.locator("[data-status='idle']")).waitFor();
-      assert.equal(await bubble(), "aucune tâche suivie");
+      // Au repos : la bulle « tour 2 » s'efface et rien ne la remplace (point de contrôle 1).
+      await page.waitForFunction(() => document.querySelector('.v2-otag[data-agent="codex"]').parentElement.previousElementSibling.hidden, null, { timeout: 2_500 });
       assert.match(await row(page, "codex").innerText(), /à son poste[\s\S]*Aucune tâche suivie : connectée, prête pour une demande/);
       await page.waitForFunction((pos) => {
         const el = document.querySelector('.v2-otag[data-agent="codex"]');

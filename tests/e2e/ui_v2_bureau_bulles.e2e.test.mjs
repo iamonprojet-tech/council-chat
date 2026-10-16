@@ -53,4 +53,49 @@ describe("interface v2 — Le bureau, bulles d'action", () => {
       await ctx.close();
     }
   });
+  it("point de contrôle 1 : écran et tête visibles ; au repos, aucune bulle ; liste sans contradiction", async () => {
+    const { ctx, page, errors, box } = await openBureau();
+    try {
+      await tag(page, "kimi").and(page.locator("[data-status='working']")).waitFor();
+      await tag(page, "codex").and(page.locator("[data-status='idle']")).waitFor();
+      const bubble = (key) => tag(page, key).evaluate((el) => {
+        const b = el.parentElement.previousElementSibling;
+        return { text: b.textContent, shown: !b.hidden && b.style.opacity !== "0" };
+      });
+      // La bulle (pointe comprise, 8 px sous son cadre) reste au-dessus de l'écran du poste (y − 9 du bureau).
+      const clear = (key, deskY) => page.evaluate(([k, top]) => {
+        const c = document.querySelector(".v2-office canvas").getBoundingClientRect();
+        const b = document.querySelector(`.v2-otag[data-agent="${k}"]`).parentElement.previousElementSibling.getBoundingClientRect();
+        return Math.round(c.top + ((top - 9) / 368) * c.height - (b.bottom + 8));
+      }, [key, deskY]);
+      await bubbleIs(page, "claude", "Rédiger le devis Perrin");
+      await bubbleIs(page, "kimi", "répond");
+      for (const [key, deskY] of [["claude", 206], ["kimi", 282]]) assert.ok(await clear(key, deskY) >= 0, `${key} : ${await clear(key, deskY)} px`);
+      // Codex, sans tâche suivie : pas de bulle (l'état d'avant le chargement s'efface).
+      await page.waitForFunction(() => document.querySelector('.v2-otag[data-agent="codex"]').parentElement.previousElementSibling.hidden, null, { timeout: 2_500 })
+        .catch(async () => assert.fail(JSON.stringify(await bubble("codex"))));
+      const hook = (toolName, object) => ({ type: "cli.hook", runId: "chat-codex", kind: "chat", agent: "codex", seq: 1, ts: new Date().toISOString(), event: "PreToolUse", toolName, decision: "allow", object });
+      box.socket.send(JSON.stringify(hook("Read", "notes.md")));
+      await bubbleIs(page, "codex", "lit notes.md");
+      await page.waitForTimeout(1_600);
+      box.socket.send(JSON.stringify({ type: "cli.state", runId: "chat-codex", agent: "codex", state: "stopped" }));
+      await bubbleIs(page, "codex", "a terminé, à relire");
+      const line = await row(page, "codex").innerText();
+      assert.match(line, /En ce moment : a terminé, à relire/);
+      // Fin de session : la bulle tient son tour (1,5 s), s'attarde, s'efface, et rien ne la remplace.
+      box.socket.send(JSON.stringify({ type: "cli.state", runId: "chat-codex", agent: "codex", state: "ended" }));
+      const seen = new Set();
+      for (let i = 0; i < 40; i += 1) {
+        const b = await bubble("codex");
+        if (b.shown) seen.add(b.text);
+        await page.waitForTimeout(100);
+      }
+      assert.deepEqual([...seen], ["a terminé, à relire"]);
+      assert.equal((await bubble("codex")).shown, false);
+      assert.match(await row(page, "codex").innerText(), /Aucune tâche suivie : connectée, prête pour une demande/);
+      assert.deepEqual(errors, []);
+    } finally {
+      await ctx.close();
+    }
+  });
 });

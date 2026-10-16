@@ -233,12 +233,14 @@ function sceneLabel(a: AgentView): string {
 }
 
 const WAIT_VERBS = new Set(["feuvert", "question"]);
-const sceneContent = (a: AgentView, act: LiveAction | undefined): BubbleContent => (act ? { text: actionText(act), icon: actionIcon(act) } : { text: a.bubble, icon: null });
+// Au repos, une IA est au repos (spec 023 §A.3, ligne 15) : sans tâche suivie ni action, pas de bulle.
+const sceneContent = (a: AgentView, act: LiveAction | undefined): BubbleContent | null =>
+  (act ? { text: actionText(act), icon: actionIcon(act) } : a.status === "idle" ? null : { text: a.bubble, icon: null });
 const sceneWait = (a: AgentView, act: LiveAction | undefined): boolean => (act ? WAIT_VERBS.has(act.verb) : a.status === "waiting");
 
 /** Bulle d'un personnage : fondu, « … » animé et attente après une action (`live` : action en cours). */
 function SceneBubble({ content, live, wait, instant, bubRef, onLayout }: {
-  content: BubbleContent; live: boolean; wait: boolean; instant: boolean; bubRef: (el: HTMLElement | null) => void; onLayout: () => void;
+  content: BubbleContent | null; live: boolean; wait: boolean; instant: boolean; bubRef: (el: HTMLElement | null) => void; onLayout: () => void;
 }): React.ReactElement {
   const [b, setB] = useState(HIDDEN_BUBBLE);
   const wasLive = useRef(false);
@@ -246,7 +248,7 @@ function SceneBubble({ content, live, wait, instant, bubRef, onLayout }: {
     // Fin d'une action : elle s'attarde 1,2 s et s'efface avant l'état relu.
     setB((cur) => bubbleTo(cur, content, { instant, after: wasLive.current && !live }));
     wasLive.current = live;
-  }, [content.text, content.icon, live, instant]);
+  }, [content?.text, content?.icon, live, instant]);
   const busy = !instant && bubbleBusy(b);
   useEffect(() => {
     if (!busy) return;
@@ -264,7 +266,7 @@ function SceneBubble({ content, live, wait, instant, bubRef, onLayout }: {
   const hidden = b.state === "hidden";
   useLayoutEffect(onLayout, [text, hidden, b.content?.icon]);
   const icon = b.content?.icon ? ICONS[b.content.icon] : null;
-  const shownWait = b.content?.text === content.text && wait;
+  const shownWait = !!content && b.content?.text === content.text && wait;
   return (
     <span ref={bubRef} className={`v2-obub${shownWait ? " v2-obub--wait" : ""}`} hidden={hidden} style={{ opacity: b.alpha }} aria-hidden="true">
       {icon && <span className="v2-obub__ic"><PixelSvg grid={icon} w={9} h={9} /></span>}
