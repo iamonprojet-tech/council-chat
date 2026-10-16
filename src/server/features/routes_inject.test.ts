@@ -70,13 +70,14 @@ describe("GET /api/settings/features", () => {
     assert.equal(res.statusCode, 401);
   });
 
-  it("liste exactement les 18 réglages, tous éteints par défaut, avancés signalés", async () => {
+  it("liste exactement les 18 réglages, éteints par défaut sauf l'interface v2/v3, avancés signalés", async () => {
     const res = await app.inject({ method: "GET", url: "/api/settings/features", headers: { cookie } });
     assert.equal(res.statusCode, 200);
     const features = (res.json() as { features: Feature[] }).features;
     assert.deepEqual(features.map((f) => f.key).sort(), [...KEYS].sort());
     for (const f of features) {
-      assert.equal(f.enabled, false, `${f.key} doit rester OFF par défaut`);
+      const allumee = f.key === "ui.v2.enabled" || f.key === "ui.v3.enabled";
+      assert.equal(f.enabled, allumee, `${f.key} : ${allumee ? "allumée" : "OFF"} par défaut`);
       assert.equal(f.group, ADVANCED.includes(f.key) ? "avance" : "essentiel", f.key);
       assert.ok(f.label.length > 0 && f.description.length > 0, f.key);
     }
@@ -200,7 +201,7 @@ describe("POST /api/settings/features — écriture", () => {
     assert.equal(feature.group, "essentiel");
     assert.equal(feature.label, "Nouvelle interface");
     assert.equal(feature.enabled, true);
-    assert.equal(getSetting("ui.v2.enabled"), "true");
+    assert.notEqual(getSetting("ui.v2.enabled"), "false", "allumée (par défaut ou écrite)");
     assert.equal((await post({ key: "ui.v2.enabled", value: false })).json().feature.enabled, false);
     assert.equal(getSetting("ui.v2.enabled"), "false");
   });
@@ -212,7 +213,7 @@ describe("POST /api/settings/features — écriture", () => {
     assert.equal(feature.group, "essentiel");
     assert.equal(feature.requires, "ui.v2.enabled");
     assert.equal(feature.enabled, true);
-    assert.equal(getSetting("ui.v3.enabled"), "true");
+    assert.notEqual(getSetting("ui.v3.enabled"), "false", "allumée (par défaut ou écrite)");
     assert.equal((await post({ key: "ui.v3.enabled", value: false })).json().feature.enabled, false);
     assert.equal(getSetting("ui.v3.enabled"), "false");
   });

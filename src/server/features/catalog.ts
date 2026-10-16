@@ -164,17 +164,19 @@ const DEFS: readonly FeatureDef[] = [
     group: "essentiel",
     restart_required: false,
     requires: null,
-    read: () => getSetting("ui.v2.enabled") === "true",
+    // Allumée par défaut (décision de Bibi, 16 oct.) : éteinte seulement si réglée à « false ».
+    read: () => getSetting("ui.v2.enabled") !== "false",
   },
   {
     key: "ui.v3.enabled",
-    label: "Interface v3 (en préparation)",
+    label: "Interface v3",
     description:
       "Applique la présentation v3 de boby, écran par écran à mesure qu'ils sont refaits : une seule encre, quatre arrondis, ombres réservées à ce qui flotte. Les écrans pas encore refaits restent comme dans la nouvelle interface. Éteint : retour immédiat à la nouvelle interface. S'applique en quittant Réglages.",
     group: "essentiel",
     restart_required: false,
     requires: "ui.v2.enabled",
-    read: () => getSetting("ui.v3.enabled") === "true",
+    // Allumée par défaut (décision de Bibi, 16 oct.) : éteinte seulement si réglée à « false ».
+    read: () => getSetting("ui.v3.enabled") !== "false",
   },
   {
     key: "ui.expert.enabled",
