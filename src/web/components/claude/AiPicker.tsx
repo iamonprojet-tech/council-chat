@@ -11,7 +11,7 @@ import { isConnectorSelectable } from "../../lib/connector_selection.ts";
 import { parseTeams, pickerGroups, saveTeam, type Team } from "../../lib/ai_picker.ts";
 import { AIAvatar } from "../PixelAvatar.tsx";
 import { Button } from "../ui/button.tsx";
-import { Popover, PopoverAnchor, PopoverContent } from "../ui/popover.tsx";
+import { Popover, PopoverContent, PopoverTrigger } from "../ui/popover.tsx";
 import { cn } from "../../lib/cn.ts";
 
 const TEAMS_KEY = "boby.teams";
@@ -84,7 +84,8 @@ export function AiPicker(p: AiPickerProps): ReactElement {
   const nameOf = (id: string): string => p.connectors.find((c) => c.id === id)?.displayName ?? id;
   return (
     <Popover open={p.open} onOpenChange={p.onOpenChange}>
-      <PopoverAnchor asChild>{p.children}</PopoverAnchor>
+      {/* Déclencheur Radix : à la fermeture (Échap, choix), le focus revient au récapitulatif. */}
+      <PopoverTrigger asChild>{p.children}</PopoverTrigger>
       <PopoverContent side="top" align="start" className="w-80 p-1!" aria-label="Choisir les IA">
         <input
           autoFocus

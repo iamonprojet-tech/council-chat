@@ -193,7 +193,7 @@ export function ComposerV2(p: ComposerV2Props): React.ReactElement {
               onSetTeam={p.onSetTeam}
               onSettings={() => { setPicking(false); setOpen(true); }}
             >
-              <button type="button" className="v2-route" aria-label={recap} aria-haspopup="dialog" aria-expanded={picking} aria-keyshortcuts="Meta+Shift+M" onClick={() => setPicking((v) => !v)}>
+              <button type="button" className="v2-route" aria-label={recap} aria-haspopup="dialog" aria-expanded={picking} aria-keyshortcuts="Meta+Shift+M">
                 <span className="v3-recap__full" aria-hidden="true">{recap}</span>
                 {/* Au téléphone, dans la barre de réponse : le nombre d'IA seulement, la zone de saisie garde sa place. */}
                 <span className="v3-recap__short" aria-hidden="true">{p.selected.length} IA</span>

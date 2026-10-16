@@ -58,6 +58,7 @@ describe("interface v3 : sélecteur d'IA", () => {
       await picker.getByRole("option", { name: /Mon équipe devis/ }).waitFor();
       await page.keyboard.press("Escape");
       await picker.waitFor({ state: "detached" });
+      assert.equal(await recap.evaluate((el) => el === document.activeElement), true, "Échap rend le focus au récapitulatif");
 
       await page.reload({ waitUntil: "networkidle" });
       await page.keyboard.press("ControlOrMeta+n");
