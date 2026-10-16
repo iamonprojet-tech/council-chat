@@ -14,8 +14,16 @@ test("sonde périodique : une IA répond, l'autre est signalée non connectée",
   const script = `
     const reg = await import(${JSON.stringify(join(REPO, "src/server/connectors/registry.ts"))});
     const { probeConnectorsOnce } = await import(${JSON.stringify(join(REPO, "src/server/connectors/periodic_probe.ts"))});
-    for (const c of reg.listConnectors()) if (c.id !== "claude" && c.id !== "grok_api") reg.setKilled(c.id, true);
-    reg.setKilled("claude", false); reg.setKilled("grok_api", false);
+    for (const c of reg.listConnectors()) if (!["claude", "grok_api", "gemini", "opencode"].includes(c.id)) reg.setKilled(c.id, true);
+    for (const id of ["claude", "grok_api", "gemini", "opencode"]) reg.setKilled(id, false);
+    const gem = reg.getConnector("gemini");
+    gem.healthCheck = async () => ({ ok: true, available: true, authenticated: null, detail: "agy présent" });
+    gem.sendMessage = async () => ({ connectorId: "gemini", internal: {} });
+    gem.fetchReply = async function* () { throw new Error("agy : not logged in (Authentication required)"); };
+    const oc = reg.getConnector("opencode");
+    oc.healthCheck = async () => ({ ok: true, available: true, authenticated: null, detail: "opencode présent" });
+    oc.sendMessage = async () => ({ connectorId: "opencode", internal: {} });
+    oc.fetchReply = async function* () { yield { delta: "BOBY_HEALTH_OK" }; };
     const claude = reg.getConnector("claude");
     claude.healthCheck = async () => ({ ok: true, available: true, authenticated: true, detail: "ok" });
     claude.sendMessage = async () => ({ connectorId: "claude", internal: {} });
@@ -26,7 +34,7 @@ test("sonde périodique : une IA répond, l'autre est signalée non connectée",
     grok.fetchReply = async function* () { throw new Error("grok a échoué : Not signed in"); };
     await probeConnectorsOnce();
     const out = {};
-    for (const id of ["claude", "grok_api"]) out[id] = (await reg.connectorInfo(reg.getConnector(id), false)).health;
+    for (const id of ["claude", "grok_api", "gemini", "opencode"]) out[id] = (await reg.connectorInfo(reg.getConnector(id), false)).health;
     console.log(JSON.stringify(out));
     process.exit(0);`;
   const r = spawnSync(process.execPath, ["--input-type=module", "-e", script], {
@@ -43,4 +51,8 @@ test("sonde périodique : une IA répond, l'autre est signalée non connectée",
   assert.equal(h.grok_api.failed, true);
   assert.equal(h.grok_api.needsLogin, true);
   assert.match(h.grok_api.reason, /grok login/);
+  assert.equal(h.gemini.needsLogin, true);
+  assert.match(h.gemini.reason, /lancez `agy`/);
+  assert.equal(h.opencode.ok, true);
+  assert.equal(h.opencode.inference_tested, true);
 });

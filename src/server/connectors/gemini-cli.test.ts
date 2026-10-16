@@ -266,3 +266,35 @@ test("Gemini : l'arrêt de la connexion par compte Google est dit en clair, pas 
   assert.equal(msg, GOOGLE_ACCOUNT_ENDED);
   assert.match(explainConnectorError({ id: "gemini", displayName: "Gemini", kind: "cli" }, new Error(msg)), /clé API/);
 });
+
+test("Gemini (Antigravity) : agy non connecté est dit en clair, avec la commande exacte de connexion", async () => {
+  const { classifyGeminiProviderError, AGY_SIGNED_OUT_RE, GeminiCliConnector } = await import("./gemini-cli.ts");
+  const { explainConnectorError } = await import("./user_messages.ts");
+  assert.equal(new GeminiCliConnector().displayName, "Gemini (Antigravity)");
+  // Sorties réelles d'agy 1.4.0 non connecté (16 octobre 2026) : mode -p, puis `agy models`.
+  for (const raw of ["error: authentication failed or timed out", "Authentication required. Please visit the URL to log in", "Error: Please sign in to view available models.", "Print mode: not logged in and no controlling terminal"]) {
+    assert.match(raw, AGY_SIGNED_OUT_RE);
+    const msg = explainConnectorError({ id: "gemini", displayName: "Gemini (Antigravity)", kind: "cli" }, new Error(classifyGeminiProviderError(new Error(raw))));
+    assert.match(msg, /n'est pas connecté à votre compte/);
+    assert.match(msg, /lancez `agy` \(sans rien ajouter\)/);
+  }
+});
+
+test("Gemini (Antigravity) : un agy déconnecté (fixture) donne « non connectée » sans appel payant", async () => {
+  const root = mkdtempSync(join(tmpdir(), "boby-agy-out-"));
+  const bin = join(root, "agy");
+  writeFileSync(bin, '#!/bin/sh\nif [ "$1" = "--version" ]; then echo 1.4.0; exit 0; fi\necho "Fetching available models..."; echo "Error: Please sign in to view available models. Launch the CLI without arguments to sign in." >&2; exit 1\n');
+  chmodSync(bin, 0o700);
+  const previous = process.env.GEMINI_CLI;
+  process.env.GEMINI_CLI = bin;
+  try {
+    const { GeminiCliConnector } = await import(`./gemini-cli.ts?${Math.random()}`);
+    const h = await new GeminiCliConnector().healthCheck();
+    assert.equal(h.authenticated, false);
+    assert.equal(h.needsLogin, true);
+    assert.match(h.reason as string, /lancez `agy`/);
+  } finally {
+    if (previous === undefined) delete process.env.GEMINI_CLI; else process.env.GEMINI_CLI = previous;
+    rmSync(root, { recursive: true, force: true });
+  }
+});
