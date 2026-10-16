@@ -112,6 +112,8 @@
 .v2-rrow b { font-weight: 500; font-size: 13px; display: flex; flex-wrap: wrap; gap: 0 8px; align-items: baseline; }
 .v2-rrow b span { font-weight: 400; color: var(--fg-muted); font-size: 12px; }
 .v2-rrow__line { font-size: 12.5px; color: var(--fg-2); line-height: 1.4; }
+/* Aucun mot seul sur sa dernière ligne. */
+.v2-rrow__txt, .v2-roster__note, .v2-focus h3, .v2-office-note { text-wrap: pretty; }
 .v2-rrow__now { font-size: 12px; color: var(--fg-muted); line-height: 1.4; }
 .v2-rrow--waiting .v2-rrow__line { color: var(--primary); font-weight: 500; }
 .v2-rrow--cooldown .v2-rrow__line, .v2-rrow--unknown .v2-rrow__line { color: var(--fg-muted); }

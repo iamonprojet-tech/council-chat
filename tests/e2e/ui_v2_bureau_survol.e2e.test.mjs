@@ -12,12 +12,19 @@ import { setupLab, openBureau, startDebate, tag } from "./ui_v2_bureau_lab.mjs";
 setupLab(8887);
 
 const shownTips = (page) => page.locator("[role='tooltip']:visible");
-/** Lignes du titre « Veille des prix du chêne » : nombre de mots par ligne. */
-const wordsPerLine = (page) => page.locator(".v2-rrow--task b").evaluate((b) => {
-  const n = b.firstChild;
-  const tops = [...n.data.matchAll(/\S+/g)].map((m) => { const r = document.createRange(); r.setStart(n, m.index); r.setEnd(n, m.index + m[0].length); return Math.round(r.getBoundingClientRect().top); });
-  return [...new Set(tops)].map((t) => tops.filter((x) => x === t).length);
-});
+/** Mots par ligne de chaque texte de « Qui fait quoi » (boîtes qui se recouvrent = même ligne). */
+const wordsPerLine = (page, sel) => page.locator(sel).evaluateAll((els) => els.map((el) => {
+  const boxes = [];
+  const walk = document.createTreeWalker(el, NodeFilter.SHOW_TEXT);
+  for (let n = walk.nextNode(); n; n = walk.nextNode()) {
+    for (const m of n.data.matchAll(/\S+/g)) { const r = document.createRange(); r.setStart(n, m.index); r.setEnd(n, m.index + m[0].length); boxes.push(r.getBoundingClientRect()); }
+  }
+  const lines = [];
+  for (const b of boxes.sort((x, y) => x.top - y.top)) { const last = lines.at(-1); if (last && b.top < last.bottom - 2) last.n++; else lines.push({ bottom: b.bottom, n: 1 }); }
+  return lines.map((l) => l.n);
+}));
+const ROWS = ".v2-rrow b, .v2-rrow__line, .v2-rrow__now, .v2-roster__note";
+const isolated = (counts) => counts.filter((c) => c.length > 1 && c.includes(1));
 
 describe("interface v2 — Le bureau, survol et focus", () => {
   it("1440 : une info-bulle par personnage, au survol et au focus ; Échap ; plaques ; anneau", async () => {
@@ -76,7 +83,8 @@ describe("interface v2 — Le bureau, survol et focus", () => {
       await page.emulateMedia({ reducedMotion: "reduce" });
       assert.equal(await ring.evaluate((el) => getComputedStyle(el).animationName), "none");
       // « Sans IA identifiée » : le titre tient sur une ligne ; aucun `title` natif dans l'écran.
-      assert.deepEqual(await wordsPerLine(page), [5]);
+      assert.deepEqual((await wordsPerLine(page, ".v2-rrow--task b"))[0], [7], "titre et état sur une ligne");
+      assert.deepEqual(isolated(await wordsPerLine(page, ROWS)), [], "aucun mot seul sur sa ligne");
       assert.equal(await page.locator(".v2-bureau [title], .v2-tbar__slot [title]").count(), 0);
       assert.deepEqual(errors, []);
     } finally {
@@ -90,8 +98,7 @@ describe("interface v2 — Le bureau, survol et focus", () => {
       await h.scrollIntoViewIfNeeded();
       const covered = await h.evaluate((el) => { const r = el.getBoundingClientRect(); return !el.contains(document.elementFromPoint(r.left + 20, r.top + r.height / 2)); });
       assert.equal(covered, false);
-      const counts = await wordsPerLine(page);
-      assert.ok(counts.length <= 2 && counts.every((c) => c > 1), `mots par ligne : ${counts}`);
+      assert.deepEqual(isolated(await wordsPerLine(page, ROWS)), [], "aucun mot seul sur sa ligne");
       assert.deepEqual(errors, []);
     } finally {
       await ctx.close();
