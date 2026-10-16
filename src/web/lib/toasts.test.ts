@@ -94,3 +94,13 @@ test("toasts : une action en cours ne se relance pas au second clic", async () =
   await first;
   assert.equal(runs, 1);
 });
+
+test("toasts : un toast survolé puis poussé hors de la pile ne reste pas en pause", (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout", "Date"] });
+  toastStore.setState({ toasts: [] });
+  const vieux = toast({ tone: "success", text: "Ancien." });
+  pauseToast(vieux, "survol");
+  for (let i = 0; i < 3; i += 1) toast({ tone: "success", text: `Nouveau ${i}.` });
+  t.mock.timers.tick(4000);
+  assert.equal(toastStore.getState().toasts.length, 0, "évincé, il n'est plus survolé");
+});

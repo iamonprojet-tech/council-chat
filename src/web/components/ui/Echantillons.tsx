@@ -169,6 +169,7 @@ export default function Echantillons() {
         <Section title="Toasts">
           <Button onClick={() => toast({ tone: "success", text: "Relance envoyée.", action: { label: "Annuler", run: () => {} } })}>Afficher une réussite</Button>
           <Button onClick={() => toast({ tone: "error", text: "Codex ne répond pas." })}>Afficher une erreur</Button>
+          <Button onClick={() => toast({ tone: "info", text: "Empreinte refusée : 9f729090ce26ef85a9c9405a21ddd32dec5c0667dba74d8221b074704214c8b9" })}>Afficher un message long</Button>
         </Section>
 
         <Section title="États">

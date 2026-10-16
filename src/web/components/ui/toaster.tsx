@@ -41,7 +41,7 @@ function Place({ toasts, place }: { toasts: Toast[]; place: Toast["place"] }): R
             onMouseLeave={() => resumeToast(t.id, "survol")}
             className="pointer-events-auto flex max-w-[min(440px,100%)] items-center gap-2 rounded-lg bg-surface py-1! pr-1! pl-3! font-ui text-ui text-ink-1 shadow-(--shadow-overlay) animate-[v3-pop-in_var(--dur-3)_var(--ease-out)]">
             <Icon aria-hidden="true" className={cn("size-4 shrink-0", TONE[t.tone])} />
-            <span className="min-w-0">{t.text}</span>
+            <span className="min-w-0 [overflow-wrap:anywhere]">{t.text}</span>
             {t.action && (
               <Button className="ml-1!" size="sm" variant="text" onClick={() => void runToastAction(t)}>
                 {t.action.label}

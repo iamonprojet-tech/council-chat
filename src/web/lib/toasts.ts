@@ -50,6 +50,11 @@ export function toast(input: ToastInput): number {
     const hidden = typeof document !== "undefined" && document.hidden;
     timers.set(t.id, { left: TOAST_MS, started: 0, pauses: new Set(hidden ? ["cache"] : []) });
     arm(t.id);
+    // Poussé hors des trois visibles, un toast n'est plus ni survolé ni focalisé.
+    for (const old of visibleToasts(toastStore.getState().toasts, t.place).evicted) {
+      resumeToast(old.id, "survol");
+      resumeToast(old.id, "focus");
+    }
   }
   return t.id;
 }
@@ -92,8 +97,9 @@ export async function runToastAction(t: Toast): Promise<void> {
   }
 }
 
-/** Les trois plus récents d'une place, et combien d'autres attendent. */
-export function visibleToasts(toasts: Toast[], place: Toast["place"]): { shown: Toast[]; more: number } {
+/** Les trois plus récents d'une place, et ceux qui attendent derrière. */
+export function visibleToasts(toasts: Toast[], place: Toast["place"]): { shown: Toast[]; more: number; evicted: Toast[] } {
   const here = toasts.filter((t) => t.place === place);
-  return { shown: here.slice(-3), more: Math.max(0, here.length - 3) };
+  const evicted = here.slice(0, Math.max(0, here.length - 3));
+  return { shown: here.slice(-3), more: evicted.length, evicted };
 }

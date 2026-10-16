@@ -42,6 +42,12 @@ describe("interface v3 : primitives, partie C", () => {
         assert.equal(await page.locator("[title]").count(), 0, "aucun title natif");
         await page.getByRole("alert").filter({ has: page.locator('[data-slot="toast"]') }).getByRole("button", { name: "Fermer" }).click();
         assert.equal(await page.getByText("Codex ne répond pas.", { exact: true }).count(), 1, "l'erreur du toast se ferme à la main ; reste celle de l'état d'erreur");
+        // Un message sans coupure reste dans le toast, sans couvrir ses boutons.
+        await page.getByRole("button", { name: "Afficher un message long" }).click();
+        const long = page.locator('[data-slot="toast"]').filter({ hasText: "Empreinte refusée" });
+        const [carte, texte, fermer] = await Promise.all([box(long), box(long.locator("span").first()), box(long.getByRole("button", { name: "Fermer" }))]);
+        const deborde = await long.locator("span").first().evaluate((e) => e.scrollWidth - e.clientWidth);
+        assert.ok(carte.right <= width - 16 + 0.5 && texte.right <= fermer.left && deborde <= 0, `${width} : message long ${JSON.stringify({ carte, texte, fermer, deborde })}`);
       } finally {
         await ctx.close();
       }
