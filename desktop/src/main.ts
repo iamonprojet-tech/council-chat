@@ -9,7 +9,7 @@ import { execFile } from "node:child_process";
 import { mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { readFile } from "node:fs/promises";
 import { join } from "node:path";
-import { autoLogin, FALLBACK_NOTICE, reasonOf, rotateIfDue, ROTATE_NOTICE, type Who } from "./local-login.ts";
+import { autoLogin, FALLBACK_NOTICE, logoutOrigin, reasonOf, rotateIfDue, ROTATE_NOTICE, singleFlight, submitToken, type Who } from "./local-login.ts";
 import { isPage, isWaitingPage, PAGE_ORIGIN, pageUrl, resolvePage } from "./pages.ts";
 import { badgeText, freshItems, parseDay, type Inbox } from "./inbox.ts";
 import { navigationAllowed, permissionAllowed, windowOpenDecision } from "./policy.ts";
@@ -283,7 +283,9 @@ function notice(title: string, body: string): void {
 }
 
 /** Renouvelle le jeton avant ses 30 jours (session valide requise) ; le nouveau est gardé tout de suite. */
-async function rotateToken(origin: string, online: boolean): Promise<void> {
+const rotateOnce = singleFlight<string>();
+const rotateToken = (origin: string, online: boolean): Promise<void> => rotateOnce(origin, () => doRotate(origin, online));
+async function doRotate(origin: string, online: boolean): Promise<void> {
   const a = authApi(origin);
   // Local : le serveur range lui-même le nouveau jeton dans le Trousseau, l'app le relit à chaque connexion.
   const r = await rotateIfDue({ whoami: a.whoami, rotate: a.rotate, save: async (t) => (online ? saveToken(origin, t) : true) });
@@ -293,9 +295,16 @@ async function rotateToken(origin: string, online: boolean): Promise<void> {
   }
 }
 
+/** Origines dont l'utilisateur s'est déconnecté lui-même : pas de reconnexion automatique avant qu'il ne se reconnecte. */
+const loggedOut = new Set<string>();
+
 /** Ouvre la session de `origin` ; `null` si elle est ouverte, sinon le motif de l'échec. */
 async function openSession(origin: string, readToken: () => Promise<string | null>, online: boolean): Promise<string | null> {
   const a = authApi(origin);
+  if (loggedOut.has(origin)) {
+    if (!(await a.whoami())?.authenticated) return "déconnecté volontairement";
+    loggedOut.delete(origin);
+  }
   const r = await autoLogin({ readToken, whoami: a.whoami, login: a.login, sleep: (ms) => new Promise((res) => setTimeout(res, ms)) }, online ? 1 : 6);
   if (!r.ok) {
     console.error(`[boby] connexion automatique impossible : ${r.reason}`);
@@ -325,7 +334,11 @@ async function keepSession(): Promise<void> {
       const pending = memTokens.get(origin);
       if (pending) saveToken(origin, pending); // écriture ratée plus tôt : on réessaie sans refaire tourner le jeton
     }
-    if (who.authenticated) return await rotateToken(origin, online);
+    if (who.authenticated) {
+      loggedOut.delete(origin);
+      return await rotateToken(origin, online);
+    }
+    if (loggedOut.has(origin)) return;
     if (online && !(await readSavedToken(origin))) return;
     const reason = await openSession(origin, online ? () => readSavedToken(origin) : readLocalToken, online);
     if (reason !== null) {
@@ -661,12 +674,22 @@ function wireIpc(): void {
   });
   ipcMain.handle("boby:token-info", (e) => (fromLocalPage(e, "token.html") ? tokenMessage : null));
   ipcMain.handle("boby:token-submit", async (e, raw: unknown) => {
-    if (!fromLocalPage(e, "token.html") || !target || target.origin !== tokenOrigin) return "Action refusée.";
+    if (!fromLocalPage(e, "token.html")) return "Action refusée.";
     const token = typeof raw === "string" ? raw.trim() : "";
     if (token.length < 8 || token.length > 512) return "Ce jeton n'a pas la bonne forme.";
-    const status = await authApi(target.origin).login(token);
-    if (status !== 200) return status === 401 ? "Ce jeton n'est pas accepté (ou il a expiré)." : status === 429 ? "Trop de tentatives : réessaie dans quelques minutes." : `boby ne répond pas (${reasonOf(status)}).`;
-    if (!saveToken(target.origin, token)) notice("Jeton non enregistré", "Connecté, mais le jeton n'a pas pu être gardé chiffré : il sera redemandé au prochain lancement.");
+    const r = await submitToken(
+      {
+        // La cible, la fenêtre de saisie et l'origine demandée doivent rester les mêmes pendant tout l'envoi.
+        origin: () => (target && tokenOrigin === target.origin && tokenWindow && !tokenWindow.isDestroyed() ? tokenOrigin : null),
+        login: (origin, t) => authApi(origin).login(t),
+        save: saveToken,
+      },
+      token,
+    );
+    if (r.kind === "abandon") return "Action abandonnée : la cible a changé.";
+    if (r.kind === "refus") return r.status === 401 ? "Ce jeton n'est pas accepté (ou il a expiré)." : r.status === 429 ? "Trop de tentatives : réessaie dans quelques minutes." : `boby ne répond pas (${reasonOf(r.status)}).`;
+    if (target) loggedOut.delete(target.origin);
+    if (!r.stored) notice("Jeton non enregistré", "Connecté, mais le jeton n'a pas pu être gardé chiffré : il sera redemandé au prochain lancement.");
     tokenWindow?.close();
     openTarget();
     return null;
@@ -893,6 +916,10 @@ if (!app.requestSingleInstanceLock()) {
     target = parseTargetConfig(readJson("target.json"));
     servePages();
     hardenSession();
+    session.defaultSession.webRequest.onCompleted({ urls: ["*://*/api/auth/logout"] }, (d) => {
+      const o = logoutOrigin(d.method, d.url, d.statusCode);
+      if (o) loggedOut.add(o);
+    });
     wireIpc();
     settings = parseSettings(readJson("settings.json"));
     shortcutOk = registerQuickEntry(globalShortcut, settings.shortcut, toggleQuickEntry);

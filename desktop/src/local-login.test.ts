@@ -75,3 +75,54 @@ test("rotation refusée ou jeton non enregistré : échec avec motif, sans le je
   assert.equal(r.kind, "echec");
   assert.ok(!JSON.stringify(r).includes("secret"));
 });
+
+import { logoutOrigin, singleFlight, submitToken } from "./local-login.ts";
+
+test("saisie du jeton : l'origine est figée avant l'attente, un changement de cible abandonne sans rien enregistrer", async () => {
+  let current: string | null = "https://myboby.org";
+  const saved: string[] = [];
+  const posted: string[] = [];
+  const deps = {
+    origin: () => current,
+    login: async (o: string, t: string) => (posted.push(`${o}|${t}`), current = "http://127.0.0.1:8787", 200),
+    save: (o: string, t: string) => (saved.push(`${o}|${t}`), true),
+  };
+  const r = await submitToken(deps, "jeton-assez-long");
+  assert.notEqual(r.kind, "ok");
+  assert.deepEqual(posted, ["https://myboby.org|jeton-assez-long"]);
+  assert.deepEqual(saved, []);
+});
+
+test("saisie du jeton : cible stable, enregistré pour l'origine d'envoi", async () => {
+  const saved: string[] = [];
+  const r = await submitToken({ origin: () => "https://myboby.org", login: async () => 200, save: (o, t) => (saved.push(`${o}|${t}`), true) }, "jeton-assez-long");
+  assert.deepEqual(r, { kind: "ok", stored: true });
+  assert.deepEqual(saved, ["https://myboby.org|jeton-assez-long"]);
+});
+
+test("déconnexion volontaire : seule une déconnexion réussie (POST 200) est reconnue", () => {
+  assert.equal(logoutOrigin("POST", "https://myboby.org/api/auth/logout", 200), "https://myboby.org");
+  assert.equal(logoutOrigin("POST", "https://myboby.org/api/auth/logout", 500), null);
+  assert.equal(logoutOrigin("GET", "https://myboby.org/api/auth/logout", 200), null);
+  assert.equal(logoutOrigin("POST", "https://myboby.org/api/auth/login", 200), null);
+  assert.equal(logoutOrigin("POST", "pas une url", 200), null);
+});
+
+test("une seule rotation en cours par origine", async () => {
+  const flight = singleFlight<string>();
+  let runs = 0;
+  let release = (): void => {};
+  const gate = new Promise<void>((r) => (release = r));
+  const work = async (): Promise<void> => {
+    runs++;
+    await gate;
+  };
+  const a = flight("o1", work);
+  const b = flight("o1", work);
+  const c = flight("o2", work);
+  release();
+  await Promise.all([a, b, c]);
+  assert.equal(runs, 2);
+  await flight("o1", work);
+  assert.equal(runs, 3, "libérée après la fin");
+});

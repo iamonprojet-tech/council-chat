@@ -73,3 +73,40 @@ export const ROTATE_NOTICE = {
   title: "Renouvellement du jeton impossible",
   body: "Le jeton d'accès arrive à expiration et n'a pas pu être renouvelé automatiquement. Sur le serveur : npm run rotate-token, puis saisis le nouveau jeton dans boby.",
 };
+
+export interface SubmitDeps {
+  /** Origine de la cible courante, ou `null` si la fenêtre de saisie ne correspond plus à rien. */
+  origin(): string | null;
+  login(origin: string, token: string): Promise<number>;
+  save(origin: string, token: string): boolean;
+}
+
+/** Saisie du jeton : l'origine est figée avant la première attente ; si la cible change entre-temps, rien n'est enregistré. */
+export async function submitToken(deps: SubmitDeps, token: string): Promise<{ kind: "ok"; stored: boolean } | { kind: "refus"; status: number } | { kind: "abandon" }> {
+  const origin = deps.origin();
+  if (!origin) return { kind: "abandon" };
+  const status = await deps.login(origin, token);
+  if (status !== 200) return { kind: "refus", status };
+  if (deps.origin() !== origin) return { kind: "abandon" };
+  return { kind: "ok", stored: deps.save(origin, token) };
+}
+
+/** Origine d'une déconnexion volontaire réussie (POST /api/auth/logout → 200), sinon `null`. */
+export function logoutOrigin(method: string, url: string, status: number): string | null {
+  try {
+    const u = new URL(url);
+    return method === "POST" && status === 200 && u.pathname === "/api/auth/logout" ? u.origin : null;
+  } catch {
+    return null;
+  }
+}
+
+/** Une seule exécution à la fois par clé : les appels concurrents partagent la même promesse. */
+export function singleFlight<K>(): (key: K, fn: () => Promise<void>) => Promise<void> {
+  const running = new Map<K, Promise<void>>();
+  return (key, fn) => {
+    const p = running.get(key) ?? fn().finally(() => running.delete(key));
+    running.set(key, p);
+    return p;
+  };
+}

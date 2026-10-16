@@ -167,4 +167,18 @@ describe("app Mac : connexion automatique à boby sur ce Mac", { concurrency: 1 
     assert.ok(!saved.includes(Buffer.from(token)), "jeton chiffré, pas en clair");
     assert.ok(readdirSync(userData).includes("jeton-127.0.0.1.bin"));
   });
+
+  it("déconnexion volontaire : l'app ne rouvre pas la session toute seule", { timeout: 240_000 }, async () => {
+    await launch({ ownServer: true });
+    const main = await mainPage();
+    await main.locator(".bclaude__top, .v2-side__top").first().waitFor({ timeout: 90_000 });
+    const r = await main.evaluate(async () => (await fetch("/api/auth/logout", { method: "POST", credentials: "same-origin" })).status);
+    assert.equal(r, 200);
+    for (let i = 0; i < 4; i++) {
+      await new Promise((res) => setTimeout(res, 3000));
+      await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows().forEach((w) => w.emit("focus")));
+    }
+    const signedIn = await app.evaluate(async ({ session }) => (await (await session.defaultSession.fetch("http://127.0.0.1:8787/api/auth/whoami", { credentials: "include" })).json()).authenticated);
+    assert.equal(signedIn, false);
+  });
 });
