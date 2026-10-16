@@ -23,6 +23,8 @@ interface DecisionCardProps {
   onOption?: (option: string) => void;
   primary: string | null; // `null` : rien ne se décide ici
   primaryDisabled?: boolean;
+  /** Repliée : on ne décide qu'après avoir vu le détail (ce qui partira réellement). */
+  mustSee?: boolean;
   onPrimary: () => void;
   onDeny?: () => void;
   busy?: boolean;
@@ -35,12 +37,15 @@ interface DecisionCardProps {
 export function DecisionCard(p: DecisionCardProps) {
   const options = p.options ?? [];
   const [open, setOpen] = useState(!p.folded);
+  // Une action ne s'approuve pas sans que ses arguments, son plan ou son texte soient à l'écran.
+  const locked = p.mustSee === true && !open;
+  const primaryDisabled = p.primaryDisabled || locked;
   const onKeyDown = (event: KeyboardEvent<HTMLElement>) => {
     const k = cardKey(event.key, (event.target as HTMLElement).tagName, event.metaKey || event.ctrlKey, p.onOption ? options.length : 0);
     if (!k || p.busy) return;
     event.preventDefault();
     if (k.kind === "option") p.onOption?.(options[k.index]);
-    else if (p.primary && !p.primaryDisabled && !p.footer) p.onPrimary(); // confirmation affichée : Entrée ne décide pas
+    else if (p.primary && !primaryDisabled && !p.footer) p.onPrimary(); // confirmation affichée : Entrée ne décide pas
   };
   return (
     <section
@@ -76,10 +81,10 @@ export function DecisionCard(p: DecisionCardProps) {
       {p.footer ?? (
         <div className="flex flex-wrap items-center justify-end gap-2">
           {p.extra}
-          {p.note && <span className="mr-auto text-meta text-ink-3 order-first">{p.note}</span>}
+          {(locked || p.note) && <span className="mr-auto text-meta text-ink-3 order-first">{locked ? "Voyez le détail avant de décider." : p.note}</span>}
           {p.onDeny && <Button disabled={p.busy} onClick={p.onDeny} type="button" variant="quiet">Refuser</Button>}
           {p.primary && (
-            <Button disabled={p.primaryDisabled} loading={p.busy} onClick={p.onPrimary} type="button" variant="primary">
+            <Button disabled={primaryDisabled} loading={p.busy} onClick={p.onPrimary} type="button" variant="primary">
               {p.primary}<Kbd className="border-on-accent/40 text-on-accent">↵</Kbd>
             </Button>
           )}

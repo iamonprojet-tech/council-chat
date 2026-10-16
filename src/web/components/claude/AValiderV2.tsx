@@ -800,6 +800,8 @@ export function AValiderV2({ onOpen, stack = false }: AValiderV2Props): React.Re
       note={hourText(note)}
       error={actionErr}
       folded={stack}
+      // Accueil : une action (pas une question, dont tout est déjà à l'écran) ne s'approuve qu'une fois son détail ouvert.
+      mustSee={stack && current.kind !== "question"}
       extra={<>
         {current.target && <Button variant="quiet" onClick={() => onOpen(current.target as DayTarget)}><ArrowUpRight aria-hidden="true" />Ouvrir</Button>}
         {canTakeOver(current.kind) && <Button variant="quiet" disabled={busy} onClick={() => setConfirmTake(true)}><Hand aria-hidden="true" />Je le fais moi-même</Button>}

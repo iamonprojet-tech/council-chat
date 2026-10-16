@@ -118,6 +118,13 @@ describe("interface v3 : carte de décision", () => {
         await card(page).getByRole("button", { name: "Suivante" }).click();
         await card(page).getByRole("heading", { name: RUNS[t] }).waitFor();
       }
+      // Repliée, l'action ne s'approuve pas : ni le bouton ni Entrée, tant que le détail n'est pas ouvert.
+      assert.equal(await card(page).getByRole("button", { name: /^Approuver/ }).isDisabled(), true);
+      await card(page).focus();
+      await page.keyboard.press("Enter");
+      await page.waitForTimeout(300);
+      assert.equal(sent.posts.length, 0, "rien ne part sans le détail");
+      await card(page).getByRole("button", { name: "Voir le détail" }).click();
       await card(page).getByRole("button", { name: /^Approuver/ }).waitFor(); // détail lu : Entrée peut décider
       await card(page).focus();
       await page.keyboard.press("Enter");
@@ -146,6 +153,7 @@ describe("interface v3 : carte de décision", () => {
     const { ctx, page } = await openV3("Accueil", { width: 390, height: 844 });
     try {
       await card(page).getByRole("heading", { name: RUNS["dc-a"] }).waitFor();
+      await card(page).getByRole("button", { name: "Voir le détail" }).click();
       const go = card(page).getByRole("button", { name: /^Approuver/ });
       await go.waitFor();
       assert.equal(await inView(go), true, "Approuver visible sans défiler");
