@@ -36,8 +36,11 @@ test("fin d'action : attente 1,2 s, fondu 0,3 s, puis l'état suivant apparaît 
 });
 
 test("plus rien à dire : la bulle s'efface ; revient depuis son opacité", () => {
-  assert.equal(run(bubbleTo(up(), null, anim), LINGER_S + FADE_OUT_S + 0.05), HIDDEN_BUBBLE);
-  const half = run(bubbleTo(up(), null, anim), LINGER_S + FADE_OUT_S / 2);
+  const ended = { instant: false, after: true };
+  assert.equal(run(bubbleTo(up(), null, ended), LINGER_S + FADE_OUT_S + 0.05), HIDDEN_BUBBLE);
+  // Un état relu (pas une action) ne s'attarde pas : il s'efface tout de suite (point de contrôle 1).
+  assert.deepEqual([bubbleTo(up(), null, anim).state, run(bubbleTo(up(), null, anim), FADE_OUT_S + 0.05)], ["fading-out", HIDDEN_BUBBLE]);
+  const half = run(bubbleTo(up(), null, ended), LINGER_S + FADE_OUT_S / 2);
   const b = bubbleTo(half, A, anim);
   assert.equal(b.state, "fading-in");
   assert.ok(Math.abs(stepBubble(b, 0).alpha - half.alpha) < 0.02);

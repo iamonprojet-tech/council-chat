@@ -26,12 +26,16 @@ export const HIDDEN_BUBBLE: Bubble = { state: "hidden", content: null, next: nul
 const sameContent = (a: BubbleContent | null, b: BubbleContent | null): boolean => a === b || (!!a && !!b && a.text === b.text && a.icon === b.icon);
 
 /**
- * Nouveau contenu. `null` : plus rien à dire, la bulle s'attarde puis s'efface. `after` : le contenu
- * actuel s'attarde et s'efface d'abord (fin d'une action). `instant` : aucun fondu.
+ * Nouveau contenu. `null` : plus rien à dire, la bulle s'efface (après s'être attardée si `after`).
+ * `after` : le contenu actuel s'attarde et s'efface d'abord (fin d'une action). `instant` : aucun fondu.
  */
 export function bubbleTo(b: Bubble, c: BubbleContent | null, opts: { instant: boolean; after?: boolean }): Bubble {
   if (opts.instant) return c ? { ...HIDDEN_BUBBLE, state: "visible", content: c, alpha: 1 } : HIDDEN_BUBBLE;
-  if (c === null) return b.state === "visible" || b.state === "fading-in" ? { ...b, state: "lingering", t: 0, next: null } : { ...b, next: null };
+  if (c === null) {
+    if (b.state !== "visible" && b.state !== "fading-in") return { ...b, next: null };
+    // Fin d'une action : elle s'attarde ; un état relu s'efface tout de suite, depuis son opacité.
+    return opts.after ? { ...b, state: "lingering", t: 0, next: null } : { ...b, state: "fading-out", t: (1 - b.alpha) * FADE_OUT_S, next: null };
+  }
   if (b.state === "hidden") return { ...HIDDEN_BUBBLE, state: "fading-in", content: c };
   if (opts.after && b.state !== "fading-in") {
     if (sameContent(b.content, c)) return { ...b, state: "visible", t: 0, alpha: 1, next: null };
