@@ -16,6 +16,8 @@ const box = (locator) => locator.evaluate((e) => {
   return { top: r.top, bottom: r.bottom, left: r.left, right: r.right, radius: getComputedStyle(e).borderTopLeftRadius, padding: getComputedStyle(e).paddingTop };
 });
 const activeName = (page) => page.evaluate(() => document.activeElement?.textContent ?? "");
+// Radix rend le focus au tick suivant le retrait de la surcouche : on l'attend.
+const focusReturnsTo = (page, name) => page.waitForFunction((n) => document.activeElement?.textContent === n, name, { timeout: 2000 });
 // Entrées des surcouches (fondu + échelle 98 %) : on mesure une fois finies.
 const settle = (page) => page.waitForFunction(() => !document.getAnimations().some((a) => ["v3-pop-in", "v3-fade-in"].includes(a.animationName)));
 describe("interface v3 : primitives, partie B", () => {
@@ -37,7 +39,7 @@ describe("interface v3 : primitives, partie B", () => {
       assert.match(await activeName(page), /^Archiver/);
       await page.keyboard.press("Escape");
       await menu.waitFor({ state: "detached" });
-      assert.equal(await activeName(page), "Actions", "Échap rend le focus au bouton du menu");
+      await focusReturnsTo(page, "Actions");
 
       // Infobulle : rien au focus donné après un clic, la bulle au focus clavier.
       const tip = page.locator('[data-slot="tip"]:not([data-state="closed"])');
@@ -57,7 +59,7 @@ describe("interface v3 : primitives, partie B", () => {
       await page.getByRole("menu").waitFor();
       await page.keyboard.press("Escape");
       await page.getByRole("menu").waitFor({ state: "detached" });
-      assert.equal(await page.evaluate(() => document.activeElement.getAttribute("aria-label")), "Plus d'actions", "focus rendu au bouton-icône");
+      await page.waitForFunction(() => document.activeElement?.getAttribute("aria-label") === "Plus d'actions", null, { timeout: 2000 });
       await page.waitForTimeout(400);
       assert.equal(await tip.count(), 0, "pas d'infobulle après Échap");
 
@@ -107,7 +109,7 @@ describe("interface v3 : primitives, partie B", () => {
       await dialog.waitFor();
       await page.keyboard.press("Escape");
       await dialog.waitFor({ state: "detached" });
-      assert.equal(await activeName(page), "Archiver");
+      await focusReturnsTo(page, "Archiver");
       assert.equal(await page.getByTestId("reponse").textContent(), "Archivage annulé.");
 
       // Action qui réussit : « Envoyée » puis fermeture.
@@ -128,7 +130,7 @@ describe("interface v3 : primitives, partie B", () => {
       assert.equal(fond, `rgb(${[1, 3, 5].map((i) => parseInt(danger.slice(i, i + 2), 16)).join(", ")})`, `fond ${fond} / ${danger}`);
       assert.notEqual(encre, fond);
       assert.equal(await dialog.count(), 1);
-      assert.equal(await activeName(page), "Supprimer");
+      await focusReturnsTo(page, "Supprimer");
       await page.keyboard.press("Escape");
       await dialog.waitFor({ state: "detached" });
     } finally {
