@@ -5759,3 +5759,7 @@ Bibi répond oui aux 11 questions de la spec 020 « IA embarquée » (llama.cpp 
 ## Session 16-octobre : historique vivant (vague 1.4c, PR #316)
 
 - Branche `feat/ui-v3-historique-20261015`. « En cours · N » et « Terminées, non lues · N » en tête de la liste des discussions (partition reprise de LibreChat running.ts, MIT) ; correctif préexistant : le fil ouvert ne reçoit plus les messages d'une autre discussion. Pourquoi : LibreChat 12 du plan v3.
+
+## Session 16-octobre : sélecteur d'IA et équipes (vague 1.4b, PR #317)
+
+- Branche `feat/ui-v3-equipes-20261015`. Récapitulatif « mode · IA · coût » du composer, sélecteur d'IA à recherche (⌘⇧M), équipes enregistrées dans le navigateur appliquées en deux gestes. Pourquoi : SYSTEME v3 §1.2 (changer d'équipe en deux gestes), §5.15.
