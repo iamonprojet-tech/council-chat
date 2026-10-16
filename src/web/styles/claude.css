@@ -2525,3 +2525,7 @@ body:has(.bclaude--v2) .pwa-bar { bottom: calc(var(--boby-terminal-h, 32px) + 28
 
 /* Réponse pas encore commencée : l'IA est nommée au-dessus, on dit qu'elle réfléchit. */
 .msg__waiting { margin-left: 6px; font-size: 13px; color: var(--ink-3, #8a8379); font-style: italic; }
+
+/* Fichiers joints au prochain message. */
+.v2-chip { display: inline-flex; align-items: center; gap: 6px; padding: 2px 8px; border: 1px solid var(--line, #d9d4cc); border-radius: 999px; font-size: 12px; }
+.v2-chip button { border: 0; background: transparent; cursor: pointer; color: inherit; padding: 0 2px; }

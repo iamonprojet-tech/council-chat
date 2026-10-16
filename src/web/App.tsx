@@ -62,6 +62,7 @@ import { Statusbar } from "./components/Statusbar.tsx";
 import { CommandCenter } from "./components/CommandCenter.tsx";
 import { playSuccessSound, playErrorSound, playCooldownSound } from "./lib/sounds.ts";
 import { useUIStore } from "./store/uiStore.ts";
+import { takePendingFileIds } from "./lib/pending_files.ts";
 import { modelsForSend, useModelStore } from "./store/modelStore.ts";
 import { ClaudeShell } from "./components/claude/ClaudeShell.tsx";
 import { HALT_ALL } from "./components/claude/ShellV3.tsx";
@@ -1014,6 +1015,8 @@ export function App(): React.ReactElement {
       participantIds: ids,
       judgeId: (!over || ids.includes(judge) ? judge : "") || ids[0],
     };
+    const fileIds = takePendingFileIds(target);
+    if (fileIds.length > 0) payload.fileIds = fileIds;
     const chosenModels = modelsForSend(useModelStore.getState().models, connectors, ids);
     if (chosenModels) payload.models = chosenModels;
     if (turnMode === "discussion") {

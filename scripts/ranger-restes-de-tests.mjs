@@ -27,7 +27,7 @@ if (!dbPath) { console.error("Indiquez --db /chemin/council.sqlite"); process.ex
 const appliquer = args.includes("--appliquer");
 const annuler = args.includes("--annuler");
 
-const P1 = /^test-memory|^inject-proj|^Eval run|^PR\d+[ -]|^PostMerge|smoke|^FooDup$|^x$|^AUDIT-[0-9a-f-]{36}$|^Qualification production |^Engine — (Test de bout en bout|MISSION PROJET DE TEST|Crée un fichier .*à la racine)/i;
+const P1 = /^test-memory|^inject-proj|^Eval run|^PR\d+[ -]|^PostMerge|smoke|^FooDup$|^x$|_E2E|^AUDIT-[0-9a-f-]{36}$|^Qualification production |^Engine — (Test de bout en bout|MISSION PROJET DE TEST|Crée un fichier .*à la racine)/i;
 const JOURNAL = "rangement_tests_journal";
 const now = new Date().toISOString();
 const db = new DatabaseSync(dbPath);

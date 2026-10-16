@@ -50,4 +50,18 @@ describe("audit 2026-10-16", () => {
       await page.getByText(/Claude : (Répond|Ne répond pas)/).waitFor({ timeout: 30_000 });
     } finally { await ctx.close(); }
   });
+
+  it("Joindre un document de l'ordinateur : le fichier est déposé, visible, retirable", async () => {
+    const { ctx, page } = await harness.newPage();
+    try {
+      await feature(page, "ui.v2.enabled", true);
+      await page.goto(`${harness.baseUrl}/`, { waitUntil: "networkidle" });
+      await page.getByRole("button", { name: /^Discuter/ }).first().click();
+      await page.getByRole("button", { name: "Joindre un document depuis cet ordinateur" }).waitFor();
+      await page.locator("input[type=file]").setInputFiles({ name: "devis.txt", mimeType: "text/plain", buffer: Buffer.from("Total 4200 euros\n") });
+      await page.getByText("devis.txt").first().waitFor({ timeout: 15_000 });
+      await page.getByRole("button", { name: "Retirer devis.txt" }).click();
+      await page.getByText("devis.txt").first().waitFor({ state: "detached", timeout: 15_000 });
+    } finally { await ctx.close(); }
+  });
 });

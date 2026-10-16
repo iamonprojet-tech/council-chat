@@ -71,3 +71,8 @@ test("pause : la raison en clair, le code seulement en détail technique ; l'heu
   assert.equal(pausedUntilNote("Claude", new Date(2026, 9, 15, 16, 53, 7).getTime()), "Claude est en pause jusqu'à 16 h 53.");
   assert.equal(pausedUntilNote("Claude", new Date(2026, 9, 15, 9, 5).getTime()), "Claude est en pause jusqu'à 9 h 05.");
 });
+
+test("« n'est pas authentifié » (Codex) est reconnu comme une déconnexion, avec l'action", () => {
+  const m = explainConnectorError({ id: "codex", displayName: "Codex", kind: "cli" }, new Error("Codex n'est pas authentifié côté serveur."));
+  assert.match(m, /n'est pas connecté à votre compte/);
+});

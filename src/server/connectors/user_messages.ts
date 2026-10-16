@@ -6,7 +6,7 @@ import { CliNotFoundError, CliTimeoutError } from "./process.ts";
 import type { CooldownError } from "./types.ts";
 
 /** Refus d'authentification reconnu dans un message d'erreur (CLI ou HTTP 401). */
-export const AUTH_FAILURE_RE = /\b(?:401|unauthori[sz]ed|unauthenticated|not logged in|not signed in|pas authentifié|login required|authentication failed|invalid_grant|session (?:expired|revoked)|credentials? (?:expired|revoked))\b/iu;
+export const AUTH_FAILURE_RE = /\b(?:401|unauthori[sz]ed|unauthenticated|not logged in|not signed in|login required|authentication failed|invalid_grant|session (?:expired|revoked)|credentials? (?:expired|revoked))\b|pas authentifié/iu;
 
 // Commandes vérifiées le 13 octobre 2026 (`--help` de claude 2.1.296,
 // codex-cli 0.162.1, kimi 0.29.1, grok 1.0.13). `agy` n'a pas de commande

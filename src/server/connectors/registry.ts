@@ -9,6 +9,7 @@ import type { Connector, ConnectorInfo, HealthStatus } from "./types.ts";
 import { MockConnector } from "./mock.ts";
 import { AUTH_FAILURE_RE, explainConnectorError } from "./user_messages.ts";
 import { MODEL_CATALOG } from "./model_catalog.ts";
+import { readsAttachmentSafely } from "../conversation_files.ts";
 import { ClaudeCliConnector } from "./claude-cli.ts";
 import { CodexCliConnector } from "./codex-cli.ts";
 import { advanceCodexAuthEpoch, codexAuthEpoch, codexAuthFileStamp } from "./codex_auth_epoch.ts";
@@ -746,6 +747,7 @@ export async function connectorInfo(
       health.failed !== true && getCooldown(c.id) === 0 && getBreakerState(c.id).state === "closed",
     hideFromCouncil: c.hideFromCouncil === true,
     models: MODEL_CATALOG[c.id],
+    reads_attachments: readsAttachmentSafely(c),
     health,
   };
 }
