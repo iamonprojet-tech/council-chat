@@ -30,8 +30,8 @@ export interface TileDraw { gid: number; x: number; y: number }
 export const TILE_LAYERS: ReadonlyArray<ReadonlyArray<TileDraw>> = LAYERS.filter((l) => l.type === "tilelayer").map((l) =>
   (l.data ?? []).flatMap((gid, i) => (gid ? [{ gid, x: (i % (l.width ?? 1)) * TILE, y: Math.floor(i / (l.width ?? 1)) * TILE }] : [])));
 
-/** Mobilier, dans l'ordre de dessin de la carte. */
-export const FURNITURE: ReadonlyArray<TileDraw & { name: string }> = group("mobilier").map((o) => ({ name: o.name, gid: o.gid ?? 0, x: o.x, y: o.y - o.height }));
+/** Mobilier, dans l'ordre de dessin de la carte (w, h : taille du bloc posé). */
+export const FURNITURE: ReadonlyArray<TileDraw & { name: string; w: number; h: number }> = group("mobilier").map((o) => ({ name: o.name, gid: o.gid ?? 0, x: o.x, y: o.y - o.height, w: o.width, h: o.height }));
 
 /** Ce qui bloque la marche : murs et meubles, [x, y, largeur, hauteur] en px de scène. */
 export const SOLIDS: ReadonlyArray<readonly [number, number, number, number]> = group("collision").map((o) => [o.x, o.y, o.width, o.height] as const);

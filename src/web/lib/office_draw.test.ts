@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { test } from "node:test";
+import { test, type TestContext } from "node:test";
 import { drawScene, pixelScale, sceneCache, sceneFps, type Ctx, type DrawAgent, type SceneCache, type SceneConfig } from "./office_draw.ts";
 import { person } from "./pixel_avatars.ts";
 
@@ -72,8 +72,12 @@ const agent = (over: Partial<DrawAgent> = {}): DrawAgent => ({
   id: "claude", color: "#B8862E", sprite: (p, f) => person("claude", p, f), x: 58, y: 220, pose: "back", frame: 4, h: 18,
   chairBack: true, mug: false, hourglass: false, selected: false, dim: false, ...over,
 });
+/** Heure de Paris figée (le moment du jour vient de l'horloge) : 13 h, 23 h, 8 h 20 et 19 h le 16 octobre ; Halloween la nuit. */
+const DAY = "2026-10-16T13:00:00+02:00", NIGHT = "2026-10-16T23:00:00+02:00", DAWN = "2026-10-16T08:20:00+02:00", DUSK = "2026-10-16T19:00:00+02:00";
+const HALLOWEEN_NIGHT = "2026-10-28T22:00:00+01:00";
+const at = (t: TestContext, iso: string): void => t.mock.timers.enable({ apis: ["Date"], now: Date.parse(iso) });
 const cfg = (over: Partial<SceneConfig> = {}): SceneConfig => ({
-  night: false, season: null, screens: ["doc", null, null, null, null, null], occupied: [0], meetSouth: [], printing: null, agents: [agent()], ...over,
+  season: null, screens: ["doc", null, null, null, null, null], occupied: [0], meetSouth: [], printing: null, agents: [agent()], ...over,
 });
 /** Le scénario du labo : deux IA au travail, une à votre porte, une en pause café, une en réunion, vous. */
 const lab = (over: Partial<SceneConfig> = {}): SceneConfig => cfg({
@@ -90,26 +94,67 @@ const lab = (over: Partial<SceneConfig> = {}): SceneConfig => cfg({
   ...over,
 });
 
-test("jour : pièces, mobilier et personnages, sans voile du soir", () => {
+test("jour : pièces, mobilier et personnages, ni voile, ni lueur, ni dégradé", (t) => {
+  at(t, DAY);
   const main = new Fake();
   const c = cache();
   const out = frame(main, c, cfg(), 1000);
   assert.ok((out.match(/[RT]-?\d/g) ?? []).length > 1000, "carte du bureau : tuiles et rectangles");
   assert.equal(c.veil, null);
+  assert.equal(c.glow, null);
+  assert.ok(!out.includes("G") && !out.includes("#ffe2ad"), "lampes éteintes, aucun dégradé");
+  assert.ok(!out.includes("|soft-light|") && !out.includes("|lighter|"));
   assert.equal(main.imageSmoothingEnabled, false);
   assert.match(out, /#C9963E/, "le haut de Claude est dessiné");
   assert.equal(main.globalCompositeOperation, "source-over");
 });
 
-test("soir : un voile hors écran, lumières des lampes et des écrans allumés", () => {
-  const c = cache();
-  const out = frame(new Fake(), c, cfg({ night: true }), null);
-  assert.ok(c.veil !== null && (c.veil.layer.ctx as unknown as Fake).ops.length > 7);
-  assert.ok(out.includes("rgba(16,14,28,0.7)"), "voile recopié");
-  assert.ok(out.includes("#ffe2ad"), "suspensions allumées");
+test("nuit, aube, crépuscule : voile propre au moment, percé et éclairé d'anneaux quantifiés, sans dégradé", (t) => {
+  for (const [iso, veil] of [[NIGHT, "rgba(16,14,28,0.7)"], [DAWN, "rgba(120,70,90,0.18)"], [DUSK, "rgba(60,30,70,0.38)"]] as const) {
+    at(t, iso);
+    const c = cache();
+    const out = frame(new Fake(), c, cfg(), null);
+    const v = (c.veil?.layer.ctx as unknown as Fake).ops.join("\n");
+    assert.ok(out.includes(veil), `voile recopié (${iso})`);
+    assert.ok((v.match(/rgba\(0,0,0,0\.25\)\|1\|destination-out/g) ?? []).length >= 6 * 10, "trouées en 6 anneaux par source");
+    assert.ok(!out.includes("G"), "aucun dégradé : chaque anneau a une seule opacité");
+    assert.ok(out.includes("#ffe2ad"), "suspensions allumées");
+    t.mock.timers.reset();
+  }
 });
 
-test("saisons, accessoires d'état, sélection et silhouette inconnue", () => {
+test("calque lumière : refait au changement de moment seulement, pas à chaque image ni à chaque tranche identique", (t) => {
+  at(t, NIGHT);
+  const c = cache();
+  const main = new Fake();
+  frame(main, c, lab({ season: "noel" }), 1000);
+  const veil = c.veil?.layer.ctx as unknown as Fake;
+  const calls = veil.calls;
+  frame(main, c, lab({ season: "noel" }), 1700);
+  t.mock.timers.setTime(Date.parse(NIGHT) + 15 * 60_000);
+  frame(main, c, lab({ season: "noel" }), 2400);
+  assert.equal(veil.calls, calls, "même moment : calque gardé");
+  t.mock.timers.setTime(Date.parse("2026-10-17T08:15:00+02:00"));
+  frame(main, c, lab({ season: "noel" }), 3100);
+  assert.ok(veil.calls > calls, "l'aube arrive : calque refait");
+});
+
+test("lanternes d'Halloween : allumées hors du jour, leur lueur scintille ; figées sans animation ; éteintes le jour, sans image", (t) => {
+  at(t, HALLOWEEN_NIGHT);
+  const glow = (out: string): string[] => out.split("\n").filter((o) => o.includes("rgba(255,150,60,0.1)"));
+  const seen = new Set<string>();
+  for (let ms = 0; ms < 3_000; ms += 83) seen.add(glow(frame(new Fake(), cache(), cfg({ season: "halloween" }), ms)).join());
+  assert.ok(seen.size > 1, "l'intensité change avec le temps");
+  assert.ok(glow(frame(new Fake(), cache(), cfg({ season: "halloween" }), null)).length >= 4, "mouvement réduit : lueur fixe");
+  t.mock.timers.setTime(Date.parse("2026-10-28T13:00:00+01:00"));
+  const main = new Fake();
+  const c = cache();
+  assert.equal(glow(frame(main, c, cfg({ season: "halloween", screens: [null, null, null, null, null, null] }), 1000)).length, 0);
+  assert.equal(frame(main, c, cfg({ season: "halloween", screens: [null, null, null, null, null, null] }), 1500), "", "le jour, rien ne scintille : aucune image");
+});
+
+test("saisons, accessoires d'état, sélection et silhouette inconnue", (t) => {
+  at(t, DAY);
   const draw = (over: Partial<SceneConfig>, t: number | null): string => frame(new Fake(), cache(), cfg(over), t);
   assert.ok(draw({ season: "halloween" }, 0).includes("#e07b2a") && !draw({}, 0).includes("#e07b2a"));
   assert.ok(draw({ season: "noel" }, null).includes("#2f6b3a"));
@@ -121,39 +166,44 @@ test("saisons, accessoires d'état, sélection et silhouette inconnue", () => {
   assert.ok(!draw(mug, null).includes("rgba(255,255,255,.8)") && draw(mug, 900).includes("rgba(255,255,255,.8)"), "vapeur seulement animée");
 });
 
-test("le cache ne change jamais l'image : chaque image égale un rendu sans cache", () => {
-  const steps: Array<[SceneConfig, number | null]> = [
+test("le cache ne change jamais l'image : chaque image égale un rendu sans cache", (t) => {
+  at(t, DAY);
+  const steps: Array<[SceneConfig, number | null, string?]> = [
     [lab(), 1000], [lab(), 1000], [lab(), 1100], [lab(), 1300], [lab(), 1900],
     [lab({ screens: [null, null, null, "doc", null, null] }), 1950], [lab({ screens: [null, null, null, "doc", null, null], occupied: [2, 3] }), 2000],
     [lab({ screens: [null, null, null, "doc", null, null], occupied: [2, 3], meetSouth: [] }), 2000],
-    [lab({ night: true }), 2100], [lab({ night: true }), 2600], [lab({ night: true, season: "halloween" }), 2700],
+    [lab(), 2100, NIGHT], [lab(), 2600, NIGHT], [lab({ season: "halloween" }), 2700, HALLOWEEN_NIGHT], [lab({ season: "halloween" }), 3300, HALLOWEEN_NIGHT],
+    [lab(), 2800, DUSK], [lab(), 2900, DAY],
     [lab({ season: "noel" }), 3000], [lab({ season: "noel" }), 3600], [lab({ season: "noel" }), 3700],
     [lab({ agents: lab().agents.map((a, i) => (i === 0 ? { ...a, selected: true } : i === 1 ? { ...a, dim: true } : a)) }), 4000],
     [lab({ agents: lab().agents.map((a) => (a.id === "codex" ? { ...a, selected: true } : a)) }), 4000],
     [lab({ agents: lab().agents.map((a) => (a.id.startsWith("vous") ? { ...a, id: "vous:{\"hair\":2}", sprite: (p, f) => person("kimi", p, f) } : a)) }), 4000],
     [lab({ agents: lab().agents.map((a) => (a.id === "kimi" ? { ...a, x: 120.4, y: 262, pose: "front", frame: 1, h: 24, chairBack: false } : a)) }), 4030],
-    [lab(), null], [lab(), null], [lab({ night: true }), null],
+    [lab(), null], [lab(), null], [lab(), null, NIGHT], [lab({ season: "halloween" }), null, HALLOWEEN_NIGHT],
   ];
   const main = new Fake();
   const c = cache();
   let shown = "";
-  for (const [i, [config, t]] of steps.entries()) {
-    const got = frame(main, c, config, t);
+  for (const [i, [config, ms, iso]] of steps.entries()) {
+    t.mock.timers.setTime(Date.parse(iso ?? DAY));
+    const got = frame(main, c, config, ms);
     if (got) shown = got;
-    assert.equal(shown, frame(new Fake(), cache(), config, t), `image ${i}`);
+    assert.equal(shown, frame(new Fake(), cache(), config, ms), `image ${i}`);
   }
 });
 
-test("par image : au plus 300 appels de dessin, fond pré-rendu une seule fois, rien si rien ne change", () => {
+test("par image : au plus 300 appels de dessin, fond pré-rendu une seule fois, rien si rien ne change", (t) => {
+  at(t, DAY);
   const main = new Fake();
   const c = cache();
   frame(main, c, lab(), 1000);
   const bg = c.bg?.layer.ctx as unknown as Fake;
   assert.ok(bg.calls > 1000, `fond : ${bg.calls} tuiles et rectangles`);
   const unknown = lab({ agents: lab().agents.map((a) => ({ ...a, dim: true })) });
-  for (const [config, t] of [[lab(), 1300], [unknown, 1350], [lab({ night: true }), 1400], [lab({ season: "noel" }), 2000]] as const) {
+  for (const [config, ms, iso] of [[lab(), 1300, DAY], [unknown, 1350, DAY], [lab(), 1400, NIGHT], [lab({ season: "halloween" }), 1450, HALLOWEEN_NIGHT], [lab({ season: "noel" }), 2000, DAY]] as const) {
+    t.mock.timers.setTime(Date.parse(iso));
     const before = main.calls;
-    frame(main, c, config, t);
+    frame(main, c, config, ms);
     assert.ok(main.calls - before <= 300, `${main.calls - before} appels`);
   }
   const before = main.calls;

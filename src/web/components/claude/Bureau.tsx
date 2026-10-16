@@ -14,6 +14,7 @@ import { AIAvatar } from "../PixelAvatar.tsx";
 import { LOOKS, person, portrait, runs, type Grid, type LookKey } from "../../lib/pixel_avatars.ts";
 import { avatarFigure, avatarPortrait, loadAvatar, randomAvatar, saveAvatar, HAIRS, SKINS, STYLES, TOPS, YOU_COLOR, type UserAvatar } from "../../lib/user_avatar.ts";
 import { CHEF_SPOT, PRINT_MS, SEASON_LABEL, assignSpots, isDelivery, isWalking, moveTo, pct, poseAt, seasonOf, spriteBox, SCENE_H, SCENE_W, type Motion, type Place, type Spot } from "../../lib/office_scene.ts";
+import { dayPhase, lanternsLit } from "../../lib/office_light.ts";
 import { drawScene, pixelScale, sceneCache, sceneFps, type DrawAgent, type MakeLayer, type SceneCache, type SceneConfig } from "../../lib/office_draw.ts";
 import {
   EMPTY_LIVE, deriveBureau, liveMessages, missingRuns, parseAgentic, parseAgenticOne, parseConnectors, parseDay, parseEngine, parseQuotas, parseWorkflows, recentConversations, reduceLive,
@@ -49,21 +50,6 @@ function useMedia(query: string): boolean {
     return () => mq.removeEventListener("change", sync);
   }, [query]);
   return on;
-}
-
-/** Thème sombre du shell (classe `dark` sur `.bclaude`) : le bureau passe au soir. */
-function useDarkShell(ref: React.RefObject<HTMLElement | null>): boolean {
-  const [dark, setDark] = useState(false);
-  useEffect(() => {
-    const shell = ref.current ? ref.current.closest(".bclaude") : null;
-    if (!shell) return;
-    const sync = (): void => setDark(shell.classList.contains("dark"));
-    sync();
-    const mo = new MutationObserver(sync);
-    mo.observe(shell, { attributes: true, attributeFilter: ["class"] });
-    return () => mo.disconnect();
-  }, [ref]);
-  return dark;
 }
 
 const settle = <T,>(p: Promise<unknown>, parse: (r: unknown) => T | null): Promise<T | null> => p.then(parse, () => null);
@@ -186,7 +172,6 @@ function Face({ look, connectorId }: FaceProps): React.ReactElement {
 interface SceneProps {
   view: BureauView;
   avatar: UserAvatar;
-  night: boolean;
   season: SceneConfig["season"];
   frozen: boolean;
   selected: string | null;
@@ -245,7 +230,7 @@ function OfficeScene(props: SceneProps): React.ReactElement {
   });
 
   // Boucle unique : une image à chaque changement d'état, puis 30 images/s en marche, 12 pour ce qui
-  // bouge de soi-même (frappe, vapeur du café, guirlande de Noël), 0 sinon. Rien onglet caché (reprise
+  // bouge de soi-même (frappe, vapeur du café, guirlande de Noël, lanternes d'Halloween hors du jour), 0 sinon. Rien onglet caché (reprise
   // au retour), en vue liste (scène démontée), en pause ou en mouvement réduit.
   const kick = useRef<() => void>(() => {});
   useEffect(() => kick.current());
@@ -263,7 +248,7 @@ function OfficeScene(props: SceneProps): React.ReactElement {
       const p = latest.current;
       const t = p.frozen ? null : now;
       const walking = t !== null && [...motions.current.values()].some((m) => isWalking(m, t));
-      const lively = p.season === "noel" || printingRef.current !== null || p.view.agents.some((a) => (a.status === "working" && !a.stale) || a.status === "cooldown");
+      const lively = p.season === "noel" || lanternsLit(p.season, dayPhase(new Date())) || printingRef.current !== null || p.view.agents.some((a) => (a.status === "working" && !a.stale) || a.status === "cooldown");
       const fps = sceneFps(p.frozen, walking, lively);
       // Fin de marche : l'image d'arrivée est dessinée même si plus rien ne bouge ensuite.
       if (walked && !walking) dirty = true;
@@ -342,7 +327,7 @@ function OfficeScene(props: SceneProps): React.ReactElement {
       h: spriteBox(CHEF_SPOT, chef).h, chairBack: false, mug: false, hourglass: false, selected: false, dim: false,
     });
     place("vous", chef.x, chef.y, spriteBox(CHEF_SPOT, chef).below);
-    drawScene(ctx, { night: p.night, season: p.season, screens, occupied, meetSouth, printing: printingRef.current, agents }, t, cache.current ??= sceneCache(makeLayer));
+    drawScene(ctx, { season: p.season, screens, occupied, meetSouth, printing: printingRef.current, agents }, t, cache.current ??= sceneCache(makeLayer));
   };
   const draw = useRef(render);
   draw.current = render;
@@ -584,11 +569,9 @@ export interface BureauProps {
 }
 
 export default function Bureau({ connectors, onOpen, onInbox }: BureauProps): React.ReactElement {
-  const root = useRef<HTMLDivElement>(null);
   const { view, reload } = useBureauData(connectors);
   const narrow = useMedia("(max-width: 900px)");
   const reduced = useMedia("(prefers-reduced-motion: reduce)");
-  const night = useDarkShell(root);
   const [mode, setMode] = useState<"scene" | "list">(() => (readPref(VIEW_KEY) === "list" || window.matchMedia("(max-width: 639px)").matches ? "list" : "scene"));
   const [paused, setPaused] = useState(() => readPref(PAUSE_KEY) === "1");
   const [eventsOn, setEventsOn] = useState(() => readPref(EVENTS_KEY) !== "0");
@@ -632,7 +615,7 @@ export default function Bureau({ connectors, onOpen, onInbox }: BureauProps): Re
   );
 
   return (
-    <div ref={root} className={`v2-bureau v2-bureau--${mode}`}>
+    <div className={`v2-bureau v2-bureau--${mode}`}>
       {slot && !narrow ? createPortal(actions, slot) : actions}
       <div className="v2-bureau__wrap">
         {mode === "scene" && (
@@ -640,7 +623,6 @@ export default function Bureau({ connectors, onOpen, onInbox }: BureauProps): Re
             <OfficeScene
               view={view}
               avatar={avatar}
-              night={night}
               season={eventsOn ? season : null}
               frozen={frozen}
               selected={selected}

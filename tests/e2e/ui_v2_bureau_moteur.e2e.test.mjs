@@ -74,6 +74,8 @@ describe("interface v2 — Le bureau, moteur", () => {
     const c = (id, displayName) => ({ id, displayName, tier: 1, kind: "cli", experimental: false, requiresManualLogin: false, supportsGroupDebate: true, supportsStreaming: true, enabled: true, request_ready: true, health: healthy });
     const { ctx, page, errors, box } = await openBureau({ before: async (p) => {
       await p.addInitScript(countFrames);
+      // Décor de saison retiré : la guirlande de Noël et les lanternes d'Halloween (la nuit) font vivre la scène.
+      await p.addInitScript(() => localStorage.setItem("boby.bureau.events", "0"));
       await p.route(/\/api\/connectors(?:\?|$)/, (r) => json(r, { connectors: [c("claude", "Claude"), c("codex", "Codex"), c("kimi", "Kimi")] }));
       await p.route(/\/api\/agentic\/runs\?/, (r) => json(r, { runs: [] }));
       await p.route(/\/api\/conversations\?scope=active/, (r) => json(r, { conversations: [] }));

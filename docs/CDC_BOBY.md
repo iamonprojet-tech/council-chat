@@ -82,6 +82,9 @@ Budget : eval cost-stop $10, Spheron $0.88/h, H24 ≥60M tokens/mois 30j.
 
 ## 7. JOURNAL
 
+### 2026-10-16 — Bureau v3, PR 11 : lumière et saisons (à valider par Bibi)
+Quoi : moment du jour au soleil de Paris (aube, jour, crépuscule, nuit ; `office_light.ts`, par tranche de 15 min) à la place du « soir = thème sombre » ; calque lumière séparé et mis en cache (voile percé et lueurs en anneaux quantifiés, aucun dégradé), lampes éteintes le jour, halos tramés ; lanternes d'Halloween qui scintillent doucement hors du jour (≤ 3 allers-retours/s, figées en mouvement réduit) ; citrouilles, lanternes et sapins posés par dispersion « point le plus éloigné » sur les cases libres de la carte (`office_season.ts`). Scène de jour du labo : 1 523 → 76 teintes. Pourquoi : plan Bureau v3 §7 (calque lumière) et §9 ligne 11. Branche `feat/bureau-v3-lumiere-20261016`.
+
 ### 2026-10-16 — Bureau v3, PR 10 : décor dense v3 (à valider par Bibi)
 Quoi : atlas de tuiles 16 × 16 dessiné par notre code (`office_atlas.ts`, 31 teintes) et carte Tiled du plan actuel (`office_map.json`, `scripts/bureau-decor.ts`) : sols, murs, 55 objets, collision, places et zones lus depuis la carte (coordonnées des places inchangées, test) ; imprimante animée seulement sur une livraison réelle (run, mission ou workflow `done`), figée en mouvement réduit ; horloge à l'heure de Paris. Aucune image tierce. Pourquoi : décision D3 de Bibi (décor : le nôtre), plan Bureau v3 §5 option B et §9 ligne 10. Branche `feat/bureau-v3-decor-20261016`.
 

@@ -1,4 +1,5 @@
-// Interface v2, écran « Le bureau » : décor de saison (Halloween, Noël, hors saison) et mobile 390 px.
+// Interface v2, écran « Le bureau » : décor de saison (Halloween, Noël, hors saison), teintes de la scène de jour
+// (lumière, PR 11) et mobile 390 px.
 // Labo et données semées : ui_v2_bureau_lab.mjs. Aucune erreur JavaScript tolérée.
 
 import { strict as assert } from "node:assert";
@@ -34,6 +35,15 @@ describe("interface v2 — Le bureau", () => {
     const off = await openBureau({ before: (p) => p.clock.setFixedTime(new Date("2026-11-10T10:00:00+01:00")) });
     try {
       assert.equal(await off.page.getByRole("button", { name: "Décor de saison" }).getAttribute("aria-pressed"), "false");
+      // Scène de jour (10 h à Paris) : aucun dégradé ni mélange, moins de 80 teintes sur toute la toile.
+      await off.page.waitForTimeout(1_000);
+      const hues = await off.page.locator(".v2-office canvas").evaluate((c) => {
+        const d = c.getContext("2d").getImageData(0, 0, c.width, c.height).data;
+        const set = new Set();
+        for (let i = 0; i < d.length; i += 4) set.add((d[i] << 16) | (d[i + 1] << 8) | d[i + 2]);
+        return set.size;
+      });
+      assert.ok(hues < 80, `${hues} teintes sur la scène de jour`);
     } finally {
       await off.ctx.close();
     }
