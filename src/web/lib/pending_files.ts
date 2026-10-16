@@ -8,11 +8,14 @@ interface State {
   byConversation: Record<string, PendingFile[]>;
   add: (conversationId: string, file: PendingFile) => void;
   remove: (conversationId: string, id: string) => void;
+  /** Remplace la liste par ce que le serveur garde encore « en attente ». */
+  reset: (conversationId: string, files: PendingFile[]) => void;
 }
 
 export const usePendingFiles = create<State>((set) => ({
   byConversation: {},
   add: (c, f) => set((s) => ({ byConversation: { ...s.byConversation, [c]: [...(s.byConversation[c] ?? []), f] } })),
+  reset: (c, files) => set((s) => ({ byConversation: { ...s.byConversation, [c]: files } })),
   remove: (c, id) => set((s) => ({ byConversation: { ...s.byConversation, [c]: (s.byConversation[c] ?? []).filter((f) => f.id !== id) } })),
 }));
 
@@ -32,3 +35,12 @@ const REFUS: Record<string, string> = {
   NETWORK_ERROR: "connexion perdue, réessayez",
 };
 export const uploadRefusal = (code: string): string => REFUS[code] ?? "le fichier n'a pas pu être ajouté";
+
+/** Relit les fichiers que le serveur n'a pas rattachés à un message (tour refusé, IA incompatible) : ils restent joints au prochain envoi. */
+export async function reconcilePendingFiles(conversationId: string, fetchImpl: typeof fetch = fetch): Promise<void> {
+  try {
+    const r = await fetchImpl(`/api/conversations/${encodeURIComponent(conversationId)}/files`, { credentials: "same-origin" });
+    const body = (await r.json()) as { files?: { id: string; name: string; message_id: string | null }[] };
+    if (r.ok && Array.isArray(body.files)) usePendingFiles.getState().reset(conversationId, body.files.filter((f) => f.message_id === null).map((f) => ({ id: f.id, name: f.name })));
+  } catch { /* la liste locale reste telle quelle */ }
+}

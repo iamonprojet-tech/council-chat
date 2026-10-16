@@ -8,7 +8,7 @@ import { getBreakerState, resetBreaker } from "../health/circuit_breaker.ts";
 import type { Connector, ConnectorInfo, HealthStatus } from "./types.ts";
 import { MockConnector } from "./mock.ts";
 import { AUTH_FAILURE_RE, explainConnectorError } from "./user_messages.ts";
-import { MODEL_CATALOG } from "./model_catalog.ts";
+import { catalogFor } from "./model_catalog.ts";
 import { readsAttachmentSafely } from "../conversation_files.ts";
 import { ClaudeCliConnector } from "./claude-cli.ts";
 import { CodexCliConnector } from "./codex-cli.ts";
@@ -746,7 +746,7 @@ export async function connectorInfo(
       health?.available === true && health.authenticated !== false && health.needsLogin !== true &&
       health.failed !== true && getCooldown(c.id) === 0 && getBreakerState(c.id).state === "closed",
     hideFromCouncil: c.hideFromCouncil === true,
-    models: MODEL_CATALOG[c.id],
+    models: catalogFor(c.id),
     reads_attachments: readsAttachmentSafely(c),
     health,
   };

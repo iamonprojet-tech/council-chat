@@ -34,15 +34,18 @@ const db = new DatabaseSync(dbPath);
 const lire = () => { try { return JSON.parse(db.prepare("SELECT value FROM settings WHERE key=?").get(JOURNAL)?.value ?? "[]"); } catch { return []; } };
 const ecrire = (j) => db.prepare("INSERT INTO settings(key,value) VALUES(?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value").run(JOURNAL, JSON.stringify(j));
 
+// Tout ou rien : les modifications et leur journal d'annulation s'écrivent dans une seule transaction.
+const transaction = (fn) => { db.exec("BEGIN IMMEDIATE"); try { fn(); db.exec("COMMIT"); } catch (e) { db.exec("ROLLBACK"); throw e; } };
+
 if (annuler) {
   const j = lire();
   if (!appliquer) { console.log(`À blanc : ${j.length} élément(s) seraient restaurés.`); process.exit(0); }
-  for (const e of j) {
+  transaction(() => { for (const e of j) {
     if (e.t === "projet") db.prepare("UPDATE projects SET archived_at=NULL WHERE id=? AND archived_at=?").run(e.id, e.at);
     if (e.t === "discussion") db.prepare("UPDATE conversations SET archived_at=NULL WHERE id=? AND archived_at=?").run(e.id, e.at);
     if (e.t === "demande") db.prepare("UPDATE agentic_runs SET status='needs_confirm', error=NULL, finished_at=NULL WHERE id=? AND status='aborted' AND error=?").run(e.id, e.raison);
   }
-  ecrire([]);
+  ecrire([]); });
   console.log(`${j.length} élément(s) restauré(s).`);
   process.exit(0);
 }
@@ -64,10 +67,12 @@ for (const c of convs.values()) console.log(`  discussion  ${c.id.slice(0, 8)}  
 for (const d of demandes) console.log(`  demande     ${d.id.slice(0, 8)}  depuis ${d.created_at.slice(0, 10)}  ${d.goal.slice(0, 60)}`);
 if (!appliquer) { console.log("Rien n'a été modifié. Ajoutez --appliquer pour archiver."); process.exit(0); }
 
-const journal = lire();
 const raison = "demande périmée (plus de 30 jours sans réponse), abandonnée par le rangement";
-for (const p of projets) { db.prepare("UPDATE projects SET archived_at=? WHERE id=?").run(now, p.id); journal.push({ t: "projet", id: p.id, at: now }); }
-for (const c of convs.values()) { db.prepare("UPDATE conversations SET archived_at=? WHERE id=?").run(now, c.id); journal.push({ t: "discussion", id: c.id, at: now }); }
-for (const d of demandes) { db.prepare("UPDATE agentic_runs SET status='aborted', error=?, finished_at=? WHERE id=?").run(raison, now, d.id); journal.push({ t: "demande", id: d.id, raison }); }
-ecrire(journal);
+transaction(() => {
+  const journal = lire();
+  for (const p of projets) { db.prepare("UPDATE projects SET archived_at=? WHERE id=?").run(now, p.id); journal.push({ t: "projet", id: p.id, at: now }); }
+  for (const c of convs.values()) { db.prepare("UPDATE conversations SET archived_at=? WHERE id=?").run(now, c.id); journal.push({ t: "discussion", id: c.id, at: now }); }
+  for (const d of demandes) { db.prepare("UPDATE agentic_runs SET status='aborted', error=?, finished_at=? WHERE id=?").run(raison, now, d.id); journal.push({ t: "demande", id: d.id, raison }); }
+  ecrire(journal);
+});
 console.log("Terminé. Pour annuler : --annuler --appliquer.");

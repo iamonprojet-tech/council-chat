@@ -63,8 +63,25 @@ export const MODEL_CATALOG: Record<string, ModelCatalogEntry> = {
 
 /** Le modèle demandé s'il est connu pour cette IA, sinon le repli (défaut du connecteur). */
 export function resolveModel(connectorId: string, requested: string | undefined, fallback: string): string {
-  if (requested && MODEL_CATALOG[connectorId]?.options.some((o) => o.id === requested)) return requested;
+  if (requested && hasModel(connectorId, requested)) return requested;
   return fallback;
+}
+
+/** Vrai seulement pour une IA du catalogue (jamais une propriété héritée : `constructor`, `__proto__`) et un de ses modèles. */
+export function hasModel(connectorId: string, model: string): boolean {
+  return Object.hasOwn(MODEL_CATALOG, connectorId) && MODEL_CATALOG[connectorId].options.some((o) => o.id === model);
+}
+
+const ENV_MODEL: Record<string, string> = { claude: "CLAUDE_CLI_MODEL", codex: "CODEX_CLI_MODEL", gemini: "GEMINI_CLI_MODEL", kimi: "KIMI_CLI_MODEL" };
+
+/** Catalogue d'une IA tel que le serveur l'utilise : le modèle par défaut suit la configuration du serveur. */
+export function catalogFor(connectorId: string, env: NodeJS.ProcessEnv = process.env): ModelCatalogEntry | undefined {
+  if (!Object.hasOwn(MODEL_CATALOG, connectorId)) return undefined;
+  const base = MODEL_CATALOG[connectorId];
+  const set = env[ENV_MODEL[connectorId]]?.trim();
+  if (!set || set === base.default) return base;
+  const options = base.options.some((o) => o.id === set) ? base.options : [{ id: set, label: `${set} (réglé sur le serveur)` }, ...base.options];
+  return { default: set, recommended: set, options };
 }
 
 /** Libellé lisible d'un modèle ; l'identifiant brut si inconnu (jamais inventé). */

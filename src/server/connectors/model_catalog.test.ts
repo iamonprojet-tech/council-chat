@@ -36,3 +36,32 @@ test("chaque modèle par défaut figure dans sa propre liste", () => {
     assert.ok(e.options.some((o) => o.id === e.recommended), id);
   }
 });
+
+import { catalogFor, hasModel } from "./model_catalog.ts";
+import { chosenModel, runWithTurnModels } from "./turn_models.ts";
+
+test("les clés héritées (constructor, __proto__) ne sont jamais des IA du catalogue", () => {
+  for (const id of ["constructor", "__proto__", "toString", "hasOwnProperty"]) {
+    assert.equal(hasModel(id, "opus"), false, id);
+    assert.equal(catalogFor(id), undefined, id);
+    assert.equal(resolveModel(id, "opus", "repli"), "repli", id);
+  }
+  assert.equal(hasModel("claude", "sonnet"), true);
+});
+
+test("le modèle par défaut annoncé suit la configuration du serveur", () => {
+  assert.equal(catalogFor("claude", {})?.default, "opus");
+  const c = catalogFor("claude", { CLAUDE_CLI_MODEL: "sonnet" });
+  assert.deepEqual([c?.default, c?.options.some((o) => o.id === "opus")], ["sonnet", true]);
+  const autre = catalogFor("codex", { CODEX_CLI_MODEL: "gpt-x" });
+  assert.equal(autre?.options[0].id, "gpt-x");
+});
+
+test("le modèle choisi est lisible partout dans le tour (conseil du moteur compris)", async () => {
+  await runWithTurnModels({ claude: "sonnet" }, async () => {
+    await Promise.resolve();
+    assert.equal(chosenModel("claude"), "sonnet");
+    assert.equal(chosenModel("constructor"), undefined);
+  });
+  assert.equal(chosenModel("claude"), undefined);
+});

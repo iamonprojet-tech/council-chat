@@ -16,6 +16,7 @@ import { AsyncLocalStorage } from "node:async_hooks";
 import { claimPendingFiles, derivesFromAttachment, readsAttachmentSafely, releaseClaimedFiles } from "./conversation_files.ts";
 import { UNTRUSTED_TOOL_OUTPUT_GUARD } from "./security/tool_output_guard.ts";
 import { log } from "./logger.ts";
+import { chosenModel, runWithTurnModels } from "./connectors/turn_models.ts";
 import type { Emit, SendCommand } from "./protocol.ts";
 import { canCall, getBreakerState, recordFailure, recordSuccess, releaseProbeInFlight } from "./health/circuit_breaker.ts";
 import {
@@ -183,7 +184,7 @@ export function attachmentParticipants(pool: Connector[], selected: Connector[])
 }
 
 /** Plan v3 2.5 — le tour en cours porte-t-il une pièce jointe ? Posé par runTurnInner, lu par runConnector. */
-const attachmentTurn = new AsyncLocalStorage<{ files: boolean; models?: Record<string, string> }>();
+const attachmentTurn = new AsyncLocalStorage<{ files: boolean }>();
 
 /** Tour avec pièce jointe : garde « données non fiables » dans le system, aucun outil. */
 export function attachmentRequest(req: AskRequest, files: boolean): AskRequest {
@@ -209,10 +210,10 @@ async function runConnector(
   const files = attachmentTurn.getStore()?.files === true;
   req = attachmentRequest(req, files);
   // Modèle choisi par l'utilisateur pour cette IA (le connecteur le valide contre son catalogue).
-  const chosenModel = attachmentTurn.getStore()?.models?.[c.id];
-  if (chosenModel) {
-    req = { ...req, model: chosenModel };
-    log("orchestrator", { connector: c.id, model_demande: chosenModel });
+  const wanted = chosenModel(c.id);
+  if (wanted) {
+    req = { ...req, model: wanted };
+    log("orchestrator", { connector: c.id, model_demande: wanted });
   }
   // Jamais d'outil proposé depuis une pièce jointe, ni depuis un historique qui la reprend.
   if (files) parseProposal = false;
@@ -636,7 +637,7 @@ async function resolveParticipants(ids: string[], emit: Emit, signal?: AbortSign
 export async function runTurn(input: SendCommand, emit: Emit, signal?: AbortSignal): Promise<void> {
   // Spec 009 — les jetons `$nom` ne proviennent QUE du texte de Bibi : posés ici
   // pour tout le tour, lus par withSkillsPrefix (jamais depuis une sortie de modèle).
-  return runWithSkillInvocations(input.text, () => attachmentTurn.run({ files: false, models: input.models }, () => runTurnInner(input, emit, signal)));
+  return runWithSkillInvocations(input.text, () => runWithTurnModels(input.models, () => attachmentTurn.run({ files: false }, () => runTurnInner(input, emit, signal))));
 }
 
 /** Plafond total de prises de parole d'une discussion : 3 par défaut, entre 1 et 10. */
