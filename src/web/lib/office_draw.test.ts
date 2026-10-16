@@ -113,6 +113,10 @@ test("saisons, accessoires d'état, sélection et silhouette inconnue", () => {
   assert.ok(states.includes("#6e4630"), "tasse de café");
   assert.ok(states.includes("#e6c07a"), "sablier");
   assert.ok(states.includes("|0.45|"), "silhouette estompée");
+  // Anneau de sélection centré sur le personnage 18 × 32 (dessiné de y − 9), sur l'ancien dessin pour « Vous ».
+  assert.ok(states.includes("\nI52,212|"), "anneau du personnage v3");
+  const you = draw({ agents: [agent({ id: "vous:{}", sprite: (p, f) => figure(LOOKS.locale, p, f), selected: true })] }, 900);
+  assert.ok(you.includes("\nI52,218|"), "anneau de « Vous »");
   const mug = { agents: [agent({ mug: true })] };
   assert.ok(!draw(mug, null).includes("rgba(255,255,255,.8)") && draw(mug, 900).includes("rgba(255,255,255,.8)"), "vapeur seulement animée");
 });

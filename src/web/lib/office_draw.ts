@@ -387,8 +387,7 @@ function blit(R: R, g: Grid, x: number, y: number, h: number): void {
  * buste assis à la même hauteur, pieds au même sol ; `h` (hauteur visible de l'ancien) garde la coupe
  * sous la table. L'ancien dessin (« Vous ») est recopié tel quel, décalé d'autant.
  */
-function figure(R: R, a: DrawAgent): void {
-  const g = a.sprite(a.pose, a.frame);
+function figure(R: R, a: DrawAgent, g: Grid): void {
   if (g[0].length < SPRITE_W) return blit(R, g, 1, 9, a.h);
   const top = a.frame === 3 || a.frame === 4 ? 2 : 0;
   blit(R, g, 0, top, a.h + 9 - top);
@@ -398,7 +397,9 @@ function figure(R: R, a: DrawAgent): void {
 // rempli directement, pour un mélange identique au pixel près.
 function drawAgent(ctx: Ctx, R: R, cache: SceneCache, a: DrawAgent, t: number | null): void {
   const x = Math.round(a.x), y = Math.round(a.y);
-  const cx = x + 8, cy = y + 12;
+  const g = a.sprite(a.pose, a.frame);
+  // Halo et anneau au centre du dessin : 18 × 32 dessiné de y − 9, ou l'ancien 16 × 24 (« Vous »).
+  const cx = x + 8, cy = g[0].length === SPRITE_W ? y + 6 : y + 12;
   // halo de la couleur de l'IA, plus marqué si elle est sélectionnée, en un seul remplissage
   ctx.globalAlpha = a.selected ? 0.5 : 0.28;
   ctx.fillStyle = a.color;
@@ -413,7 +414,7 @@ function drawAgent(ctx: Ctx, R: R, cache: SceneCache, a: DrawAgent, t: number | 
   }
   // Silhouette estompée (état inconnu) : le même dessin, recopié à 45 %.
   ctx.globalAlpha = a.dim ? 0.45 : 1;
-  ctx.drawImage(stamp(cache, `${a.id}|${a.pose}|${a.frame}|${a.h}`, SPRITE_W, a.h + 9, (r) => figure(r, a)), x - 1, y - 9);
+  ctx.drawImage(stamp(cache, `${a.id}|${a.pose}|${a.frame}|${a.h}`, SPRITE_W, a.h + 9, (r) => figure(r, a, g)), x - 1, y - 9);
   ctx.globalAlpha = 1;
   if (a.chairBack) ctx.drawImage(stamp(cache, "chair", 16, 30, (r) => chairBack(r, 0, 13)), x, y);
   if (a.mug) {
