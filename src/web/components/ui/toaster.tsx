@@ -3,8 +3,9 @@
 // ton à gauche (SYSTEME v3 §5.20). Monté une fois, à côté de ConfirmHost.
 
 import { CircleAlert, CircleCheck, Info, X } from "lucide-react";
+import { useEffect } from "react";
 import { useStore } from "zustand";
-import { dismissToast, toastStore, visibleToasts, type Toast } from "../../lib/toasts.ts";
+import { dismissToast, pauseToast, resumeToast, runToastAction, toastStore, visibleToasts, type Toast } from "../../lib/toasts.ts";
 import { cn } from "../../lib/cn.ts";
 import { Button, IconButton } from "./button.tsx";
 
@@ -31,11 +32,18 @@ function Place({ toasts, place }: { toasts: Toast[]; place: Toast["place"] }): R
       {shown.map((t) => {
         const Icon = ICON[t.tone];
         return (
-          <div key={t.id} data-slot="toast" className="pointer-events-auto flex max-w-[min(440px,100%)] items-center gap-2 rounded-lg bg-surface py-1! pr-1! pl-3! font-ui text-ui text-ink-1 shadow-(--shadow-overlay) animate-[v3-pop-in_var(--dur-3)_var(--ease-out)]">
+          <div
+            key={t.id}
+            data-slot="toast"
+            onBlur={() => resumeToast(t.id)}
+            onFocus={() => pauseToast(t.id)}
+            onMouseEnter={() => pauseToast(t.id)}
+            onMouseLeave={() => resumeToast(t.id)}
+            className="pointer-events-auto flex max-w-[min(440px,100%)] items-center gap-2 rounded-lg bg-surface py-1! pr-1! pl-3! font-ui text-ui text-ink-1 shadow-(--shadow-overlay) animate-[v3-pop-in_var(--dur-3)_var(--ease-out)]">
             <Icon aria-hidden="true" className={cn("size-4 shrink-0", TONE[t.tone])} />
             <span className="min-w-0">{t.text}</span>
             {t.action && (
-              <Button className="ml-1!" size="sm" variant="text" onClick={() => { t.action!.run(); dismissToast(t.id); }}>
+              <Button className="ml-1!" size="sm" variant="text" onClick={() => void runToastAction(t)}>
                 {t.action.label}
               </Button>
             )}
@@ -49,6 +57,14 @@ function Place({ toasts, place }: { toasts: Toast[]; place: Toast["place"] }): R
 
 export function Toaster(): React.ReactElement {
   const { toasts } = useStore(toastStore);
+  // Onglet caché : les toasts attendent d'avoir été vus.
+  useEffect(() => {
+    const onVisibility = () => {
+      for (const t of toastStore.getState().toasts) (document.hidden ? pauseToast : resumeToast)(t.id);
+    };
+    document.addEventListener("visibilitychange", onVisibility);
+    return () => document.removeEventListener("visibilitychange", onVisibility);
+  }, []);
   return (
     <>
       <Place toasts={toasts} place="bottom-right" />
