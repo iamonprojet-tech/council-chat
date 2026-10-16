@@ -175,12 +175,13 @@ describe("interface v3 : coquille", () => {
       await lift.getByRole("button", { name: "Lever l’arrêt" }).click();
       await page.getByText("Arrêt d’urgence actif").waitFor({ state: "detached" });
 
-      // Au téléphone, la commande d'urgence fait 44 px.
-      await page.setViewportSize({ width: 390, height: 844 });
-      await page.getByRole("button", { name: "Ouvrir le menu" }).first().click();
+      // Au doigt (écran tactile émulé), la commande d'urgence fait 44 px : réglé dans la primitive.
+      const cdp = await page.context().newCDPSession(page);
+      await cdp.send("Emulation.setTouchEmulationEnabled", { enabled: true, maxTouchPoints: 1 });
+      assert.equal(await page.evaluate(() => matchMedia("(pointer: coarse)").matches), true, "écran tactile émulé");
       const more = await page.getByRole("button", { name: "Plus d’actions" }).boundingBox();
       assert.deepEqual([Math.round(more.width), Math.round(more.height)], [44, 44]);
-      await page.setViewportSize({ width: 1440, height: 900 });
+      await cdp.send("Emulation.setTouchEmulationEnabled", { enabled: false });
 
       // ⌘⇧. palette ouverte : la palette se ferme, Entrée confirme bien l'arrêt puis on le lève.
       await page.keyboard.press("ControlOrMeta+k");

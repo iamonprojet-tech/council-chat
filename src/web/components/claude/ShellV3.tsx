@@ -182,7 +182,8 @@ export function haltAll(halt: boolean, onHalted: (halted: boolean) => void): Pro
     destructive: halt,
     onConfirm: async () => {
       const r = await api.setAutonomyHalt(halt);
-      if (typeof r.halted !== "boolean") throw new Error(`${r.error ?? "Réponse du serveur illisible"} : rien n’a changé.`);
+      // Cause en clair ; le texte brut du serveur ne s'affiche pas.
+      if (typeof r.halted !== "boolean") throw new Error(halt ? "Le serveur n’a pas confirmé l’arrêt : rien n’a changé. Réessayez." : "Le serveur n’a pas confirmé la levée : rien n’a changé. Réessayez.");
       onHalted(r.halted);
     },
   });
@@ -211,7 +212,7 @@ export function V3HaltBanner({ onResume }: { onResume: () => void }): React.Reac
     <div role="alert" className="flex flex-none items-center gap-3 bg-danger-tint px-[clamp(24px,3vw,48px)]! py-2! font-ui text-ui text-ink-1">
       <OctagonX aria-hidden="true" className="size-4 shrink-0 text-danger" />
       <span className="flex-1">Arrêt d’urgence actif : aucune tâche autonome ne démarre.</span>
-      <Button size="sm" className="max-[900px]:h-11" onClick={onResume}>Lever l’arrêt</Button>
+      <Button size="sm" onClick={onResume}>Lever l’arrêt</Button>
     </div>
   );
 }
@@ -225,8 +226,7 @@ export function V3FootMenu({ halted, onHalt, onHaltedKnown }: { halted: boolean 
   return (
     <DropdownMenu onOpenChange={reread}>
       <DropdownMenuTrigger asChild>
-        {/* 44 px au téléphone : une commande d'urgence se touche au pouce. */}
-        <IconButton aria-label="Plus d’actions" icon={<Ellipsis aria-hidden="true" />} size="sm" className="max-[900px]:size-11" />
+        <IconButton aria-label="Plus d’actions" icon={<Ellipsis aria-hidden="true" />} size="sm" />
       </DropdownMenuTrigger>
       <DropdownMenuContent side="top" align="end">
         {halted ? (

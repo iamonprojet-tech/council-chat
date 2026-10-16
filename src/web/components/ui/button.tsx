@@ -25,8 +25,8 @@ const buttonVariants = cva(
         destructive: "bg-danger text-on-accent hover:bg-danger/90",
       },
       size: {
-        sm: "h-7 px-2.5! text-meta!",
-        md: "h-8 px-3! text-ui!",
+        sm: "h-7 px-2.5! text-meta! pointer-coarse:h-11",
+        md: "h-8 px-3! text-ui! pointer-coarse:h-11",
         lg: "h-10 px-4! text-sm!",
       },
     },
@@ -68,7 +68,8 @@ function Button({ className, variant, size, loading = false, children, disabled,
   );
 }
 
-const iconButtonSizes = { sm: "size-7", md: "size-8" } as const;
+// Au doigt (écran tactile), la cible fait 44 px quelle que soit la taille : réglé ici, jamais à l'appel.
+const iconButtonSizes = { sm: "size-7 pointer-coarse:size-11", md: "size-8 pointer-coarse:size-11" } as const;
 
 type IconButtonProps = Omit<ComponentProps<"button">, "title" | "children" | "aria-label"> & {
   /** Obligatoire : seul nom du bouton pour les lecteurs d'écran, et texte de l'infobulle. */
