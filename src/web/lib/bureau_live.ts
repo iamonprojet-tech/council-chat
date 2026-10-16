@@ -158,7 +158,7 @@ export function parseBureauActions(r: unknown, now: number): Array<{ event: Serv
     const { event: x, ageMs } = (item ?? {}) as { event?: { type?: unknown; runId?: unknown; toolName?: unknown; agent?: unknown } | null; ageMs?: unknown };
     const ok = !!x && typeof x === "object" && SNAPSHOT_TYPES.has(x.type as string) && typeof x.runId === "string"
       && (x.toolName === undefined || typeof x.toolName === "string") && (x.agent === undefined || typeof x.agent === "string")
-      && typeof ageMs === "number" && Number.isFinite(ageMs);
+      && typeof ageMs === "number" && Number.isFinite(ageMs) && ageMs >= 0;
     return ok ? [{ event: x as ServerEvent, at: now - (ageMs as number) }] : [];
   });
 }

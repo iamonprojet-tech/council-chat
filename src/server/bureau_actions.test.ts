@@ -71,6 +71,14 @@ test("début gardé, fin retirée ; fin de run ; IA inconnue ignorée ; périmé
   noteBureauAction(hook("d", "PreToolUse", { decision: "deny" }), T);
   assert.deepEqual(bureauActions(T + 120_000).map((x) => x.ageMs), [120_000]);
   assert.deepEqual(runs(T + 120_001), []);
+  // Pause du fournisseur : le client efface toutes les actions de l'IA, l'instantané aussi.
+  noteBureauAction(hook("c1", "PreToolUse"), T);
+  noteBureauAction(tool("g1", "start"), T);
+  noteBureauAction({ type: "quota.update", provider: { id: "claude", windows: [{ used_pct: 80 }] } } as unknown as ServerEvent, T);
+  assert.deepEqual(runs(T), ["cli.hook:c1", "agentic.tool:g1"]);
+  noteBureauAction({ type: "quota.update", provider: { id: "claude", windows: [{ used_pct: 100 }] } } as unknown as ServerEvent, T);
+  noteBureauAction({ type: "cooldown", connectorId: "gemini", connectorName: "Gemini", reason: "", until: T } as ServerEvent, T);
+  assert.deepEqual(runs(T), []);
   for (let i = 0; i < 250; i++) noteBureauAction(tool(`a${i}`, "start"), T);
   const kept = runs(T);
   assert.equal(kept.length, 200);

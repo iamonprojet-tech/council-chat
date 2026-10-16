@@ -34,6 +34,10 @@ export function noteBureauAction(e: ServerEvent, now = Date.now()): void {
   } else if (e.type === "agentic.tool") {
     if (e.phase === "start") put(`agentic:${e.runId}`, e, now);
     else open.delete(`agentic:${e.runId}`);
+  } else if (e.type === "cooldown" || (e.type === "quota.update" && e.provider.windows.some((w) => w.used_pct >= 100))) {
+    // Pause du fournisseur : le client efface toutes les actions de l'IA.
+    const id = e.type === "cooldown" ? e.connectorId : e.provider.id;
+    for (const [key, { e: x }] of open) if (x.type === "agentic.tool" ? x.agentIds.includes(id) : (x as { agent?: string }).agent === id) open.delete(key);
   }
 }
 
