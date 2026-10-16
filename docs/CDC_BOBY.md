@@ -5806,3 +5806,8 @@ Cartes activables au clavier, dialogue v3 avec Échap et retour du focus, remise
 
 - Branche `fix/audit-l1-l35-20261017` : après admission et filtrage, moins de deux IA arrête le débat avant tout appel ; le refus propose explicitement « Chacun répond », sans bascule automatique. Après le premier tour, moins de deux réponses terminées et non vides arrête critiques et synthèse ; seuls les avis effectivement reçus participent à la suite.
 - L'interface relit la disponibilité des IA après un refus de débat. Tests déterministes sur connecteurs simulés et parcours navigateur contre une base de laboratoire neuve ; aucune inférence fournisseur réelle, aucune publication en production.
+
+### 17 octobre 2026 — Train lot 1 : non-régressions et courses d’interface
+
+- Les trois tests CI hérités suivent les contrats L01/L35 : refus avant stockage et débat avec deux participants simulés. Les assertions d’isolation et d’absence d’écriture sont conservées et renforcées ; les tests catalogue combinent le dialogue accessible L02 et les services réellement raccordés L01.
+- Le retour A → B → A conserve en mémoire le run de chaque ordre, ses journaux et son arrêt, même sans nouvel événement. Les IDs des fichiers déposés sont transmis explicitement au message malgré une réconciliation tardive. Reproductions rouges et validations consignées dans `lot1/TRAIN.md` ; aucune fusion ni production.

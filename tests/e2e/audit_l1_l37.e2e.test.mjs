@@ -305,3 +305,74 @@ for (const mutation of ["decision", "generation"]) for (const lateRead of [false
     assert.equal(state.calls, 1, "aucune génération supplémentaire pour réconcilier");
   } finally { releaseMutation?.(); releaseRead?.(); await ctx.close(); }
 });
+
+it("retour A silencieux restaure le run, ses journaux et son arrêt", async () => {
+  const { ctx, page, state, select, orders, panel, generate } = await open();
+  const cancelled = [];
+  try {
+    await page.route("**/api/executor/run", r => json(r, { ok: true, run: { id: "run-a" } }));
+    await page.route("**/api/executor/cancel", r => { cancelled.push(r.request().postDataJSON().runId); return json(r, { ok: true }); });
+    await select("a"); await orders(); await generate();
+    await panel.getByRole("button", { name: "Approuver", exact: true }).click();
+    await panel.getByRole("button", { name: /Lancer/ }).click();
+    state.socket.send(JSON.stringify({ type: "executor.log", workOrderId: "wo-a-1", runId: "run-a", stream: "stdout", line: "Travail A en cours" }));
+    await panel.getByText("Travail A en cours", { exact: false }).waitFor();
+    await select("b"); await orders();
+    assert.equal(await panel.getByText("Travail A en cours", { exact: false }).count(), 0);
+    await select("a"); await orders();
+    await panel.getByText("Travail A en cours", { exact: false }).waitFor({ timeout: 3000 });
+    await panel.getByRole("button", { name: "Arrêter", exact: true }).click();
+    assert.deepEqual(cancelled, ["run-a"]);
+    assert.equal(state.calls, 1);
+  } finally { await ctx.close(); }
+});
+
+it("le lancement confirmé hors écran reste arrêtable puis reçoit son statut hors écran", async () => {
+  const { ctx, page, state, select, orders, panel, generate } = await open();
+  let release;
+  const delayed = new Promise(resolve => { release = resolve; });
+  const cancelled = [];
+  try {
+    await page.route("**/api/executor/run", async r => { await delayed; return json(r, { ok: true, run: { id: "run-a" } }); });
+    await page.route("**/api/executor/cancel", r => { cancelled.push(r.request().postDataJSON().runId); return json(r, { ok: true }); });
+    await select("a"); await orders(); await generate();
+    await panel.getByRole("button", { name: "Approuver", exact: true }).click();
+    await panel.getByRole("button", { name: /Lancer/ }).click();
+    await select("b"); await orders();
+    const launched = page.waitForResponse("**/api/executor/run"); release(); await launched;
+    assert.equal(await panel.getByRole("button", { name: "Arrêter", exact: true }).count(), 0);
+    await select("a"); await orders();
+    await panel.getByRole("button", { name: "Arrêter", exact: true }).click();
+    assert.deepEqual(cancelled, ["run-a"]);
+    await select("b"); await orders();
+    state.socket.send(JSON.stringify({ type: "executor.log", workOrderId: "wo-a-1", runId: "run-a", stream: "stdout", line: "Fin du travail A" }));
+    state.socket.send(JSON.stringify({ type: "executor.status", workOrderId: "wo-a-1", runId: "run-a", status: "done", exitCode: 0 }));
+    await select("a"); await orders();
+    await panel.getByText("Fin du travail A", { exact: false }).waitFor();
+    await panel.getByText("done", { exact: true }).waitFor();
+    assert.equal(await panel.getByRole("button", { name: "Arrêter", exact: true }).count(), 0);
+    assert.equal(state.calls, 1);
+  } finally { release(); await ctx.close(); }
+});
+
+for (const [failure, confirmed, away] of [["abort", false, true], ["abort", true, true], ["500", false, true], ["500", true, true], ["500", true, false]]) it(`lancement interrompu ${failure}, hors écran ${away}, run confirmé ${confirmed}`, async () => {
+  const { ctx, page, state, select, orders, panel, generate } = await open();
+  let release;
+  const delayed = new Promise(resolve => { release = resolve; });
+  try {
+    await page.route("**/api/executor/run", async r => { await delayed; if (failure === "abort") await r.abort("failed"); else await json(r, { ok: false, error: "Réponse perdue" }, 500); });
+    await select("a"); await orders(); await generate();
+    await panel.getByRole("button", { name: "Approuver", exact: true }).click();
+    await panel.getByRole("button", { name: /Lancer/ }).click();
+    if (confirmed) {
+      state.socket.send(JSON.stringify({ type: "executor.status", workOrderId: "wo-a-1", runId: "run-a", status: "running" }));
+      await panel.getByText("running", { exact: true }).waitFor();
+    }
+    if (away) { await select("b"); await orders(); }
+    const failed = failure === "abort" ? page.waitForEvent("requestfailed", r => r.url().endsWith("/api/executor/run")) : page.waitForResponse("**/api/executor/run");
+    release(); await failed;
+    if (away) { await select("a"); await orders(); }
+    await page.waitForFunction(() => document.querySelector(".wo-display .wo-status")?.textContent === "approved");
+    assert.equal(await panel.getByRole("button", { name: "Arrêter", exact: true }).count(), confirmed ? 1 : 0);
+  } finally { release(); await ctx.close(); }
+});

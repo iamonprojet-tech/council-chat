@@ -172,7 +172,12 @@ export function App(): React.ReactElement {
   const wo: WoState = woState.conversationId === conversationId ? woState : { generating: false, result: null, status: "" };
   const woRequestSeq = useRef(0);
   const woIntent = useRef<"read" | "mutation">("read");
-  const [exec, setExec] = useState<ExecState | null>(null);
+  const [execByOrder, setExecByOrder] = useState<Record<string, ExecState | null>>({});
+  const exec = wo.result?.row?.id ? execByOrder[wo.result.row.id] ?? null : null;
+  const setExec = (next: ExecState | null | ((previous: ExecState | null) => ExecState | null), orderId = wo.result?.row?.id): void => {
+    if (!orderId) return;
+    setExecByOrder((runs) => ({ ...runs, [orderId]: typeof next === "function" ? next(runs[orderId] ?? null) : next }));
+  };
   /** Dernier échec de lancement d'executor, affiché dans le panneau (P0 #6). */
   const [runError, setRunError] = useState<string | null>(null);
   const [runPending, setRunPending] = useState(false);
@@ -366,7 +371,6 @@ export function App(): React.ReactElement {
   };
   useEffect(() => {
     readWO(conversationId);
-    setExec(null);
     setRunError(null);
     setRunPending(false);
     return () => { woRequestSeq.current++; };
@@ -971,19 +975,22 @@ export function App(): React.ReactElement {
       });
       scheduleConnectorHealthRefresh();
     } else if (e.type === "executor.log") {
-      if (!e.workOrderId || e.workOrderId !== wo.result?.row?.id || wo.result.row.conversation_id !== conversationIdRef.current) return;
+      if (!e.workOrderId) return;
       setExec((x) =>
         x
           ? { ...x, runId: x.runId || e.runId, logs: [...x.logs, { stream: e.stream, line: e.line }] }
           : { runId: e.runId, status: "running", logs: [{ stream: e.stream, line: e.line }] },
+        e.workOrderId,
       );
     } else if (e.type === "executor.status") {
-      if (!e.workOrderId || e.workOrderId !== wo.result?.row?.id || wo.result.row.conversation_id !== conversationIdRef.current) return;
+      if (!e.workOrderId) return;
       setExec((x) =>
         x
           ? { ...x, runId: x.runId || e.runId, status: e.status }
           : { runId: e.runId, status: e.status, logs: [] },
+        e.workOrderId,
       );
+      if (e.workOrderId !== wo.result?.row?.id || wo.result.row.conversation_id !== conversationIdRef.current) return;
       if (e.status === "done") {
         playSuccessSound();
       } else if (e.status === "error") {
@@ -1049,12 +1056,12 @@ export function App(): React.ReactElement {
         } else pushAlert(`« ${file.name} » : ${uploadRefusal(result.code)}.`);
         return result;
       },
-      send: async () => {
+      send: async (_conversationId, fileIds) => {
         if (conversationIdRef.current !== target || sendSettingsRef.current !== sendSettings || busyRef.current) {
           pushAlert("Demande non envoyée : la discussion ou les réglages ont changé. Le brouillon et les fichiers sont conservés.");
           return false;
         }
-        return sendTo(target, text, binding);
+        return sendTo(target, text, binding, undefined, fileIds);
       },
     });
     if (!sent && loadDraft(draftStoreKey(target)) === draftBeforeUpload) {
@@ -1065,7 +1072,7 @@ export function App(): React.ReactElement {
   };
   // La conversation est passée explicitement : l'Accueil envoie dans celle qu'il vient de créer.
   // `over` : « Relancer avec… » une autre IA ou le débat, sans attendre que l'état suive.
-  const sendTo = (target: string, text: string, binding?: ComposerSendBinding, over?: { mode: Mode; participantIds: string[]; judgeId?: string; maxRounds?: number }): boolean => {
+  const sendTo = (target: string, text: string, binding?: ComposerSendBinding, over?: { mode: Mode; participantIds: string[]; judgeId?: string; maxRounds?: number }, attachedFileIds?: string[]): boolean => {
     if (!wsRef.current) return false;
     // Pendant qu'une relance prépare sa variante, seul son propre envoi (avec `over`) part :
     // un autre tour se mêlerait à elle et serait facturé en plus.
@@ -1094,7 +1101,7 @@ export function App(): React.ReactElement {
       participantIds: ids,
       judgeId: (!over || ids.includes(judge) ? judge : "") || ids[0],
     };
-    const fileIds = takePendingFileIds(target);
+    const fileIds = attachedFileIds ?? takePendingFileIds(target);
     if (fileIds.length > 0) payload.fileIds = fileIds;
     const chosenModels = modelsForSend(useModelStore.getState().models, connectors, ids);
     if (chosenModels) payload.models = chosenModels;
@@ -1110,6 +1117,7 @@ export function App(): React.ReactElement {
       payload.shareThinking = useUIStore.getState().shareThinking;
     }
     wsRef.current.send(payload);
+    for (const id of fileIds) usePendingFiles.getState().remove(target, id);
     setBusy(true);
     setTurnRunning(true);
     return true;
@@ -1228,7 +1236,6 @@ export function App(): React.ReactElement {
       return;
     }
     setWo({ conversationId, generating: true, result: null, status: "" });
-    setExec(null);
     setRunError(null);
     try {
       const response = await api.generateWorkOrder({ conversationId, projectPath, executor, isolation });
@@ -1469,24 +1476,27 @@ export function App(): React.ReactElement {
     setExec({ runId: "", status: "queued", logs: [] });
     try {
       const r = await api.runExecutor(id);
+      if (r.ok && r.run) {
+        const runId = r.run.id;
+        setExec((x) => (x ? { ...x, runId } : { runId, status: "queued", logs: [] }), id);
+      } else if (!current()) {
+        setExec((x) => x?.runId ? x : null, id);
+      }
       if (!current()) return;
       if (!r.ok) {
         const detail = r.error ?? "Échec du lancement de l'executor.";
         setRunError(detail);
         pushAlert(detail);
-        setExec(null);
-      } else if (r.run) {
-        const runId = r.run.id;
-        setExec((x) => (x ? { ...x, runId } : { runId, status: "queued", logs: [] }));
-      } else {
+        setExec((x) => x?.runId ? x : null, id);
+      } else if (!r.run) {
         throw new Error("Réponse de lancement incomplète");
       }
     } catch (error) {
+      setExec((x) => x?.runId ? x : null, id);
       if (!current()) return;
       const detail = `Lancement indisponible : ${errorMessage(error)}`;
       setRunError(detail);
       pushAlert(detail);
-      setExec(null);
     } finally {
       if (current()) setRunPending(false);
     }

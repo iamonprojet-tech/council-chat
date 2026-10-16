@@ -194,3 +194,48 @@ test("L33 : Accueil v2 envoie une nouvelle demande sans fichier", async () => {
     await page.getByText("Réponse locale du fournisseur simulé.", { exact: true }).waitFor();
   } finally { await ctx.close(); }
 });
+
+test("train : une réconciliation tardive pendant deux dépôts ne retire aucun document du message", async () => {
+  const { ctx, page } = await open();
+  try {
+    let sent;
+    page.on("websocket", (socket) => socket.on("framesent", ({ payload }) => {
+      const message = JSON.parse(String(payload));
+      if (message.type === "send") sent = message;
+    }));
+    await page.reload({ waitUntil: "networkidle" });
+    await page.keyboard.press("ControlOrMeta+n");
+    let releaseRead, releaseSecond, secondStarted;
+    const staleRead = new Promise((resolve) => { releaseRead = resolve; });
+    const second = new Promise((resolve) => { releaseSecond = resolve; });
+    const started = new Promise((resolve) => { secondStarted = resolve; });
+    const uploaded = [];
+    await page.route("**/api/conversations/*/files", async (route) => {
+      if (route.request().method() === "GET") {
+        await staleRead;
+        return route.fulfill({ status: 200, json: { files: [] } });
+      }
+      if (uploaded.length === 1) { secondStarted(); await second; }
+      const response = await route.fetch();
+      uploaded.push((await response.json()).file.id);
+      await route.fulfill({ response });
+    });
+    await box(page).fill("E2E_ATTACHMENT_PROBE Lire les deux documents");
+    await page.locator("input[type=file]").setInputFiles([document, { name: "annexe.txt", mimeType: "text/plain", buffer: Buffer.from("Annexe de la facture") }]);
+    await box(page).press("Enter");
+    await started;
+    await page.getByRole("button", { name: "Retirer facture.txt", exact: true }).waitFor();
+    assert.equal(await page.getByRole("button", { name: "Retirer facture.txt", exact: true }).isDisabled(), true, "le fichier déjà déposé reste verrouillé pendant le second dépôt");
+    releaseRead();
+    await page.getByRole("button", { name: "Retirer facture.txt", exact: true }).waitFor({ state: "detached" });
+    releaseSecond();
+    await page.waitForResponse((r) => r.request().method() === "POST" && r.url().endsWith("/files"));
+    await page.getByText("E2E_ATTACHMENT_PROBE Lire les deux documents", { exact: true }).first().waitFor();
+    assert.deepEqual(sent.fileIds, uploaded, "les deux IDs calculés sont transmis malgré le remplacement du store");
+    await page.unroute("**/api/conversations/*/files");
+    const files = (await (await page.request.get(`${harness.baseUrl}/api/conversations/${sent.conversationId}/files`)).json()).files;
+    assert.equal(files.length, 2);
+    assert.ok(files[0].message_id);
+    assert.equal(files[0].message_id, files[1].message_id);
+  } finally { await ctx.close(); }
+});

@@ -631,7 +631,7 @@ export function Composer(props: Props): React.ReactElement {
           {filesOfConv.map((f) => (
             <span key={f.id} className="v2-chip">
               {f.name}
-              <button type="button" aria-label={`Retirer ${f.name}`} onClick={() => {
+              <button type="button" disabled={creating || props.holdSend} aria-label={`Retirer ${f.name}`} onClick={() => {
                 usePendingFiles.getState().remove(convId!, f.id);
                 void fetch(`/api/conversations/${encodeURIComponent(convId!)}/files/${encodeURIComponent(f.id)}`, { method: "DELETE", credentials: "same-origin" });
               }}>×</button>
