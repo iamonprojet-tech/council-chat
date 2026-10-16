@@ -161,6 +161,8 @@ export interface HomeDashboardProps {
 export function HomeDashboard(props: HomeDashboardProps): React.ReactElement {
   const { data, pending, reload } = useDashboard(props.event);
   const v3 = useV3();
+  const waited = useRef(false); // monté dès qu'une demande attend, gardé ensuite (ligne « Approuvé · Annuler »)
+  if ((data?.to_validate ?? 0) > 0) waited.current = true;
   const [selected, setSelected] = useState<DashTask | null>(null);
   const returnFocus = useRef<HTMLElement | null>(null);
   const select = (task: DashTask): void => {
@@ -188,7 +190,7 @@ export function HomeDashboard(props: HomeDashboardProps): React.ReactElement {
           <AskBar onAsk={props.onAsk} settings={props.askSettings} />
           <WaitButton count={data ? data.to_validate : null} onClick={() => props.onNav("inbox")} />
         </div>
-        {v3 && (data?.to_validate ?? 0) > 0 && <AValiderV2 onOpen={props.onOpenDay} stack /> /* v3 : on décide sur place (§1.2) ; rien en attente : le bouton le dit */}
+        {v3 && waited.current && <AValiderV2 onOpen={props.onOpenDay} stack /> /* v3 : on décide sur place (§1.2) ; rien en attente : le bouton le dit */}
         {!data ? (
           <p className="v2h-muted v2h__loading" role="status">Lecture du tableau de bord…</p>
         ) : (
