@@ -163,9 +163,9 @@ export function parseBureauActions(r: unknown, now: number): Array<{ event: Serv
   });
 }
 
-/** Run dont l'événement pose ou finit une action (il prime alors sur l'instantané en cours de relecture), sinon `null`. */
+/** Run dont l'événement pose ou finit une action ou un outil (il prime alors sur l'instantané en cours de relecture), sinon `null`. */
 export function movesAction(e: ServerEvent): string | null {
-  if (e.type === "cli.hook") return e.agent && (e.event === "PreToolUse" || e.decision === "deny") ? e.runId : null;
+  if (e.type === "cli.hook") return e.agent && (["PreToolUse", "PostToolUse", "PostToolUseFailure"].includes(e.event) || e.decision === "deny") ? e.runId : null;
   if (e.type === "cli.state") return e.agent ? e.runId : null;
   return e.type === "agentic.tool" ? e.runId : null;
 }

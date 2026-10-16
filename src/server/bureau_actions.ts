@@ -9,7 +9,10 @@ const MAX_ACTIONS = 200;
 /** Comme côté client (`ACTION_STALE_MS`) : sans nouvelles depuis 2 min, l'action n'est plus rendue. */
 const STALE_MS = 120_000;
 
-// Ordre d'insertion = ordre d'arrivée : le client les rejoue dans cet ordre.
+/** États montrés par le client (`STATE_VERB` de `bureau_live.ts`) ; les autres n'effacent qu'un état. */
+const SHOWN_STATES = new Set(["waiting_permission", "waiting_human", "compacting", "stopped"]);
+
+// Une action par run, comme le réducteur du client. Ordre d'insertion = ordre d'arrivée : le client les rejoue ainsi.
 const open = new Map<string, { e: ServerEvent; at: number }>();
 
 function put(key: string, e: ServerEvent, now: number): void {
@@ -21,11 +24,13 @@ function put(key: string, e: ServerEvent, now: number): void {
 /** Note un événement diffusé : début d'outil ou état d'un run gardé, fin d'outil ou de run retirée. */
 export function noteBureauAction(e: ServerEvent, now = Date.now()): void {
   if (e.type === "cli.hook" && e.agent) {
-    if (e.event === "PreToolUse" || e.decision === "deny") put(`hook:${e.runId}`, e, now);
-    else if (e.event === "PostToolUse" || e.event === "PostToolUseFailure") open.delete(`hook:${e.runId}`);
+    const kept = open.get(`cli:${e.runId}`)?.e;
+    if (e.event === "PreToolUse" || e.decision === "deny") put(`cli:${e.runId}`, e, now);
+    // Outils en parallèle : seule la fin de l'outil gardé le retire.
+    else if ((e.event === "PostToolUse" || e.event === "PostToolUseFailure") && kept?.type === "cli.hook" && kept.toolUseId === e.toolUseId) open.delete(`cli:${e.runId}`);
   } else if (e.type === "cli.state" && e.agent) {
-    if (e.state !== "ended") put(`state:${e.runId}`, e, now);
-    else { open.delete(`state:${e.runId}`); open.delete(`hook:${e.runId}`); }
+    if (SHOWN_STATES.has(e.state)) put(`cli:${e.runId}`, e, now);
+    else if (e.state === "ended" || open.get(`cli:${e.runId}`)?.e.type === "cli.state") open.delete(`cli:${e.runId}`);
   } else if (e.type === "agentic.tool") {
     if (e.phase === "start") put(`agentic:${e.runId}`, e, now);
     else open.delete(`agentic:${e.runId}`);

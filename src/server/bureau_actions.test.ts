@@ -46,12 +46,25 @@ test("route : un outil commencé avant l'ouverture du Bureau est relu, session e
 test("début gardé, fin retirée ; fin de run ; IA inconnue ignorée ; périmé oublié ; taille bornée", () => {
   const T = 1_000_000;
   noteBureauAction(hook("h", "PreToolUse"), T);
-  noteBureauAction(state("h", "waiting_permission"), T);
   noteBureauAction(hook("x", "PreToolUse", { agent: undefined }), T);
-  assert.deepEqual(runs(T), ["cli.hook:h", "cli.state:h"]);
+  assert.deepEqual(runs(T), ["cli.hook:h"]);
   noteBureauAction(hook("h", "PostToolUse"), T);
-  assert.deepEqual(runs(T), ["cli.state:h"]);
+  assert.deepEqual(runs(T), []);
+  // Une action par run, comme le réducteur du client : l'état montré remplace l'outil, la reprise l'efface.
   noteBureauAction(hook("h", "PreToolUse"), T);
+  noteBureauAction(state("h", "compacting"), T);
+  assert.deepEqual(runs(T), ["cli.state:h"]);
+  noteBureauAction(state("h", "working"), T);
+  assert.deepEqual(runs(T), []);
+  noteBureauAction(hook("h", "PreToolUse"), T);
+  noteBureauAction(state("h", "working"), T);
+  assert.deepEqual(runs(T), ["cli.hook:h"], "« au travail » n'efface pas un outil");
+  // Outils en parallèle : seule la fin de l'outil gardé le retire.
+  noteBureauAction(hook("p", "PreToolUse", { toolUseId: "A" }), T);
+  noteBureauAction(hook("p", "PreToolUse", { toolUseId: "B" }), T);
+  noteBureauAction(hook("p", "PostToolUse", { toolUseId: "A" }), T);
+  assert.deepEqual(runs(T), ["cli.hook:h", "cli.hook:p"]);
+  noteBureauAction(hook("p", "PostToolUseFailure", { toolUseId: "B" }), T);
   noteBureauAction(state("h", "ended"), T);
   assert.deepEqual(runs(T), []);
   // Refus : montré comme au direct, jusqu'à la fin du run.

@@ -153,6 +153,6 @@ test("actions déjà en cours (montage tardif, reconnexion) : rejouées à leur 
 });
 
 test("course pendant la relecture : seuls les événements qui posent ou finissent une action priment", () => {
-  for (const e of [hook("Read"), hook("Bash", { event: "Notification", decision: "deny" }), state("working"), tool("x__y", "end")]) assert.equal(movesAction(e as ServerEvent), (e as { runId: string }).runId);
-  for (const e of [hook("Read", { event: "Notification" }), hook("Read", { event: "PostToolUse" }), { ...hook("Read"), agent: undefined }, { ...state("waiting_human"), agent: undefined }, { type: "message.thinking", messageId: "m" }]) assert.equal(movesAction(e as ServerEvent), null);
+  for (const e of [hook("Read"), hook("Bash", { event: "Notification", decision: "deny" }), hook("Read", { event: "PostToolUse" }), state("working"), tool("x__y", "end")]) assert.equal(movesAction(e as ServerEvent), (e as { runId: string }).runId);
+  for (const e of [hook("Read", { event: "Notification" }), { ...hook("Read", { event: "PostToolUse" }), agent: undefined }, { ...hook("Read"), agent: undefined }, { ...state("waiting_human"), agent: undefined }, { type: "message.thinking", messageId: "m" }]) assert.equal(movesAction(e as ServerEvent), null);
 });
