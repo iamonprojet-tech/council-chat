@@ -97,14 +97,15 @@ describe("interface v2 — Le bureau, marche", () => {
     }
   });
   it("après une coupure, un changement rattrapé par la relecture n'est pas une marche", async () => {
-    let late = null;
+    let late = null, fail = false, gone = false, failed = 0;
     const { ctx, page, errors, box } = await openBureau({ before: async (p) => {
       await p.addInitScript(instrument);
       await p.route(/\/api\/connectors(?:\?|$)/, (r) => json(r, { connectors: [c("claude", "Claude"), c("codex", "Codex"), c("kimi", "Kimi")] }));
       await p.route(/\/api\/conversations\?scope=active/, (r) => json(r, { conversations: [] }));
       // Après la coupure, la lecture des demandes d'accord arrive tard et apprend que Codex vous attend.
       await p.route(/\/api\/agentic\/runs\?status=needs_confirm/, async (r) => {
-        if (!late) return json(r, { runs: [] });
+        if (fail) { failed += 1; return r.fulfill({ status: 500, body: "{}" }); }
+        if (!late || gone) return json(r, { runs: [] });
         await late;
         return json(r, { runs: [{ id: "r-codex", status: "needs_confirm", goal: "Publier la note", agent_ids: ["codex"], updated_at: new Date().toISOString() }] });
       });
@@ -125,6 +126,23 @@ describe("interface v2 — Le bureau, marche", () => {
       const a = await tag(page, "codex").evaluate((el) => el.parentElement.style.cssText);
       await page.waitForTimeout(1_000);
       assert.equal(await tag(page, "codex").evaluate((el) => el.parentElement.style.cssText), a, "placé d'un coup, sans marche");
+      // Nouvelle coupure : la relecture qui suit échoue ; la suivante (Codex n'attend plus) n'est pas une marche non plus.
+      fail = true;
+      const again = box.socket;
+      await again.close();
+      for (let i = 0; i < 50 && box.socket === again; i += 1) await page.waitForTimeout(100);
+      assert.notEqual(box.socket, again, "socket rouverte");
+      for (let i = 0; i < 120 && !failed; i += 1) await page.waitForTimeout(100);
+      assert.ok(failed > 0, "relecture échouée après la coupure");
+      await page.waitForTimeout(500);
+      fail = false;
+      gone = true;
+      box.socket.send(JSON.stringify({ type: "to_validate.changed" }));
+      await tag(page, "codex").and(page.locator("[data-status='idle']")).waitFor({ timeout: 20_000 });
+      await page.waitForTimeout(300);
+      const b = await tag(page, "codex").evaluate((el) => el.parentElement.style.cssText);
+      await page.waitForTimeout(1_000);
+      assert.equal(await tag(page, "codex").evaluate((el) => el.parentElement.style.cssText), b, "relecture échouée : toujours sans marche");
       assert.deepEqual(errors, []);
     } finally {
       await ctx.close();

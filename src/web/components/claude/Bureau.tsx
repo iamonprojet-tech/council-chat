@@ -151,7 +151,8 @@ function useBureauData(connectorList: ConnectorInfo[]): { view: BureauView; relo
         workflows: workflows ?? s.workflows, day: day ?? s.day,
       }));
       if (runs && engine && workflows && day) setPolledAt(asked);
-      if (seq >= freshFrom) setLoaded(true);
+      // Une lecture en partie échouée ne rend pas les données à jour (le rattrapage suivant ne doit pas marcher).
+      if (seq >= freshFrom && runs && engine && workflows && day) setLoaded(true);
       setNow(Date.now());
     };
     const loadQuotas = async (): Promise<void> => {
