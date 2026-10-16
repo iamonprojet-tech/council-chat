@@ -96,14 +96,16 @@ describe("interface v2 — Le bureau, enveloppes", () => {
       twoMessages(box);
       await page.waitForTimeout(600);
       assert.equal(await mention.innerText(), "", "messages successifs : rien à mentionner");
+      const box0 = await page.locator(".v2-office-note").boundingBox();
       send(box, debate);
-      await mention.getByText("Claude → Codex : tour de débat").waitFor({ timeout: 1_000 });
-      assert.equal(await mention.innerText(), "Claude → Codex : tour de débat\nCodex → Claude : tour de débat");
+      await mention.getByText("Claude transmet sa réponse à Codex").waitFor({ timeout: 1_000 });
+      assert.equal(await mention.innerText(), "Claude transmet sa réponse à Codex\nCodex transmet sa réponse à Claude");
       send(box, phase("plan", "done", ["claude", "kimi"]));
       send(box, phase("execute", "started", ["codex"]));
-      await mention.getByText("Kimi → Codex : relais de mission").waitFor({ timeout: 1_000 });
+      await mention.getByText("Kimi passe le relais à Codex").waitFor({ timeout: 1_000 });
       send(box, { type: "cli.state", runId: "chat-1", agent: "kimi", state: "waiting_human" });
-      await mention.getByText("Kimi → Vous : demande d'accord").waitFor({ timeout: 1_000 });
+      await mention.getByText("Kimi vous demande votre accord").waitFor({ timeout: 1_000 });
+      assert.deepEqual(await page.locator(".v2-office-note").boundingBox(), box0, "la mention ne fait pas bouger la page");
       assert.equal((await during(page, 1_000)).envelopes, 0, "aucune enveloppe dessinée");
       // Après une coupure, des phases ont pu passer sans nous : pas de relais depuis les meneurs d'avant.
       const before = box.socket;
@@ -111,7 +113,7 @@ describe("interface v2 — Le bureau, enveloppes", () => {
       for (let i = 0; i < 50 && box.socket === before; i += 1) await page.waitForTimeout(100);
       send(box, phase("review", "started", ["claude"]));
       await page.waitForTimeout(600);
-      assert.doesNotMatch(await mention.innerText(), /Codex → Claude/);
+      assert.doesNotMatch(await mention.innerText(), /Codex passe le relais/);
       assert.deepEqual(errors, []);
     } finally {
       await ctx.close();

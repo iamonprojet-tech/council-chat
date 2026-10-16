@@ -64,8 +64,8 @@ test("runs, missions, workflows : accord à chaque demande émise (même statut 
 
 test("mention (mouvement réduit) : courte, groupée par expéditeur ; une IA inconnue n'est pas nommée", () => {
   const name = (id: string): string | null => ({ claude: "Claude", codex: "Codex", kimi: "Kimi", [YOU]: "Vous" } as Record<string, string>)[id] ?? null;
-  assert.deepEqual(mentions([L("claude", "codex", "relais")], name), ["Claude → Codex : relais de mission"]);
+  assert.deepEqual(mentions([L("claude", "codex", "relais")], name), ["Claude passe le relais à Codex"]);
   assert.deepEqual(mentions([L("claude", "codex", "debat"), L("claude", "kimi", "debat"), L("codex", "claude", "debat"), L("x", "claude", "debat")], name),
-    ["Claude → Codex et Kimi : tour de débat", "Codex → Claude : tour de débat"]);
-  assert.deepEqual(mentions([L("codex", YOU, "livraison"), L("kimi", YOU, "accord")], name), ["Codex → Vous : livraison", "Kimi → Vous : demande d'accord"]);
+    ["Claude transmet sa réponse à Codex et Kimi", "Codex transmet sa réponse à Claude"]);
+  assert.deepEqual(mentions([L("codex", YOU, "livraison"), L("kimi", YOU, "accord")], name), ["Codex vous livre son travail", "Kimi vous demande votre accord"]);
 });

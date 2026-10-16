@@ -892,7 +892,7 @@ export default function Bureau({ connectors, onOpen, onInbox }: BureauProps): Re
               onSelect={pick}
               onChef={() => setEditing(true)}
             />
-            <p className="v2-office-link" aria-live="polite">{frozen && mention.map((m) => <span key={m}>{m}</span>)}</p>
+            {frozen && <p className="v2-office-link" aria-live="polite">{mention.map((m) => <span key={`${lastLinks?.seq} ${m}`}>{m}</span>)}</p>}
             <p className="v2-office-note">
               <Info aria-hidden="true" />
               <span>Les IA ne bougent que sur un vrai événement de leur travail. Les validations se font dans À valider, jamais depuis la scène.</span>

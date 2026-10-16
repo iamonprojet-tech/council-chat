@@ -16,7 +16,8 @@ export const EMPTY_LINKS: LinkMemory = { leads: {}, states: {} };
 /** Dernière relecture : IA de chaque run, mission et workflow. */
 export interface Known { agentic: AgenticLite[] | null; engine: EngineLite[] | null; workflows: WorkflowLite[] | null }
 
-const LABEL: Record<LinkKind, string> = { relais: "relais de mission", debat: "tour de débat", accord: "demande d'accord", livraison: "livraison" };
+const SENTENCE: Record<LinkKind, (from: string, to: string) => string> = { relais: (f, t) => `${f} passe le relais à ${t}`, debat: (f, t) => `${f} transmet sa réponse à ${t}`,
+  accord: (f) => `${f} vous demande votre accord`, livraison: (f) => `${f} vous livre son travail` };
 const WAITING = new Set(["waiting_permission", "waiting_human"]);
 /** Statuts d'attente de votre accord (un workflow n'est `paused` que sur une étape à confirmer). */
 const ACCORD: Record<string, string[]> = { "agentic.run": ["needs_confirm"], "engine.run": ["awaiting_plan_approval"], "workflow.update": ["pending_approval", "paused"] };
@@ -73,5 +74,5 @@ export function mentions(links: Link[], name: (id: string) => string | null): st
     lines.set(k, line);
   }
   const list = (xs: string[]): string => (xs.length > 1 ? `${xs.slice(0, -1).join(", ")} et ${xs.at(-1)}` : xs[0]);
-  return [...lines.values()].map((l) => `${l.from} → ${list(l.to)} : ${LABEL[l.kind]}`);
+  return [...lines.values()].map((l) => SENTENCE[l.kind](l.from, list(l.to)));
 }

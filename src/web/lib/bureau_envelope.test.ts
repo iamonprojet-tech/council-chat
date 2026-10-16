@@ -15,15 +15,13 @@ test("durée = distance / 230 px/s, bornée à 0,8-2 s", () => {
 test("trajectoire : départ et arrivée exacts, arc de 38 px au milieu, accélération puis freinage, anneau de 0,34 s", () => {
   const e = one({ x: 330, y: 100 });
   assert.deepEqual([envelopeAt(e, 0)?.x, envelopeAt(e, 0)?.y, envelopeAt(e, 0)?.alpha], [100, 100, 0]);
-  assert.equal(envelopeAt(e, 500)?.y, 62, "sommet de l'arc");
-  assert.equal(envelopeAt(e, 500)?.x, 215);
+  assert.deepEqual([envelopeAt(e, 500)?.x, envelopeAt(e, 500)?.y], [215, 62], "sommet de l'arc");
   // Accélération puis freinage : premier quart plus lent que le deuxième.
   assert.ok((envelopeAt(e, 250)?.x as number) - 100 < 215 - (envelopeAt(e, 250)?.x as number));
   assert.ok(Math.abs(envelopeAt(e, 300)?.rot as number) <= 0.12);
   const ring = envelopeAt(e, 1_000);
   assert.deepEqual([ring?.x, ring?.y, ring?.ring, ring?.alpha], [330, 100, 3, 1]);
-  assert.equal(envelopeAt(e, 1_339)?.ring !== null, true);
-  assert.equal(envelopeAt(e, 1_340), null, "jouée : rien");
+  assert.deepEqual([typeof envelopeAt(e, 1_339)?.ring, envelopeAt(e, 1_340)], ["number", null], "anneau puis plus rien");
 });
 
 test("16 en vol au plus", () => {
