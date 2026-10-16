@@ -523,5 +523,5 @@ export function deriveBureau(src: Sources): BureauView {
   // Une attente hors du projet choisi ne disparaît pas : elle est comptée à part.
   const waitingElsewhere = project === null ? 0 : deriveBureau({ ...src, project: null }).agents.filter((a) => a.status === "waiting" && !waitingFor.has(a.key)).length;
   return { known: src.connectors !== null, agents, offline: offline.filter((o) => !seen.has(o.id)), unattributed, pendingOther, pendingTotal, waitingElsewhere,
-    tasksKnown: sourcesOk && src.workflows !== null };
+    tasksKnown: sourcesOk && src.workflows !== null && (project === null || (src.convProjects ?? null) !== null) };
 }

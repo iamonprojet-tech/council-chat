@@ -677,13 +677,14 @@ function Roster(props: RosterProps): React.ReactElement {
     <aside className="v2-roster" aria-labelledby="v2-roster-h">
       <div className="v2-roster__head">
         <h2 id="v2-roster-h">Qui fait quoi</h2>
-        <span>{waitingText(waiting)}{label !== null && " dans ce projet"}</span>
+        {label === null && <span>{waitingText(waiting)}</span>}
       </div>
       {label !== null && (
         <p className="v2-roster__note v2-roster__scope">
           <b>{nothing ? `Rien en cours dans ${label}.` : `Vue du projet ${label}.`}</b>{" "}
-          {nothing ? "Toutes les IA y sont au repos." : "Les IA sans travail de ce projet y sont au repos."}
-          {elsewhere > 0 && ` ${elsewhere} IA vous attend${elsewhere > 1 ? "ent" : ""} hors de ce projet.`}{" "}
+          {nothing ? "Toutes les IA y sont au repos." : "Les IA sans travail de ce projet y sont au repos."}{" "}
+          {waiting === 0 ? "Personne ne vous y attend" : `${waiting} vous y attend${waiting > 1 ? "ent" : ""}`}
+          {elsewhere > 0 && ` ; ${elsewhere} IA vous attend${elsewhere > 1 ? "ent" : ""} hors de ce projet`}.{" "}
           <button type="button" className="v2-link" onClick={props.onAllProjects}>Voir tous les projets</button>
         </p>
       )}

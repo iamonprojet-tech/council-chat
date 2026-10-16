@@ -58,8 +58,8 @@ describe("interface v2 — Le bureau par projet", () => {
       assert.match(await row(page, "deepseek").innerText(), /à son poste[\s\S]*Au repos dans ce projet/);
       assert.match(await row(page, "gemini").innerText(), /Au repos dans ce projet/);
       // La portée est dite, et l'accord attendu hors de ce projet n'est pas caché.
-      assert.equal(await page.locator(".v2-roster__head span").textContent(), "personne ne vous attend dans ce projet");
-      assert.match(await page.locator(".v2-roster__scope").innerText(), /^Vue du projet Devis Perrin\. .*1 IA vous attend hors de ce projet\. Voir tous les projets$/);
+      assert.equal(await page.locator(".v2-roster__head span").count(), 0);
+      assert.match(await page.locator(".v2-roster__scope").innerText(), /^Vue du projet Devis Perrin\. .* Personne ne vous y attend ; 1 IA vous attend hors de ce projet\. Voir tous les projets$/);
       // Action réelle d'un autre travail : Gemini reste au repos ; celle du run du projet s'affiche chez Claude.
       box.socket.send(JSON.stringify({ type: "agentic.tool", runId: "b-gemini", agentIds: ["gemini"], fnName: "tavily__search", phase: "start", at: new Date().toISOString() }));
       box.socket.send(JSON.stringify({ type: "agentic.tool", runId: "b-claude", agentIds: ["claude"], fnName: "tavily__search", phase: "start", at: new Date().toISOString() }));

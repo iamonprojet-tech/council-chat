@@ -477,4 +477,6 @@ test("vue d'un projet : les IA qui vous attendent hors de ce projet restent comp
 test("travaux pas encore lus (ou lecture en échec) : on ne dit pas « rien en cours »", () => {
   assert.equal(deriveBureau(parts()).tasksKnown, true);
   for (const k of ["agentic", "engine", "workflows"] as const) assert.equal(deriveBureau(parts({ [k]: null, project: "p1" })).tasksKnown, false, k);
+  assert.equal(deriveBureau(parts({ convProjects: null, project: "p1" })).tasksKnown, false, "discussions du projet inconnues");
+  assert.equal(deriveBureau(parts({ convProjects: null })).tasksKnown, true, "« Tous » : les discussions ne dépendent pas de leur projet");
 });
