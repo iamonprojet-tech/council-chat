@@ -13,7 +13,7 @@ setupLab(8893);
 const pixel = (page, x, y) => page.locator(".v2-office canvas").evaluate((c, [px, py]) => [...c.getContext("2d").getImageData(px, py, 1, 1).data.slice(0, 3)], [x, y]);
 /** Écran du poste de Codex (bureau n° 3 de l'open space), hors des lignes. */
 const codexScreen = (page) => pixel(page, 279, 200);
-const ON = [0xa9, 0xd0, 0xde], OFF = [0x4a, 0x4b, 0x52];
+const ON = [0xa9, 0xd0, 0xde], OFF = [0x55, 0x55, 0x5f];
 const bubble = (page, key) => tag(page, key).evaluate((el) => el.parentElement.previousElementSibling.textContent);
 
 /** Compte les images dessinées sur le canvas visible (comme ui_v2_bureau_moteur). */
