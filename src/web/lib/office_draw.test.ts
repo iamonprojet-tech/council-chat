@@ -1,7 +1,8 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { drawScene, pixelScale, sceneCache, sceneFps, type Ctx, type DrawAgent, type SceneCache, type SceneConfig } from "./office_draw.ts";
-import { person } from "./pixel_avatars.ts";
+import { LOOKS, figure } from "./pixel_avatars.ts";
+import { sprite } from "./pixel_composer.ts";
 
 /**
  * Faux contexte 2D qui journalise chaque appel de dessin avec l'état du contexte. Un calque recopié
@@ -64,7 +65,7 @@ function frame(main: Fake, c: SceneCache, cfg: SceneConfig, t: number | null): s
 }
 
 const agent = (over: Partial<DrawAgent> = {}): DrawAgent => ({
-  id: "claude", color: "#B8862E", sprite: (p, f) => person("claude", p, f), x: 58, y: 220, pose: "back", frame: 4, h: 18,
+  id: "claude", color: "#B8862E", sprite: (p, f) => sprite("claude", p, f), x: 58, y: 220, pose: "back", frame: 4, h: 18,
   chairBack: true, mug: false, hourglass: false, selected: false, dim: false, ...over,
 });
 const cfg = (over: Partial<SceneConfig> = {}): SceneConfig => ({
@@ -75,12 +76,12 @@ const lab = (over: Partial<SceneConfig> = {}): SceneConfig => cfg({
   screens: ["doc", null, null, "doc", null, null], occupied: [0, 2, 3], meetSouth: [236],
   agents: [
     agent(),
-    agent({ id: "codex", color: "#4F6D8F", sprite: (p, f) => person("codex", p, f), x: 278, frame: 3 }),
-    agent({ id: "kimi", color: "#8E4F7C", sprite: (p, f) => person("kimi", p, f), x: 58, y: 296 }),
-    agent({ id: "gemini", color: "#2F8077", sprite: (p, f) => person("gemini", p, f), x: 104, y: 158, pose: "front", frame: 0, h: 24, chairBack: false, hourglass: true }),
-    agent({ id: "deepseek", color: "#5560A8", sprite: (p, f) => person("deepseek", p, f), x: 412, y: 82, pose: "front", frame: 3, h: 16, chairBack: false, mug: true }),
-    agent({ id: "grok", color: "#55555F", sprite: (p, f) => person("grok", p, f), x: 236, y: 104, frame: 3 }),
-    agent({ id: "vous:{}", color: "#C4714F", sprite: (p, f) => person("locale", p, f), x: 64, y: 62, pose: "front", frame: 3, h: 15, chairBack: false }),
+    agent({ id: "codex", color: "#4F6D8F", sprite: (p, f) => sprite("codex", p, f), x: 278, frame: 3 }),
+    agent({ id: "kimi", color: "#8E4F7C", sprite: (p, f) => sprite("kimi", p, f), x: 58, y: 296 }),
+    agent({ id: "gemini", color: "#2F8077", sprite: (p, f) => sprite("gemini", p, f), x: 104, y: 158, pose: "front", frame: 0, h: 24, chairBack: false, hourglass: true }),
+    agent({ id: "deepseek", color: "#5560A8", sprite: (p, f) => sprite("deepseek", p, f), x: 412, y: 82, pose: "front", frame: 3, h: 16, chairBack: false, mug: true }),
+    agent({ id: "grok", color: "#55555F", sprite: (p, f) => sprite("grok", p, f), x: 236, y: 104, frame: 3 }),
+    agent({ id: "vous:{}", color: "#C4714F", sprite: (p, f) => figure(LOOKS.locale, p, f), x: 64, y: 62, pose: "front", frame: 3, h: 15, chairBack: false }),
   ],
   ...over,
 });
@@ -125,7 +126,7 @@ test("le cache ne change jamais l'image : chaque image égale un rendu sans cach
     [lab({ season: "noel" }), 3000], [lab({ season: "noel" }), 3600], [lab({ season: "noel" }), 3700],
     [lab({ agents: lab().agents.map((a, i) => (i === 0 ? { ...a, selected: true } : i === 1 ? { ...a, dim: true } : a)) }), 4000],
     [lab({ agents: lab().agents.map((a) => (a.id === "codex" ? { ...a, selected: true } : a)) }), 4000],
-    [lab({ agents: lab().agents.map((a) => (a.id.startsWith("vous") ? { ...a, id: "vous:{\"hair\":2}", sprite: (p, f) => person("kimi", p, f) } : a)) }), 4000],
+    [lab({ agents: lab().agents.map((a) => (a.id.startsWith("vous") ? { ...a, id: "vous:{\"hair\":2}", sprite: (p, f) => figure(LOOKS.kimi, p, f) } : a)) }), 4000],
     [lab({ agents: lab().agents.map((a) => (a.id === "kimi" ? { ...a, x: 120.4, y: 262, pose: "front", frame: 1, h: 24, chairBack: false } : a)) }), 4030],
     [lab(), null], [lab(), null], [lab({ night: true }), null],
   ];

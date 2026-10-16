@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import { WALK } from "./pixel_composer.ts";
 import {
   CHEF_SPOT, DESKS, SCENE_H, SCENE_W, WALK_MS, assignSpots, deskSpot, isWalking, moveTo, parisClock, parisParts, pct, poseAt, route,
   routeLength, seasonOf, spriteBox, still, walkAt, type Spot,
@@ -75,7 +76,8 @@ test("marche : position interpolée, pas alternés, arrivée à la pose de la pl
   assert.ok(Math.abs(up.y - 90) < 1e-9);
   const right = walkAt(pts, to, (WALK_MS * 3) / 4);
   assert.equal(right.pose, "front");
-  assert.ok([1, 2].includes(right.frame));
+  assert.equal(right.frame, WALK[Math.floor((WALK_MS * 3) / 4 / 170) % 4]);
+  assert.equal(walkAt(pts, to, 0).frame, 1, "premier pas : pied gauche levé");
   assert.deepEqual(walkAt(pts, to, 1e9), still(to, false, 0));
 });
 

@@ -11,7 +11,8 @@ import { api } from "../../lib/api.ts";
 import { onServerEvent, onServerReconnect } from "../../lib/ws.ts";
 import { coalesce, liveTopic } from "../../lib/live_refresh.ts";
 import { AIAvatar } from "../PixelAvatar.tsx";
-import { LOOKS, person, portrait, runs, type Grid, type LookKey } from "../../lib/pixel_avatars.ts";
+import { LOOKS, runs, type Grid, type LookKey } from "../../lib/pixel_avatars.ts";
+import { PORTRAIT_H, SPRITE_W, portrait, sprite } from "../../lib/pixel_composer.ts";
 import { avatarFigure, avatarPortrait, loadAvatar, randomAvatar, saveAvatar, HAIRS, SKINS, STYLES, TOPS, YOU_COLOR, type UserAvatar } from "../../lib/user_avatar.ts";
 import { CHEF_SPOT, SEASON_LABEL, assignSpots, isWalking, moveTo, pct, poseAt, seasonOf, spriteBox, SCENE_H, SCENE_W, type Motion, type Place, type Spot } from "../../lib/office_scene.ts";
 import { drawScene, pixelScale, sceneCache, sceneFps, type DrawAgent, type MakeLayer, type SceneCache, type SceneConfig } from "../../lib/office_draw.ts";
@@ -178,7 +179,7 @@ interface FaceProps {
 /** Portrait pixel du personnage ; logo de l'IA si elle n'en a pas. */
 function Face({ look, connectorId }: FaceProps): React.ReactElement {
   if (!look) return <AIAvatar id={connectorId} />;
-  return <span className="v2-av" style={{ "--ai": LOOKS[look].color } as CSSProperties}><PixelSvg grid={portrait(look)} w={14} h={15} /></span>;
+  return <span className="v2-av" style={{ "--ai": LOOKS[look].color } as CSSProperties}><PixelSvg grid={portrait(look)} w={SPRITE_W} h={PORTRAIT_H} /></span>;
 }
 
 // ── Scène ────────────────────────────────────────────────────────────────
@@ -294,7 +295,7 @@ function OfficeScene(props: SceneProps): React.ReactElement {
         // La bulle reste dans le cadre : centrée sur le personnage, poussée vers l'intérieur au bord.
         const box = el.bub.offsetParent as HTMLElement | null;
         const half = box ? (el.bub.offsetWidth / 2 / Math.max(1, box.offsetWidth)) * SCENE_W : 0;
-        Object.assign(el.bub.style, pct(Math.min(SCENE_W - half - 2, Math.max(half + 2, x + 8)), y - 1));
+        Object.assign(el.bub.style, pct(Math.min(SCENE_W - half - 2, Math.max(half + 2, x + 8)), y - 9));
       }
     };
     for (const a of p.view.agents) {
@@ -311,7 +312,7 @@ function OfficeScene(props: SceneProps): React.ReactElement {
       if (!pose.walking && s.south !== undefined) meetSouth.push(s.south);
       const box = spriteBox(s, pose);
       agents.push({
-        id: a.key, color: LOOKS[look].color, sprite: (po, fr) => person(look, po, fr),
+        id: a.key, color: LOOKS[look].color, sprite: (po, fr) => sprite(look, po, fr),
         x: pose.x, y: pose.y, pose: pose.pose, frame: pose.frame, h: box.h,
         chairBack: pose.seated && pose.pose === "back", mug: !pose.walking && s.mug === true, hourglass: !pose.walking && s.hourglass === true,
         selected: p.selected === a.key, dim: a.status === "unknown",
@@ -334,7 +335,7 @@ function OfficeScene(props: SceneProps): React.ReactElement {
     const x = ((e.clientX - r.left) / r.width) * SCENE_W, y = ((e.clientY - r.top) / r.height) * SCENE_H;
     const hit = onScene.find((a) => {
       const m = motions.current.get(a.look as LookKey);
-      return m !== undefined && x >= m.spot.x - 4 && x <= m.spot.x + 20 && y >= m.spot.y - 2 && y <= m.spot.y + 26;
+      return m !== undefined && x >= m.spot.x - 4 && x <= m.spot.x + 20 && y >= m.spot.y - 9 && y <= m.spot.y + 26;
     });
     if (hit) props.onSelect(hit.key);
     else if (x >= CHEF_SPOT.x - 4 && x <= CHEF_SPOT.x + 20 && y >= CHEF_SPOT.y && y <= CHEF_SPOT.y + 24) props.onChef();

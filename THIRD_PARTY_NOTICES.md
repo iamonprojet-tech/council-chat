@@ -147,3 +147,75 @@ LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
+
+## chaitanyagiri/munder-difflin
+
+- Dépôt : https://github.com/chaitanyagiri/munder-difflin (redirigé vers https://github.com/HarnessMD/munder-difflin)
+- Révision : `41f900f5a2d3d6035fda99a5a91af952b8a45a1f` (tag `v0.5.5`, 2026-10-01) ; plaques de nom :
+  `c9de1ca4b45f370949625d8302ea1898788be89b` (2026-10-14)
+- Auteur : Chaitanya Giri
+- Contenu repris : logique adaptée de `src/renderer/src/scene/office/` : anti-chevauchement des
+  bulles et chorégraphie des tableaux (`OfficeFloor.tsx`), machine de fondu des bulles
+  (`ThoughtBubble.ts`), trajectoire des enveloppes (`MessageEnvelope.ts`), primitives de dessin
+  des personnages (`portraitArt.ts`, sans les recettes de personnages), réglages de marche, de pose
+  assise, de glyphes et d'acclamation (`Character.ts`). Dans boby : `src/web/lib/bureau_bubbles.ts`,
+  `bureau_board.ts`, `bureau_envelope.ts`, `pixel_composer.ts`, `bureau_actor.ts`, `office_fx.ts`.
+- Non repris : aucun tileset, carte, personnage, nom, texte ni image (le décor de ce dépôt est sous
+  licence LimeZu, pas sous MIT).
+- Modifications : passage de Pixi.js à Canvas 2D et au DOM, logique extraite en fonctions pures,
+  palette, libellés et icônes de boby.
+
+```
+MIT License
+
+Copyright (c) 2026 Chaitanya Giri
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+```
+
+## shahar061/the-office (via Munder Difflin)
+
+- Dépôt : https://github.com/shahar061/the-office
+- Révision consultée : `9a11be793321f19bf07e93a407e2dbaffe6151d7` (2026-05-15)
+- Auteur : shahar061
+- Contenu repris : recherche de chemin en largeur (`office/engine/pathfinding.ts`, reprise telle
+  quelle par Munder Difflin dans `pathfinding.ts`), machine de fondu des bulles
+  (`office/characters/ToolBubble.ts`, reprise par Munder Difflin dans `ToolBubble.ts` et
+  `ThoughtBubble.ts`) et machine d'état du personnage (`office/characters/Character.ts`, adaptée
+  par Munder Difflin), dans boby `src/web/lib/bureau_path.ts`, `bureau_bubbles.ts` et
+  `bureau_actor.ts`.
+- Modifications : voir le bloc Munder Difflin ci-dessus.
+
+```
+ISC License
+
+Copyright (c) 2026 shahar061
+
+Permission to use, copy, modify, and/or distribute this software for any
+purpose with or without fee is hereby granted, provided that the above
+copyright notice and this permission notice appear in all copies.
+
+THE SOFTWARE IS PROVIDED "AS IS" AND THE AUTHOR DISCLAIMS ALL WARRANTIES
+WITH REGARD TO THIS SOFTWARE INCLUDING ALL IMPLIED WARRANTIES OF
+MERCHANTABILITY AND FITNESS. IN NO EVENT SHALL THE AUTHOR BE LIABLE FOR
+ANY SPECIAL, DIRECT, INDIRECT, OR CONSEQUENTIAL DAMAGES OR ANY DAMAGES
+WHATSOEVER RESULTING FROM LOSS OF USE, DATA OR PROFITS, WHETHER IN AN
+ACTION OF CONTRACT, NEGLIGENCE OR OTHER TORTIOUS ACTION, ARISING OUT OF
+OR IN CONNECTION WITH THE USE OR PERFORMANCE OF THIS SOFTWARE.
+```

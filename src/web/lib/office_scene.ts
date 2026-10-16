@@ -5,6 +5,7 @@
 // place que si son état change.
 
 import type { Frame, LookKey, Pose } from "./pixel_avatars.ts";
+import { WALK } from "./pixel_composer.ts";
 
 export const SCENE_W = 528;
 export const SCENE_H = 368;
@@ -158,7 +159,7 @@ export function walkAt(pts: Pt[], to: Spot, elapsed: number): Pose2D {
     if (d <= seg && seg > 0) {
       const k = d / seg;
       const pose: Pose = Math.abs(y1 - y0) > Math.abs(x1 - x0) && y1 < y0 ? "back" : "front";
-      return { x: x0 + (x1 - x0) * k, y: y0 + (y1 - y0) * k, pose, frame: Math.floor(elapsed / 170) % 2 ? 2 : 1, seated: false, walking: true };
+      return { x: x0 + (x1 - x0) * k, y: y0 + (y1 - y0) * k, pose, frame: WALK[Math.floor(elapsed / 170) % WALK.length], seated: false, walking: true };
     }
     d -= seg;
   }

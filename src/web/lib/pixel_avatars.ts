@@ -5,8 +5,8 @@
 export type Cell = string | null;
 export type Grid = Cell[][];
 export type Pose = "front" | "back" | "side";
-/** 0 debout, 1 et 2 marche, 3 assis (sans jambes), 4 frappe au clavier. */
-export type Frame = 0 | 1 | 2 | 3 | 4;
+/** 0 debout, 1 et 2 marche, 3 assis (sans jambes), 4 frappe au clavier, 5 rebond de la marche. */
+export type Frame = 0 | 1 | 2 | 3 | 4 | 5;
 
 export const OUT = "#2a2320";
 
@@ -104,14 +104,6 @@ function hair(g: Grid, L: Look, back: boolean): void {
   }
 }
 
-/** Personnage entier, contour compris. */
-export function person(key: LookKey, pose: Pose, frame: Frame): Grid {
-  return figure(LOOKS[key], pose, frame, (g) => {
-    if (key === "claude") { px(g, 7, 12, "#efe3cf"); px(g, 8, 12, "#efe3cf"); rect(g, 7, 13, 2, 4, "#efe3cf"); }
-    if (key === "kimi") { px(g, 7, 12, "#f2e6dc"); px(g, 8, 12, "#f2e6dc"); }
-  });
-}
-
 /** Personnage d'après une apparence ; `detail` dessine le col, de face seulement. */
 export function figure(L: Look, pose: Pose, frame: Frame, detail?: (g: Grid) => void): Grid {
   const g = grid(16, 24);
@@ -144,11 +136,6 @@ export function figure(L: Look, pose: Pose, frame: Frame, detail?: (g: Grid) => 
   if (L.acc.includes("headphones")) { rect(g, 4, 1, 8, 1, "#5a5f68"); rect(g, 3, 2, 1, 4, "#5a5f68"); rect(g, 12, 2, 1, 4, "#454a52"); rect(g, 3, 6, 1, 3, "#c9573a"); rect(g, 12, 6, 1, 3, "#a8452d"); }
   if (typing) { rect(g, 4, 13, 1, 3, L.top); rect(g, 11, 13, 1, 3, L.topS); }
   return outline(g);
-}
-
-/** Portrait (tête et épaules, 14 × 15) pour les avatars de l'interface. */
-export function portrait(key: LookKey): Grid {
-  return person(key, "front", 3).slice(0, 15).map((row) => row.slice(1, 15));
 }
 
 /** Plages horizontales d'une même couleur : un `<rect>` par plage. */

@@ -7,6 +7,7 @@
 // accessoires sont mis en cache ; chaque image ne redessine que ce qui vit.
 
 import { runs, type Frame, type Grid, type Pose } from "./pixel_avatars.ts";
+import { SPRITE_W } from "./pixel_composer.ts";
 import { DESKS, SCENE_H as H, SCENE_W as W, type Season } from "./office_scene.ts";
 
 /** Ce que le dessin utilise du contexte 2D (un faux suffit aux tests). */
@@ -381,8 +382,20 @@ function blit(R: R, g: Grid, x: number, y: number, h: number): void {
   for (const r of runs(g.slice(0, h))) R(x + r.x, y + r.y, r.w, 1, r.fill);
 }
 
-// Les dessins opaques sont recopiés depuis le cache ; ce qui est translucide (halo, silhouette
-// estompée, vapeur) est rempli directement, pour un mélange identique au pixel près.
+/**
+ * Personnage 18 × 32 (pixel_composer) calé sur une place prévue pour l'ancien 16 × 24 : même centre,
+ * buste assis à la même hauteur, pieds au même sol ; `h` (hauteur visible de l'ancien) garde la coupe
+ * sous la table. L'ancien dessin (« Vous ») est recopié tel quel, décalé d'autant.
+ */
+function figure(R: R, a: DrawAgent): void {
+  const g = a.sprite(a.pose, a.frame);
+  if (g[0].length < SPRITE_W) return blit(R, g, 1, 9, a.h);
+  const top = a.frame === 3 || a.frame === 4 ? 2 : 0;
+  blit(R, g, 0, top, a.h + 9 - top);
+}
+
+// Les dessins opaques sont recopiés depuis le cache ; ce qui est translucide (halo, vapeur) est
+// rempli directement, pour un mélange identique au pixel près.
 function drawAgent(ctx: Ctx, R: R, cache: SceneCache, a: DrawAgent, t: number | null): void {
   const x = Math.round(a.x), y = Math.round(a.y);
   const cx = x + 8, cy = y + 12;
@@ -398,19 +411,10 @@ function drawAgent(ctx: Ctx, R: R, cache: SceneCache, a: DrawAgent, t: number | 
       for (let k = 0; k < 360; k += 6) { const rad = (k * Math.PI) / 180; r(14 + Math.round(Math.cos(rad) * 14), 14 + Math.round(Math.sin(rad) * 14), 1, 1, a.color); }
     }), cx - 14, cy - 14);
   }
-  if (a.dim) {
-    // silhouette estompée : un remplissage par couleur (les plages ne se chevauchent pas)
-    const byColor = new Map<string, Array<{ x: number; y: number; w: number }>>();
-    for (const r of runs(a.sprite(a.pose, a.frame).slice(0, a.h))) byColor.set(r.fill, [...(byColor.get(r.fill) ?? []), r]);
-    ctx.globalAlpha = 0.45;
-    for (const [fill, rs] of byColor) {
-      ctx.fillStyle = fill;
-      ctx.beginPath();
-      for (const r of rs) ctx.rect(x + r.x, y + r.y, r.w, 1);
-      ctx.fill();
-    }
-    ctx.globalAlpha = 1;
-  } else ctx.drawImage(stamp(cache, `${a.id}|${a.pose}|${a.frame}|${a.h}`, 16, a.h, (r) => blit(r, a.sprite(a.pose, a.frame), 0, 0, a.h)), x, y);
+  // Silhouette estompée (état inconnu) : le même dessin, recopié à 45 %.
+  ctx.globalAlpha = a.dim ? 0.45 : 1;
+  ctx.drawImage(stamp(cache, `${a.id}|${a.pose}|${a.frame}|${a.h}`, SPRITE_W, a.h + 9, (r) => figure(r, a)), x - 1, y - 9);
+  ctx.globalAlpha = 1;
   if (a.chairBack) ctx.drawImage(stamp(cache, "chair", 16, 30, (r) => chairBack(r, 0, 13)), x, y);
   if (a.mug) {
     ctx.drawImage(stamp(cache, "mug", 21, 19, (r) => { r(14, 13, 5, 5, "#fbf7ef"); r(19, 14, 1, 3, "#fbf7ef"); r(15, 14, 3, 2, "#6e4630"); }), x, y);

@@ -82,6 +82,10 @@ Budget : eval cost-stop $10, Spheron $0.88/h, H24 ≥60M tokens/mois 30j.
 
 ## 7. JOURNAL
 
+### 2026-10-16 — Bureau v3, PR 5a : personnages v3, moteur de dessin
+Quoi : `src/web/lib/pixel_composer.ts`, primitives de dessin reprises de Munder Difflin (MIT, `portraitArt.ts` @ 41f900f, sans leurs recettes ni `cast.ts`) : personnage 18 × 32, tête de 10 px de peau en 3 tons, contour, face et dos, marche en 4 images (pied gauche, debout, pied droit, rebond d'1 px), assis, frappe ; au plus 14 couleurs par personnage ; portrait de l'interface tiré du même tampon. Recettes des 7 IA tirées de `LOOKS`. Branché dans la scène (même cache et même cadence que la PR 4) et dans les avatars. « Vous » garde l'ancien dessin (PR 5b).
+Pourquoi : plan Bureau v3 §9 ligne 5a et §10 (visages lisibles). Branche `feat/bureau-v3-personnages-20261016`. Capture native ×4 à valider par Bibi.
+
 ### 2026-10-15 — Bureau v3, PR 4 : moteur de la scène (calques, cache, cadence)
 Quoi : fond immobile pré-rendu, dessins mis en cache, boucle unique à 30 images/s en marche, 12 pour la micro-vie, 0 au repos, onglet caché, en pause ou en mouvement réduit ; échelle entière à DPR ≥ 2, suivie même boucle arrêtée. Rendu identique octet pour octet à DPR 1 (22 images du canvas). Appels de dessin par image ≈ 4 230 → 36 sur le labo.
 Pourquoi : plan Bureau v3 §9 ligne 4 et §10 ; prérequis des PR personnages, marche, décor et lumière. Branche `feat/bureau-v3-moteur-20261015`.
