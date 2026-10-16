@@ -63,12 +63,14 @@ export function ThreadV2({ messages, onFork, onRelaunch, relaunchWith, busy, pro
   latest.current = { onFork, onRelaunch, relaunchWith, messages };
   const canFork = onFork !== undefined;
   const canRelaunch = onRelaunch !== undefined;
+  // Les choix changent (une IA en échec écartée, puis rétablie) : les tours se redessinent.
+  const choiceKey = (relaunchWith ?? []).map((c) => c.label).join("|");
   const acts = useMemo<Acts>(() => ({
     fork: canFork ? (id) => latest.current.onFork!(id) : undefined,
     relaunch: canRelaunch ? (ask, edit, over) => latest.current.onRelaunch!(ask.id, ask.content, edit, over) : undefined,
     choices: () => latest.current.relaunchWith ?? [],
     cost: (ask, over) => relaunchCost(latest.current.messages, ask, over),
-  }), [canFork, canRelaunch]);
+  }), [canFork, canRelaunch, choiceKey]);
   const last = messages[messages.length - 1];
   const turns = groupTurns(messages);
   const lastTurn = turns[turns.length - 1].key;
@@ -332,6 +334,8 @@ function ErrorCard({ m, ask, acts }: MessageActionsProps): React.ReactElement {
     if (ids.length === 0 || (c.over.mode === "debate" && ids.length < 2)) return [];
     return [c.over.mode === "debate" ? { label: `Le débat (${ids.length} IA)`, over: { mode: "debate", participantIds: ids } } : c];
   });
+  // Une IA en échec est écartée tant qu'un test ne l'a pas rétablie : Relancer serait refusé.
+  const retry = acts.choices().some((c) => c.over.mode === "direct" && c.over.participantIds[0] === m.author_id);
   return (
     <section className="v2-error" aria-label={`Erreur de ${m.author_name}`}>
       <p className="v2-error__head"><AlertTriangle aria-hidden="true" />{m.author_name} n’a pas pu répondre</p>
@@ -344,9 +348,11 @@ function ErrorCard({ m, ask, acts }: MessageActionsProps): React.ReactElement {
       )}
       {acts.relaunch && ask && (
         <div className="v2-error__acts">
-          <button type="button" className="v2-btn" onClick={() => acts.relaunch!(ask, false)}>
-            <RotateCcw aria-hidden="true" /> Relancer
-          </button>
+          {retry && (
+            <button type="button" className="v2-btn" onClick={() => acts.relaunch!(ask, false)}>
+              <RotateCcw aria-hidden="true" /> Relancer
+            </button>
+          )}
           <span className="v2-actions__more">
             <button type="button" className="v2-btn" aria-haspopup="menu" aria-expanded={menu} onClick={() => setMenu((v) => !v)}>
               Demander à une autre IA

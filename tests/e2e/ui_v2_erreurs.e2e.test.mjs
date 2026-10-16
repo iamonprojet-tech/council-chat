@@ -125,6 +125,28 @@ describe("interface v2 : réponses en erreur", () => {
     }
   });
 
+  it("IA écartée après son échec : pas de Relancer voué au refus, l'autre IA reste proposée", async () => {
+    seed("er-6", [["⚠️ Claude n'a pas répondu à temps. Réessayez.", {}]]);
+    const { ctx, page } = await open([]);
+    try {
+      const card = page.getByRole("region", { name: "Erreur de Claude" });
+      await card.getByRole("button", { name: "Relancer" }).waitFor();
+      // Le serveur marque l'IA en échec comme non prête : la liste suivante l'écarte.
+      await page.route("**/api/connectors", async (route) => {
+        const response = await route.fetch();
+        const json = await response.json();
+        json.connectors = json.connectors.map((c) => (c.id === "claude" ? { ...c, request_ready: false } : c));
+        await route.fulfill({ response, json });
+      });
+      await page.reload({ waitUntil: "networkidle" });
+      await page.locator(".v2-side").getByRole("button", { name: "Discuter", exact: true }).click();
+      await card.getByRole("button", { name: "Demander à une autre IA" }).waitFor();
+      assert.equal(await card.getByRole("button", { name: "Relancer" }).count(), 0);
+    } finally {
+      await ctx.close();
+    }
+  });
+
   it("une IA en pause (statut cooldown) : même carte d'erreur", async () => {
     seed("er-3", [["⚠️ Claude est en pause jusqu'à 16 h 53.", {}]], "cooldown");
     const { ctx, page } = await open([]);
