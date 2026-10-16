@@ -1,0 +1,6 @@
+main { padding: 4px 32px 24px; display: flex; flex-direction: column; height: calc(100% - 52px); }
+.wordmark { margin-bottom: 20px; }
+form { display: flex; flex-direction: column; gap: 10px; margin-top: 16px; flex: 1; }
+input { font: inherit; min-height: 40px; padding: 8px 12px; border: 1px solid var(--line-strong); border-radius: 8px; background: var(--surface); color: inherit; }
+.err { color: var(--danger, #b3261e); font: 400 13px/18px var(--sans); }
+footer { margin-top: auto; display: flex; justify-content: flex-end; }

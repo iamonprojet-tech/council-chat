@@ -1,0 +1,25 @@
+<!doctype html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; font-src 'self'">
+<title>Jeton d'accès boby</title>
+<link rel="stylesheet" href="style.css">
+<link rel="stylesheet" href="token.css">
+</head>
+<body>
+<div class="titlebar"></div>
+<main>
+  <p class="wordmark">boby</p>
+  <h1 class="title">Une seule fois</h1>
+  <p class="meta">Colle ton jeton d'accès. L'app le garde chiffré dans le Trousseau du Mac, ouvre ensuite la session toute seule et renouvelle le jeton avant son expiration.</p>
+  <p id="info" class="meta" role="status" hidden></p>
+  <form id="f">
+    <input id="t" type="password" autocomplete="off" spellcheck="false" placeholder="Jeton d'accès" aria-label="Jeton d'accès" required>
+    <p id="err" class="err" role="alert" hidden></p>
+    <footer><button id="go" class="btn btn--primary" type="submit">Continuer <kbd>↵</kbd></button></footer>
+  </form>
+</main>
+<script src="token.js"></script>
+</body>
+</html>
