@@ -1,0 +1,97 @@
+// Vrai catalogue du labo, aucun compte ni installation : seulement ouverture et abandon.
+import assert from "node:assert/strict";
+import { afterEach, beforeEach, test } from "node:test";
+import { mkdirSync } from "node:fs";
+import { join } from "node:path";
+import { startHarness } from "./harness.mjs";
+
+let harness;
+const uiBuildCache = {};
+beforeEach(async () => { harness = await startHarness({ port: 9106, uiBuildCache }); }, { timeout: 120_000 });
+afterEach(async () => { await harness?.close(); });
+
+async function catalogue(width = 1440, height = 900, theme = "light") {
+  const opened = await harness.newPage({ width, height, beforeGoto: async (page) => {
+    await page.addInitScript((theme) => localStorage.setItem("boby.claudeTheme", theme), theme);
+  } });
+  const { page } = opened;
+  page.setDefaultTimeout(20_000);
+  for (const key of ["ui.v2.enabled", "ui.v3.enabled"]) {
+    assert.equal(await page.evaluate(async (key) => (await (await fetch("/api/settings/features", {
+      method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ key, value: true }),
+    })).json()).ok, key), true);
+  }
+  await page.reload({ waitUntil: "networkidle" });
+  if (width < 900) await page.getByRole("button", { name: "Ouvrir le menu" }).click();
+  await page.getByRole("button", { name: "Bibliothèque", exact: true }).click();
+  await page.waitForTimeout(400);
+  await page.getByRole("button", { name: "Catalogue", exact: true }).click();
+  await page.getByRole("searchbox", { name: "Rechercher un connecteur" }).fill("Notion");
+  return opened;
+}
+
+test("captures du détail ouvert au bureau et au téléphone, clair et sombre", async () => {
+  const directory = process.env.AUDIT_L02_CAPTURES;
+  if (directory) mkdirSync(directory, { recursive: true });
+  for (const [width, height] of [[1440, 900], [390, 844]]) for (const theme of ["light", "dark"]) {
+    const { page, ctx } = await catalogue(width, height, theme);
+    try {
+      await page.getByRole("heading", { name: "Notion", exact: true }).click();
+      await page.getByRole("button", { name: "Annuler", exact: true }).waitFor();
+      await page.waitForTimeout(400);
+      if (directory) await page.screenshot({ animations: "disabled", path: join(directory, `notion-${width}x${height}-${theme}.png`) });
+      assert.equal(await page.locator('input[type="password"]').count(), 1);
+    } finally { await ctx.close(); }
+  }
+});
+
+test("Tab et Entrée ouvrent la même fiche ; Échap ferme et rend le focus", async () => {
+  const { page, ctx } = await catalogue();
+  try {
+    const card = page.getByRole("button", { name: "Ouvrir Notion", exact: true });
+    assert.equal(await card.count(), 1);
+    await page.getByRole("searchbox", { name: "Rechercher un connecteur" }).focus();
+    for (let i = 0; i < 15 && !(await card.evaluate((node) => node === document.activeElement)); i++) await page.keyboard.press("Tab");
+    assert.equal(await card.evaluate((node) => node === document.activeElement), true);
+    await page.keyboard.press("Enter");
+    const dialog = page.getByRole("dialog", { name: "Notion", exact: true });
+    await dialog.waitFor();
+    assert.equal(await dialog.getAttribute("aria-modal"), "true");
+    for (let i = 0; i < 10; i++) {
+      await page.keyboard.press("Tab");
+      assert.equal(await dialog.evaluate((node) => node.contains(document.activeElement)), true);
+    }
+    await page.keyboard.press("Escape");
+    await dialog.waitFor({ state: "detached" });
+    await page.waitForFunction(() => document.activeElement?.getAttribute("aria-label") === "Ouvrir Notion");
+    assert.equal(await card.evaluate((node) => node === document.activeElement), true);
+    await card.click();
+    await dialog.waitFor();
+    await page.keyboard.press("Escape");
+  } finally { await ctx.close(); }
+});
+
+test("Annuler, fermer et changer de service effacent les valeurs sans envoi", async () => {
+  const { page, ctx } = await catalogue();
+  let posts = 0;
+  page.on("request", (request) => { if (request.method() === "POST" && request.url().includes("/marketplace/install/")) posts++; });
+  try {
+    for (const close of ["Annuler", "Fermer", "Escape"]) {
+      await page.getByRole("heading", { name: "Notion", exact: true }).click();
+      const field = page.locator('input[type="password"]');
+      await field.fill("valeur-factice-abandonnee");
+      if (close === "Escape") await page.keyboard.press("Escape");
+      else await page.getByRole("button", { name: close, exact: true }).click();
+      await page.getByRole("heading", { name: "Notion", exact: true }).click();
+      assert.equal(await field.inputValue(), "");
+      await field.fill("autre-valeur-factice");
+      await page.getByRole("button", { name: "Annuler", exact: true }).click();
+      await page.getByRole("searchbox", { name: "Rechercher un connecteur" }).fill("E2B Sandbox");
+      await page.getByRole("heading", { name: "E2B Sandbox", exact: true }).click();
+      assert.equal(await field.inputValue(), "");
+      await page.getByRole("button", { name: "Annuler", exact: true }).click();
+      await page.getByRole("searchbox", { name: "Rechercher un connecteur" }).fill("Notion");
+    }
+    assert.equal(posts, 0);
+  } finally { await ctx.close(); }
+});

@@ -5799,3 +5799,6 @@ Les deux rendus du fil relisent les métadonnées persistées par discussion et 
 - Les 17 services sans adaptateur refusent l'installation avant stockage ; le catalogue ne propose plus leur champ de clé. Les transports stdio et les MCP désactivés restent fermés et leur indisponibilité est visible avant le formulaire. Une ancienne clé ne réactive pas ces fiches et reste intacte.
 - Slack, Telegram et Pennylane ouvrent les réglages existants ; GitHub, Tavily et Perplexity indiquent leur administration serveur ; Supabase reste non raccordé. La route d'installation des natifs refuse désormais le faux succès sans action.
 - Vérification sur bases jetables, sans compte fournisseur : tests de refus et de conservation, parcours navigateur et captures avant/après clair/sombre au bureau et au téléphone. Aucun déploiement ni activation fournisseur dans ce lot.
+### 17 octobre 2026 — L02 : fiches du catalogue accessibles
+
+Cartes activables au clavier, dialogue v3 avec Échap et retour du focus, remise à zéro des champs à chaque fermeture/ouverture. Reproduction navigateur avant correction et parcours dédiés sur base jetable ; preuves dans le dossier local audit/lot1/L02. Gates globales consignées séparément, aucun déploiement.
