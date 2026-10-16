@@ -14,7 +14,7 @@ import type { Readable } from "node:stream";
 import { pipeline } from "node:stream/promises";
 import type { FastifyInstance, FastifyReply } from "fastify";
 import { dataRoot } from "./data_root.ts";
-import { FILES_BLOCK_HEADER } from "./connectors/types.ts";
+import { FILES_BLOCK_HEADER, type Connector } from "./connectors/types.ts";
 import { db, getConversation, type Message } from "./db.ts";
 import { redact } from "./redact.ts";
 import { neutralizeToolOutput, UNTRUSTED_TOOL_OUTPUT_GUARD } from "./security/tool_output_guard.ts";
@@ -309,4 +309,12 @@ export function releaseClaimedFiles(conversationId: string, messageId: string): 
  */
 export function derivesFromAttachment(messages: Message[]): boolean {
   return messages.some((m) => m.meta?.from_attachment === true);
+}
+
+/** IA en ligne de commande qui savent tourner sans aucun outil (Claude : `--tools ""` ; Kimi : agent sans outil). */
+const NO_TOOLS_CLI = new Set(["claude", "kimi"]);
+
+/** Peut lire une pièce jointe ou ce qui la reprend : ni IA en ligne de commande qui garde ses outils, ni recherche web. */
+export function readsAttachmentSafely(c: Pick<Connector, "id" | "kind">): boolean {
+  return !(c.kind === "cli" && !NO_TOOLS_CLI.has(c.id)) && c.id !== "perplexity";
 }

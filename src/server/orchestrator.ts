@@ -13,7 +13,7 @@ import {
 } from "./db.ts";
 import { deriveConversationTitle } from "./conversation_title.ts";
 import { AsyncLocalStorage } from "node:async_hooks";
-import { claimPendingFiles, derivesFromAttachment, releaseClaimedFiles } from "./conversation_files.ts";
+import { claimPendingFiles, derivesFromAttachment, readsAttachmentSafely, releaseClaimedFiles } from "./conversation_files.ts";
 import { UNTRUSTED_TOOL_OUTPUT_GUARD } from "./security/tool_output_guard.ts";
 import { log } from "./logger.ts";
 import type { Emit, SendCommand } from "./protocol.ts";
@@ -172,15 +172,12 @@ async function computeGroundingSystem(
   return g.block;
 }
 
-/** IA en ligne de commande qui savent tourner sans aucun outil (Claude : `--tools ""` ; Kimi : agent sans outil). */
-const NO_TOOLS_CLI = new Set(["claude", "kimi"]);
-
 /**
  * IA d'un tour avec pièce jointe : celles en ligne de commande qui ne savent pas couper leurs
  * outils sont retirées ; si le sous-pool rapide n'en laisse aucune, on reprend les IA sûres de la sélection.
  */
 export function attachmentParticipants(pool: Connector[], selected: Connector[]): { participants: Connector[]; removed: Connector[] } {
-  const unsafe = (p: Connector) => p.kind === "cli" && !NO_TOOLS_CLI.has(p.id);
+  const unsafe = (p: Connector) => !readsAttachmentSafely(p);
   const safe = pool.filter((p) => !unsafe(p));
   return { participants: safe.length > 0 ? safe : selected.filter((p) => !unsafe(p)), removed: pool.filter(unsafe) };
 }

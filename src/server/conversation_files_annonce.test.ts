@@ -178,6 +178,9 @@ test("sous-pool rapide : une IA sûre de la sélection répond quand le pool ne 
     assert.deepEqual(pool.map((p) => p.id), ["codex"]);
     const out = attachmentParticipants(pool, selected);
     assert.deepEqual([out.participants.map((p) => p.id), out.removed.map((p) => p.id)], [["claude"], ["codex"]]);
+    // La recherche web ne reçoit jamais une pièce jointe ni ce qui la reprend (juge, résumé, rounds).
+    const web: Connector = { ...getConnector("mock")!, id: "perplexity", displayName: "Perplexity", kind: "http" };
+    assert.deepEqual(attachmentParticipants([web], [web]).removed.map((p) => p.id), ["perplexity"]);
   } finally {
     setSetting("council.fast_pool.enabled", "false");
   }

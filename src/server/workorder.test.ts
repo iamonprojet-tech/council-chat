@@ -122,6 +122,13 @@ describe("generateWorkOrder — garde sur conversation trop pauvre (#10b)", () =
       mock.sendMessage = originalSend;
     }
     assert.deepEqual(seen, [false, true]);
+    // Une IA en ligne de commande qui garde ses outils est refusée avant tout appel.
+    const conv = dbMod.createConversation("pj codex", "direct", null);
+    seedMessages(conv.id, 2);
+    dbMod.updateMessage(dbMod.listMessages(conv.id)[0]!.id, { meta: { from_attachment: true } });
+    const res = await generateWorkOrder(conv.id, { connectorId: "codex", projectPath: "/tmp/boby-workorder-pj", executor: "codex" });
+    assert.equal(res.ok, false);
+    assert.match((res.errors ?? []).join(" "), /garde ses outils/);
   });
 });
 
