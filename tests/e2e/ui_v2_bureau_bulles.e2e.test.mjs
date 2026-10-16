@@ -73,10 +73,11 @@ describe("interface v2 — Le bureau, bulles d'action", () => {
       }, [key, deskY]);
       await bubbleIs(page, "claude", "Rédiger le devis Perrin");
       await bubbleIs(page, "kimi", "répond");
-      // Sans place au-dessus de l'écran (Gemini à votre porte, plaque de Claude au-dessus du poste de
-      // Kimi), la bulle reste visible au-dessus de la tête plutôt que de s'effacer.
+      // Sans place au-dessus de l'écran (plaque de Claude au-dessus du poste de Kimi), la bulle s'efface plutôt que de
+      // coiffer une tête : son texte reste dans l'info-bulle et la liste. Claude, qui a sa place, garde la sienne.
       const hidden = (key) => tag(page, key).evaluate((el) => getComputedStyle(el.parentElement.previousElementSibling).visibility === "hidden");
-      for (const key of ["claude", "kimi"]) assert.equal(await hidden(key), false, key);
+      assert.equal(await hidden("claude"), false, "claude");
+      assert.equal(await hidden("kimi"), true, "kimi");
       // Codex, sans tâche suivie : pas de bulle (l'état d'avant le chargement s'efface).
       await page.waitForFunction(() => document.querySelector('.v2-otag[data-agent="codex"]').parentElement.previousElementSibling.hidden, null, { timeout: 2_500 })
         .catch(async () => assert.fail(JSON.stringify(await bubble("codex"))));
