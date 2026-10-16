@@ -5,6 +5,10 @@
 // place que si son état change.
 
 import type { Frame, LookKey, Pose } from "./pixel_avatars.ts";
+import { READ, SPRITE_W, TYPE, WALK } from "./pixel_composer.ts";
+import { drivenRuns, linkScope, linkVisible, type Known } from "./bureau_links.ts";
+import type { ServerEvent } from "./types.ts";
+import { SOLIDS, places } from "./office_map.ts";
 
 export const SCENE_W = 528;
 export const SCENE_H = 368;
@@ -31,46 +35,24 @@ export interface Spot {
   hourglass?: boolean;
 }
 
-/** Postes de l'open space : coin haut-gauche de chaque bureau. */
-export const DESKS: ReadonlyArray<readonly [number, number]> = [[40, 206], [150, 206], [260, 206], [40, 282], [150, 282], [260, 282]];
+/** Postes de l'open space : coin haut-gauche de chaque bureau (la place est 18 px à droite, 14 px plus bas). */
+export const DESKS: ReadonlyArray<readonly [number, number]> = places("poste").map((s) => [s.x - 18, s.y - 14] as const);
 /** Poste fixe de chaque personnage ; Grok lit à la bibliothèque (six bureaux seulement). */
 const DESK_OF: Record<LookKey, number> = { claude: 0, gemini: 1, codex: 2, kimi: 3, deepseek: 4, locale: 5, grok: 6 };
-const MEET_X = [206, 236, 266, 290];
 
-export const CHEF_SPOT: Spot = { x: 64, y: 62, room: "chef", pose: "front", seated: true, crop: 15, tagBelow: 40 };
+/** Places lues dans la carte du bureau (office_map.json). */
+export const CHEF_SPOT: Spot = places("chef")[0];
 
 export function deskSpot(key: LookKey): Spot {
   const i = DESK_OF[key];
-  if (i >= DESKS.length) return { x: 440, y: 290, room: "library", pose: "front", seated: false };
-  const [dx, dy] = DESKS[i];
-  return { x: dx + 18, y: dy + 14, room: "open", pose: "back", seated: true, desk: i };
+  return i >= DESKS.length ? places("bibliotheque")[0] : places("poste")[i];
 }
 
 /** Places de la salle de réunion : rangée nord face à nous, puis rangée sud de dos. */
-const MEETING: ReadonlyArray<Spot> = [
-  ...MEET_X.map((x): Spot => ({ x, y: 67, room: "meeting", pose: "front", seated: true, crop: 15 })),
-  ...MEET_X.map((x): Spot => ({ x, y: 104, room: "meeting", pose: "back", seated: true, south: x })),
-];
-
-const KITCHEN: ReadonlyArray<Omit<Spot, "room">> = [
-  { x: 412, y: 82, pose: "front", seated: true, crop: 16, tagBelow: 31, mug: true },
-  { x: 384, y: 94, pose: "front", seated: false, mug: true },
-  { x: 452, y: 68, pose: "front", seated: false, mug: true },
-  { x: 470, y: 100, pose: "front", seated: false, mug: true },
-  { x: 396, y: 122, pose: "front", seated: false, mug: true },
-  { x: 500, y: 104, pose: "front", seated: false, mug: true },
-  { x: 430, y: 130, pose: "front", seated: false, mug: true },
-];
+const MEETING: ReadonlyArray<Spot> = places("reunion");
+const KITCHEN: ReadonlyArray<Spot> = places("cuisine");
 /** Devant la porte du bureau du chef, sablier en main. */
-const WAITING: ReadonlyArray<Omit<Spot, "room">> = [
-  { x: 104, y: 158, pose: "front", seated: false, tagBelow: 26, hourglass: true },
-  { x: 128, y: 188, pose: "front", seated: false, hourglass: true },
-  { x: 80, y: 188, pose: "front", seated: false, hourglass: true },
-  { x: 152, y: 188, pose: "front", seated: false, hourglass: true },
-  { x: 56, y: 188, pose: "front", seated: false, hourglass: true },
-  { x: 176, y: 188, pose: "front", seated: false, hourglass: true },
-  { x: 32, y: 188, pose: "front", seated: false, hourglass: true },
-];
+const WAITING: ReadonlyArray<Spot> = places("attente");
 
 export interface Placement {
   key: LookKey;
@@ -79,9 +61,7 @@ export interface Placement {
 
 /** Places d'un lieu partagé (le poste, lui, est propre à chaque IA). */
 function slots(place: Exclude<Place, "desk">): Spot[] {
-  if (place === "meeting") return [...MEETING];
-  if (place === "kitchen") return KITCHEN.map((k) => ({ ...k, room: "kitchen" }));
-  return WAITING.map((k) => ({ ...k, room: "open" }));
+  return [...(place === "meeting" ? MEETING : place === "kitchen" ? KITCHEN : WAITING)];
 }
 
 /**
@@ -109,36 +89,28 @@ export function assignSpots(list: Placement[], prev: Map<LookKey, { place: Place
   return out;
 }
 
-type Pt = readonly [number, number];
-/** Couloir de l'open space, entre les deux rangées de bureaux. */
-const AISLE = 262;
+// ── Grille de marche (plan Bureau v3, PR 6) ─────────────────────────────
 
-/** Du couloir jusqu'à la place, en passant par la porte de la pièce. */
-function entry(s: Spot): Pt[] {
-  switch (s.room) {
-    case "open": return [[s.x, AISLE]];
-    case "chef": return [[112, AISLE], [112, 176], [112, 140], [s.x, 140]];
-    case "meeting": return s.y < 80 ? [[240, AISLE], [240, 176], [240, 140], [182, 140], [182, 56], [s.x, 56]] : [[240, AISLE], [240, 176], [240, 140], [s.x, 140]];
-    case "kitchen": return [[392, AISLE], [388, 196], [416, 178], [416, 140]];
-    case "library": return [[392, AISLE]];
-  }
+/** Côté d'une case de la grille de marche, en px de scène : 66 × 46 cases. */
+export const CELL = 8;
+
+/** Ce qui bloque la marche : murs (portes ouvertes) et meubles du calque de collision de la carte du décor (office_map.json). Chaises et tapis restent praticables. */
+export const OBSTACLES: ReadonlyArray<readonly [number, number, number, number]> = SOLIDS;
+/** Sapins de Noël : dessinés, donc bloquants, seulement avec le décor de Noël. */
+export const NOEL_TREES: ReadonlyArray<readonly [number, number, number, number]> = [[212, 312, 18, 35], [486, 214, 18, 35]];
+
+const COLS = SCENE_W / CELL;
+const ROWS = SCENE_H / CELL;
+/** Grille : une case est praticable si rien de ce qui bloque ne la touche. */
+function grid(obstacles: ReadonlyArray<readonly [number, number, number, number]>) {
+  const open = Array.from({ length: COLS * ROWS }, (_, i) => {
+    const x = (i % COLS) * CELL, y = Math.floor(i / COLS) * CELL;
+    return !obstacles.some(([ox, oy, ow, oh]) => x < ox + ow && ox < x + CELL && y < oy + oh && oy < y + CELL);
+  });
+  return { width: COLS, height: ROWS, isWalkable: (x: number, y: number): boolean => x >= 0 && y >= 0 && x < COLS && y < ROWS && open[y * COLS + x] };
 }
-
-/** Trajet d'une place à l'autre : sortie par sa porte, couloir, entrée par l'autre. */
-export function route(from: Spot, to: Spot): Pt[] {
-  if (from.room === to.room && from.room !== "open") return [[from.x, from.y], [to.x, to.y]];
-  const out = entry(from).reverse();
-  return [[from.x, from.y], ...out, ...entry(to), [to.x, to.y]];
-}
-
-/** Durée d'un trajet (ms), quelle que soit la distance : bref et décoratif, l'état est déjà affiché (spec 023 §A.4). */
-export const WALK_MS = 400;
-
-export function routeLength(pts: Pt[]): number {
-  let d = 0;
-  for (let i = 1; i < pts.length; i++) d += Math.hypot(pts[i][0] - pts[i - 1][0], pts[i][1] - pts[i - 1][1]);
-  return d;
-}
+export const GRID = grid(OBSTACLES);
+export const NOEL_GRID = grid([...OBSTACLES, ...NOEL_TREES]);
 
 export interface Pose2D {
   x: number;
@@ -149,27 +121,16 @@ export interface Pose2D {
   walking: boolean;
 }
 
-/** Position sur le trajet après `elapsed` ms ; à l'arrivée, la pose de la place. */
-export function walkAt(pts: Pt[], to: Spot, elapsed: number): Pose2D {
-  let d = (elapsed / WALK_MS) * routeLength(pts);
-  for (let i = 1; i < pts.length; i++) {
-    const [x0, y0] = pts[i - 1], [x1, y1] = pts[i];
-    const seg = Math.hypot(x1 - x0, y1 - y0);
-    if (d <= seg && seg > 0) {
-      const k = d / seg;
-      const pose: Pose = Math.abs(y1 - y0) > Math.abs(x1 - x0) && y1 < y0 ? "back" : "front";
-      return { x: x0 + (x1 - x0) * k, y: y0 + (y1 - y0) * k, pose, frame: Math.floor(elapsed / 170) % 2 ? 2 : 1, seated: false, walking: true };
-    }
-    d -= seg;
-  }
-  return still(to, false, 0);
-}
-
-/** Pose immobile à sa place ; `typing` alterne deux images (au poste, tâche en cours). */
+/** Pose immobile à sa place ; tâche en cours : frappe en 3 images au poste, lecture en 2 à la bibliothèque. */
 export function still(s: Spot, typing: boolean, t: number): Pose2D {
-  const frame: Frame = !s.seated ? 0 : typing && Math.floor(t / 260) % 2 === 0 ? 4 : 3;
+  const reading = typing && s.room === "library";
+  const frame: Frame = s.seated ? (typing ? TYPE[Math.floor(t / 260) % TYPE.length] : 3) : reading ? READ[Math.floor(t / 900) % READ.length] : 0;
   return { x: s.x, y: s.y, pose: s.pose, frame, seated: s.seated, walking: false };
 }
+
+/** Rectangle effectivement recopié sur la toile : même géométrie pour le dessin et ses obstacles. */
+export const spriteBounds = (p: { x: number; y: number }, h: number): { x: number; y: number; w: number; h: number } =>
+  ({ x: Math.round(p.x) - 1, y: Math.round(p.y) - 9, w: SPRITE_W, h: h + 9 });
 
 /** Hauteur dessinée et position de l'étiquette sous le personnage. */
 export function spriteBox(s: Spot, p: Pose2D): { h: number; below: number } {
@@ -205,32 +166,24 @@ export function parisClock(d: Date): string {
   return `${hour} h ${String(minute).padStart(2, "0")}`;
 }
 
-// ── Mouvement : seulement quand la place change ─────────────────────────
+// ── Imprimante : elle ne s'anime que sur une livraison réelle ─────────────
 
-export interface Motion {
-  spot: Spot;
-  path: Pt[] | null;
-  start: number;
+/** Durée de l'animation de l'imprimante après une livraison (ms). */
+export const PRINT_MS = 2_400;
+
+/**
+ * Une livraison réelle : un run autonome, une mission ou un workflow terminé (statut « done » du serveur).
+ * Le run agentique qu'une mission pilote (`driven`) termine avant la vérification et la revue : il n'imprime pas,
+ * c'est la mission qui livre.
+ */
+export function isDelivery(e: ServerEvent, driven: ReadonlySet<string> = new Set()): boolean {
+  if (e.type === "agentic.run") return e.status === "done" && !(typeof e.missionId === "string" && e.missionId) && !driven.has(e.runId);
+  return (e.type === "engine.run" || e.type === "workflow.update") && e.status === "done";
 }
 
-/** Nouvelle place : trajet animé depuis l'ancienne, ou saut direct (animations coupées). */
-export function moveTo(m: Motion | undefined, spot: Spot, now: number, animate: boolean): Motion {
-  if (!m) return { spot, path: null, start: now };
-  if (m.spot.x === spot.x && m.spot.y === spot.y) return m;
-  return { spot, path: animate ? route(m.spot, spot) : null, start: now };
-}
-
-/** Encore en chemin à l'instant `now` ? */
-export function isWalking(m: Motion, now: number): boolean {
-  return m.path !== null && now - m.start < WALK_MS;
-}
-
-/** Pose à l'instant `now` (`null` : scène figée, personnage à sa place). */
-export function poseAt(m: Motion, typing: boolean, now: number | null): Pose2D {
-  if (now === null) return still(m.spot, false, 0);
-  if (m.path && isWalking(m, now)) return walkAt(m.path, m.spot, now - m.start);
-  return still(m.spot, typing, now);
-}
+/** L'imprimante sort une feuille : livraison réelle, et dans un projet seulement si elle vient de ce projet (vue « Tous » : toujours). */
+export const prints = (e: ServerEvent, known: Known, project: string | null): boolean =>
+  isDelivery(e, drivenRuns(known)) && linkVisible(linkScope(e), known, project);
 
 /** Position d'une étiquette en pourcentage de la scène. */
 export function pct(x: number, y: number): { left: string; top: string } {

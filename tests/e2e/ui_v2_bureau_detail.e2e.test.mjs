@@ -50,7 +50,7 @@ describe("interface v2 — Le bureau", () => {
       // Ouvrir le travail : l'écran existant.
       await row(page, "claude").click();
       await page.locator(".v2-focus").getByRole("button", { name: "Ouvrir le travail" }).click();
-      await page.locator(".v2-tbar__sub", { hasText: "Runs agentiques" }).waitFor();
+      await page.locator(".cc-panel[aria-label='Runs agentiques']").waitFor();
       assert.deepEqual(errors, []);
     } finally {
       await ctx.close();

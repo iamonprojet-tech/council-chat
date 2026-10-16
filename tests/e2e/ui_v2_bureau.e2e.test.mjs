@@ -4,7 +4,7 @@
 import { strict as assert } from "node:assert";
 import { describe, it } from "node:test";
 
-import { setupLab, goBureau, openBureau, startDebate, tag, row, canvasShot } from "./ui_v2_bureau_lab.mjs";
+import { setupLab, goBureau, openBureau, startDebate, tag, row, canvasShot, SCENARIO } from "./ui_v2_bureau_lab.mjs";
 
 setupLab(8898);
 
@@ -24,14 +24,13 @@ describe("interface v2 — Le bureau", () => {
       assert.equal(await status("kimi"), "meeting");
       assert.equal(await status("deepseek"), "cooldown");
       assert.equal(await tag(page, "grok").count(), 0, "une IA non connectée n'est pas dans la scène");
-      // Bulles fixes en chasse fixe : tâche, tour, accord, reprise.
+      // Bulles fixes : tâche, tour, accord, reprise.
       const bubbles = await page.locator(".v2-obub").allInnerTexts();
       assert.ok(bubbles.includes("Rédiger le devis Perrin"), bubbles.join(" | "));
       assert.ok(bubbles.includes("tour 2"));
       assert.ok(bubbles.includes("en attente de votre accord"));
       assert.ok(bubbles.some((b) => /^en pause, reprise à \d+ h \d\d$/.test(b)), bubbles.join(" | "));
       assert.match(await page.locator(".v2-obub--wait").innerText(), /votre accord/);
-      assert.match(await page.locator(".v2-obub").first().evaluate((el) => getComputedStyle(el).fontFamily), /Mono|mono/);
       // Liste « Qui fait quoi » : celle qui vous attend d'abord, les non connectées à part.
       assert.match(await row(page, "gemini").innerText(), /à votre porte[\s\S]*Trier les e-mails du matin : attend votre accord/);
       assert.match(await row(page, "deepseek").innerText(), /cuisine[\s\S]*reprise à/);
@@ -63,7 +62,7 @@ describe("interface v2 — Le bureau", () => {
       await page.waitForTimeout(700);
       assert.notEqual(await canvasShot(page), a);
       const bubble = () => tag(page, "codex").evaluate((el) => el.parentElement.previousElementSibling.textContent);
-      // Le débat commence : l'état est affiché tout de suite (bulle, liste), la marche vers la salle de réunion est brève.
+      // Le débat commence : l'état est affiché tout de suite (bulle, liste) ; la marche à 48 px/s dure au plus 6 s.
       startDebate(box);
       await tag(page, "codex").and(page.locator("[data-status='meeting']")).waitFor();
       assert.equal(await bubble(), "tour 2");
@@ -71,17 +70,19 @@ describe("interface v2 — Le bureau", () => {
       await page.waitForFunction(() => {
         const el = document.querySelector('.v2-otag[data-agent="codex"]');
         return el !== null && parseFloat(el.parentElement.style.top) < 30;
-      }, null, { timeout: 2_000 });
+      }, null, { timeout: 8_000 });
       // Fin du tour : retour au poste.
       box.socket.send(JSON.stringify({ type: "message.done", messageId: "m-codex", status: "done" }));
       box.socket.send(JSON.stringify({ type: "turn.complete", conversationId: "conv-debat" }));
       await tag(page, "codex").and(page.locator("[data-status='idle']")).waitFor();
-      assert.equal(await bubble(), "aucune tâche suivie");
-      assert.match(await row(page, "codex").innerText(), /à son poste[\s\S]*Aucune tâche suivie : connectée, prête pour une demande/);
+      // Au repos : la bulle « tour 2 » s'efface et rien ne la remplace (point de contrôle 1) ; « au repos » est écrit à côté du nom (D4).
+      await page.waitForFunction(() => document.querySelector('.v2-otag[data-agent="codex"]').parentElement.previousElementSibling.hidden, null, { timeout: 2_500 });
+      assert.equal(await page.locator(".v2-otag-at:has([data-agent='codex']) .v2-oproj").textContent(), "au repos");
+      assert.match(await row(page, "codex").innerText(), /à son poste[\s\S]*Au repos, prête pour une demande/);
       await page.waitForFunction((pos) => {
         const el = document.querySelector('.v2-otag[data-agent="codex"]');
         return el !== null && `${el.parentElement.style.left} ${el.parentElement.style.top}` === pos;
-      }, atDesk, { timeout: 2_000 });
+      }, atDesk, { timeout: 8_000 });
       // Limite atteinte en direct : Claude part à la cuisine.
       box.socket.send(JSON.stringify({ type: "cooldown", connectorId: "claude", connectorName: "Claude", reason: "quota", until: Date.now() + 600_000 }));
       await tag(page, "claude").and(page.locator("[data-status='cooldown']")).waitFor();
@@ -106,6 +107,9 @@ describe("interface v2 — Le bureau", () => {
       await pause.click();
       const resume = page.getByRole("button", { name: "Reprendre les animations" });
       assert.equal(await resume.getAttribute("aria-pressed"), "true");
+      // L'image figée est dessinée juste après la validation de React : on l'attend (état gelé posé, puis deux images) avant de comparer.
+      await page.locator(".v2-office[data-frozen=true]").waitFor();
+      await page.evaluate(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))));
       const a = await canvasShot(page);
       await page.waitForTimeout(800);
       assert.equal(await canvasShot(page), a, "rien ne bouge en pause");
@@ -114,9 +118,11 @@ describe("interface v2 — Le bureau", () => {
       await page.getByRole("button", { name: "Reprendre les animations" }).click();
       await page.getByRole("button", { name: "Mettre en pause les animations" }).waitFor();
       await page.emulateMedia({ reducedMotion: "reduce" });
-      const frozen = page.getByRole("button", { name: "Reprendre les animations" });
+      const frozen = page.getByRole("button", { name: "Animations réduites par votre appareil" });
       await frozen.waitFor();
       assert.equal(await frozen.isDisabled(), true);
+      await page.locator(".v2-office[data-frozen=true]").waitFor();
+      await page.evaluate(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))));
       const b = await canvasShot(page);
       await page.waitForTimeout(800);
       assert.equal(await canvasShot(page), b);
@@ -124,6 +130,9 @@ describe("interface v2 — Le bureau", () => {
       startDebate(box);
       await tag(page, "codex").and(page.locator("[data-status='meeting']")).waitFor();
       assert.ok(await tag(page, "codex").evaluate((el) => parseFloat(el.parentElement.style.top) < 30), "saut direct, sans marche");
+      // Bulle d'action instantanée, sans fondu (Bureau v3).
+      box.socket.send(JSON.stringify(SCENARIO[0][0]));
+      await page.waitForFunction(() => { const b = document.querySelector('.v2-otag[data-agent="claude"]').parentElement.previousElementSibling; return b.textContent.endsWith("lit devis-perrin.pdf") && b.style.opacity === "1"; }, null, { timeout: 1_000 });
       assert.deepEqual(errors, []);
     } finally {
       await ctx.close();

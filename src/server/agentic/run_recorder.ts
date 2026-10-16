@@ -94,6 +94,8 @@ export function dbRecorder(runId: string): RunRecorder {
     // 60 s par la spec 003), push + Telegram à `stopped`.
     onGuard(g) {
       updateRun(runId, { guard_level: g.level, guard_reason: g.reason });
+      // Bureau v3 : palier en direct, seule voie de diffusion pour tout run agentique (autonome ou de mission).
+      emitLive({ type: "run.guard", surface: "agentic", runId, level: g.level, reason: g.reason });
       if (g.level !== "constrained" && g.level !== "stopped") return;
       const short = runId.slice(0, 8);
       const detail = g.reason ? ` : ${g.reason}` : "";

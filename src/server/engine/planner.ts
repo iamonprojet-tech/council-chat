@@ -28,6 +28,7 @@ async function askConnector(conn: Connector, prompt: string, signal?: AbortSigna
 export interface EnginePlan {
   plan: string;
   chefId: string;
+  /** Auditeurs dont une critique non vide a été reçue. Les sollicités restent annoncés par onCast. */
   auditorIds: string[];
 }
 
@@ -52,6 +53,7 @@ export async function runEnginePlan(opts: RunEnginePlanOptions): Promise<EngineP
 
   const chef = ps.find((p) => p.id === (opts.chefId ?? "claude")) ?? ps[0]!;
   const auditors = ps.filter((p) => p.id !== chef.id).slice(0, MAX_AUDITORS);
+  const contributed = new Set<string>();
   const progress = opts.onProgress ?? (() => {});
   opts.onCast?.([chef.id, ...auditors.map((a) => a.id)]);
 
@@ -78,7 +80,7 @@ export async function runEnginePlan(opts: RunEnginePlanOptions): Promise<EngineP
               `Critique-le en 3 lignes MAX : angles morts, risques, ce qui manque. Concret.`,
             opts.signal,
           )
-            .then((c) => (c ? `[${a.displayName}] ${c}` : ""))
+            .then((c) => { if (c) contributed.add(a.id); return c ? `[${a.displayName}] ${c}` : ""; })
             .catch(() => ""),
         ),
       )
@@ -98,5 +100,5 @@ export async function runEnginePlan(opts: RunEnginePlanOptions): Promise<EngineP
     }
   }
 
-  return { plan, chefId: chef.id, auditorIds: auditors.map((a) => a.id) };
+  return { plan, chefId: chef.id, auditorIds: auditors.filter((a) => contributed.has(a.id)).map((a) => a.id) };
 }

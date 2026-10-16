@@ -202,7 +202,7 @@ export function createWorkflow(input: CreateWorkflowInput): WorkflowRow {
       null,
     );
   }
-  workflowChanged(id, null, input.initial_status ?? "planned");
+  workflowChanged(id, null, input.initial_status ?? "planned", mergeAgentIds([], input.agent_ids ?? []));
   // Spec 003 — proposition (chat ou daemon autonomie) qui attend Bibi.
   if ((input.initial_status ?? "planned") === "pending_approval") {
     pushTrigger({ title: "Proposition à approuver", body: input.title, tag: `wf-pending-${id}` });
@@ -224,6 +224,15 @@ export function listWorkflows(user_id: string, limit = 50): WorkflowRow[] {
     )
     .all(user_id, Math.max(1, Math.min(500, limit))) as unknown as DbWorkflow[];
   return rows.map(rowToWorkflow);
+}
+
+/** Projets du workflow (le Bureau par projet) : liens projet ↔ workflow et projet de la conversation de sa proposition. */
+export function workflowProjectIds(w: Pick<WorkflowRow, "id" | "proposal_message_id">): string[] {
+  const rows = db.prepare(
+    `SELECT project_id FROM project_workflows WHERE workflow_id = ?
+     UNION SELECT c.project_id FROM messages m JOIN conversations c ON c.id = m.conversation_id WHERE m.id = ? AND c.project_id IS NOT NULL`,
+  ).all(w.id, w.proposal_message_id) as unknown as Array<{ project_id: string }>;
+  return rows.map((r) => r.project_id);
 }
 
 export function listSteps(workflow_id: string): WorkflowStepRow[] {
@@ -304,8 +313,8 @@ export function updateWorkflow(
 }
 
 /** Temps réel : statut diffusé ; proposition ou étape en pause = contenu d'« À valider ». */
-function workflowChanged(id: string, before: string | null, status: string): void {
-  emitLive({ type: "workflow.update", workflowId: id, status });
+function workflowChanged(id: string, before: string | null, status: string, agentIds: string[] = []): void {
+  emitLive({ type: "workflow.update", workflowId: id, status, ...(agentIds.length ? { agentIds } : {}) });
   emitIfToValidate(["pending_approval", "paused"], before, status);
 }
 

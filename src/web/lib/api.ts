@@ -544,6 +544,7 @@ export const api = {
     agenticRun: (id: string) => jget<unknown>(`/api/agentic/runs/${encodeURIComponent(id)}`),
     engineRuns: () => jget<unknown>("/api/engine/runs?scope=active&limit=500"),
     workflows: () => jget<unknown>("/api/workflows?limit=500"),
+    actions: () => jget<unknown>("/api/bureau/actions"),
     cancelWorkflow: (id: string) => jpost<{ ok?: boolean; error?: string }>(`/api/workflows/${encodeURIComponent(id)}/cancel`),
   },
 
