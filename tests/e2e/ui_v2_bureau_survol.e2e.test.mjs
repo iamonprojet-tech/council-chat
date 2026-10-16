@@ -40,8 +40,7 @@ describe("interface v2 — Le bureau, survol et focus", () => {
       assert.equal(await page.evaluate(() => document.activeElement?.getAttribute("data-agent")), "gemini", "le focus reste sur la plaque");
       await page.keyboard.press("Tab");
       assert.equal(await shownTips(page).count(), 1, "plaque suivante, son info-bulle");
-      await page.locator(".v2-seg button").first().focus();
-      // Survol du personnage de Claude sur la toile.
+      // Survol du personnage de Claude sur la toile : il l'emporte sur la plaque qui garde le focus.
       const b = await page.locator(".v2-office canvas").boundingBox();
       await page.mouse.move(b.x + ((58 + 8) / 528) * b.width, b.y + ((220 + 10) / 368) * b.height);
       await page.locator("#v2-otip-claude").waitFor();

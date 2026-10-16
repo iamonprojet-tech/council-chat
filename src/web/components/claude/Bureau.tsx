@@ -291,11 +291,11 @@ function OfficeScene(props: SceneProps): React.ReactElement {
   // `floor` : bas des bulles, au-dessus de l'écran du poste ou de la tête (point de contrôle 1).
   const anchors = useRef(new Map<string, { x: number; y: number; floor: number }>());
   const ring = useRef<HTMLSpanElement>(null);
-  // Info-bulle : IA survolée (toile ou plaque) ou plaque qui a le focus ; `Échap` la ferme.
+  // Info-bulle : IA survolée (toile ou plaque), sinon plaque qui a le focus ; `Échap` la ferme.
   const [hover, setHover] = useState<string | null>(null);
   const [focused, setFocused] = useState<string | null>(null);
   const [hushed, setHushed] = useState(false);
-  const tip = hushed ? null : focused ?? hover;
+  const tip = hushed ? null : hover ?? focused;
   const latest = useRef(props);
   latest.current = props;
   const onScene = props.view.agents.filter((a) => a.look !== null);
