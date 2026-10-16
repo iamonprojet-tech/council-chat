@@ -82,6 +82,9 @@ Budget : eval cost-stop $10, Spheron $0.88/h, H24 ≥60M tokens/mois 30j.
 
 ## 7. JOURNAL
 
+### 2026-10-15 — Spec 026 « Le bureau multi-sièges » (documentation, à valider par Bibi)
+Quoi : `docs/spec/026-bureau-multi-sieges.md` prolonge la partie B de la spec 023 (décision 4 de Bibi) : comptes d'entreprise, sièges, rôles, projets partagés, matrice « qui voit quoi » (défaut le plus restrictif, le salarié voit toujours au moins ce que les autres voient de lui), activité dans boby seulement, cadre légal vérifié le 15/10/2026 (Légifrance, CNIL), modèles de notice, CSE et registre. Aucun code.
+Constat : le serveur est mono-utilisateur jusque dans l'isolement (`user_id` lu dans l'en-tête client `x-boby-user` dans 12 fichiers, identité « bibi » en dur dans 21, pas d'autorisation par objet, terminal et sessions ouverts à toute session, clés, CLI et mémoire partagés) : la spec pose une « porte » qui ferme le mode Équipe tant que tout n'est pas isolé. Juriste avant la vente. Branche `docs/bureau-multi-sieges-20261015`.
 ### 2026-10-16 — Bureau v3, PR 10 : décor dense v3 (à valider par Bibi)
 Quoi : atlas de tuiles 16 × 16 dessiné par notre code (`office_atlas.ts`, 31 teintes) et carte Tiled du plan actuel (`office_map.json`, `scripts/bureau-decor.ts`) : sols, murs, 55 objets, collision, places et zones lus depuis la carte (coordonnées des places inchangées, test) ; imprimante animée seulement sur une livraison réelle (run, mission ou workflow `done`), figée en mouvement réduit ; horloge à l'heure de Paris. Aucune image tierce. Pourquoi : décision D3 de Bibi (décor : le nôtre), plan Bureau v3 §5 option B et §9 ligne 10. Branche `feat/bureau-v3-decor-20261016`.
 ### 2026-10-16 — Bureau v3, PR 5b : nos signes, le profil et « Vous » agrandi
