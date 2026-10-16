@@ -530,11 +530,15 @@ function OfficeScene(props: SceneProps): React.ReactElement {
     const main = items.filter((i) => !i.intern);
     const lifts = resolveBubbleOverlaps(main.map((i) => i.r));
     main.forEach(({ el, r }, i) => { Object.assign(el.style, pct(r.x, r.y - lifts[i])); taken.push({ ...r, y: r.y - lifts[i] }); });
-    // Plaques sous les noms : elles cèdent à une bulle qui les couvre (le projet reste dit dans la liste et le nom accessible).
-    const shown = main.map(({ el }) => el.getBoundingClientRect());
-    for (const pl of canvas.current?.parentElement?.querySelectorAll<HTMLElement>(".v2-oproj") ?? []) {
+    // Plaques à côté des noms : elles cèdent à une bulle, au nom d'une autre IA ou à une plaque déjà posée
+    // (le projet reste dit dans la liste et le nom accessible).
+    const labels = canvas.current?.parentElement;
+    const shown = [...main.map(({ el }) => el), ...(labels?.querySelectorAll<HTMLElement>(".v2-otag") ?? [])].map((el) => el.getBoundingClientRect());
+    for (const pl of labels?.querySelectorAll<HTMLElement>(".v2-oproj") ?? []) {
       const r = pl.getBoundingClientRect();
-      pl.style.visibility = shown.some((b) => r.left < b.right && r.right > b.left && r.top < b.bottom && r.bottom > b.top) ? "hidden" : "";
+      const hit = shown.some((b) => r.left < b.right && r.right > b.left && r.top < b.bottom && r.bottom > b.top);
+      pl.style.visibility = hit ? "hidden" : "";
+      if (!hit) shown.push(r);
     }
     // Stagiaires : leur bulle cède toujours (masquée si elle touche une autre bulle ou un personnage), sans rien pousser.
     for (const { el, r } of items.filter((i) => i.intern)) {

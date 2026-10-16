@@ -6,20 +6,34 @@
 import { strict as assert } from "node:assert";
 import { describe, it } from "node:test";
 
-import { setupLab, goBureau, openBureau, json, row } from "./ui_v2_bureau_lab.mjs";
+import { setupLab, goBureau, openBureau, startDebate, json, row } from "./ui_v2_bureau_lab.mjs";
 
 setupLab(8912);
 
 const PROJECTS = [{ id: "p-devis", name: "Devis Perrin" }, { id: "p-site", name: "Site vitrine" }];
-/** Projets simulés ; le run de Claude est rattaché au projet « Devis Perrin » (les autres n'ont pas de projet). */
+/** Projets simulés ; le run de Claude et le débat (`conv-debat`) sont rattachés au projet « Devis Perrin » (le reste n'a pas de projet). */
 const withProjects = async (p) => {
   await p.route(/\/api\/projects(?:\?|$)/, (r) => json(r, { projects: PROJECTS }));
+  await p.route(/\/api\/conversations\?scope=active/, async (r) => {
+    const body = await (await r.fetch()).json();
+    json(r, { ...body, conversations: [...body.conversations, { id: "conv-debat", title: "Débat", project_id: "p-devis", updated_at: new Date(0).toISOString() }] });
+  });
   await p.route(/\/api\/agentic\/runs\?status=running/, async (r) => {
     const body = await (await r.fetch()).json();
     json(r, { ...body, runs: body.runs.map((x) => (x.id === "b-claude" ? { ...x, project_id: "p-devis" } : x)) });
   });
 };
 const bubble = (page, key) => page.locator(`span:has(> .v2-otag-at > .v2-otag[data-agent="${key}"]) > .v2-obub`);
+/** Plaques visibles qui touchent une bulle visible, un nom ou une autre plaque visible. */
+function covered() {
+  const box = (el) => el.getBoundingClientRect();
+  const on = (el) => getComputedStyle(el).visibility !== "hidden" && getComputedStyle(el).display !== "none";
+  const hit = (a, b) => a.left < b.right && a.right > b.left && a.top < b.bottom && a.bottom > b.top;
+  const plaques = [...document.querySelectorAll(".v2-oproj")].filter(on).map(box);
+  const others = [...document.querySelectorAll(".v2-obub")].filter((el) => !el.hidden && el.style.opacity !== "0" && on(el)).map(box)
+    .concat([...document.querySelectorAll(".v2-otag")].map(box));
+  return plaques.filter((p, i) => others.some((o) => hit(p, o)) || plaques.some((q, j) => j !== i && hit(p, q))).length;
+}
 const statuses = (page) => page.locator(".v2-otag[data-agent]").evaluateAll((els) => Object.fromEntries(els.map((el) => [el.dataset.agent, el.dataset.status])));
 
 function countFrames() {
@@ -47,14 +61,8 @@ describe("interface v2 — Le bureau par projet", () => {
       assert.deepEqual((await page.locator(".v2-oproj").allTextContents()).sort(), ["Devis Perrin", "au repos"], "Claude : son projet ; Codex : au repos");
       assert.equal((await statuses(page)).gemini, "waiting");
       assert.match(await page.locator(".v2-focus").first().innerText(), /Projet Devis Perrin/);
-      // Une plaque visible n'est jamais couverte par une bulle.
       await page.waitForTimeout(1_500);
-      assert.equal(await page.evaluate(() => {
-        const box = (el) => el.getBoundingClientRect();
-        const bubbles = [...document.querySelectorAll(".v2-obub")].filter((el) => !el.hidden && el.style.opacity !== "0" && el.style.visibility !== "hidden").map(box);
-        return [...document.querySelectorAll(".v2-oproj")].filter((el) => getComputedStyle(el).visibility !== "hidden" && getComputedStyle(el).display !== "none").map(box)
-          .filter((p) => bubbles.some((b) => p.left < b.right && p.right > b.left && p.top < b.bottom && p.bottom > b.top)).length;
-      }), 0, "plaques couvertes");
+      assert.equal(await page.evaluate(covered), 0, "plaques couvertes");
       // Changement de projet : aucun aller-retour réseau, la scène et la liste suivent aussitôt.
       const asked = [];
       page.on("request", (r) => { if (r.url().includes("/api/")) asked.push(r.url()); });
@@ -93,6 +101,11 @@ describe("interface v2 — Le bureau par projet", () => {
       await page.getByRole("button", { name: "Voir tous les projets" }).click();
       assert.equal(await page.getByRole("combobox", { name: "Projet" }).inputValue(), "");
       await page.locator(".v2-otag[data-agent='gemini'][data-status='waiting']").waitFor({ timeout: 300 });
+      // Débat dans le projet, vue « Tous » : deux voisins en réunion, aucune plaque ne couvre un nom ni une bulle.
+      startDebate(box);
+      await page.locator(".v2-otag[data-agent='codex'][data-status='meeting']").waitFor();
+      await page.waitForTimeout(1_000);
+      assert.equal(await page.evaluate(covered), 0, "plaques couvertes en réunion");
       assert.deepEqual(errors, []);
     } finally {
       await ctx.close();
