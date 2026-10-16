@@ -115,6 +115,8 @@ export interface HealthStatus {
   inference_tested: boolean;
   failed: boolean;
   tested_at?: string;
+  /** Explication en français simple, avec l'action à faire. */
+  reason?: string;
   needsLogin?: boolean;
   cooldownUntil?: number;
 }
@@ -131,6 +133,9 @@ export interface ConnectorInfo {
   enabled: boolean;
   /** Une demande explicite est possible ; ne certifie pas une réponse récente. */
   request_ready?: boolean;
+  /** Modèles réellement proposés pour cette IA ; absent : un seul modèle. */
+  reads_attachments?: boolean;
+  models?: { default: string; recommended: string; options: { id: string; label: string }[] };
   health: HealthStatus | null;
 }
 

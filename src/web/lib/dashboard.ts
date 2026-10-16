@@ -13,6 +13,7 @@
 import type { Routine, RoutineRun } from "./api.ts";
 import type { Day, DayTarget } from "./my_day.ts";
 import { parseAgentBudget, parseSevenDayUsage } from "./pricing.ts";
+import { isTestProjectName } from "./test_projects.ts";
 
 // --- Typographie et nombres -------------------------------------------------
 
@@ -346,7 +347,8 @@ export function filterCounts(tasks: readonly DashTask[]): Record<TaskFilter, num
 
 /** Libellé d'état d'une tâche qui attend (la colonne « étape » d'une tâche en cours). */
 export function taskStateLabel(t: DashTask): string {
-  if (t.state === "wait") return "attend votre accord";
+  // Une demande restée sans réponse depuis plus de 30 jours est presque sûrement périmée : on le dit.
+  if (t.state === "wait") return t.since_ms > 30 * 86_400_000 ? "attend votre accord depuis longtemps : à refuser ou renouveler" : "attend votre accord";
   if (t.state === "paused") return "en pause";
   if (t.state === "error") return "en erreur";
   return t.step?.label ?? "en cours";
@@ -901,7 +903,8 @@ export function slowWithQuotaUpdate(slow: SlowReads, provider: ProviderQuotaInpu
 /** Assemble l'accueil. Une source en échec rend sa section `null` (ou la marque incomplète), jamais une valeur inventée. */
 export function assemble(fast: FastReads, slow: SlowReads, now: number): DashboardData {
   const routineList = routineListOf(slow.routines);
-  const projectList = listOf<ProjectInput>(slow.projects, "projects", isProject);
+  // Les restes d'essais ne sont pas des projets de l'utilisateur : ni comptés ni listés à l'Accueil.
+  const projectList = listOf<ProjectInput>(slow.projects, "projects", isProject)?.filter((p) => !isTestProjectName(p.name)) ?? null;
   const workflowProjects = new Map<string, { id: string; name: string }>();
   for (const p of (projectList ?? []).slice(0, PROJECTS_LIMIT)) {
     const wf = slow.lifecycles.get(p.id)?.last_workflow;

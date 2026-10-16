@@ -8,6 +8,7 @@
 // de « plus d'un dollar », pas à facturer.
 
 import { AGENT_RATES, FALLBACK_RATE } from "./pricing.ts";
+import { MODE_LABEL } from "./modes.ts";
 import type { Mode } from "./types.ts";
 
 /** Longueur moyenne d'une réponse d'agent, en tokens. Ordre de grandeur. */
@@ -98,7 +99,7 @@ export function needsCostConfirmation(estimate: TurnEstimate): boolean {
 /** Cible à confirmer avant qu'un mode Projet ne dépense le moindre appel council. */
 export function describeEngineTarget(projectName: string | null | undefined): string {
   return projectName
-    ? `Cible d'exécution : projet existant « ${projectName} ». Vérifie que c'est bien le bon projet.`
+    ? `Cible d'exécution : projet existant « ${projectName} ». Vérifiez que c'est bien le bon projet.`
     : "Cible d'exécution : nouveau projet créé automatiquement. Aucun projet existant ne sera réutilisé.";
 }
 
@@ -107,14 +108,14 @@ export function describeEstimate(estimate: TurnEstimate, mode: Mode): string {
   if (mode === "projet") {
     return (
       `La planification du projet va déclencher ${estimate.calls} appel${estimate.calls > 1 ? "s" : ""} ` +
-      `de modèle, pour un coût estimé à ~$${estimate.usd.toFixed(2)}. ` +
+      `de modèle, pour un coût estimé à environ ${estimate.usd.toLocaleString("fr-FR", { minimumFractionDigits: 2, maximumFractionDigits: 2 })} $. ` +
       `L'exécution agentique et la revue ajouteront ensuite des appels variables, plafonnés par le moteur.\n\n` +
       `Envoyer quand même ?`
     );
   }
   return (
-    `Ce tour en mode « ${mode} » va déclencher ${estimate.calls} appel${estimate.calls > 1 ? "s" : ""} ` +
-    `de modèle, pour un coût estimé à ~$${estimate.usd.toFixed(2)}.\n\n` +
+    `Ce tour en mode « ${MODE_LABEL[mode]} » va déclencher ${estimate.calls} appel${estimate.calls > 1 ? "s" : ""} ` +
+    `de modèle, pour un coût estimé à environ ${estimate.usd.toLocaleString("fr-FR", { minimumFractionDigits: 2, maximumFractionDigits: 2 })} $.\n\n` +
     `Envoyer quand même ?`
   );
 }

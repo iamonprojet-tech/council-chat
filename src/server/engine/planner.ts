@@ -10,11 +10,12 @@
 // gratuite (CLI Max). Le nombre d'auditeurs est capé.
 
 import type { AskRequest, Connector } from "../connectors/types.ts";
+import { chosenModel } from "../connectors/turn_models.ts";
 
 const MAX_AUDITORS = 2;
 
 async function askConnector(conn: Connector, prompt: string, signal?: AbortSignal): Promise<string> {
-  const req: AskRequest = { prompt, history: [], signal };
+  const req: AskRequest = { prompt, history: [], signal, model: chosenModel(conn.id) };
   const handle = await conn.sendMessage(req);
   let out = "";
   for await (const chunk of conn.fetchReply(handle)) {

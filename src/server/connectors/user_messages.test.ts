@@ -26,7 +26,7 @@ test("commande de connexion propre à chaque CLI", () => {
   const auth = new Error("401 unauthorized");
   assert.match(explainConnectorError({ id: "codex", displayName: "Codex", kind: "cli" }, auth), /`codex login`.*Réglages/);
   assert.match(explainConnectorError({ id: "kimi", displayName: "Kimi", kind: "cli" }, auth), /`kimi login`/);
-  assert.match(explainConnectorError({ id: "grok_api", displayName: "Grok", kind: "cli" }, auth), /`grok login`/);
+  assert.match(explainConnectorError({ id: "grok_api", displayName: "Grok", kind: "cli" }, auth), /`grok login --device-code`/);
   assert.match(explainConnectorError({ id: "gemini", displayName: "Gemini", kind: "cli" }, auth), /reconnectez `agy`/);
 });
 
@@ -70,4 +70,9 @@ test("pause : la raison en clair, le code seulement en détail technique ; l'heu
   for (const r of ["captcha", "rate-limit", "blocked"] as const) assert.doesNotMatch(pauseDetectedNote("Kimi", r).split(" Détail technique : ")[0]!, /captcha|rate-limit|blocked/u);
   assert.equal(pausedUntilNote("Claude", new Date(2026, 9, 15, 16, 53, 7).getTime()), "Claude est en pause jusqu'à 16 h 53.");
   assert.equal(pausedUntilNote("Claude", new Date(2026, 9, 15, 9, 5).getTime()), "Claude est en pause jusqu'à 9 h 05.");
+});
+
+test("« n'est pas authentifié » (Codex) est reconnu comme une déconnexion, avec l'action", () => {
+  const m = explainConnectorError({ id: "codex", displayName: "Codex", kind: "cli" }, new Error("Codex n'est pas authentifié côté serveur."));
+  assert.match(m, /n'est pas connecté à votre compte/);
 });

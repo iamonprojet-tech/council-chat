@@ -29,7 +29,7 @@ async function identityOf(connector: {
 }
 
 test("le conseil utilise uniquement les modèles frontier retenus le 2026-09-08", async () => {
-  assert.match(await identityOf(new ClaudeCliConnector()), /claude-opus-5/);
+  assert.match(await identityOf(new ClaudeCliConnector()), /claude-opus-5-5/);
   assert.match(await identityOf(new CodexCliConnector()), /gpt-6-astra/);
   assert.match(await identityOf(new KimiCliConnector()), /Kimi K3/);
   assert.match(await identityOf(new GrokApiConnector()), /grok-4\.6/);

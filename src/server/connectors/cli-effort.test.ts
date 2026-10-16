@@ -38,8 +38,8 @@ test("les connecteurs CLI appliquent l'effort configuré sans option implicite",
   assert.equal(optionValue(buildGrokCliArgs("/tmp/prompt.txt"), "--reasoning-effort"), "high");
 
   const kimiArgs = buildKimiCliArgs();
-  assert.ok(kimiArgs.includes("--thinking"));
-  assert.ok(!kimiArgs.includes("--no-thinking"));
+  assert.ok(kimiArgs.includes("--no-thinking"));
+  assert.ok(!kimiArgs.includes("--thinking"));
 });
 
 test("aucun connecteur ne laisse un prompt non fiable devenir une option CLI", () => {

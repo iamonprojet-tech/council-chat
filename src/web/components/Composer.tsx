@@ -1,4 +1,5 @@
 import { useState, useRef, useEffect } from "react";
+import { FileUp } from "lucide-react";
 import type { ConnectorInfo, Mode } from "../lib/types.ts";
 import { useUIStore } from "../store/uiStore.ts";
 import {
@@ -23,6 +24,8 @@ import {
 import { AppDialog } from "./AppDialog.tsx";
 import { draftStoreKey, loadDraft, saveDraft } from "../lib/draft_store.ts";
 import { ComposerV2, type ComposerV2Variant } from "./claude/ComposerV2.tsx";
+import { uploadConversationFile } from "../lib/send_with_files.ts";
+import { reconcilePendingFiles, uploadRefusal, usePendingFiles } from "../lib/pending_files.ts";
 
 export interface ComposerSendBinding {
   conversationId: string;
@@ -297,6 +300,7 @@ export function Composer(props: Props): React.ReactElement {
   // Envoi qui crée la discussion (promesse) : bloqué jusqu'à la réponse ; en échec, la demande reste
   // dans la zone ; réussi, elle n'est effacée que si vous ne l'avez pas modifiée entre-temps.
   const [creating, setCreating] = useState(false);
+  const [uploading, setUploading] = useState(0); // dépôts de fichiers en cours : pas d'envoi avant leur fin
   const deliver = (t: string, binding?: ComposerSendBinding): void => {
     // Le texte tel qu'il était dans la zone (avant `trim`) : effacé seulement s'il n'a pas changé depuis.
     const raw = textNow.current;
@@ -309,7 +313,7 @@ export function Composer(props: Props): React.ReactElement {
     void sent.then((ok) => { if (ok) setText((cur) => (cur === raw ? "" : cur)); }, () => undefined).finally(() => setCreating(false));
   };
   const send = (): void => {
-    if (creating || props.holdSend) return;
+    if (creating || uploading > 0 || props.holdSend) return;
     // Spec 004 (finding Codex P2) : pas d'envoi pendant la dictée, sinon la fin
     // de phrase arriverait dans le brouillon suivant. Entrée arrête l'écoute ;
     // Bibi relit le texte complet puis envoie.
@@ -418,8 +422,8 @@ export function Composer(props: Props): React.ReactElement {
     }
 
     if (e.dataTransfer.files && e.dataTransfer.files[0]) {
-      const file = e.dataTransfer.files[0];
-      alert(`Fichier détecté : ${file.name}. Veuillez copier-coller son chemin absolu pour le configurer en contexte.`);
+      // Le fichier est déposé dans la discussion (plus de « copier-coller son chemin absolu »).
+      void pickFiles(e.dataTransfer.files);
     }
   };
 
@@ -562,7 +566,7 @@ export function Composer(props: Props): React.ReactElement {
       onKeyDown={handleKeyDown}
     />
   );
-  const sendDisabled = listening || busy || creating || props.holdSend === true || !text.trim() || (selected.length === 0 && !text.trim().startsWith("/"));
+  const sendDisabled = listening || busy || creating || uploading > 0 || props.holdSend === true || !text.trim() || (selected.length === 0 && !text.trim().startsWith("/"));
   const stopButton = busy && (
     <button
       className="btn btn--danger"
@@ -573,8 +577,60 @@ export function Composer(props: Props): React.ReactElement {
       <Square size={13} aria-hidden="true" /> {stopping ? "Arrêt en cours…" : "Stop"}
     </button>
   );
+  // Fichiers de l'ordinateur : déposés tout de suite dans la discussion, joints au prochain envoi.
+  const convId = props.conversationId ?? null;
+  const filesOfConv = usePendingFiles((s) => (convId ? s.byConversation[convId] : undefined)) ?? [];
+  const fileInput = useRef<HTMLInputElement>(null);
+  const [fileNote, setFileNote] = useState<string | null>(null);
+  const pickFiles = async (list: FileList | null): Promise<void> => {
+    if (!convId || !list) return;
+    setFileNote(null);
+    const files = Array.from(list);
+    setUploading((n) => n + files.length);
+    for (const file of files) {
+      const r = await uploadConversationFile(fetch, convId, file);
+      if (r.ok) usePendingFiles.getState().add(convId, { id: r.id, name: file.name });
+      else setFileNote(`« ${file.name} » : ${uploadRefusal(r.code)}.`);
+      setUploading((n) => n - 1);
+    }
+    if (fileInput.current) fileInput.current.value = "";
+  };
+  // Un tour refusé ou sans IA compatible laisse les fichiers « en attente » côté serveur : la liste suit.
+  useEffect(() => { if (convId) void reconcilePendingFiles(convId); }, [convId]); // fichiers déposés avant un rechargement
+  const wasBusy = useRef(false);
+  useEffect(() => {
+    if (wasBusy.current && !busy && convId) void reconcilePendingFiles(convId);
+    wasBusy.current = busy;
+  }, [busy, convId]);
+  const attachFile = convId ? (
+    <>
+      <input ref={fileInput} type="file" multiple hidden aria-label="Choisir des fichiers à joindre" onChange={(e) => void pickFiles(e.target.files)} />
+      <button type="button" className="v2-quiet" aria-label="Joindre un document depuis cet ordinateur" title="Joindre un document depuis cet ordinateur" onClick={() => fileInput.current?.click()}>
+        <FileUp aria-hidden="true" />
+      </button>
+    </>
+  ) : null;
   const feedback = (
     <>
+      {filesOfConv.length > 0 && (
+        <div className="composer__hint" aria-label="Fichiers joints au prochain message" style={{ display: "flex", flexWrap: "wrap", gap: 6 }}>
+          {filesOfConv.map((f) => (
+            <span key={f.id} className="v2-chip">
+              {f.name}
+              <button type="button" aria-label={`Retirer ${f.name}`} onClick={() => {
+                usePendingFiles.getState().remove(convId!, f.id);
+                void fetch(`/api/conversations/${encodeURIComponent(convId!)}/files/${encodeURIComponent(f.id)}`, { method: "DELETE", credentials: "same-origin" });
+              }}>×</button>
+            </span>
+          ))}
+        </div>
+      )}
+      {filesOfConv.length > 0 && selectedConnectors.some((c) => c.reads_attachments === false) && (
+        <div className="composer__hint" role="status">
+          {selectedConnectors.filter((c) => c.reads_attachments === false).map((c) => c.displayName).join(", ")} {selectedConnectors.filter((c) => c.reads_attachments === false).length > 1 ? "ne lisent pas les fichiers joints et seront retirées" : "ne lit pas les fichiers joints et sera retirée"} de ce message. Pour qu'une IA lise le fichier, choisissez Claude, Kimi ou une IA par clé API.
+        </div>
+      )}
+      {fileNote && <div className="composer__hint" role="alert">{fileNote}</div>}
       {listening && interim && (
         <div className="composer__hint" aria-live="polite" style={{ fontStyle: "italic" }}>
           {interim}
@@ -623,6 +679,7 @@ export function Composer(props: Props): React.ReactElement {
         onSend={send}
         dictation={dictationSupported ? { listening, onToggle: toggleDictation } : null}
         onAttach={props.onSetContext && props.conversationId ? props.onSetContext : null}
+        attachFile={attachFile}
         connectors={connectors}
         selected={selected}
         mode={mode}

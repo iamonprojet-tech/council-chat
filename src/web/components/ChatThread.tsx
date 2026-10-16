@@ -367,6 +367,7 @@ function MessageBubbleComponent({
             </ReactMarkdown>
           )}
           {m.status === "streaming" && <span className="msg__cursor">▍</span>}
+          {m.status === "streaming" && !m.content && <span className="msg__waiting" role="status"> réfléchit…</span>}
         </div>
         {/* Spec 005 — variante qui reprend le fil jusqu'ici ; jamais sur un message en cours. */}
         {onFork && m.status === "done" && (

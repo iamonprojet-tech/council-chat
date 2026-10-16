@@ -97,6 +97,7 @@ import { addLiveEmit } from "./live.ts";
 import { registerGuardRoutes } from "./guard/routes.ts";
 import { registerMessageSearchRoutes } from "./message_search.ts";
 import { registerFeatureSettingsRoutes } from "./features/routes.ts";
+import { hasModel } from "./connectors/model_catalog.ts";
 import { registerEngineRoutes } from "./engine/routes.ts";
 import { normalizeApprovalDecision } from "./approval_decision.ts";
 import { registerProjectEditorRoutes } from "./editor/project_routes.ts";
@@ -457,9 +458,19 @@ function parseSendCommand(raw: unknown): SendCommand | string {
   ) {
     return "fileIds invalide";
   }
+  let models: Record<string, string> | undefined;
+  if (c.models !== undefined) {
+    if (typeof c.models !== "object" || c.models === null || Array.isArray(c.models)) return "models invalide";
+    models = {};
+    for (const [id, model] of Object.entries(c.models)) {
+      if (typeof model !== "string" || !hasModel(id, model)) return `modèle inconnu pour ${id}`;
+      models[id] = model;
+    }
+  }
   return {
     type: "send",
     conversationId: c.conversationId,
+    models,
     mode: c.mode as SendCommand["mode"],
     text: c.text,
     participantIds: ids,

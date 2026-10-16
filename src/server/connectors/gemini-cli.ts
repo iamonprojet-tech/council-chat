@@ -30,6 +30,7 @@ import type {
 import { runCli, runCliStream, safeEnv } from "./process.ts";
 import { flattenPrompt } from "./prompt.ts";
 import { cliMissingDetail } from "./user_messages.ts";
+import { resolveModel } from "./model_catalog.ts";
 
 // `agy` est dans ~/.local/bin (ajouté au PATH par safeEnv). Override via GEMINI_CLI.
 const CLI = process.env.GEMINI_CLI || "agy";
@@ -47,6 +48,9 @@ const CLI_MODEL = process.env.GEMINI_CLI_MODEL || DEFAULT_AGY_MODEL;
 const MIN_AGY: readonly [number, number, number] = [1, 0, 6];
 
 export function geminiChildEnv(base: NodeJS.ProcessEnv = safeEnv()): NodeJS.ProcessEnv {
+  // Les CLI Google récentes refusent de répondre hors d'un dossier approuvé ;
+  // le dossier de travail est un répertoire temporaire vide, sans projet.
+  base = { ...base, GEMINI_CLI_TRUST_WORKSPACE: "true" };
   const proxy = process.env.GEMINI_PROXY_URL;
   if (proxy === undefined || proxy === "") return { ...base };
   let parsed: URL;
@@ -57,8 +61,13 @@ export function geminiChildEnv(base: NodeJS.ProcessEnv = safeEnv()): NodeJS.Proc
   return { ...base, HTTPS_PROXY: proxy, ALL_PROXY: proxy };
 }
 
+// Google a arrêté la connexion par compte personnel (IneligibleTierError, vérifié sur le VPS le 2026-10-16).
+export const GOOGLE_ACCOUNT_ENDED = "Gemini : connexion par compte Google arrêtée par Google — utiliser une clé API";
+export const GOOGLE_ACCOUNT_ENDED_RE = /IneligibleTier|no longer supported for Gemini|migrate to the Antigravity|arrêtée par Google/i;
+
 export function classifyGeminiProviderError(error: unknown): string {
   const message = error instanceof Error ? error.message : String(error);
+  if (GOOGLE_ACCOUNT_ENDED_RE.test(message)) return GOOGLE_ACCOUNT_ENDED;
   return /User location is not supported/i.test(message)
     ? "région réseau non prise en charge"
     : "erreur fournisseur Gemini";
@@ -95,9 +104,9 @@ export function classifyAgyModelList(
   return ids.has(configuredModel) ? "valid" : "invalid_model";
 }
 
-export function buildGeminiCliArgs(prompt: string): string[] {
+export function buildGeminiCliArgs(prompt: string, model = CLI_MODEL): string[] {
   return [
-    "--model", CLI_MODEL,
+    "--model", model,
     "--sandbox",
     "--print-timeout", "110s",
     // Valeur jointe par `=` : même un prompt commençant par `--` reste la
@@ -123,12 +132,14 @@ export class GeminiCliConnector implements Connector {
   }
 
   async sendMessage(req: AskRequest): Promise<ReplyHandle> {
+    const model = resolveModel(this.id, req.model, CLI_MODEL);
     return {
       connectorId: this.id,
       internal: {
+        model,
         prompt: flattenPrompt(req, {
           name: this.displayName,
-          model: `${CLI_MODEL} (Antigravity CLI, effort Low intégré)`,
+          model: `${model} (Antigravity CLI)`,
         }),
         signal: req.signal,
       },
@@ -140,7 +151,7 @@ export class GeminiCliConnector implements Connector {
     // --sandbox : READ-ONLY (aucune écriture/exécution d'effet de bord — vérifié).
     // -p : print non-interactif (prompt → réponse sur stdout). --print-timeout borné
     // juste sous le timeout 120s de runCliStream (qui kill l'arbre si dépassé).
-    const args = buildGeminiCliArgs((handle.internal as { prompt: string }).prompt);
+    const args = buildGeminiCliArgs((handle.internal as { prompt: string }).prompt, (handle.internal as { model?: string }).model);
     // Env MINIMAL (audit cross-review) : agy s'authentifie par FICHIER OAuth
     // (~/.gemini/antigravity-cli), pas par env. On NE passe donc AUCUNE var
     // GEMINI_/GOOGLE_ — sinon un secret traînant (GOOGLE_API_KEY…) serait lisible

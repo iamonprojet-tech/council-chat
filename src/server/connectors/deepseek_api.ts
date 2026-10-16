@@ -115,6 +115,7 @@ export class DeepSeekApiConnector implements Connector {
     return {
       ok: false,
       detail: "DeepSeek: ni DEEPSEEK_API_KEY ni OPENROUTER_API_KEY (mock).",
+      reason: "DeepSeek n'est pas connecté : aucune clé API sur le serveur. Ajoutez DEEPSEEK_API_KEY (ou OPENROUTER_API_KEY) côté serveur, puis cliquez sur « Tester ».",
     };
   }
 }

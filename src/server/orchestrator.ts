@@ -16,6 +16,7 @@ import { AsyncLocalStorage } from "node:async_hooks";
 import { claimPendingFiles, derivesFromAttachment, readsAttachmentSafely, releaseClaimedFiles } from "./conversation_files.ts";
 import { UNTRUSTED_TOOL_OUTPUT_GUARD } from "./security/tool_output_guard.ts";
 import { log } from "./logger.ts";
+import { chosenModel, runWithTurnModels } from "./connectors/turn_models.ts";
 import type { Emit, SendCommand } from "./protocol.ts";
 import { canCall, getBreakerState, recordFailure, recordSuccess, releaseProbeInFlight } from "./health/circuit_breaker.ts";
 import {
@@ -208,6 +209,12 @@ async function runConnector(
   req = { ...req, system: withSkillsPrefix(req.system ?? "", { conversationId }) };
   const files = attachmentTurn.getStore()?.files === true;
   req = attachmentRequest(req, files);
+  // Modèle choisi par l'utilisateur pour cette IA (le connecteur le valide contre son catalogue).
+  const wanted = chosenModel(c.id);
+  if (wanted) {
+    req = { ...req, model: wanted };
+    log("orchestrator", { connector: c.id, model_demande: wanted });
+  }
   // Jamais d'outil proposé depuis une pièce jointe, ni depuis un historique qui la reprend.
   if (files) parseProposal = false;
   // PR4 — injection mémoire projet V1 (no-op si pas de projectId ou pas
@@ -630,7 +637,7 @@ async function resolveParticipants(ids: string[], emit: Emit, signal?: AbortSign
 export async function runTurn(input: SendCommand, emit: Emit, signal?: AbortSignal): Promise<void> {
   // Spec 009 — les jetons `$nom` ne proviennent QUE du texte de Bibi : posés ici
   // pour tout le tour, lus par withSkillsPrefix (jamais depuis une sortie de modèle).
-  return runWithSkillInvocations(input.text, () => attachmentTurn.run({ files: false }, () => runTurnInner(input, emit, signal)));
+  return runWithSkillInvocations(input.text, () => runWithTurnModels(input.models, () => attachmentTurn.run({ files: false }, () => runTurnInner(input, emit, signal))));
 }
 
 /** Plafond total de prises de parole d'une discussion : 3 par défaut, entre 1 et 10. */

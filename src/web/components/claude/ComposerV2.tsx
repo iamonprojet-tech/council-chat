@@ -14,6 +14,7 @@ import type { TurnEstimateInput } from "../../lib/turn_estimate.ts";
 import { AIAvatar } from "../PixelAvatar.tsx";
 import { AppDialog } from "../AppDialog.tsx";
 import { AiPicker } from "./AiPicker.tsx";
+import { ModelChoices } from "./ModelChoices.tsx";
 import { recapLabel } from "../../lib/ai_picker.ts";
 
 /** `start` : conversation vide ; `reply` : barre de réponse sous le fil. */
@@ -41,6 +42,8 @@ export interface ComposerV2Props {
   onSend: () => void;
   /** `null` : navigateur sans dictée, le bouton n'existe pas. */
   dictation: { listening: boolean; onToggle: () => void } | null;
+  /** Bouton « Document » (fichier de l'ordinateur) ; `null` sans discussion ouverte. */
+  attachFile?: ReactNode;
   /** `null` : pas de discussion où poser un contexte. */
   onAttach: ((path: string) => Promise<void>) | null;
   connectors: ConnectorInfo[];
@@ -167,9 +170,10 @@ export function ComposerV2(p: ComposerV2Props): React.ReactElement {
         <div className="v2-composer__bar">
           {p.onAttach && (
             <button type="button" className="v2-quiet" aria-label="Joindre un dossier ou un fichier" onClick={() => setAttachPath("")}>
-              <Paperclip aria-hidden="true" /><span>Joindre</span>
+              <Paperclip aria-hidden="true" /><span>Dossier</span>
             </button>
           )}
+          {p.attachFile}
           {dictation && (
             <button
               type="button"
@@ -191,6 +195,7 @@ export function ComposerV2(p: ComposerV2Props): React.ReactElement {
               selected={p.selected}
               onToggle={p.onToggle}
               onSetTeam={p.onSetTeam}
+              showModels={p.mode !== "agentique"}
               onSettings={() => { setPicking(false); setOpen(true); }}
             >
               <button type="button" className="v2-route" aria-label={recap} aria-haspopup="dialog" aria-expanded={picking} aria-keyshortcuts="Meta+Shift+M">
@@ -282,6 +287,8 @@ export function ComposerV2(p: ComposerV2Props): React.ReactElement {
                 );
               })}
             </div>
+            {/* La tâche autonome utilise son propre moteur : le choix de modèle n'y serait pas appliqué. */}
+            {p.mode !== "agentique" && <ModelChoices connectors={p.connectors} selected={p.selected} full />}
             <div className="v2-adv__fields">{p.modeFields}</div>
           </section>
         )}

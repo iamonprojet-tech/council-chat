@@ -5,6 +5,9 @@ import { CheckCircle, AlertTriangle, Play, RefreshCw } from "lucide-react";
 import { AILogo } from "../../components/AILogo.tsx";
 import { errorMessage } from "../../lib/api_error.ts";
 import { CONNECTOR_PROVIDER } from "../../lib/connector_providers.ts";
+import { connectorStatus } from "../../lib/connector_status.ts";
+
+const modelLabelOf = (options: { id: string; label: string }[], id: string): string => options.find((o) => o.id === id)?.label ?? id;
 
 interface Props {
   connectors: ConnectorInfo[];
@@ -44,7 +47,7 @@ export function Council(props: Props): React.ReactElement {
         return c.health.inference_tested !== true && c.health.failed !== true;
       }).length;
       setTestSummary(
-        `${healthy} opérationnel(s) · ${failed} en échec · ${untested} non testé(s)`,
+        `${healthy} répondent · ${failed} ne répondent pas · ${untested} pas encore vérifiée(s)`,
       );
     } catch (err) {
       setTestSummary(`Test impossible : ${errorMessage(err)}`);
@@ -84,13 +87,9 @@ export function Council(props: Props): React.ReactElement {
         {members.map((c) => {
           const displayed = c;
           const provider = PROVIDER[c.id] ?? "Inconnu";
-          const isHealthy = displayed.health?.ok ?? false;
-          const statusText = displayed.health ? displayed.health.detail : "Non testé";
+          const status = connectorStatus(displayed);
           const isFixed = ["claude", "codex", "gemini"].includes(c.id);
-          const available = displayed.health?.available === true;
-          const authenticated = displayed.health?.authenticated;
-          const inferenceTested = displayed.health?.inference_tested === true;
-          const failed = displayed.health?.failed === true;
+          const modelName = c.models ? modelLabelOf(c.models.options, c.models.default) : null;
 
           return (
             <div
@@ -129,55 +128,41 @@ export function Council(props: Props): React.ReactElement {
                   <button
                     onClick={() => props.onKill(c.id, c.enabled)}
                     className={`switch ${c.enabled ? "switch--on" : ""}`}
+                    role="switch"
+                    aria-checked={c.enabled}
+                    aria-label={`${c.displayName} : ${c.enabled ? "activée" : "désactivée"}`}
                     title={c.enabled ? "Désactiver ce membre" : "Activer ce membre"}
                   />
                 </div>
               </div>
 
-              <div className="flex items-center gap-1.5 mt-3 pt-1 text-[11px]">
-                {displayed.health ? (
-                  isHealthy ? (
+              <div className="mt-3 pt-1 text-[12px]" data-status={status.tone}>
+                <div className="flex items-center gap-1.5">
+                  {status.tone === "ok" ? (
                     <CheckCircle className="w-3.5 h-3.5 text-emerald-500 shrink-0" />
-                  ) : (
+                  ) : status.tone === "bad" ? (
                     <AlertTriangle className="w-3.5 h-3.5 text-rose-500 shrink-0" />
-                  )
-                ) : (
-                  <div className="w-2.5 h-2.5 rounded-full bg-neutral-600 shrink-0" />
-                )}
-                <span
-                  className={`truncate ${
-                    displayed.health
-                      ? isHealthy
-                        ? "text-emerald-500 font-medium"
-                        : "text-rose-500 font-medium"
-                      : "text-[var(--fg-muted)]"
-                  }`}
-                  title={statusText}
-                >
-                  {statusText}
-                </span>
-              </div>
-              <div className="flex flex-wrap gap-1.5 mt-2 text-[10px]" aria-label={`États de santé ${c.displayName}`}>
-                <span data-health-state="available" className={available ? "text-emerald-500" : "text-[var(--fg-muted)]"}>
-                  {available ? "disponible" : "indisponible"}
-                </span>
-                <span data-health-state="authenticated" className={authenticated === true ? "text-emerald-500" : authenticated === false ? "text-rose-500" : "text-[var(--fg-muted)]"}>
-                  {authenticated === true ? "authentifié" : authenticated === false ? "authentification échouée" : "authentification non vérifiée"}
-                </span>
-                <span data-health-state="inference_tested" className={inferenceTested ? "text-emerald-500" : "text-[var(--fg-muted)]"}>
-                  {inferenceTested ? "inference_tested" : "inférence non testée"}
-                </span>
-                {failed && <span data-health-state="failed" className="text-rose-500">failed</span>}
+                  ) : (
+                    <div className="w-2.5 h-2.5 rounded-full bg-neutral-500 shrink-0" />
+                  )}
+                  <span className={`font-medium ${status.tone === "ok" ? "text-emerald-500" : status.tone === "bad" ? "text-rose-500" : "text-[var(--fg-muted)]"}`}>
+                    {status.label}
+                  </span>
+                </div>
+                {status.hint && <p className="mt-1 text-[11px] text-[var(--fg-muted)]">{status.hint}</p>}
+                {modelName && <p className="mt-1 text-[11px] text-[var(--fg-muted)]">Modèle par défaut : {modelName}</p>}
               </div>
               <button
                 type="button"
                 className="btn btn--sm mt-3 inline-flex items-center gap-1.5"
                 disabled={testing === c.id}
+                aria-label={`Tester ${c.displayName}`}
                 onClick={() => {
                   setTesting(c.id);
                   setTestSummary(null);
                   void props.onTestOne(c.id).then((result) => {
-                    setTestSummary(`${c.displayName} : ${result.health?.detail ?? "résultat reçu"}`);
+                    const r = connectorStatus(result);
+                    setTestSummary(`${c.displayName} : ${r.label}${r.hint ? ` — ${r.hint}` : ""}`);
                   }).catch((error: unknown) => setTestSummary(`Test de ${c.displayName} impossible : ${errorMessage(error)}`)).finally(() => setTesting(null));
                 }}
               >

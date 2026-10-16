@@ -113,6 +113,7 @@ export class GlmApiConnector implements Connector {
     return {
       ok: false,
       detail: "GLM: ni GLM_API_KEY ni OPENROUTER_API_KEY (mock).",
+      reason: "GLM n'est pas connecté : aucune clé API sur le serveur. Ajoutez GLM_API_KEY (ou OPENROUTER_API_KEY) côté serveur, puis cliquez sur « Tester ».",
     };
   }
 }

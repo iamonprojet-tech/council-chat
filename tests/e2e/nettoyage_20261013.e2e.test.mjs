@@ -295,11 +295,11 @@ describe("modes : palette ⌘K et encart Boss alignés sur le comportement réel
         .map((text) => text.split("\n").find((line) => line.startsWith("Mode ")))
         .filter(Boolean);
       assert.deepEqual(labels, [
-        "Mode boby",
-        "Mode Direct",
+        "Mode boby choisit",
+        "Mode Chacun répond",
         "Mode Débat",
         "Mode Discussion",
-        "Mode Agentique",
+        "Mode Tâche autonome",
         "Mode Projet",
       ]);
     } finally {

@@ -1,14 +1,14 @@
 import type { Mode } from "./types.ts";
 
 export const MODE_LABEL: Record<Mode, string> = {
-  direct: "Direct",
+  direct: "Chacun répond",
   group: "Groupe",
   debate: "Débat",
   discussion: "Discussion",
   boss: "Boss",
-  agentique: "Agentique",
+  agentique: "Tâche autonome",
   projet: "Projet",
-  boby: "boby",
+  boby: "boby choisit",
 };
 
 export const MODE_INFO: Record<
@@ -20,50 +20,50 @@ export const MODE_INFO: Record<
   // comportement est voulu ; c'est la description qui mentait — audit UI
   // 2026-08-10, P1 #7.
   direct: {
-    label: "Direct",
+    label: "Chacun répond",
     icon: "💬",
-    desc: "Les IA sélectionnées répondent en parallèle, une passe chacune",
+    desc: "Chaque IA choisie répond de son côté, en même temps. Coût : une réponse par IA.",
   },
   group: {
     label: "Groupe",
     icon: "👥",
-    desc: "Chaque IA répond une fois, en séquence, en voyant les précédentes",
+    desc: "Chaque IA répond à son tour, en lisant les réponses précédentes.",
   },
   debate: {
     label: "Débat",
     icon: "⚖️",
-    desc: "3 tours contradictoires + synthèse d'un juge",
+    desc: "Les IA se répondent sur 3 tours, puis l'une d'elles tranche. Coût : plusieurs réponses par IA.",
   },
   discussion: {
     label: "Discussion",
     icon: "🔄",
-    desc: "Les IA dialoguent entre elles en boucle",
+    desc: "Les IA discutent entre elles jusqu'à une limite de tours que vous fixez.",
   },
   // Brief 2 v0.92.0 — Boss : chef + auditeurs + synthèse + workflow approve.
   boss: {
     label: "Boss",
     icon: "👑",
-    desc: "Un chef propose, les auditeurs critiquent, synthèse + plan",
+    desc: "Une IA propose, les autres critiquent, puis un plan est rédigé.",
   },
   // 30-mai — Agentique : un agent self-healing qui appelle des outils (boucle
   // plan→outil→observe→corrige), gated par agentic.loop.enabled.
   agentique: {
-    label: "Agentique",
+    label: "Tâche autonome",
     icon: "🤖",
-    desc: "Un agent autonome qui appelle des outils pour accomplir ta demande",
+    desc: "Une IA agit seule avec des outils (fichiers, recherche…) pour accomplir la demande. Vous validez les actions sensibles.",
   },
   // Boby builder — moteur multi-IA : plan(council) → exécution → revue → livraison.
   projet: {
     label: "Projet",
     icon: "🏗️",
-    desc: "Plusieurs IA planifient, exécutent et livrent un projet de bout en bout",
+    desc: "Plusieurs IA préparent, réalisent, relisent et livrent un projet. Le plus complet et le plus coûteux : à réserver aux vraies réalisations.",
   },
   // Colonne OS — entrée unifiée : tu tapes n'importe quoi, boby comprend et route
   // (répondre via le council OU exécuter/construire via le moteur).
   boby: {
-    label: "boby",
+    label: "boby choisit",
     icon: "🤖",
-    desc: "Dis n'importe quoi : boby comprend et route — répondre ou faire/livrer",
+    desc: "Décrivez ce que vous voulez : boby choisit comment faire (répondre, chercher ou réaliser). Mode conseillé.",
   },
 };
 

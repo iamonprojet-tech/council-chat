@@ -7,7 +7,9 @@ import { db, getSetting, setSetting } from "../db.ts";
 import { getBreakerState, resetBreaker } from "../health/circuit_breaker.ts";
 import type { Connector, ConnectorInfo, HealthStatus } from "./types.ts";
 import { MockConnector } from "./mock.ts";
-import { AUTH_FAILURE_RE } from "./user_messages.ts";
+import { AUTH_FAILURE_RE, explainConnectorError } from "./user_messages.ts";
+import { catalogFor } from "./model_catalog.ts";
+import { readsAttachmentSafely } from "../conversation_files.ts";
 import { ClaudeCliConnector } from "./claude-cli.ts";
 import { CodexCliConnector } from "./codex-cli.ts";
 import { advanceCodexAuthEpoch, codexAuthEpoch, codexAuthFileStamp } from "./codex_auth_epoch.ts";
@@ -440,7 +442,7 @@ export function markConnectorInferenceFailure(c: Connector, error: unknown): voi
     failed: true,
     detail: "Inférence testée : échec fournisseur non catégorisé.",
   };
-  inferenceHealth.set(c.id, failedInference({ ...prior, authenticated: null }, error, false));
+  inferenceHealth.set(c.id, { ...failedInference({ ...prior, authenticated: null }, error, false), reason: explainConnectorError(c, error) });
   // Revue indépendante (MEDIUM `stale-success-persistence`) : ne pas se contenter
   // de ne PAS persister l'échec. Le succès précédemment écrit doit être RETIRÉ,
   // sinon un redémarrage survenant dans les 15 minutes le rechargerait et
@@ -509,6 +511,13 @@ export function isFreshSuccessfulInference(
   const testedAt = Date.parse(health.tested_at);
   const age = now - testedAt;
   return Number.isFinite(testedAt) && age >= 0 && age <= INFERENCE_HEALTH_TTL_MS;
+}
+
+/** Vrai si une inférence réussie date de moins de `maxAgeMs` : inutile de la refaire. */
+export function hasRecentInferenceSuccess(id: string, maxAgeMs: number): boolean {
+  const h = currentInferenceHealth(id);
+  const at = h?.tested_at ? Date.parse(h.tested_at) : NaN;
+  return h?.ok === true && Number.isFinite(at) && Date.now() - at < maxAgeMs;
 }
 
 function currentInferenceHealth(id: string): HealthStatus | undefined {
@@ -585,7 +594,7 @@ async function runConnectorInferenceProbe(
   } catch (error) {
     if (!isEnabled(c)) return disabledConnectorHealth();
     if (superseded()) return latestHealth();
-    const health = failedInference(preflight, error, timedOut);
+    const health = { ...failedInference(preflight, error, timedOut), reason: explainConnectorError(c, timedOut ? new Error("timeout") : error) };
     inferenceHealth.set(c.id, health);
     return health;
   } finally {
@@ -737,6 +746,8 @@ export async function connectorInfo(
       health?.available === true && health.authenticated !== false && health.needsLogin !== true &&
       health.failed !== true && getCooldown(c.id) === 0 && getBreakerState(c.id).state === "closed",
     hideFromCouncil: c.hideFromCouncil === true,
+    models: catalogFor(c.id),
+    reads_attachments: readsAttachmentSafely(c),
     health,
   };
 }

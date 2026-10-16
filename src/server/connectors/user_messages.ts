@@ -6,7 +6,7 @@ import { CliNotFoundError, CliTimeoutError } from "./process.ts";
 import type { CooldownError } from "./types.ts";
 
 /** Refus d'authentification reconnu dans un message d'erreur (CLI ou HTTP 401). */
-export const AUTH_FAILURE_RE = /\b(?:401|unauthori[sz]ed|unauthenticated|not logged in|login required|authentication failed|invalid_grant|session (?:expired|revoked)|credentials? (?:expired|revoked))\b/iu;
+export const AUTH_FAILURE_RE = /\b(?:401|unauthori[sz]ed|unauthenticated|not logged in|not signed in|login required|authentication failed|invalid_grant|session (?:expired|revoked)|credentials? (?:expired|revoked))\b|pas authentifié/iu;
 
 // Commandes vérifiées le 13 octobre 2026 (`--help` de claude 2.1.296,
 // codex-cli 0.162.1, kimi 0.29.1, grok 1.0.13). `agy` n'a pas de commande
@@ -15,7 +15,7 @@ const LOGIN_HINT: Record<string, string> = {
   claude: "dans un terminal, lancez `claude auth login`",
   codex: "dans un terminal, lancez `codex login` (ou Réglages → Codex)",
   kimi: "dans un terminal, lancez `kimi login`",
-  grok_api: "dans un terminal, lancez `grok login`",
+  grok_api: "sur le serveur, lancez `grok login --device-code`",
   gemini: "reconnectez `agy` à votre compte Google depuis un terminal",
 };
 
@@ -35,6 +35,7 @@ export function explainConnectorError(
   }
   if (err instanceof CliTimeoutError) return `${name} n'a pas répondu à temps. ${RETRY}`;
   const message = err instanceof Error ? err.message : String(err);
+  if (/arrêtée par Google/u.test(message)) return `${message}. Aucune reconnexion possible : ajoutez une clé API Gemini côté serveur.`;
   if (c.kind === "http" && /\b401\b/u.test(message)) {
     return `${name} refuse la clé API configurée sur le serveur : remplacez-la par une clé valide, puis redémarrez boby.`;
   }

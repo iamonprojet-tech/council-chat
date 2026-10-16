@@ -13,6 +13,7 @@ import { cliAvailable, ENV_PROFILES, runCli, runCliStream, safeEnv } from "./pro
 import { flattenPrompt } from "./prompt.ts";
 import { registerCliRun } from "../cli_hooks/bridge.ts";
 import { cliMissingDetail } from "./user_messages.ts";
+import { resolveModel } from "./model_catalog.ts";
 import { observeClaudeRateLimit } from "../usage/quotas.ts";
 
 const CLI = process.env.CLAUDE_CLI || "claude";
@@ -28,15 +29,15 @@ const REASONING = process.env.CLAUDE_REASONING_EFFORT || "high";
 // L'alias ne dit pas au modèle QUI il est : on le résout pour l'identité du
 // prompt (même règle que agentic/loop.ts). Sous override, on affiche la valeur
 // brute — jamais une identité inventée.
-const MODEL_LABEL = CLI_MODEL === "opus" ? "claude-opus-5" : CLI_MODEL;
+const labelOf = (model: string): string => (model === "opus" ? "claude-opus-5-5" : model === "sonnet" ? "claude-sonnet-5-5" : model === "haiku" ? "claude-haiku-5-5" : model);
 
-export function buildClaudeCliArgs(contextPath?: string, settingsPath?: string): string[] {
+export function buildClaudeCliArgs(contextPath?: string, settingsPath?: string, model = CLI_MODEL): string[] {
   const args = [
     "-p",
     "--output-format", "stream-json",
     "--include-partial-messages",
     "--verbose",
-    "--model", CLI_MODEL,
+    "--model", model,
     "--effort", REASONING,
   ];
   if (contextPath) {
@@ -76,12 +77,14 @@ export class ClaudeCliConnector implements Connector {
   }
 
   async sendMessage(req: AskRequest): Promise<ReplyHandle> {
+    const model = resolveModel(this.id, req.model, CLI_MODEL);
     return {
       connectorId: this.id,
       internal: {
+        model,
         prompt: flattenPrompt(req, {
           name: this.displayName,
-          model: `${MODEL_LABEL} (Claude Max, effort ${REASONING})`,
+          model: `${labelOf(model)} (Claude Max, effort ${REASONING})`,
         }),
         contextPath: req.contextPath,
         noTools: req.noTools === true,
@@ -101,7 +104,7 @@ export class ClaudeCliConnector implements Connector {
     // Plan v3 2.5 — tour avec pièce jointe : ni pont de hooks ni `--settings`, le prompt ne quitte pas `conversation_files`.
     const noTools = (handle.internal as { noTools?: boolean }).noTools === true;
     const hooks = noTools ? null : registerCliRun({ runId: `chat-${randomUUID()}`, kind: "chat", agent: "claude" });
-    const args = buildClaudeCliArgs((handle.internal as { contextPath?: string }).contextPath, hooks?.host.settingsPath);
+    const args = buildClaudeCliArgs((handle.internal as { contextPath?: string }).contextPath, hooks?.host.settingsPath, (handle.internal as { model?: string }).model);
     // Aucun outil intégré ni MCP, session non écrite sur disque, hooks et réglages perso ignorés (CLI 2.1.299).
     if (noTools) args.push("--tools", "", "--strict-mcp-config", "--no-session-persistence", "--safe-mode");
     let buf = "";

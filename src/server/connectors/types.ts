@@ -41,6 +41,8 @@ export interface AskRequest {
    * connecteurs capables n'ouvrent aucun outil.
    */
   noTools?: boolean;
+  /** Modèle choisi pour ce tour (validé contre MODEL_CATALOG par le connecteur). */
+  model?: string;
   /** Annulation coopérative. */
   signal?: AbortSignal;
 }
@@ -86,6 +88,8 @@ export interface HealthStatus {
   tested_at?: string;
   /** Le connecteur attend un login manuel de l'utilisateur. */
   needsLogin?: boolean;
+  /** Explication en français simple, avec l'action à faire (affichée telle quelle). */
+  reason?: string;
   /** Tier 2 : timestamp epoch ms jusqu'auquel le connecteur est en cooldown. */
   cooldownUntil?: number;
 }
@@ -153,5 +157,9 @@ export interface ConnectorInfo {
   hideFromCouncil: boolean;
   /** Une demande explicite est possible ; ne certifie pas une réponse récente. */
   request_ready?: boolean;
+  /** Modèles réellement proposés pour cette IA (absent : un seul modèle, non modifiable). */
+  /** Cette IA peut lire une pièce jointe sans outils ouverts (sinon le serveur la retire du tour). */
+  reads_attachments?: boolean;
+  models?: { default: string; recommended: string; options: { id: string; label: string }[] };
   health: HealthStatus | null;
 }

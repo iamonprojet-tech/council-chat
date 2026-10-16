@@ -257,3 +257,12 @@ if (process.argv.includes("--version")) {
     rmSync(root, { recursive: true, force: true });
   }
 });
+
+test("Gemini : l'arrêt de la connexion par compte Google est dit en clair, pas « erreur fournisseur »", async () => {
+  const { classifyGeminiProviderError, GOOGLE_ACCOUNT_ENDED } = await import("./gemini-cli.ts");
+  const { explainConnectorError } = await import("./user_messages.ts");
+  const raw = new Error("gemini a échoué (code 1) : IneligibleTierError: This client is no longer supported for Gemini Code Assist for individuals.");
+  const msg = classifyGeminiProviderError(raw);
+  assert.equal(msg, GOOGLE_ACCOUNT_ENDED);
+  assert.match(explainConnectorError({ id: "gemini", displayName: "Gemini", kind: "cli" }, new Error(msg)), /clé API/);
+});

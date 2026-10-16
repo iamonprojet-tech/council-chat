@@ -3,6 +3,7 @@ import React, { useEffect, useRef, useState } from "react";
 import { api } from "../lib/api.ts";
 import { formatApiError, isApiOk } from "../lib/api_error.ts";
 import type { ProjectV2, ProjectTemplate } from "../lib/types.ts";
+import { isTestOrEngineProjectName } from "../lib/test_projects.ts";
 import { WorkflowApprovalBanner } from "./WorkflowApprovalBanner.tsx";
 import {
   Rocket,
@@ -63,8 +64,7 @@ export function ProjectDashboard(props: ProjectDashboardProps = {}): React.React
   // `Crée (à|un) la racine` ne matchait AUCUN projet réel — le libellé produit
   // est « Crée un fichier X à la racine » (audit UI 2026-08-10, P2 #13). Même
   // liste que scripts/purge-test-projects.mjs.
-  const TEST_PROJECT_RE = /^test-memory|^inject-proj|^Eval run|^Engine —|à la racine|VERIF_LIVE|DEMO\.md|^PR\d+[ -]|^PostMerge|smoke|^FooDup$/i;
-  const isTestProject = (project: ProjectV2): boolean => TEST_PROJECT_RE.test(project.name ?? "");
+  const isTestProject = (project: ProjectV2): boolean => isTestOrEngineProjectName(project.name);
 
   const hiddenTestCount = projects.length - projects.filter((p) => !isTestProject(p)).length;
 
