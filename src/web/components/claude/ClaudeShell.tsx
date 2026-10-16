@@ -2,7 +2,7 @@
 // Clair par défaut + toggle sombre. Réutilise les vraies briques (ChatThread,
 // Composer) re-stylées dans le scope .bclaude (cf styles/claude.css).
 // Activée via ?ui=claude (cf App.tsx), puis basculée par défaut une fois validée.
-import { useEffect, useMemo, useRef, useState, type ReactNode, type ComponentType } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode, type ComponentType } from "react";
 import {
   Sun, Moon, Search, Plus, BarChart3, Menu, X,
   MessageSquare, FolderKanban, Hammer, FileCode, Bot, Bell,
@@ -34,21 +34,23 @@ import { systemHealth } from "../../lib/system_health.ts";
 
 
 /**
- * v3 : titre complet en infobulle seulement quand la ligne le coupe (mesuré au survol et au focus,
- * avant le délai de la bulle), jamais de `title` natif.
+ * v3 : titre complet en infobulle seulement quand la ligne le coupe (mesuré à l'affichage et à
+ * chaque changement de taille), jamais de `title` natif.
  */
 function TitleTip({ on, title, children }: { on: boolean; title: string; children: React.ReactElement }): React.ReactElement {
+  const box = useRef<HTMLSpanElement>(null);
   const [cut, setCut] = useState(false);
+  useLayoutEffect(() => {
+    const t = box.current?.querySelector<HTMLElement>(".bclaude__conv-title");
+    if (!on || !t) return;
+    const measure = (): void => setCut(t.scrollWidth > t.clientWidth);
+    measure();
+    const ro = new ResizeObserver(measure);
+    ro.observe(t);
+    return () => ro.disconnect();
+  }, [on, title]);
   if (!on) return children;
-  const measure = (e: React.SyntheticEvent<HTMLElement>): void => {
-    const t = e.currentTarget.querySelector<HTMLElement>(".bclaude__conv-title");
-    setCut(t !== null && t.scrollWidth > t.clientWidth);
-  };
-  return (
-    <span className="contents" onPointerEnter={measure} onFocusCapture={measure}>
-      <Tip label={title} side="right" disabled={!cut}>{children}</Tip>
-    </span>
-  );
+  return <span ref={box} className="contents"><Tip label={title} side="right" disabled={!cut}>{children}</Tip></span>;
 }
 
 type LucideIcon = ComponentType<LucideProps>;
