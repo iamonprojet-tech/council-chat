@@ -26,7 +26,7 @@ const wordsPerLine = (page, sel) => page.locator(sel).evaluateAll((els) => els.m
 /** Paires bulle visible / plaque de nom qui se recouvrent. */
 const platesHidden = (page) => page.evaluate(() => {
   const box = (el) => el.getBoundingClientRect();
-  const bubs = [...document.querySelectorAll(".v2-obub")].filter((el) => !el.hidden && el.style.opacity !== "0").map(box);
+  const bubs = [...document.querySelectorAll(".v2-obub")].filter((el) => !el.hidden && el.style.opacity !== "0" && getComputedStyle(el).visibility !== "hidden").map(box);
   const plates = [...document.querySelectorAll(".v2-otag")].map(box);
   return bubs.flatMap((a) => plates.filter((b) => a.left < b.right && a.right > b.left && a.top < b.bottom && a.bottom > b.top)).length;
 });
@@ -50,7 +50,7 @@ const bubblesOnOthers = (page) => page.evaluate(() => {
   const bodies = at.map((el) => { const p = el.firstElementChild.getBoundingClientRect(); const cx = p.left + p.width / 2; return { el, r: { left: cx - 8 * k, right: cx + 8 * k, top: p.top - 25 * k, bottom: p.top - k } }; });
   return at.flatMap((own) => {
     const bub = own.previousElementSibling;
-    if (!bub || bub.hidden || bub.style.opacity === "0") return [];
+    if (!bub || bub.hidden || bub.style.opacity === "0" || getComputedStyle(bub).visibility === "hidden") return [];
     const a = bub.getBoundingClientRect();
     return bodies.filter(({ el, r }) => el !== own && a.left < r.right && a.right > r.left && a.top < r.bottom && a.bottom > r.top).map(({ el }) => el.textContent);
   });
@@ -123,7 +123,14 @@ describe("interface v2 — Le bureau, survol et focus", () => {
       assert.deepEqual((await wordsPerLine(page, ".v2-rrow--task b"))[0], [7], "titre et état sur une ligne");
       assert.deepEqual(isolated(await wordsPerLine(page, ROWS)), [], "aucun mot seul sur sa ligne");
       assert.equal(await page.locator(".v2-bureau [title], .v2-tbar__slot [title]").count(), 0);
+      // Portable (scène de 656 px) : une bulle qui ne tient pas près de son IA s'efface plutôt que de couvrir une autre IA.
+      await page.setViewportSize({ width: 1280, height: 900 });
+      await page.emulateMedia({ reducedMotion: "no-preference" });
+      await page.waitForTimeout(600);
+      assert.equal(await platesHidden(page), 0, "1280 : aucune plaque sous une bulle");
+      assert.deepEqual(await bubblesOnOthers(page), [], "1280 : aucune bulle sur une autre IA");
       // Fenêtre réduite, boucle de dessin arrêtée (mouvement réduit) : les info-bulles restent dans la scène.
+      await page.emulateMedia({ reducedMotion: "reduce" });
       await page.setViewportSize({ width: 960, height: 900 });
       await tipsInside(page);
       assert.deepEqual(errors, []);

@@ -432,7 +432,7 @@ function OfficeScene(props: SceneProps): React.ReactElement {
   const draw = useRef(render);
   draw.current = render;
 
-  // Bulles : au-dessus de leur personnage, bornées dans la scène, sans chevauchement entre elles ni sur les plaques.
+  // Bulles : au-dessus de leur personnage, bornées dans la scène, sans chevauchement entre elles ni sur plaques et personnages.
   const layoutBubbles = (): void => {
     const items: Array<{ el: HTMLElement; r: Rect }> = [];
     const plates: Rect[] = [];
@@ -442,6 +442,8 @@ function OfficeScene(props: SceneProps): React.ReactElement {
       const b = box.getBoundingClientRect(), r = plate.getBoundingClientRect(), k = SCENE_W / Math.max(1, b.width);
       plates.push({ x: (r.left - b.left) * k, y: (r.top - b.top) * k, w: r.width * k, h: r.height * k });
     }
+    // Les personnages aussi : une bulle ne cache ni le nom ni la silhouette d'une autre IA.
+    for (const [key, at] of anchors.current) if (tags.current.get(key)?.tag) plates.push({ x: at.x - 8, y: at.y + 1, w: 16, h: 22 });
     for (const [key, at] of anchors.current) {
       const el = tags.current.get(key)?.bub;
       const box = el?.offsetParent as HTMLElement | null | undefined;
@@ -451,7 +453,9 @@ function OfficeScene(props: SceneProps): React.ReactElement {
       items.push({ el, r: clampRect({ x: at.x - w / 2, y: at.floor - h * 1.33, w, h }, SCENE_W, SCENE_H) });
     }
     const lifts = resolveBubbleOverlaps(items.map((i) => i.r), 2, 1, plates);
-    items.forEach(({ el, r }, i) => Object.assign(el.style, pct(r.x, r.y - lifts[i])));
+    // Une bulle chassée à plus d'une hauteur de bulle pointerait vers une autre IA : elle s'efface
+    // (son texte reste dans « Qui fait quoi » et dans l'info-bulle).
+    items.forEach(({ el, r }, i) => Object.assign(el.style, pct(r.x, r.y - lifts[i]), { visibility: Math.abs(lifts[i]) > r.h + 2 ? "hidden" : "" }));
   };
 
   const toScene = (e: React.MouseEvent<HTMLCanvasElement>): { x: number; y: number } => {
