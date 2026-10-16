@@ -6,7 +6,9 @@
 // Bulles du bureau, logique pure (dessin : élément DOM `.v2-obub`). Ajouts de boby : contenu suivant
 // en file pendant l'effacement, mode instantané (mouvement réduit), opacité continue au retour.
 
-import type { BubbleIcon } from "./bureau_live.ts";
+import { actionIcon, actionText, type BubbleIcon, type LiveAction } from "./bureau_live.ts";
+import type { AgentSignals } from "./bureau_signals.ts";
+import type { AgentView } from "./bureau_state.ts";
 import { DESKS, type Pose2D, type Spot } from "./office_scene.ts";
 
 export const FADE_IN_S = 0.15;
@@ -23,6 +25,9 @@ export interface Bubble { state: BubbleState; content: BubbleContent | null; nex
 
 export const HIDDEN_BUBBLE: Bubble = { state: "hidden", content: null, next: null, t: 0, alpha: 0, dots: 0 };
 
+/** Seule une action finie s'attarde : une attente ou un état relu ne doit pas survivre à ce qui le contredit. */
+const lingers = (c: BubbleContent | null): boolean => !!c && c.icon !== null && c.icon !== "attendre";
+
 const sameContent = (a: BubbleContent | null, b: BubbleContent | null): boolean => a === b || (!!a && !!b && a.text === b.text && a.icon === b.icon);
 
 /**
@@ -34,10 +39,10 @@ export function bubbleTo(b: Bubble, c: BubbleContent | null, opts: { instant: bo
   if (c === null) {
     if (b.state !== "visible" && b.state !== "fading-in") return { ...b, next: null };
     // Fin d'une action : elle s'attarde ; un état relu s'efface tout de suite, depuis son opacité.
-    return opts.after ? { ...b, state: "lingering", t: 0, next: null } : { ...b, state: "fading-out", t: (1 - b.alpha) * FADE_OUT_S, next: null };
+    return opts.after && lingers(b.content) ? { ...b, state: "lingering", t: 0, next: null } : { ...b, state: "fading-out", t: (1 - b.alpha) * FADE_OUT_S, next: null };
   }
   if (b.state === "hidden") return { ...HIDDEN_BUBBLE, state: "fading-in", content: c };
-  if (opts.after && b.state !== "fading-in") {
+  if (opts.after && b.state !== "fading-in" && (sameContent(b.content, c) || lingers(b.content))) {
     if (sameContent(b.content, c)) return { ...b, state: "visible", t: 0, alpha: 1, next: null };
     return b.state === "visible" ? { ...b, state: "lingering", t: 0, next: c } : { ...b, next: c };
   }
@@ -86,32 +91,50 @@ export const clampRect = (r: Rect, boundsW: number, boundsH: number): Rect => ({
   ...r, x: Math.min(Math.max(r.x, 1), Math.max(1, boundsW - r.w - 1)), y: Math.min(Math.max(r.y, 1), Math.max(1, boundsH - r.h - 1)),
 });
 
+export interface BubbleAsk { w: number; h: number; /** abscisse du personnage */ x: number; /** bas de la zone libre : haut de l'écran du poste, ou de la tête */ floor: number }
+const hit = (a: Rect, b: Rect, pad: number): boolean => a.x < b.x + b.w + pad && a.x + a.w + pad > b.x && a.y < b.y + b.h + pad && a.y + a.h + pad > b.y;
+
 /**
- * Anti-chevauchement : les bulles les plus basses (puis les plus à gauche) gardent leur place, les
- * autres montent au-dessus ; ajout de boby : sous le bord `top` de la scène, elles descendent sous
- * la bulle gênante. Calculé depuis les rectangles de base : stable d'une image à l'autre.
- * Renvoie le décalage vers le haut de chaque bulle (négatif : vers le bas), dans l'ordre reçu.
- * Ajout de boby : `fixed` (plaques de nom) sont des obstacles qui ne bougent pas.
+ * Place les bulles sans chevauchement : sur aucun obstacle (plaques, têtes et corps des personnages, « +n »),
+ * sur aucune autre bulle, dans la scène, toujours au-dessus de `floor` (donc jamais sur la tête de son personnage).
+ * Chaque bulle essaie sa place d'origine, puis glisse de côté en restant au-dessus de son personnage, puis monte
+ * d'une bulle au plus ; sinon `null` (son texte reste dans « Qui fait quoi » et l'info-bulle). Les plus basses
+ * (puis les plus à gauche) passent d'abord : résultat stable d'une image à l'autre. Dans l'ordre reçu.
  */
-export function resolveBubbleOverlaps(rects: Rect[], pad = 2, top = 1, fixed: Rect[] = []): number[] {
-  const lifts = rects.map(() => 0);
-  const order = rects.map((r, i) => ({ ...r, i })).sort((a, b) => (b.y + b.h) - (a.y + a.h) || a.x - b.x || a.i - b.i);
-  const placed: Rect[] = [...fixed];
-  for (const it of order) {
-    let y = it.y;
-    let moved = true, down = false;
-    for (let guard = 0; moved && guard < 12; guard++) {
-      moved = false;
-      for (const p of placed) {
-        if (it.x < p.x + p.w + pad && it.x + it.w + pad > p.x && y < p.y + p.h + pad && y + it.h + pad > p.y) {
-          down ||= p.y - it.h - pad < top; // une fois descendue, elle ne remonte plus (pas d'oscillation)
-          y = down ? p.y + p.h + pad : p.y - it.h - pad;
-          moved = true;
-        }
-      }
+export function placeBubbles(asks: BubbleAsk[], boundsW: number, boundsH: number, obstacles: Rect[], pad = 2): Array<Rect | null> {
+  const out: Array<Rect | null> = asks.map(() => null);
+  const placed: Rect[] = [...obstacles];
+  const order = asks.map((_, i) => i).sort((a, b) => (asks[b].floor - asks[a].floor) || (asks[a].x - asks[b].x) || a - b);
+  for (const i of order) {
+    const { w, h, x, floor } = asks[i];
+    const slide = Math.max(0, Math.floor(w / 2) - 3);
+    let best: { r: Rect; cost: number } | null = null;
+    for (const lift of [0, 1]) for (let step = 0; step <= slide; step += 2) for (const dx of step ? [step, -step] : [0]) {
+      const r = clampRect({ x: x - w / 2 + dx, y: floor - h * 1.33 - lift * (h + pad), w, h }, boundsW, boundsH);
+      const cost = lift * 1000 + Math.abs(dx);
+      if (r.y + r.h <= floor && (!best || cost < best.cost) && !placed.some((p) => hit(r, p, pad))) best = { r, cost };
     }
-    placed.push({ x: it.x, y, w: it.w, h: it.h });
-    lifts[it.i] = it.y - y;
+    if (best) { out[i] = best.r; placed.push(best.r); }
   }
-  return lifts;
+  return out;
+}
+
+export const WAIT_VERBS = new Set(["feuvert", "question"]);
+export const sceneWait = (a: AgentView, act: LiveAction | undefined): boolean => (act ? WAIT_VERBS.has(act.verb) : a.status === "waiting");
+/** Garde-fou dit en clair (bulle, liste, description de la scène) : le glyphe seul ne suffit pas. */
+export const guardText = (sg: AgentSignals | undefined): string | null => (sg?.glyph === "arret" ? "garde-fou : travail arrêté" : sg?.glyph === "freine" ? "garde-fou : travail freiné" : null);
+
+/**
+ * Ce que dit la bulle d'une IA. Une attente d'accord passe avant tout ; puis « livré », le garde-fou, l'action en
+ * cours (dont « a terminé, à relire »), l'état relu. Au repos ou d'état inconnu, rien (un texte creux n'apprend rien ;
+ * la liste le dit). `named` : plusieurs IA attendent, chaque attente porte le nom de son IA.
+ */
+export function sceneContent(a: AgentView, act: LiveAction | undefined, sg: AgentSignals | undefined, named = false): BubbleContent | null {
+  const wait = sceneWait(a, act);
+  const who = (text: string): string => (wait && named ? `${a.name} ${text}` : text);
+  if (!wait && sg?.cheer != null) return { text: "livré", icon: "livrer" };
+  const guard = wait ? null : guardText(sg);
+  if (guard) return { text: guard, icon: null };
+  if (act) return { text: who(actionText(act)), icon: actionIcon(act) };
+  return a.status === "idle" || a.status === "unknown" ? null : { text: who(a.bubble), icon: null };
 }

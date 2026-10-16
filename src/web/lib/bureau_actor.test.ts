@@ -134,3 +134,23 @@ test("mouvement réduit : placement immédiat ; même place : rien ; demi-tour s
   assert.deepEqual([now.x, now.y], [mid.x, mid.y]);
   assert.deepEqual(poseAt(back, false, null), still(a, false, 0), "scène figée : à sa place");
 });
+
+test("décor : de toute place à toute autre, un trajet existe et les pieds ne touchent ni mur ni meuble", async () => {
+  const { places, SOLIDS } = await import("./office_map.ts");
+  const spots = ["poste", "reunion", "cuisine", "attente", "chef", "bibliotheque"].flatMap((t) => places(t));
+  assert.equal(spots.length, 30);
+  let walks = 0;
+  for (const a of spots) for (const b of spots) {
+    if (a === b) continue;
+    const m = moveTo({ spot: a, path: null, start: 0, ms: 0 }, b, 0, true);
+    assert.ok(m.path, `trajet ${a.x},${a.y} -> ${b.x},${b.y}`);
+    walks++;
+    // Jusqu'à l'arrivée : la chaise ou le fauteuil du dernier pas est dans le meuble par construction.
+    for (let t = 20; t < m.ms - 20; t += 20) {
+      const p = poseAt(m, false, t);
+      const fx = p.x + 8, fy = p.y + 23;
+      assert.ok(!SOLIDS.some(([x, y, w, h]) => fx > x && fx < x + w && fy > y && fy < y + h), `pieds dans un solide (${a.x},${a.y} -> ${b.x},${b.y}, ${t} ms)`);
+    }
+  }
+  assert.equal(walks, 870);
+});

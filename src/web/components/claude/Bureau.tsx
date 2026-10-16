@@ -22,7 +22,7 @@ import {
   recentConversations, reduceLive, unknownConversation, type AgentView, type BureauView, type ProjectLite, type Sources, type Task,
 } from "../../lib/bureau_state.ts";
 import { EMPTY_BUREAU_LIVE, actionIcon, actionText, currentAction, latestAction, movesAction, nextChange, nextStale, parseBureauActions, projectMessages, reduceBureauLive, runIn, shownAction, taskRuns, waitingRuns, VERBS, type BureauLive, type LiveAction } from "../../lib/bureau_live.ts";
-import { HIDDEN_BUBBLE, bubbleBusy, bubbleFloor, bubbleText, bubbleTo, clampRect, resolveBubbleOverlaps, stepBubble, type BubbleContent, type Rect } from "../../lib/bureau_bubbles.ts";
+import { HIDDEN_BUBBLE, bubbleBusy, bubbleFloor, bubbleText, bubbleTo, clampRect, guardText, placeBubbles, sceneContent, sceneWait, stepBubble, WAIT_VERBS, type BubbleAsk, type BubbleContent, type Rect } from "../../lib/bureau_bubbles.ts";
 import { ICONS } from "../../lib/bureau_icons.ts";
 import { internEnds, reduceInterns, seatInterns, subtasks, type Interns } from "../../lib/bureau_interns.ts";
 import { EMPTY_SIGNALS, agentSignals, animated, nextFx, reduceSignals, type AgentSignals, type Signals, type SignalEvent } from "../../lib/bureau_signals.ts";
@@ -367,19 +367,6 @@ const subtasksText = (n: number): string => `${n} sous-tâche${n > 1 ? "s" : ""}
 /** Bulle d'un stagiaire : verbe fixe de la liste fermée, jamais le texte de la sous-tâche. */
 const INTERN_BUBBLE: BubbleContent = { text: VERBS.travaille[0], icon: VERBS.travaille[2] };
 
-const WAIT_VERBS = new Set(["feuvert", "question"]);
-const sceneWait = (a: AgentView, act: LiveAction | undefined): boolean => (act ? WAIT_VERBS.has(act.verb) : a.status === "waiting");
-/** Garde-fou dit en clair (bulle, liste, description de la scène) : le glyphe seul ne suffit pas. */
-const guardText = (sg: AgentSignals | undefined): string | null => (sg?.glyph === "arret" ? "garde-fou : travail arrêté" : sg?.glyph === "freine" ? "garde-fou : travail freiné" : null);
-/**
- * Une attente d'accord passe avant tout ; puis « livré », le garde-fou, l'action en cours, l'état relu.
- * Au repos, une IA est au repos (spec 023 §A.3, ligne 15) : sans tâche suivie ni action, pas de bulle.
- */
-const sceneContent = (a: AgentView, act: LiveAction | undefined, sg: AgentSignals | undefined): BubbleContent | null =>
-  (!sceneWait(a, act) && sg?.cheer != null ? { text: "livré", icon: "livrer" }
-    : !sceneWait(a, act) && guardText(sg) ? { text: guardText(sg) as string, icon: null }
-      : act ? { text: actionText(act), icon: actionIcon(act) } : a.status === "idle" ? null : { text: a.bubble, icon: null });
-
 /** Bulle d'un personnage : fondu, « … » animé et attente après une action (`live` : action en cours). */
 function SceneBubble({ content, live, wait, instant, bubRef, onLayout }: {
   content: BubbleContent | null; live: boolean; wait: boolean; instant: boolean; bubRef: (el: HTMLElement | null) => void; onLayout: () => void;
@@ -645,7 +632,8 @@ function OfficeScene(props: SceneProps): React.ReactElement {
 
   // Bulles : au-dessus de leur personnage, bornées dans la scène, sans chevauchement entre elles ni sur plaques et personnages.
   const layoutBubbles = (): void => {
-    const items: Array<{ el: HTMLElement; r: Rect; head: Rect; intern: boolean }> = [];
+    const items: Array<{ el: HTMLElement; r: Rect; intern: boolean }> = [];
+    const main: Array<{ el: HTMLElement; ask: BubbleAsk }> = [];
     // Plaques, personnages et « +n » : aucune bulle ne les couvre.
     const plates: Rect[] = [];
     for (const { tag } of tags.current.values()) {
@@ -668,23 +656,17 @@ function OfficeScene(props: SceneProps): React.ReactElement {
       const k = SCENE_W / Math.max(1, box.offsetWidth);
       const w = el.offsetWidth * k, h = el.offsetHeight * k;
       const above = (y: number): Rect => clampRect({ x: at.x - w / 2, y: y - h * 1.33, w, h }, SCENE_W, SCENE_H);
-      items.push({ el, r: above(at.floor), head: above(at.y), intern });
+      if (intern) items.push({ el, r: above(at.floor), intern });
+      else main.push({ el, ask: { w, h, x: at.x, floor: at.floor } });
     }
-    const main = items.filter((i) => !i.intern);
-    const far = (r: Rect, lift: number): boolean => Math.abs(lift) > r.h + 2;
-    let lifts = resolveBubbleOverlaps(main.map((i) => i.r), 2, 1, plates);
-    // Pas de place au-dessus de l'écran du poste : la bulle revient au-dessus de la tête plutôt que de s'effacer.
-    if (main.some((it, i) => far(it.r, lifts[i]))) {
-      main.forEach((it, i) => { if (far(it.r, lifts[i])) it.r = it.head; });
-      lifts = resolveBubbleOverlaps(main.map((i) => i.r), 2, 1, plates);
-    }
-    // Une bulle chassée à plus d'une hauteur de bulle pointerait vers une autre IA : elle s'efface
-    // (son texte reste dans « Qui fait quoi » et dans l'info-bulle).
+    // Bulles des IA : à leur place, ou glissées de côté, ou montées d'un cran ; sinon effacées (leur texte reste dans
+    // « Qui fait quoi » et l'info-bulle). Jamais sur une tête, une plaque, un personnage ni une autre bulle.
+    const spots = placeBubbles(main.map((m) => m.ask), SCENE_W, SCENE_H, plates);
     const placed: HTMLElement[] = [];
-    main.forEach(({ el, r }, i) => {
-      const hide = far(r, lifts[i]);
-      Object.assign(el.style, pct(r.x, r.y - lifts[i]), { visibility: hide ? "hidden" : "" });
-      if (!hide) { placed.push(el); plates.push({ ...r, y: r.y - lifts[i] }); }
+    main.forEach(({ el }, i) => {
+      const r = spots[i];
+      if (r) { Object.assign(el.style, pct(r.x, r.y), { visibility: "" }); placed.push(el); plates.push(r); }
+      else el.style.visibility = "hidden";
     });
     // Plaques à côté des noms : elles cèdent à une bulle, au nom d'une autre IA ou à une plaque déjà posée
     // (le projet reste dit dans la liste et le nom accessible).
@@ -697,7 +679,7 @@ function OfficeScene(props: SceneProps): React.ReactElement {
       if (!hit) shown.push(r);
     }
     // Stagiaires : leur bulle cède toujours (masquée si elle touche une autre bulle ou un personnage), sans rien pousser.
-    for (const { el, r } of items.filter((i) => i.intern)) {
+    for (const { el, r } of items) {
       const free = !plates.some((p) => r.x < p.x + p.w && r.x + r.w > p.x && r.y < p.y + p.h && r.y + r.h > p.y);
       Object.assign(el.style, pct(r.x, r.y), { visibility: free ? "" : "hidden" });
       if (free) plates.push(r);
@@ -744,6 +726,8 @@ function OfficeScene(props: SceneProps): React.ReactElement {
   };
   const desc = `Plan du bureau. ${onScene.map((a) => [sceneLabel(a), counts.has(a.key) ? subtasksText(counts.get(a.key) as number) : null, guardText(props.signals.get(a.key))].filter(Boolean).join(", ")).join(". ")}.`;
   const chosen = onScene.find((a) => a.key === props.selected);
+  // Plusieurs IA attendent : chaque bulle d'accord porte le nom de son IA.
+  const waiters = onScene.filter((a) => sceneWait(a, props.actions.get(a.key))).length;
   return (
     <div className="v2-office" data-frozen={props.frozen}>
       <canvas
@@ -756,7 +740,7 @@ function OfficeScene(props: SceneProps): React.ReactElement {
         {onScene.map((a) => (
           <span key={a.key}>
             <SceneBubble
-              content={sceneContent(a, props.actions.get(a.key), props.signals.get(a.key))}
+              content={sceneContent(a, props.actions.get(a.key), props.signals.get(a.key), waiters > 1)}
               live={props.actions.has(a.key) || props.signals.get(a.key)?.cheer != null || guardText(props.signals.get(a.key)) !== null}
               wait={sceneWait(a, props.actions.get(a.key))}
               instant={props.frozen}
