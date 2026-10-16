@@ -371,6 +371,8 @@ function Preview({ d, draft, editing, onDraft, onEdit, numbered }: PreviewProps)
         <div className="v2av-sec"><h3>Le plan à juger</h3></div>
         {d.run.legacy_plan_upgrade_available ? (
           <p className="v2av-alert">Plan historique signé : sécurisez d’abord sa cible, sans nouvel appel IA. Son contenu sera visible ensuite.</p>
+        ) : numbered && d.run.plan_confirm_reissue_available ? (
+          <p className="v2av-alert">Demande expirée : « Renouveler » réémet le même plan, sans l’approuver ni rappeler d’IA. Vous le lirez avant d’approuver.</p>
         ) : (
           <p className="v2av-alert" role="alert">Plan illisible : approbation bloquée. Refusez ou ouvrez la mission.</p>
         )}
@@ -666,6 +668,7 @@ export function AValiderV2({ onOpen, stack = false }: AValiderV2Props): React.Re
       if (out.done) done(current.key);
       // Workflow arrêté sur une étape : la liste relue le présente comme tel (source durable).
       else if (out.detail && out.detail.kind === "workflow" && out.detail.wf.checkpoint) void load();
+      else if (v3 && out.detail && out.detail.kind === "engine_plan") void load(); // plan réémis : la ligne n'est plus « à renouveler »
       if (!out.done && shown.current === current.key) {
         stick.current = current;
         setActionErr(out.error);
@@ -909,7 +912,11 @@ export function AValiderV2({ onOpen, stack = false }: AValiderV2Props): React.Re
                         <li key={it.key}>
                           <button aria-current={it.key === currentKey ? "true" : undefined} data-slot="list-row" type="button"
                             className="grid h-11 w-full grid-cols-[24px_minmax(0,1fr)_auto] items-center gap-x-2 rounded-md px-2! text-left font-ui! outline-none hover:bg-fill-hover focus-visible:shadow-(--focus) aria-[current=true]:bg-fill-active"
-                            onClick={() => { if (it.key !== currentKey) stick.current = null; focusCard.current = true; setSelected(it.key); setOpen(true); }}>
+                            onClick={() => {
+                              if (it.key === currentKey) setTimeout(() => card.current?.focus()); // même demande : la carte reprend le focus
+                              else { stick.current = null; focusCard.current = true; }
+                              setSelected(it.key); setOpen(true);
+                            }}>
                             <span className="grid place-items-center"><StatusDot status={st.dot} /></span>
                             <span className="flex min-w-0 flex-col">
                               <span className="truncate text-ui font-medium text-ink-1">{it.title}</span>
