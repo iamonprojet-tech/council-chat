@@ -22,6 +22,7 @@ import {
 import { EMPTY_BUREAU_LIVE, actionIcon, actionText, currentAction, latestAction, nextChange, nextStale, reduceBureauLive, shownAction, waitingRuns, type BureauLive, type LiveAction } from "../../lib/bureau_live.ts";
 import { HIDDEN_BUBBLE, bubbleBusy, bubbleFloor, bubbleText, bubbleTo, clampRect, resolveBubbleOverlaps, stepBubble, type BubbleContent, type Rect } from "../../lib/bureau_bubbles.ts";
 import { ICONS } from "../../lib/bureau_icons.ts";
+import { parseSpent, tipRows } from "../../lib/bureau_tip.ts";
 import type { DayTarget } from "../../lib/my_day.ts";
 import type { ConnectorInfo } from "../../lib/types.ts";
 import { useDrawerFocus } from "../../lib/useDrawerFocus.ts";
@@ -72,13 +73,15 @@ function useDarkShell(ref: React.RefObject<HTMLElement | null>): boolean {
 const settle = <T,>(p: Promise<unknown>, parse: (r: unknown) => T | null): Promise<T | null> => p.then(parse, () => null);
 
 /** Vraies données : relues à chaque événement qui les touche, en filet toutes les 30 s (quotas : 60 s). */
-function useBureauData(connectorList: ConnectorInfo[]): { view: BureauView; reload: () => void; actions: Map<string, LiveAction>; doingNow: Map<string, LiveAction> } {
+function useBureauData(connectorList: ConnectorInfo[]): { view: BureauView; reload: () => void; actions: Map<string, LiveAction>; doingNow: Map<string, LiveAction>; spent: Map<string, number> | null } {
   const [live, dispatch] = useReducer((s: typeof EMPTY_LIVE, e: Parameters<typeof reduceLive>[1]) => reduceLive(s, e, Date.now()), EMPTY_LIVE);
   // Action en cours de chaque IA : appliquée dès l'événement, sans attendre la scène.
   const [acts, dispatchAct] = useReducer((s: BureauLive, e: Parameters<typeof reduceBureauLive>[1]) => reduceBureauLive(s, e, Date.now()), EMPTY_BUREAU_LIVE);
   // Début de la dernière relecture complète : une action plus récente l'emporte sur l'état relu.
   const [polledAt, setPolledAt] = useState(0);
   const [snap, setSnap] = useState<Omit<Sources, "live" | "now" | "connectors">>({ agentic: null, engine: null, workflows: null, day: null, quotas: null });
+  // Dépense du jour de chaque IA (info-bulle) : `null` tant que le relevé n'est pas lu.
+  const [spent, setSpent] = useState<Map<string, number> | null>(null);
   // Connecteurs : ceux que l'application tient déjà à jour (événements de pause compris). Les relire
   // ici toutes les 8 s relancerait les sondes de santé des CLI à chaque fois.
   const connectors = useMemo(() => parseConnectors({ connectors: connectorList }), [connectorList]);
@@ -144,10 +147,12 @@ function useBureauData(connectorList: ConnectorInfo[]): { view: BureauView; relo
       setNow(Date.now());
     };
     const loadQuotas = async (): Promise<void> => {
-      const quotas = await settle(api.usageQuotas(), parseQuotas);
+      const raw = await api.usageQuotas().catch(() => null);
+      const quotas = parseQuotas(raw);
       if (!alive) return;
       if (!quotas) return;
       setSnap((s) => ({ ...s, quotas }));
+      setSpent(parseSpent(raw));
       // Un relevé frais remplace les mises à jour reçues avant lui.
       dispatch({ type: "bureau.quotas" });
     };
@@ -185,7 +190,7 @@ function useBureauData(connectorList: ConnectorInfo[]): { view: BureauView; relo
   }));
   const actions = useMemo(() => shown(currentAction), [view, acts, now, polledAt, snap.engine]);
   const doingNow = useMemo(() => shown(latestAction), [view, acts, now, polledAt, snap.engine]);
-  return { view, reload: () => setTick((n) => n + 1), actions, doingNow };
+  return { view, reload: () => setTick((n) => n + 1), actions, doingNow, spent };
 }
 
 function PixelSvg({ grid, w, h }: { grid: Grid; w: number; h: number }): React.ReactElement {
@@ -213,6 +218,8 @@ function Face({ look, connectorId }: FaceProps): React.ReactElement {
 interface SceneProps {
   view: BureauView;
   actions: Map<string, LiveAction>;
+  /** Info-bulle de chaque IA : lignes [libellé, valeur]. */
+  tips: Map<string, Array<[string, string]>>;
   avatar: UserAvatar;
   night: boolean;
   season: SceneConfig["season"];
@@ -283,6 +290,12 @@ function OfficeScene(props: SceneProps): React.ReactElement {
   const cache = useRef<SceneCache | null>(null);
   // `floor` : bas des bulles, au-dessus de l'écran du poste ou de la tête (point de contrôle 1).
   const anchors = useRef(new Map<string, { x: number; y: number; floor: number }>());
+  const ring = useRef<HTMLSpanElement>(null);
+  // Info-bulle : IA survolée (toile ou plaque) ou plaque qui a le focus ; `Échap` la ferme.
+  const [hover, setHover] = useState<string | null>(null);
+  const [focused, setFocused] = useState<string | null>(null);
+  const [hushed, setHushed] = useState(false);
+  const tip = hushed ? null : focused ?? hover;
   const latest = useRef(props);
   latest.current = props;
   const onScene = props.view.agents.filter((a) => a.look !== null);
@@ -362,7 +375,13 @@ function OfficeScene(props: SceneProps): React.ReactElement {
     const place = (key: string, x: number, y: number, below: number, floor = y): void => {
       const el = tags.current.get(key);
       if (!el) return;
-      if (el.tag) Object.assign(el.tag.style, pct(x + 8, y + below));
+      if (el.tag) {
+        Object.assign(el.tag.style, pct(x + 8, y + below));
+        // L'info-bulle s'ouvre vers l'intérieur de la scène.
+        el.tag.dataset.tipX = x > SCENE_W / 2 ? "l" : "r";
+        el.tag.dataset.tipY = y > SCENE_H / 2 ? "u" : "d";
+      }
+      if (key === p.selected && ring.current) Object.assign(ring.current.style, pct(x - 6, y - 2));
       anchors.current.set(key, { x: x + 8, y: y - 1, floor: floor - 1 });
     };
     for (const a of p.view.agents) {
@@ -413,16 +432,21 @@ function OfficeScene(props: SceneProps): React.ReactElement {
     items.forEach(({ el, r }, i) => Object.assign(el.style, pct(r.x, r.y - lifts[i])));
   };
 
-  const onClick = (e: React.MouseEvent<HTMLCanvasElement>): void => {
+  const hitAt = (e: React.MouseEvent<HTMLCanvasElement>): { agent?: AgentView; chef: boolean } => {
     const r = e.currentTarget.getBoundingClientRect();
     const x = ((e.clientX - r.left) / r.width) * SCENE_W, y = ((e.clientY - r.top) / r.height) * SCENE_H;
-    const hit = onScene.find((a) => {
+    const agent = onScene.find((a) => {
       const m = motions.current.get(a.look as LookKey);
       return m !== undefined && x >= m.spot.x - 4 && x <= m.spot.x + 20 && y >= m.spot.y - 2 && y <= m.spot.y + 26;
     });
-    if (hit) props.onSelect(hit.key);
-    else if (x >= CHEF_SPOT.x - 4 && x <= CHEF_SPOT.x + 20 && y >= CHEF_SPOT.y && y <= CHEF_SPOT.y + 24) props.onChef();
+    return { agent, chef: !agent && x >= CHEF_SPOT.x - 4 && x <= CHEF_SPOT.x + 20 && y >= CHEF_SPOT.y && y <= CHEF_SPOT.y + 24 };
   };
+  const onClick = (e: React.MouseEvent<HTMLCanvasElement>): void => {
+    const hit = hitAt(e);
+    if (hit.agent) props.onSelect(hit.agent.key);
+    else if (hit.chef) props.onChef();
+  };
+  const hoverTo = (key: string | null): void => { setHover(key); setHushed(false); };
 
   const ref = (key: string, part: "tag" | "bub") => (el: HTMLElement | null): void => {
     const cur = tags.current.get(key) ?? { tag: null, bub: null };
@@ -430,10 +454,15 @@ function OfficeScene(props: SceneProps): React.ReactElement {
     tags.current.set(key, cur);
   };
   const desc = `Plan du bureau. ${onScene.map(sceneLabel).join(". ")}.`;
+  const chosen = onScene.find((a) => a.key === props.selected);
   return (
     <div className="v2-office" data-frozen={props.frozen}>
-      <canvas ref={canvas} width={SCENE_W} height={SCENE_H} role="img" aria-label={desc} onClick={onClick} />
+      <canvas
+        ref={canvas} width={SCENE_W} height={SCENE_H} role="img" aria-label={desc} onClick={onClick}
+        onMouseMove={(e) => { const k = hitAt(e).agent?.key ?? null; if (k !== hover) hoverTo(k); }} onMouseLeave={() => hoverTo(null)}
+      />
       <div className="v2-office__labels">
+        <span ref={ring} className="v2-oring" hidden={!chosen} style={{ "--ai": chosen ? LOOKS[chosen.look as LookKey].color : undefined } as CSSProperties} />
         {onScene.map((a) => (
           <span key={a.key}>
             <SceneBubble
@@ -444,18 +473,29 @@ function OfficeScene(props: SceneProps): React.ReactElement {
               bubRef={ref(a.key, "bub")}
               onLayout={layoutBubbles}
             />
-            <span ref={ref(a.key, "tag")} className="v2-otag-at" style={{ "--ai": LOOKS[a.look as LookKey].color } as CSSProperties}>
+            <span
+              ref={ref(a.key, "tag")} className={`v2-otag-at${tip === a.key ? " v2-otag-at--tip" : ""}`} style={{ "--ai": LOOKS[a.look as LookKey].color } as CSSProperties}
+              onMouseEnter={() => hoverTo(a.key)} onMouseLeave={() => hoverTo(null)}
+            >
               <button
                 type="button"
                 className="v2-otag"
                 aria-pressed={props.selected === a.key}
                 aria-label={sceneLabel(a)}
+                aria-describedby={`v2-otip-${a.key}`}
                 data-agent={a.key}
                 data-status={a.status}
                 onClick={() => props.onSelect(a.key)}
+                onFocus={() => { setFocused(a.key); setHushed(false); }}
+                onBlur={() => setFocused(null)}
+                onKeyDown={(e) => { if (e.key === "Escape" && tip === a.key) { e.stopPropagation(); setHushed(true); } }}
               >
                 {a.name}
               </button>
+              <span role="tooltip" id={`v2-otip-${a.key}`} className="v2-otip" hidden={tip !== a.key}>
+                <b>{a.name}</b>
+                {(props.tips.get(a.key) ?? []).map(([k, v]) => <span key={k}><span>{k}</span>{v}</span>)}
+              </span>
             </span>
           </span>
         ))}
@@ -576,6 +616,7 @@ function Roster(props: RosterProps): React.ReactElement {
             return (
               <div key={t.id} className="v2-rrow-wrap">
                 <button type="button" className="v2-rrow v2-rrow--task" aria-expanded={open} onClick={() => props.onSelect(t.id)}>
+                  <span className="v2-rrow__av" />
                   <span className="v2-rrow__txt"><b>{t.title}<span>{t.status}</span></b></span>
                 </button>
                 {open && <TaskBlock task={t} onOpen={props.onOpen} onCancelled={props.onChanged} />}
@@ -664,7 +705,8 @@ export interface BureauProps {
 
 export default function Bureau({ connectors, onOpen, onInbox }: BureauProps): React.ReactElement {
   const root = useRef<HTMLDivElement>(null);
-  const { view, reload, actions: doing, doingNow } = useBureauData(connectors);
+  const { view, reload, actions: doing, doingNow, spent } = useBureauData(connectors);
+  const tips = new Map(view.agents.map((a) => [a.key, tipRows({ ...a, place: PLACE_LABEL[a.place] }, doingNow.get(a.key) ?? null, spent?.get(a.connectorId))]));
   const narrow = useMedia("(max-width: 900px)");
   const reduced = useMedia("(prefers-reduced-motion: reduce)");
   const night = useDarkShell(root);
@@ -698,11 +740,10 @@ export default function Bureau({ connectors, onOpen, onInbox }: BureauProps): Re
         className="v2-qbtn"
         aria-pressed={frozen}
         disabled={reduced}
-        title={reduced ? "Votre appareil demande moins d'animations : la scène reste figée." : undefined}
         onClick={() => { setPaused(!paused); writePref(PAUSE_KEY, paused ? "0" : "1"); }}
       >
         {frozen ? <Play aria-hidden="true" /> : <Pause aria-hidden="true" />}
-        <span>{frozen ? "Reprendre les animations" : "Mettre en pause les animations"}</span>
+        <span>{reduced ? "Animations réduites par votre appareil" : frozen ? "Reprendre les animations" : "Mettre en pause les animations"}</span>
       </button>
       <button type="button" className="v2-qbtn" aria-pressed={season !== null && eventsOn} onClick={() => { setEventsOn(!eventsOn); writePref(EVENTS_KEY, eventsOn ? "0" : "1"); }}>
         <SeasonIcon aria-hidden="true" /><span>{seasonText}</span>
@@ -718,6 +759,7 @@ export default function Bureau({ connectors, onOpen, onInbox }: BureauProps): Re
           <div className="v2-bureau__scene">
             <OfficeScene
               actions={doing}
+              tips={tips}
               view={view}
               avatar={avatar}
               night={night}
@@ -735,14 +777,14 @@ export default function Bureau({ connectors, onOpen, onInbox }: BureauProps): Re
           </div>
         )}
         <Roster view={view} actions={doingNow} selected={selected} onSelect={pick} onOpen={onOpen} onInbox={onInbox} onChanged={reload} />
+        {mode === "list" && (
+          <p className="v2-office-note v2-office-note--list">
+            <span className="v2-me-av" aria-hidden="true"><PixelSvg grid={avatarPortrait(avatar)} w={14} h={15} /></span>
+            <span>Vous êtes le chef de ce bureau.</span>
+            <button type="button" className="v2-link" onClick={() => setEditing(true)}>Modifier mon avatar</button>
+          </p>
+        )}
       </div>
-      {mode === "list" && (
-        <p className="v2-office-note v2-office-note--list">
-          <span className="v2-me-av" aria-hidden="true"><PixelSvg grid={avatarPortrait(avatar)} w={14} h={15} /></span>
-          <span>Vous êtes le chef de ce bureau.</span>
-          <button type="button" className="v2-link" onClick={() => setEditing(true)}>Modifier mon avatar</button>
-        </p>
-      )}
       {editing && (
         <AvatarEditor
           initial={avatar}

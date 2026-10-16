@@ -24,14 +24,13 @@ describe("interface v2 — Le bureau", () => {
       assert.equal(await status("kimi"), "meeting");
       assert.equal(await status("deepseek"), "cooldown");
       assert.equal(await tag(page, "grok").count(), 0, "une IA non connectée n'est pas dans la scène");
-      // Bulles fixes en chasse fixe : tâche, tour, accord, reprise.
+      // Bulles fixes : tâche, tour, accord, reprise.
       const bubbles = await page.locator(".v2-obub").allInnerTexts();
       assert.ok(bubbles.includes("Rédiger le devis Perrin"), bubbles.join(" | "));
       assert.ok(bubbles.includes("tour 2"));
       assert.ok(bubbles.includes("en attente de votre accord"));
       assert.ok(bubbles.some((b) => /^en pause, reprise à \d+ h \d\d$/.test(b)), bubbles.join(" | "));
       assert.match(await page.locator(".v2-obub--wait").innerText(), /votre accord/);
-      assert.match(await page.locator(".v2-obub").first().evaluate((el) => getComputedStyle(el).fontFamily), /Mono|mono/);
       // Liste « Qui fait quoi » : celle qui vous attend d'abord, les non connectées à part.
       assert.match(await row(page, "gemini").innerText(), /à votre porte[\s\S]*Trier les e-mails du matin : attend votre accord/);
       assert.match(await row(page, "deepseek").innerText(), /cuisine[\s\S]*reprise à/);
@@ -115,7 +114,7 @@ describe("interface v2 — Le bureau", () => {
       await page.getByRole("button", { name: "Reprendre les animations" }).click();
       await page.getByRole("button", { name: "Mettre en pause les animations" }).waitFor();
       await page.emulateMedia({ reducedMotion: "reduce" });
-      const frozen = page.getByRole("button", { name: "Reprendre les animations" });
+      const frozen = page.getByRole("button", { name: "Animations réduites par votre appareil" });
       await frozen.waitFor();
       assert.equal(await frozen.isDisabled(), true);
       const b = await canvasShot(page);

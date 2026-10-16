@@ -1,0 +1,88 @@
+// Interface v2, « Le bureau » : survol, focus, sélection, plaques (Bureau v3, PR 3). Une info-bulle par
+// personnage, au survol de la toile comme au focus clavier (`aria-describedby`), fermée par Échap ;
+// anneau de sélection figé en mouvement réduit ; textes de la scène en police d'interface, 11 px au moins ;
+// « Sans IA identifiée » lisible (aucun mot seul sur sa ligne), jamais caché sous la note en vue liste.
+// Labo : ui_v2_bureau_lab.mjs. Aucune erreur JavaScript tolérée.
+
+import { strict as assert } from "node:assert";
+import { describe, it } from "node:test";
+
+import { setupLab, openBureau, tag } from "./ui_v2_bureau_lab.mjs";
+
+setupLab(8887);
+
+const shownTips = (page) => page.locator("[role='tooltip']:visible");
+/** Lignes du titre « Veille des prix du chêne » : nombre de mots par ligne. */
+const wordsPerLine = (page) => page.locator(".v2-rrow--task b").evaluate((b) => {
+  const n = b.firstChild;
+  const tops = [...n.data.matchAll(/\S+/g)].map((m) => { const r = document.createRange(); r.setStart(n, m.index); r.setEnd(n, m.index + m[0].length); return Math.round(r.getBoundingClientRect().top); });
+  return [...new Set(tops)].map((t) => tops.filter((x) => x === t).length);
+});
+
+describe("interface v2 — Le bureau, survol et focus", () => {
+  it("1440 : une info-bulle par personnage, au survol et au focus ; Échap ; plaques ; anneau", async () => {
+    const { ctx, page, errors } = await openBureau();
+    try {
+      await tag(page, "kimi").and(page.locator("[data-status='working']")).waitFor();
+      assert.equal(await page.locator(".v2-office [role='tooltip']").count(), await page.locator(".v2-otag[data-agent]").count());
+      assert.equal(await shownTips(page).count(), 0, "aucune info-bulle au repos");
+      // Focus clavier : la plaque est décrite par son info-bulle, seule visible.
+      await tag(page, "gemini").focus();
+      const id = await tag(page, "gemini").getAttribute("aria-describedby");
+      const tip = page.locator(`#${id}`);
+      assert.equal(await tip.getAttribute("role"), "tooltip");
+      assert.equal(await shownTips(page).count(), 1);
+      assert.match(await tip.innerText(), /Gemini[\s\S]*Lieu[\s\S]*à votre porte[\s\S]*Action[\s\S]*Depuis[\s\S]*Coût du jour[\s\S]*Source/);
+      // Une valeur non établie s'affiche « inconnu », jamais vide.
+      assert.match(await tip.innerText(), /Depuis\s*inconnu/);
+      await page.keyboard.press("Escape");
+      assert.equal(await shownTips(page).count(), 0, "Échap ferme l'info-bulle");
+      assert.equal(await page.evaluate(() => document.activeElement?.getAttribute("data-agent")), "gemini", "le focus reste sur la plaque");
+      await page.keyboard.press("Tab");
+      assert.equal(await shownTips(page).count(), 1, "plaque suivante, son info-bulle");
+      await page.locator(".v2-seg button").first().focus();
+      // Survol du personnage de Claude sur la toile.
+      const b = await page.locator(".v2-office canvas").boundingBox();
+      await page.mouse.move(b.x + ((58 + 8) / 528) * b.width, b.y + ((220 + 10) / 368) * b.height);
+      await page.locator("#v2-otip-claude").waitFor();
+      assert.equal(await shownTips(page).count(), 1);
+      assert.match(await page.locator("#v2-otip-claude").innerText(), /Claude[\s\S]*à son poste/);
+      await page.mouse.move(b.x + 2, b.y + 2);
+      await page.locator("#v2-otip-claude").waitFor({ state: "hidden" });
+      // Plaques et bulles : police d'interface, 11 px au moins ; plaque au-dessus des personnages, sous les bulles.
+      for (const sel of [".v2-otag", ".v2-obub"]) {
+        const f = await page.locator(sel).first().evaluate((el) => [parseFloat(getComputedStyle(el).fontSize), getComputedStyle(el).fontFamily]);
+        assert.ok(f[0] >= 11, `${sel} : ${f[0]} px`);
+        assert.doesNotMatch(f[1], /mono/i);
+      }
+      const z = (sel) => page.locator(sel).first().evaluate((el) => Number(getComputedStyle(el).zIndex));
+      assert.ok(await z(".v2-obub") > await z(".v2-otag-at"));
+      // Anneau de sélection sur l'IA au travail (Claude), qui respire ; figé en mouvement réduit.
+      const ring = page.locator(".v2-oring");
+      assert.equal(await ring.isVisible(), true);
+      assert.equal(await ring.evaluate((el) => getComputedStyle(el).animationName), "v2-oring");
+      await page.emulateMedia({ reducedMotion: "reduce" });
+      assert.equal(await ring.evaluate((el) => getComputedStyle(el).animationName), "none");
+      // « Sans IA identifiée » : le titre tient sur une ligne ; aucun `title` natif dans l'écran.
+      assert.deepEqual(await wordsPerLine(page), [5]);
+      assert.equal(await page.locator(".v2-bureau [title], .v2-tbar__slot [title]").count(), 0);
+      assert.deepEqual(errors, []);
+    } finally {
+      await ctx.close();
+    }
+  });
+  it("390, vue liste : « Sans IA identifiée » visible, sous aucune barre", async () => {
+    const { ctx, page, errors } = await openBureau({ width: 390, height: 844 });
+    try {
+      const h = page.locator(".v2-roster__group h3", { hasText: "Sans IA identifiée" });
+      await h.scrollIntoViewIfNeeded();
+      const covered = await h.evaluate((el) => { const r = el.getBoundingClientRect(); return !el.contains(document.elementFromPoint(r.left + 20, r.top + r.height / 2)); });
+      assert.equal(covered, false);
+      const counts = await wordsPerLine(page);
+      assert.ok(counts.length <= 2 && counts.every((c) => c > 1), `mots par ligne : ${counts}`);
+      assert.deepEqual(errors, []);
+    } finally {
+      await ctx.close();
+    }
+  });
+});

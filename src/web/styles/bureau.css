@@ -3,12 +3,12 @@
    Règles portées de la maquette design-v2 (assets/app.css : .office-wrap,
    .office, .otag, .obub, .roster, .rrow, .focus, .steps, .office-note, .seg,
    .btn--quiet), mêmes valeurs ; classes préfixées `v2-`, scopées `.bclaude--v2`.
-   Les étiquettes suivent l'échelle de la scène (12 px pour 1 056 px de large).
+   Les étiquettes suivent l'échelle de la scène (12 px pour 1 056 px de large), jamais sous 11 px.
    ============================================================================ */
 
 .bclaude--v2 .v2-bureau { height: 100%; min-height: 0; display: flex; flex-direction: column; }
 .v2-bureau__wrap {
-  display: grid; grid-template-columns: minmax(0, 1056px) minmax(300px, 1fr); gap: 16px;
+  display: grid; grid-template-columns: minmax(0, 1056px) 340px; gap: 16px;
   padding: 4px 16px 16px; flex: 1; min-height: 0; align-items: start; overflow: auto;
 }
 .v2-bureau--list .v2-bureau__wrap { grid-template-columns: minmax(0, 720px); }
@@ -34,22 +34,44 @@
 
 /* ── Scène ───────────────────────────────────────────────────────────────── */
 .v2-office {
-  position: relative; width: 100%; aspect-ratio: 528 / 368; border-radius: 10px; overflow: hidden;
-  box-shadow: 0 0 0 1px var(--border-strong), var(--shadow-panel); container-type: inline-size;
+  position: relative; width: 100%; aspect-ratio: 528 / 368; border-radius: 8px;
+  box-shadow: 0 0 0 1px var(--border-strong); container-type: inline-size;
 }
-.v2-office canvas { width: 100%; height: 100%; display: block; image-rendering: pixelated; cursor: pointer; }
-.v2-office__labels { position: absolute; inset: 0; pointer-events: none; font-size: clamp(8px, 1.136cqw, 12px); }
-.v2-otag-at { position: absolute; transform: translate(-50%, 0); pointer-events: auto; }
+.v2-office canvas { width: 100%; height: 100%; display: block; border-radius: 8px; image-rendering: pixelated; cursor: pointer; }
+/* Au-dessus de la toile : anneau, plaques, puis bulles ; l'info-bulle ouverte passe devant tout. */
+.v2-office__labels { position: absolute; inset: 0; z-index: 1; pointer-events: none; font-size: clamp(11px, 1.136cqw, 12px); }
+.v2-otag-at { position: absolute; z-index: 1; transform: translate(-50%, 0); pointer-events: auto; }
+.v2-otag-at--tip { z-index: 3; }
+/* Plaque de nom sous les pieds (réglages de Munder Difflin, MIT : texte gras, plaque d'encre à 82 %). */
 .bclaude--v2 .v2-otag {
   display: block; cursor: pointer;
-  font: 600 1em/1 var(--mono); color: #F6EFE4; background: #2A2320; padding: .25em .5em .33em; border: 0; border-radius: 3px;
-  white-space: nowrap; box-shadow: inset 0 -2px 0 var(--ai);
+  font: 600 1em/1 var(--sans); color: var(--surface); background: color-mix(in srgb, var(--fg) 82%, transparent);
+  padding: .17em .4em .25em; border: 0; border-radius: 4px; white-space: nowrap; box-shadow: inset 0 -2px 0 var(--ai);
 }
 .bclaude--v2 .v2-otag[aria-pressed="true"] { outline: 2px solid var(--ai); outline-offset: 1px; }
 .v2-otag[data-status="unknown"] { opacity: .75; }
-.bclaude--v2 .v2-otag--you { background: #B5512F; box-shadow: none; color: #fff; }
+.bclaude--v2 .v2-otag--you { box-shadow: inset 0 -2px 0 var(--primary); }
+/* Anneau de sélection : il respire ; figé en pause et en mouvement réduit. */
+.v2-oring {
+  position: absolute; width: calc(28 / 528 * 100%); height: calc(28 / 368 * 100%); border: 2px solid var(--ai); border-radius: 50%;
+  animation: v2-oring 1.2s ease-in-out infinite alternate;
+}
+.v2-office[data-frozen="true"] .v2-oring { animation: none; }
+@keyframes v2-oring { from { transform: scale(.9); opacity: .55; } to { transform: scale(1.05); opacity: 1; } }
+@media (prefers-reduced-motion: reduce) { .v2-oring { animation: none; } }
+/* Info-bulle d'une IA (survol, focus) : encre inversée, ouverte vers l'intérieur de la scène. */
+.v2-otip {
+  position: absolute; top: 0; left: calc(100% + 6px); display: grid; gap: 2px; width: max-content; max-width: min(24rem, 55cqw);
+  padding: 8px 10px; border-radius: 4px; background: var(--fg); color: var(--surface); box-shadow: var(--shadow-float);
+  font: 400 12px/16px var(--sans); pointer-events: none;
+}
+.v2-otip[hidden] { display: none; }
+.v2-otip b { font-weight: 600; }
+.v2-otip > span > span { opacity: .72; margin-right: 6px; }
+.v2-otag-at[data-tip-x="l"] .v2-otip { left: auto; right: calc(100% + 6px); }
+.v2-otag-at[data-tip-y="u"] .v2-otip { top: auto; bottom: 0; }
 .bclaude--v2 .v2-obub {
-  position: absolute; font: 500 1em/1 var(--mono); color: var(--fg);
+  position: absolute; z-index: 2; font: 500 1em/1 var(--sans); color: var(--fg);
   background: var(--surface); border: 1.5px solid var(--fg); padding: .33em .58em .42em; border-radius: 4px; white-space: nowrap;
 }
 .v2-obub::after {
@@ -63,13 +85,13 @@
 .v2-office-note { font-size: 12px; color: var(--fg-muted); margin: 10px 2px 0; display: flex; gap: 16px; align-items: center; }
 .v2-office-note > svg { width: 14px; height: 14px; flex: none; }
 .v2-office-note .v2-link { margin-left: auto; font-weight: 400; }
-.v2-office-note--list { padding: 0 16px 16px; gap: 10px; }
+.v2-office-note--list { margin: 0; gap: 10px; }
 .v2-me-av { width: 28px; height: 28px; border-radius: 7px; display: inline-grid; place-items: end center; background: color-mix(in srgb, #B5512F 20%, var(--surface)); overflow: hidden; }
 .v2-me-av svg { width: 86%; height: auto; }
 
 /* ── Qui fait quoi ───────────────────────────────────────────────────────── */
 .v2-roster {
-  background: var(--surface); border: 1px solid var(--border); border-radius: 10px; box-shadow: var(--shadow-panel);
+  background: var(--surface); border: 1px solid var(--border); border-radius: 8px;
   overflow: hidden; display: flex; flex-direction: column;
 }
 .v2-roster__head { padding: 14px 16px 10px; display: flex; align-items: baseline; gap: 8px; }
@@ -79,21 +101,21 @@
 .v2-roster__group h3 { margin: 0; padding: 12px 16px 6px; border-top: 1px solid var(--border); font: 600 12px/1.3 var(--sans); color: var(--fg-muted); }
 .v2-roster__group h3 + .v2-rrow-wrap .v2-rrow, .v2-roster__group h3 + .v2-roster__note { border-top: 0; }
 .bclaude--v2 .v2-rrow {
-  width: 100%; display: grid; grid-template-columns: 28px 1fr; gap: 1px 10px; padding: 9px 16px; border: 0;
+  width: 100%; min-height: 44px; display: grid; grid-template-columns: 24px 1fr; gap: 1px 10px; padding: 9px 16px; border: 0;
   border-top: 1px solid var(--border); align-items: center; background: none; color: var(--fg); text-align: left; font: inherit;
 }
 .bclaude--v2 .v2-rrow:hover { background: var(--row-hover); }
-.bclaude--v2 .v2-rrow[aria-expanded="true"] { background: var(--surface-2); }
-.v2-rrow--task { grid-template-columns: 1fr; }
-.v2-rrow__av { width: 28px; height: 28px; display: inline-grid; }
+.bclaude--v2 .v2-rrow[aria-expanded="true"] { background: var(--row-active); }
+.bclaude--v2 .v2-rrow--waiting { background: var(--wait-row); }
+.v2-rrow__av { width: 24px; height: 24px; display: inline-grid; }
 .v2-rrow__txt { display: grid; gap: 1px; min-width: 0; }
-.v2-rrow b { font-weight: 600; font-size: 13px; display: flex; gap: 8px; align-items: baseline; }
+.v2-rrow b { font-weight: 500; font-size: 13px; display: flex; flex-wrap: wrap; gap: 0 8px; align-items: baseline; }
 .v2-rrow b span { font-weight: 400; color: var(--fg-muted); font-size: 12px; }
 .v2-rrow__line { font-size: 12.5px; color: var(--fg-2); line-height: 1.4; }
 .v2-rrow__now { font-size: 12px; color: var(--fg-muted); line-height: 1.4; }
 .v2-rrow--waiting .v2-rrow__line { color: var(--primary); font-weight: 500; }
 .v2-rrow--cooldown .v2-rrow__line, .v2-rrow--unknown .v2-rrow__line { color: var(--fg-muted); }
-.bclaude--v2 .v2-rrow__inbox { margin: -4px 0 0; padding: 0 16px 10px 54px; font-size: 12.5px; }
+.bclaude--v2 .v2-rrow__inbox { margin: -4px 0 0; padding: 0 16px 10px 50px; font-size: 12.5px; }
 .v2-focus { padding: 12px 16px 16px; border-top: 1px solid var(--border); background: var(--surface-2); }
 .v2-focus h3 { font-size: 13.5px; margin: 0 0 10px; font-weight: 600; overflow-wrap: anywhere; }
 .v2-focus__none { margin: 0; font-size: 12.5px; color: var(--muted-strong); }

@@ -393,11 +393,7 @@ function drawAgent(ctx: Ctx, R: R, cache: SceneCache, a: DrawAgent, t: number | 
   for (let j = -12; j <= 12; j++) { const w = Math.round(Math.sqrt(144 - j * j)); ctx.rect(cx - w, cy + j, w * 2, 1); }
   ctx.fill();
   ctx.globalAlpha = 1;
-  if (a.selected) {
-    ctx.drawImage(stamp(cache, `ring${a.color}`, 29, 29, (r) => {
-      for (let k = 0; k < 360; k += 6) { const rad = (k * Math.PI) / 180; r(14 + Math.round(Math.cos(rad) * 14), 14 + Math.round(Math.sin(rad) * 14), 1, 1, a.color); }
-    }), cx - 14, cy - 14);
-  }
+  // L'anneau de sélection, qui respire, est dans le DOM (`.v2-oring`) : aucune image de plus sur la toile.
   if (a.dim) {
     // silhouette estompée : un remplissage par couleur (les plages ne se chevauchent pas)
     const byColor = new Map<string, Array<{ x: number; y: number; w: number }>>();
