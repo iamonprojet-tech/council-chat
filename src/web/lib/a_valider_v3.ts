@@ -32,3 +32,12 @@ export function rowState(kind: InboxKind, toRenew: boolean): RowState {
   if (kind === "approval") return { label: "sur Telegram", dot: "waiting" };
   return { label: "prête à approuver", dot: "waiting" };
 }
+
+const KIND_META: Record<Exclude<InboxKind, "question">, string> = {
+  agentic_run: "Tâche autonome", engine_plan: "Améliorer boby", workflow: "Procédure", approval: "Approbation", broker: "Action externe",
+};
+
+/** Méta de la ligne, en langue métier et sans l'état (déjà dit par la colonne d'état, §1.7). */
+export function rowMeta(item: { kind: InboxKind; summary: string }): string {
+  return item.kind === "question" ? item.summary.replace(/^Question, /, "Question · ") : KIND_META[item.kind];
+}

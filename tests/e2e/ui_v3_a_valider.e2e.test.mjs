@@ -53,7 +53,15 @@ async function mock(page, opts) {
         target: { nav: "engine-runs" }, agent_ids: [], state: "to_renew" }] : [...runs, ...day.to_validate.items];
       return json(route, { ...day, to_validate: { items, total: items.length, ready: items.filter((i) => i.state !== "to_renew").length, to_renew: items.filter((i) => i.state === "to_renew").length } });
     }
-    if (path === "/api/tools/pending") return json(route, { ok: true, pending: [] });
+    // av-a : confirmation vivante et fiche lisible, donc approuvable ; av-b expirée.
+    if (path === "/api/tools/pending") return json(route, { ok: true, pending: [{ id: "cf-av-a", tool_id: "gmail.send", risk_level: "high", status: "pending",
+      expires_at: new Date(Date.now() + 3_600_000).toISOString(), action_sha256: "a".repeat(64), args_json: "{}" }] });
+    if (path === "/api/day/fiche/agentic_run:av-a") {
+      const v = (valeur) => ({ valeur });
+      return json(route, { ok: true, fiche: { type: "agentic_run", id: "av-a", confirm_id: "cf-av-a", quoi: v("Envoyer un e-mail à b.lefevre@orange.fr"), cible: v(null),
+        cout: v(null), reversible: v(null), prepare_par: v("claude"), apercu: v("Objet : Facture F-2026-118, relance\n\nBonjour Monsieur Lefèvre,\n" + "Ligne du courriel. ".repeat(40)) } });
+    }
+    if (path.endsWith("/approve")) return json(route, { ok: true, status: "running", run_id: id, cancellable: true, effect_started_at: null });
     if (path.startsWith("/api/day/fiche/")) return json(route, { ok: false, error: "introuvable" }, 404);
     return json(route, { ok: true, events: [], run: { id, conversation_id: "av-conv", goal: RUNS[id], model: "claude", status: "needs_confirm",
       pending_tool_id: "gmail.send", confirm_id: `cf-${id}`, created_at: ago(5) } });
@@ -74,6 +82,7 @@ async function openInbox(opts = {}) {
   return { ctx, page };
 }
 
+const inView = (loc) => loc.evaluate((e) => { const r = e.getBoundingClientRect(); return r.top >= 0 && r.bottom <= innerHeight; });
 const rows = (page) => page.locator("[data-slot=list-row]");
 const heading = (page) => page.locator("#v2av-h");
 
@@ -123,13 +132,21 @@ describe("interface v3 : À valider", () => {
     } finally { await slow.ctx.close(); }
   });
 
-  it("390 px : la liste, puis la demande et son retour ; aucun débordement", async () => {
+  it("390 px : la liste, puis la demande (Approuver et repli visibles sans défiler) et son retour ; aucun débordement", async () => {
     const { ctx, page } = await openInbox({ width: 390, height: 844 });
     try {
       await rows(page).first().click();
       await heading(page).waitFor();
       assert.equal(await rows(page).first().isVisible(), false);
       assert.equal(await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth), 0);
+      // Approuver à l'écran sans défiler (actions collées en bas), puis la ligne repliée aussi.
+      const go = page.locator("[data-slot=decision-card]").getByRole("button", { name: /^Approuver/ });
+      await go.waitFor();
+      assert.equal(await inView(go), true, "Approuver visible sans défiler");
+      await go.click();
+      const line = page.locator("[data-slot=decided-line]").first();
+      await line.waitFor();
+      assert.equal(await inView(line), true, "ligne repliée visible");
       await page.getByRole("button", { name: "À valider", exact: true }).click();
       await rows(page).first().waitFor();
     } finally { await ctx.close(); }

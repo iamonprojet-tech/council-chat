@@ -29,15 +29,15 @@ import { cardMeta, decidedLine, hourText, stopLine, undoRoute, UNDO_MS } from ".
 import { LOOKS } from "../../lib/pixel_avatars.ts";
 import { Button } from "../ui/button.tsx";
 import { CardStack } from "../ui/card-stack.tsx";
+import { EmptyState } from "../ui/empty-state.tsx";
 import { ErrorState } from "../ui/error-state.tsx";
 import { Skeleton } from "../ui/skeleton.tsx";
 import { Textarea } from "../ui/textarea.tsx";
 import { DECISION_SURFACE, DecidedLine, DecisionCard } from "../ui/decision-card.tsx";
 import { useV3 } from "./useV3.ts";
-import { rowState, stepFrom, stepKey } from "../../lib/a_valider_v3.ts";
+import { rowMeta, rowState, stepFrom, stepKey } from "../../lib/a_valider_v3.ts";
 import { cn } from "../../lib/cn.ts";
 import { SegmentedControl } from "../ui/segmented-control.tsx";
-import { Skeleton } from "../ui/skeleton.tsx";
 import { StatusDot } from "../ui/status-dot.tsx";
 
 type Detail =
@@ -883,7 +883,24 @@ export function AValiderV2({ onOpen, stack = false }: AValiderV2Props): React.Re
   if (v3) {
     const filters = [{ id: "all", label: `Tout ${counts.all}` }, { id: "actions", label: `Actions ${counts.actions}` },
       { id: "questions", label: `Questions ${counts.questions}` }] as const;
-    const takenList = <Taken list={taken} err={takenErr} doing={doing} now={now} onDone={(id) => void markDone(id)} />;
+    // « Pris en charge par vous » en lignes v3 (titre de groupe en minuscules, action « C'est fait »).
+    const takenList = (taken.length > 0 || takenErr) && (
+      <section aria-labelledby="v3-taken-h" className="flex w-full flex-col gap-1 pt-3!">
+        <h2 className="m-0! px-2! text-meta font-medium text-ink-3" id="v3-taken-h">pris en charge par vous</h2>
+        {takenErr && <p className="m-0! px-2! text-meta text-danger" role="alert">{takenErr}</p>}
+        <ul className="m-0! flex list-none flex-col p-0!">
+          {taken.map((t) => (
+            <li className="grid h-11 grid-cols-[minmax(0,1fr)_auto] items-center gap-x-2 px-2! text-left" data-slot="taken-row" key={t.id}>
+              <span className="flex min-w-0 flex-col">
+                <span className="truncate text-ui font-medium text-ink-1">{t.title}</span>
+                <span className="truncate text-meta text-ink-3">{takenLine(t, now)}</span>
+              </span>
+              <Button loading={doing === t.id} onClick={() => void markDone(t.id)} size="sm"><Check aria-hidden="true" />C’est fait</Button>
+            </li>
+          ))}
+        </ul>
+      </section>
+    );
     return (
       <div className="grid h-full min-h-0 grid-cols-[360px_minmax(0,1fr)] bg-bg text-ui text-ink-1 max-[900px]:grid-cols-1" data-slot="a-valider">
         <h1 className="sr-only">À valider</h1>
@@ -891,19 +908,27 @@ export function AValiderV2({ onOpen, stack = false }: AValiderV2Props): React.Re
           // SYSTEME v3 §1.6 ; une erreur prime : jamais de fausse absence de demandes.
           <div className="col-span-full mx-auto flex w-full max-w-[720px] flex-col gap-2 px-6! py-10!">
             {decidedLines}
-            <p className="m-0! text-ui font-medium text-ink-1">Rien à valider.</p>
-            <p className="m-0! text-meta text-ink-3">Les demandes des IA arrivent ici, et sur Telegram si vous l’avez activé.</p>
-            <Button className="self-start" onClick={() => onOpen({ nav: "settings" })}>Régler les notifications</Button>
+            <EmptyState description="Les demandes des IA arrivent ici, et sur Telegram si vous l’avez activé." title="Rien à valider.">
+              <Button onClick={() => onOpen({ nav: "settings" })}>Régler les notifications</Button>
+            </EmptyState>
             {takenList}
           </div>
         ) : (
           <>
             <div aria-busy={items === null || undefined} className={cn("flex min-h-0 flex-col gap-2 overflow-auto border-r border-line p-3!", open && "max-[900px]:hidden")}>
               <SegmentedControl aria-label="Filtrer les demandes" onChange={pick} options={filters} value={tab} />
-              {err && <p className="m-0! text-meta text-danger" role="alert">Impossible de charger les demandes : {err}</p>}
+              {err && (
+                <ErrorState className="min-h-0" description={err} title="Les demandes ne se lisent pas pour l’instant.">
+                  <Button onClick={() => void load()}>Réessayer</Button>
+                </ErrorState>
+              )}
               {missing.length > 0 && <p className="m-0! text-meta text-danger" role="alert">Liste complète, mais détail indisponible pour l’instant : {missing.join(", ")}.</p>}
               {items === null ? (err ? [] : [0, 1, 2]).map((i) => <Skeleton className="h-11 rounded-md" key={i} />)
-                : visible.length === 0 ? <p className="m-0! p-2! text-meta text-ink-3">{tab === "questions" ? "Aucune question en attente." : "Aucune action en attente."}</p> : (
+                : visible.length === 0 ? (
+                  <EmptyState className="min-h-0" title={tab === "questions" ? "Aucune question en attente." : "Aucune action en attente."}>
+                    <Button onClick={() => pick("all")}>Tout voir</Button>
+                  </EmptyState>
+                ) : (
                   <ul aria-label="Demandes à valider" className="m-0! flex list-none flex-col p-0!" id="v2av-list">
                     {visible.map((it) => {
                       const st = rowState(it.kind, it.state === "to_renew");
@@ -919,7 +944,7 @@ export function AValiderV2({ onOpen, stack = false }: AValiderV2Props): React.Re
                             <span className="grid place-items-center"><StatusDot status={st.dot} /></span>
                             <span className="flex min-w-0 flex-col">
                               <span className="truncate text-ui font-medium text-ink-1">{it.title}</span>
-                              <span className="truncate text-meta text-ink-3">{it.summary}</span>
+                              <span className="truncate text-meta text-ink-3">{rowMeta(it)}</span>
                             </span>
                             <span className="flex flex-col items-end text-micro text-ink-3">
                               <span className={cn(st.dot === "paused" && "text-warn")}>{st.label}</span>
@@ -939,6 +964,7 @@ export function AValiderV2({ onOpen, stack = false }: AValiderV2Props): React.Re
                 <Button className="self-start min-[901px]:hidden" onClick={() => setOpen(false)} size="sm" variant="quiet"><ChevronLeft aria-hidden="true" />À valider</Button>
                 {decidedLines}
                 {decisionCard}
+                {items === null && !err && <div aria-busy="true" className="grid gap-2"><Skeleton className="h-6 w-2/3" />{[0, 1, 2].map((i) => <Skeleton className="h-8" key={i} />)}</div>}
               </div>
             </section>
           </>

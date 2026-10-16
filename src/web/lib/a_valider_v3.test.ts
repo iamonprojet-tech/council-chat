@@ -1,7 +1,7 @@
 import { strict as assert } from "node:assert";
 import { test } from "node:test";
 
-import { rowState, stepFrom, stepKey } from "./a_valider_v3.ts";
+import { rowMeta, rowState, stepFrom, stepKey } from "./a_valider_v3.ts";
 
 test("stepKey : J/K et flèches, jamais en saisie ni avec un modificateur", () => {
   assert.equal(stepKey("j", "BODY", false), 1);
@@ -31,4 +31,12 @@ test("rowState : « à renouveler » distinct de « prête à approuver »", () 
   assert.deepEqual(rowState("workflow", false), { label: "prête à approuver", dot: "waiting" });
   assert.deepEqual(rowState("question", false), { label: "à répondre", dot: "waiting" });
   assert.deepEqual(rowState("approval", false), { label: "sur Telegram", dot: "waiting" });
+});
+
+test("rowMeta : langue métier, sans l'état (dit une seule fois, dans la colonne d'état)", () => {
+  assert.equal(rowMeta({ kind: "agentic_run", summary: "Run agentique, confirmation expirée, à renouveler" }), "Tâche autonome");
+  assert.equal(rowMeta({ kind: "question", summary: "Question, 2 réponses proposées" }), "Question · 2 réponses proposées");
+  assert.equal(rowMeta({ kind: "question", summary: "Question" }), "Question");
+  assert.equal(rowMeta({ kind: "workflow", summary: "Workflow, étape à confirmer" }), "Procédure");
+  assert.equal(rowMeta({ kind: "engine_plan", summary: "Mission, plan à renouveler" }), "Améliorer boby");
 });
