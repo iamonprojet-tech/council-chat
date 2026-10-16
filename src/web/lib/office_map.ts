@@ -46,4 +46,3 @@ export function places(type: string): Spot[] {
     return { x: o.x, y: o.y, ...p } as unknown as Spot;
   });
 }
-

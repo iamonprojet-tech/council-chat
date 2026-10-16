@@ -5,7 +5,7 @@ import { inflateSync } from "node:zlib";
 import { atlasPixels } from "../../../scripts/bureau-decor.ts";
 import { ATLAS_COLS, ATLAS_ROWS, P } from "./office_atlas.ts";
 import { FURNITURE, SOLIDS, TILE_LAYERS, ZONES } from "./office_map.ts";
-import { CHEF_SPOT, DESKS, assignSpots, deskSpot, type Spot } from "./office_scene.ts";
+import { CHEF_SPOT, DESKS, assignSpots, deskSpot, route, type Spot } from "./office_scene.ts";
 
 const KEYS = ["claude", "codex", "gemini", "deepseek", "kimi", "grok", "locale"] as const;
 const at = (place: "meeting" | "kitchen" | "waiting"): Spot[] => KEYS.map((key) => assignSpots(KEYS.map((k) => ({ key: k, place })) ).get(key) as Spot);
@@ -53,6 +53,14 @@ test("collision : les places debout sont libres et reliées entre elles (grille 
     queue.push([cx + 1, cy], [cx - 1, cy], [cx, cy + 1], [cx, cy - 1]);
   }
   for (const s of standing.filter((s) => !blocked.includes(s))) assert.ok(seen.has(cell(s).join(",")), `${s.x},${s.y} injoignable`);
+});
+
+test("les trajets passent les murs par les portes de la carte", () => {
+  const spots = [CHEF_SPOT, deskSpot("claude"), deskSpot("grok"), ...at("meeting").slice(0, 5), at("kitchen")[1], at("waiting")[0]];
+  for (const a of spots) for (const b of spots) for (const [x, y] of route(a, b)) {
+    if (y < 160 || y >= 184) continue;
+    assert.ok(!SOLIDS.some(([ox, oy, ow, oh]) => x < ox + ow && ox < x + 16 && y < oy + oh && oy <= y), `${a.room} → ${b.room} : ${x},${y} dans un mur`);
+  }
 });
 
 test("décor dense : une quarantaine d'objets, trois calques de tuiles qui couvrent toute la scène", () => {

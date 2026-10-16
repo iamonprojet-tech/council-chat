@@ -3,7 +3,7 @@
 // et mobilier ; le mobilier occupe un bloc de tuiles posé au pixel près par la carte Tiled (office_map.json,
 // produite avec l'image de l'atlas par scripts/bureau-decor.ts). Fichier d'art : coordonnées locales au bloc.
 
-/** Palette du décor (31 teintes, tirées de la palette maîtresse du plan v3). */
+/** Palette du décor : 31 teintes, celles de la palette maîtresse du plan v3 plus trois de l'ancien décor (pierre, moquette). */
 export const P = {
   ink: "#2A2320", mon: "#3B3A40", rim: "#4A3D35", wood: "#5A4030", grey: "#55555F",
   paper: "#FFFDF8", cream: "#F6EFE4", wallTop: "#EFE7DA", stone: "#E6DDCF", wallFace: "#DCCFBD", wallS: "#CBBCA7", base: "#B9A690",
@@ -32,12 +32,14 @@ const b = (name: string, w: number, h: number, solid: boolean, paint: (R: Paint)
 const TILES: Block[] = [
   b("sol-pierre-a", 16, 16, false, (R) => { R(0, 0, 16, 16, P.stone); R(0, 15, 16, 1, P.wallFace); R(15, 0, 1, 16, P.wallFace); }),
   b("sol-pierre-b", 16, 16, false, (R) => { R(0, 0, 16, 16, P.stone); R(0, 15, 16, 1, P.wallFace); R(15, 0, 1, 16, P.wallFace); R(5, 4, 1, 1, P.wallFace); R(10, 9, 2, 1, P.wallFace); }),
-  ...[0, 16, 32].map((off, v) => b(`sol-parquet-${"abc"[v]}`, 16, 16, false, (R) => {
+  // Lames longues : un seul joint par tuile au plus, jamais aligné d'une rangée à l'autre.
+  ...[[5, -1], [-1, 11], [-1, -1]].map(([j0, j1], v) => b(`sol-parquet-${"abc"[v]}`, 16, 16, false, (R) => {
     R(0, 0, 16, 8, P.oak); R(0, 8, 16, 8, P.oak2); R(0, 7, 16, 1, P.oakL); R(0, 15, 16, 1, P.oakL);
-    R((off + 5) % 16, 0, 1, 7, P.oakL); R((off + 13) % 16, 8, 1, 7, P.oakL);
+    if (j0 >= 0) R(j0, 0, 1, 7, P.oakL);
+    if (j1 >= 0) R(j1, 8, 1, 7, P.oakL);
   })),
   b("sol-moquette", 16, 16, false, (R) => { for (let y = 0; y < 16; y += 4) for (let x = 0; x < 16; x += 4) R(x, y, 4, 4, (x + y) % 8 ? P.sage : P.sage2); }),
-  ...[P.tom, P.terra].map((alt, v) => b(`sol-tomette-${"ab"[v]}`, 16, 16, false, (R) => {
+  ...[P.tom, P.oakL].map((alt, v) => b(`sol-tomette-${"ab"[v]}`, 16, 16, false, (R) => {
     R(0, 0, 16, 16, P.terraS);
     for (const [x, y] of [[0, 0], [8, 0], [0, 8], [8, 8]]) R(x, y, 7, 7, (x + y) % 16 === (v ? 8 : 0) ? alt : P.tom);
   })),
@@ -164,7 +166,10 @@ const FURNITURE: Block[] = [
     R(0, 8, 22, 12, P.deskF); R(1, 9, 20, 10, P.oak2); R(10, 9, 2, 10, P.cream);
     R(4, 0, 14, 9, P.deskF); R(5, 1, 12, 7, P.oak); R(10, 1, 2, 7, P.cream);
   }),
-  b("corbeille", 8, 9, true, (R) => { R(0, 0, 8, 9, P.rim); R(1, 1, 6, 7, P.grey); R(2, 2, 3, 2, P.paper); }),
+  b("corbeille", 10, 12, true, (R) => {
+    R(0, 3, 10, 9, P.rim); R(1, 4, 8, 7, P.wallS); R(1, 4, 8, 1, P.base); R(3, 6, 1, 4, P.base); R(6, 6, 1, 4, P.base);
+    R(2, 0, 4, 4, P.paper); R(5, 1, 3, 3, P.cream);
+  }),
   b("rayonnage", 44, 22, true, (R) => {
     R(0, 0, 44, 22, P.wood); R(2, 2, 40, 18, P.deskF);
     for (let i = 0; i < 9; i++) R(4 + i * 4, 6 + (i % 3), 3, 12 - (i % 3), BOOKS[(i * 3) % 8]);
@@ -178,9 +183,12 @@ const FURNITURE: Block[] = [
     R(3, 0, 10, 8, P.leaf); R(0, 4, 6, 8, P.leaf2); R(10, 3, 6, 9, P.leaf2); R(5, 6, 6, 7, P.leaf); R(6, 1, 3, 2, P.leaf2);
   }),
   b("plante-c", 10, 14, true, (R) => { R(1, 8, 8, 6, P.terraS); R(1, 8, 8, 1, P.terraD); R(4, 0, 3, 8, P.olive); R(1, 3, 3, 2, P.olive); R(1, 2, 1, 2, P.olive); R(7, 4, 2, 2, P.olive); R(5, 0, 1, 1, P.tom); }),
-  b("etagere", 52, 57, true, (R) => { R(0, 0, 52, 54, P.wood); R(2, 2, 48, 50, P.deskF); R(0, 54, 52, 3, P.oakL); shelfBooks(R, 52, 4, 13, 0); }),
+  b("etagere", 42, 57, true, (R) => { R(0, 0, 42, 54, P.wood); R(2, 2, 38, 50, P.deskF); R(0, 54, 42, 3, P.oakL); shelfBooks(R, 42, 4, 13, 0); }),
   b("fauteuil", 24, 24, true, (R) => { R(0, 0, 24, 24, P.terraD); R(2, 4, 20, 18, P.terra); R(2, 0, 20, 5, P.terraS); }),
-  b("lampadaire", 14, 36, true, (R) => { R(6, 6, 2, 30, P.wood); R(3, 34, 8, 2, P.wood); R(0, 0, 14, 8, P.gold); R(1, 1, 12, 5, P.cream); }),
+  b("lampadaire", 14, 36, true, (R) => {
+    R(6, 9, 2, 25, P.wood); R(3, 34, 8, 2, P.wood);
+    R(3, 0, 8, 1, P.gold); R(2, 1, 10, 3, P.gold); R(1, 4, 12, 3, P.gold); R(0, 7, 14, 2, P.gold); R(3, 1, 8, 2, P.cream); R(2, 4, 10, 3, P.cream);
+  }),
   b("table-basse", 18, 12, true, (R) => { R(0, 0, 18, 12, P.wood); R(1, 1, 16, 9, P.oak); R(4, 2, 6, 4, P.paper); }),
   b("chariot", 18, 22, true, (R) => {
     R(0, 2, 18, 16, P.wood); R(1, 3, 16, 14, P.deskF); R(2, 9, 14, 1, P.wood); R(0, 18, 18, 2, P.wood); R(2, 20, 3, 2, P.ink); R(13, 20, 3, 2, P.ink);

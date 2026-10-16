@@ -48,13 +48,13 @@ const sol = grid(), murs = grid(), cloisons = grid();
 const set = (g: number[], c: number, r: number, name: string): void => { g[r * COLS + c] = gid(name); };
 for (let r = 0; r < ROWS; r++) for (let c = 0; c < COLS; c++) {
   const parquet = `sol-parquet-${"abc"[(c * 2 + r) % 3]}`;
-  if (r < 10) set(sol, c, r, c < 9 ? parquet : c < 22 ? "sol-moquette" : (c + r) % 3 ? "sol-tomette-a" : "sol-tomette-b");
+  if (r < 10) set(sol, c, r, c < 9 ? parquet : c < 22 ? "sol-moquette" : (c * 7 + r * 3) % 5 ? "sol-tomette-a" : "sol-tomette-b");
   else set(sol, c, r, c >= 24 && r >= 11 ? parquet : (c + r) % 2 ? "sol-pierre-a" : "sol-pierre-b");
 }
 for (let c = 0; c < COLS; c++) {
   set(murs, c, 0, "mur-haut-0"); set(murs, c, 1, "mur-haut-1");
   // Portes : vers le bureau du chef, la salle de réunion, la cuisine.
-  if (![6, 7, 15, 16, 24].includes(c)) { set(murs, c, 10, "mur-h-0"); set(murs, c, 11, "mur-h-1"); }
+  if (![6, 7, 15, 16, 25, 26].includes(c)) { set(murs, c, 10, "mur-h-0"); set(murs, c, 11, "mur-h-1"); }
 }
 for (let r = 0; r < ROWS; r++) {
   set(cloisons, 0, r, r === ROWS - 1 ? "bord-bg" : "bord-g");
@@ -76,10 +76,10 @@ const PLACED: Array<[string, number, number]> = [
   ["tableau-travaux", 286, 163], ["affiche", 180, 164],
   ...DESKS.map(([x, y]): [string, number, number] => ["poste", x - 1, y - 9]),
   ["plante-a", 12, 186], ["porte-manteau", 16, 226], ["fontaine", 350, 186], ["imprimante", 330, 232], ["armoire", 336, 296],
-  ["rayonnage", 40, 330], ["plante-b", 100, 324], ["plante-c", 126, 338], ["banc", 160, 344], ["corbeille", 226, 348], ["cartons", 300, 332],
+  ["rayonnage", 40, 330], ["plante-b", 100, 324], ["plante-c", 126, 338], ["banc", 160, 344], ["corbeille", 224, 346], ["cartons", 300, 332],
   ["plante-a", 12, 336], ["plante-a", 352, 336],
-  ["etagere", 400, 164], ["etagere", 454, 164], ["plante-b", 506, 190], ["chariot", 494, 232], ["lampadaire", 464, 272], ["fauteuil", 486, 296],
-  ["table-basse", 420, 300], ["pouf", 452, 318], ["pile-livres", 404, 318], ["plante-a", 504, 338],
+  ["plante-b", 384, 188], ["etagere", 436, 164], ["etagere", 480, 164], ["chariot", 494, 232], ["lampadaire", 464, 272], ["fauteuil", 486, 296],
+  ["table-basse", 420, 300], ["pouf", 468, 318], ["pile-livres", 404, 318], ["plante-a", 504, 338],
 ];
 
 let nextId = 1;
@@ -101,7 +101,7 @@ for (const [name, x, y] of PLACED) {
 const WALLS: Array<[number, number, number, number]> = [
   [0, 0, 528, 32], [0, 0, 6, 368], [522, 0, 6, 368], [0, 360, 528, 8],
   [144, 0, 8, 160], [352, 0, 8, 160], [376, 160, 8, 96], [376, 288, 8, 72],
-  [6, 160, 90, 24], [128, 160, 112, 24], [272, 160, 112, 24], [400, 160, 122, 24],
+  [6, 160, 90, 24], [128, 160, 112, 24], [272, 160, 128, 24], [432, 160, 90, 24],
 ];
 const rectObj = (name: string, [x, y, width, height]: readonly number[]) => ({ id: nextId++, name, type: "", x, y, width, height, rotation: 0, visible: true });
 const collision = [...WALLS.map((r) => rectObj("mur", r)), ...solids.map((r) => rectObj("meuble", r))];
