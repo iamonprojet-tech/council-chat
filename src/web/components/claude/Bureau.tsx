@@ -16,7 +16,7 @@ import { avatarFigure, avatarPortrait, loadAvatar, randomAvatar, saveAvatar, HAI
 import { CHEF_SPOT, DESKS, SEASON_LABEL, assignSpots, deskSpot, isWalking, moveTo, pct, poseAt, seasonOf, spriteBox, SCENE_H, SCENE_W, type Motion, type Place, type Spot } from "../../lib/office_scene.ts";
 import { drawScene, pixelScale, sceneCache, sceneFps, type DrawAgent, type MakeLayer, type SceneCache, type SceneConfig } from "../../lib/office_draw.ts";
 import {
-  EMPTY_LIVE, deriveBureau, liveMessages, missingRuns, parseAgentic, parseAgenticOne, parseConnectors, parseConvProjects, parseDay, parseEngine, parseProjects, parseQuotas, parseWorkflows,
+  EMPTY_LIVE, activeProject, deriveBureau, liveMessages, missingRuns, parseAgentic, parseAgenticOne, parseConnectors, parseConvProjects, parseDay, parseEngine, parseProjects, parseQuotas, parseWorkflows,
   recentConversations, reduceLive, type AgentView, type BureauView, type ProjectLite, type Sources, type Task,
 } from "../../lib/bureau_state.ts";
 import { EMPTY_BUREAU_LIVE, actionIcon, actionText, currentAction, latestAction, movesAction, nextChange, nextStale, parseBureauActions, projectMessages, reduceBureauLive, runIn, shownAction, taskRuns, waitingRuns, VERBS, type BureauLive, type LiveAction } from "../../lib/bureau_live.ts";
@@ -74,7 +74,7 @@ function useDarkShell(ref: React.RefObject<HTMLElement | null>): boolean {
 const settle = <T,>(p: Promise<unknown>, parse: (r: unknown) => T | null): Promise<T | null> => p.then(parse, () => null);
 
 /** Vraies données : relues à chaque événement qui les touche, en filet toutes les 30 s (quotas : 60 s). */
-/** `chosen` : projet choisi (`null` : tous) ; un projet qui n'existe plus revient à « Tous ». */
+/** `chosen` : projet choisi (`null` : tous) ; appliqué une fois la liste des projets lue, s'il y figure. */
 function useBureauData(connectorList: ConnectorInfo[], chosen: string | null): {
   view: BureauView; reload: () => void; actions: Map<string, LiveAction>; doingNow: Map<string, LiveAction>; interns: Interns; projects: ProjectLite[] | null; project: string | null;
 } {
@@ -220,7 +220,7 @@ function useBureauData(connectorList: ConnectorInfo[], chosen: string | null): {
     const t = setTimeout(() => setNow(Date.now()), wait + 10);
     return () => clearTimeout(t);
   }, [acts, now]);
-  const project = chosen !== null && (projects === null || projects.some((p) => p.id === chosen)) ? chosen : null;
+  const project = activeProject(chosen, projects);
   // Filtre sur les données déjà lues : changer de projet ne relit rien.
   const view = useMemo(() => deriveBureau({ ...snap, connectors, live, now, project }), [snap, connectors, live, now, project]);
   // Vue d'un projet : seule une action née d'un run de ce projet (ou du run qu'il pilote), ou d'une réponse

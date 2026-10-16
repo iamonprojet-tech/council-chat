@@ -177,6 +177,10 @@ export function parseProjects(res: unknown): ProjectLite[] | null {
   return rows ? rows.filter((p) => isStr(p.id) && isStr(p.name)).map((p) => ({ id: p.id as string, name: p.name as string })) : null;
 }
 
+/** Projet mémorisé, seulement s'il figure dans la liste lue ; sinon (liste pas encore lue, en échec, projet disparu) tous. */
+export const activeProject = (chosen: string | null, projects: ProjectLite[] | null): string | null =>
+  (chosen !== null && projects?.some((p) => p.id === chosen) ? chosen : null);
+
 /** Conversation → projet (`GET /api/conversations`), seulement pour celles rattachées à un projet. */
 export function parseConvProjects(res: unknown): Record<string, string> | null {
   const rows = list(res, "conversations");

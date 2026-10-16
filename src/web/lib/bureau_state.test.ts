@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import {
-  EMPTY_LIVE, FORGET_MS, STALE_MS, deriveBureau, liveMessages, missingRuns, parseAgenticOne, recentConversations, parisTime, parseAgentic, parseConnectors, parseConvProjects, parseDay, parseEngine,
+  EMPTY_LIVE, FORGET_MS, STALE_MS, activeProject, deriveBureau, liveMessages, missingRuns, parseAgenticOne, recentConversations, parisTime, parseAgentic, parseConnectors, parseConvProjects, parseDay, parseEngine,
   parseProjects, parseQuota, parseQuotas, parseWorkflows, reduceLive, shortTitle, type LiveState, type Sources,
 } from "./bureau_state.ts";
 import type { Message, ServerEvent } from "./types.ts";
@@ -450,4 +450,9 @@ test("au repos : sans travail réel dans le projet, assise à son poste, jamais 
     assert.deepEqual([a.status, a.place, a.bubble, a.line], ["idle", "desk", "au repos", "Au repos : aucun travail en cours dans ce projet"], a.key);
   }
   assert.deepEqual(p1.agents.find((a) => a.key === "kimi")!.tasks.map((t) => [t.id, t.projects]), [["discussion:c1", ["p1"]]]);
+});
+
+test("projet mémorisé : appliqué seulement s'il figure dans la liste lue ; liste absente ou en échec → tous", () => {
+  const list = [{ id: "p1", name: "Devis" }];
+  assert.deepEqual([activeProject("p1", list), activeProject("p1", null), activeProject("p-disparu", list), activeProject(null, list)], ["p1", null, null, null]);
 });
