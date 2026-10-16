@@ -22,7 +22,7 @@ import {
 import { EMPTY_BUREAU_LIVE, actionIcon, actionText, currentAction, latestAction, movesAction, nextChange, nextStale, parseBureauActions, reduceBureauLive, shownAction, waitingRuns, type BureauLive, type LiveAction } from "../../lib/bureau_live.ts";
 import { HIDDEN_BUBBLE, bubbleBusy, bubbleFloor, bubbleText, bubbleTo, clampRect, resolveBubbleOverlaps, stepBubble, type BubbleContent, type Rect } from "../../lib/bureau_bubbles.ts";
 import { ICONS } from "../../lib/bureau_icons.ts";
-import { EMPTY_SIGNALS, agentSignals, nextFx, reduceSignals, type AgentSignals, type Signals, type SignalEvent } from "../../lib/bureau_signals.ts";
+import { EMPTY_SIGNALS, agentSignals, animated, nextFx, reduceSignals, type AgentSignals, type Signals, type SignalEvent } from "../../lib/bureau_signals.ts";
 import type { DayTarget } from "../../lib/my_day.ts";
 import type { ConnectorInfo, ServerEvent } from "../../lib/types.ts";
 import { useDrawerFocus } from "../../lib/useDrawerFocus.ts";
@@ -359,7 +359,7 @@ function OfficeScene(props: SceneProps): React.ReactElement {
       const t = p.frozen ? null : now;
       const walking = t !== null && [...motions.current.values()].some((m) => isWalking(m, t));
       const sigs = [...p.signals.values()];
-      const lively = p.season === "noel" || p.view.agents.some((a) => a.status === "cooldown") || sigs.some((g) => g.screen !== null || g.glyph !== null);
+      const lively = p.season === "noel" || p.view.agents.some((a) => a.status === "cooldown") || sigs.some(animated);
       // Confettis : 30 images/s, comme une marche.
       const fps = sceneFps(p.frozen, walking || sigs.some((g) => g.cheer !== null), lively);
       // Fin de marche : l'image d'arrivée est dessinée même si plus rien ne bouge ensuite.

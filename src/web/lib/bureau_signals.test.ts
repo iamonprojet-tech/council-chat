@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { CHEER_MIN_BUSY_MS, EMPTY_SIGNALS, agentSignals, nextFx, reduceSignals, type Signals } from "./bureau_signals.ts";
+import { CHEER_MIN_BUSY_MS, EMPTY_SIGNALS, agentSignals, animated, nextFx, reduceSignals, type Signals } from "./bureau_signals.ts";
 import type { AgentView, Task } from "./bureau_state.ts";
 import type { LiveAction, Verb } from "./bureau_live.ts";
 import type { ServerEvent } from "./types.ts";
@@ -20,6 +20,8 @@ test("écran éteint et aucune frappe sans travail réel ; écran réglé sur la
   assert.equal(sig(agent()).screen, null, "au repos : écran éteint");
   assert.equal(sig(agent({ status: "working", tasks: [task("agentic:r")], stale: true })).screen, null, "sans nouvelles : écran éteint");
   assert.equal(sig(agent({ status: "working", tasks: [task("agentic:r")] })).screen, "doc", "au travail, outil inconnu : écran allumé, sans frappe");
+  assert.equal(sig(agent({ status: "working", tasks: [task("workflow:w", "en pause")] })).screen, null, "workflow en pause : écran éteint");
+  assert.equal(animated(sig(agent(), { ...EMPTY_SIGNALS, stopped: { claude: ["agentic:r"] } })), false, "arrêt seul : la scène ne s'anime pas");
   for (const v of ["modifier", "commande", "liste"] as const) assert.equal(sig(agent(), TOOL, act(v)).screen, "frappe", v);
   for (const v of ["lire", "fichiers", "web", "savoir"] as const) assert.equal(sig(agent(), TOOL, act(v)).screen, "lecture", v);
   assert.equal(sig(agent(), EMPTY_SIGNALS, { ...act("termine"), source: "state" }).screen, null, "a terminé : écran éteint");

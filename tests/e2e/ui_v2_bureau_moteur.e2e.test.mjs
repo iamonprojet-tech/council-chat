@@ -64,14 +64,21 @@ describe("interface v2 — Le bureau, moteur", () => {
   it("au repos (aucune IA au travail ni en pause café) : une image, puis plus rien ; DPR 2 suivi aussitôt", async () => {
     const healthy = { ok: true, detail: "", available: true, authenticated: true, inference_tested: true, failed: false };
     const c = (id, displayName) => ({ id, displayName, tier: 1, kind: "cli", experimental: false, requiresManualLogin: false, supportsGroupDebate: true, supportsStreaming: true, enabled: true, request_ready: true, health: healthy });
-    const { ctx, page, errors } = await openBureau({ before: async (p) => {
+    // Codex est d'abord arrêté par le garde-fou, puis son run quitte la relecture : l'arrêt reste dit, sans animer la scène.
+    let stopped = [{ id: "r-stop", goal: "Migrer", status: "running", agent_ids: ["codex"], guard_level: "stopped" }];
+    const { ctx, page, errors, box } = await openBureau({ before: async (p) => {
       await p.addInitScript(countFrames);
       await p.route(/\/api\/connectors(?:\?|$)/, (r) => json(r, { connectors: [c("claude", "Claude"), c("codex", "Codex"), c("kimi", "Kimi")] }));
-      await p.route(/\/api\/agentic\/runs\?/, (r) => json(r, { runs: [] }));
+      await p.route(/\/api\/agentic\/runs\?/, (r) => json(r, { runs: r.request().url().includes("status=running") ? stopped : [] }));
       await p.route(/\/api\/conversations\?scope=active/, (r) => json(r, { conversations: [] }));
     } });
     try {
+      await page.locator(".v2-otag[data-agent='codex'][data-status='working']").waitFor();
+      await page.waitForTimeout(300);
+      stopped = [];
+      box.socket.send(JSON.stringify({ type: "agentic.run", runId: "r-stop", status: "guard_stopped" }));
       await page.locator(".v2-otag[data-agent='codex'][data-status='idle']").waitFor();
+      assert.ok((await page.locator(".v2-office__labels").innerText()).includes("garde-fou : travail arrêté"));
       await page.waitForTimeout(1_000);
       assert.ok(await page.evaluate(() => window.__frames) > 0, "la scène est dessinée");
       const a = await canvasShot(page);

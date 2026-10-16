@@ -118,9 +118,13 @@ const FAMILY: Partial<Record<Verb, Screen>> = { modifier: "frappe", commande: "f
 /** `cheer` : début de l'acclamation (ms) ; `halted` : tâches (et run piloté) arrêtées par le garde-fou, seules retenues après le run. */
 export interface AgentSignals { screen: Screen; glyph: Glyph | null; cheer: number | null; halted: string[] }
 
+/** Signal qui bouge (écran, halo, glyphe animé) : lui seul tient la boucle de la scène ; l'arrêt est immobile. */
+export const animated = (g: AgentSignals): boolean => g.screen !== null || (g.glyph !== null && g.glyph !== "arret");
+
 /** Signaux d'une IA : `act` = son action réelle en ce moment (« Qui fait quoi ») ; `runs` : runs actifs relus. */
 export function agentSignals(a: AgentView, act: LiveAction | undefined, s: Signals, runs: { agentic: AgenticLite[] | null; engine: EngineLite[] | null }, now: number): AgentSignals {
-  const working = a.status === "working" && !a.stale;
+  // Un workflow en pause ne travaille pas : il faut une tâche vraiment « en cours ».
+  const working = a.status === "working" && !a.stale && a.tasks.some((t) => t.status === "en cours");
   const engine = runs.engine ?? [];
   const level = (id: string): string | undefined => s.guards[id] ?? (id.startsWith("engine:") ? engine.find((r) => `engine:${r.id}` === id) : runs.agentic?.find((r) => `agentic:${r.id}` === id))?.guard;
   // Une mission compte aussi le run agentique qu'elle pilote, pour les seules IA de ce run.

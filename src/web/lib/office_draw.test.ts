@@ -192,6 +192,12 @@ test("signaux au poste : écran par famille d'outil, halo qui respire, glyphes e
   assert.equal(night({ cheer: 400 }, null), night({}, null), "figé : aucun confetti");
 });
 
+test("arrêt par le garde-fou : glyphe immobile, aucune image nouvelle", () => {
+  const c = cache(), main = new Fake(), still = cfg({ screens: [null, null, null, null, null, null], agents: [agent({ glyph: "arret" })] });
+  frame(main, c, still, 1000);
+  assert.equal(frame(main, c, still, 1900), "");
+});
+
 test("budget : toutes les IA avec signaux, au plus 300 appels de dessin par image", () => {
   const main = new Fake();
   const c = cache();

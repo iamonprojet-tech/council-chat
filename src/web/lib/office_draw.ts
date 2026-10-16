@@ -130,7 +130,7 @@ export function drawScene(ctx: Ctx, cfg: SceneConfig, t: number | null, cache: S
   const slot = Math.floor(Date.now() / 900_000);
   // Ce qui change avec le temps : défilement des écrans, vapeur du café, guirlande (le reste est dans `cfg`).
   // Signaux : halo, glyphes, confettis ; le « ! » seul ne change que toutes les 0,4 s.
-  const fx = cfg.agents.some((a) => a.breathe || a.cheer !== undefined || (a.glyph && a.glyph !== "attente")) ? Math.floor(t ?? 0) : cfg.agents.some((a) => a.glyph) && Math.floor((t ?? 0) / 400) % 2;
+  const fx = cfg.agents.some((a) => a.breathe || a.cheer !== undefined || (a.glyph && a.glyph !== "attente" && a.glyph !== "arret")) ? Math.floor(t ?? 0) : cfg.agents.some((a) => a.glyph === "attente") && Math.floor((t ?? 0) / 400) % 2;
   const typing = cfg.screens.includes("frappe"), reading = cfg.screens.includes("lecture");
   const phase = t === null ? null : [typing && Math.floor(t / 420) % 3, typing && Math.floor(t / 530) % 2, reading && Math.floor(t / 800) % 3, cfg.agents.some((a) => a.mug) && Math.floor(t / 300) % 3, cfg.season === "noel" && Math.floor(t / 600) % 2, fx];
   const sig = JSON.stringify([cfg, slot, phase]);
