@@ -245,7 +245,7 @@ bulle par IA au plus toutes les 1,5 s ; la plus récente attend son tour. Colonn
 | 3 | idem | `toolName` ∈ {Edit, Write, MultiEdit, NotebookEdit} | poste | tape | « modifie un fichier » |
 | 4 | idem | `toolName` = Bash | poste | tape, petit terminal | « lance une commande » |
 | 5 | idem | `toolName` ∈ {WebFetch, WebSearch} | borne de recherche | marche, lit | « cherche sur le web » |
-| 6 | idem | `toolName` = Task | poste | passe un dossier | « confie une sous-tâche » |
+| 6 | idem | `toolName` ∈ {Task, Agent} (`Agent` : nom relevé le 16 oct. 2026 dans un journal réel de Claude Code) | poste | passe un dossier ; un stagiaire par sous-tâche ouverte (PR 12) | « confie une sous-tâche » |
 | 7 | idem | `toolName` = TodoWrite | tableau | écrit au tableau | « met à jour sa liste » |
 | 8 | idem | `toolName` = Skill | étagère | prend un classeur | « prend un savoir-faire » |
 | 9 | idem | `toolName` commence par `mcp__` | poste | tape | « utilise l'outil {serveur} » si le serveur est au catalogue, sinon « utilise un outil externe » |

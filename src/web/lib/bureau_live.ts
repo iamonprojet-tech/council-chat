@@ -48,7 +48,7 @@ export const actionText = ({ verb, object }: LiveAction): string =>
 export const actionIcon = (a: LiveAction): BubbleIcon => VERBS[a.verb][2];
 
 const CLI_TOOLS: Record<string, Verb> = { Read: "lire", NotebookRead: "lire", Grep: "fichiers", Glob: "fichiers", LS: "fichiers", Edit: "modifier", Write: "modifier",
-  MultiEdit: "modifier", NotebookEdit: "modifier", Bash: "commande", WebFetch: "web", WebSearch: "web", Task: "soustache", TodoWrite: "liste", Skill: "savoir" };
+  MultiEdit: "modifier", NotebookEdit: "modifier", Bash: "commande", WebFetch: "web", WebSearch: "web", Task: "soustache", Agent: "soustache", TodoWrite: "liste", Skill: "savoir" };
 
 /** Outil d'une IA en ligne de commande (spec 023 §A.3, lignes 2 à 9) ; inconnu → « travaille ». */
 export const cliVerb = (toolName = ""): Verb => (Object.hasOwn(CLI_TOOLS, toolName) ? CLI_TOOLS[toolName] : toolName.startsWith("mcp__") ? "externe" : "travaille");

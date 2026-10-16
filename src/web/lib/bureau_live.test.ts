@@ -22,7 +22,7 @@ test("outils : verbe fixe, objet du serveur, sinon repli ; refus ; IA inconnue m
     [hook("Read", { object: "rapport.pdf" }), "lit rapport.pdf"], [hook("Read"), "lit un document"],
     [hook("Edit", { object: "devis.md" }), "modifie devis.md"], [hook("Bash", { object: "npm" }), "lance une commande npm"],
     [hook("WebFetch", { object: "example.com" }), "consulte example.com"], [hook("Grep", { object: "x" }), "lit des fichiers"],
-    [hook("mcp__notion__search"), "utilise un outil externe"], [hook("Inventé"), "travaille"], [hook(), "travaille"],
+    [hook("mcp__notion__search"), "utilise un outil externe"], [hook("Task"), "confie une sous-tâche"], [hook("Agent"), "confie une sous-tâche"], [hook("Inventé"), "travaille"], [hook(), "travaille"],
     // Objet hors de la forme garantie par le serveur (qui filtre aussi les secrets) : jamais affiché.
     [hook("Read", { object: "../home/.env x" }), "lit un document"], [hook("Bash", { decision: "deny" }), "action refusée par boby"],
     [tool("tavily__search", "start"), "cherche sur le web", "gemini"], [tool("filesystem__read_text_file", "start", ["gemini"], "a.txt"), "lit a.txt", "gemini"],
