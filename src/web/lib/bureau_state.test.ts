@@ -1,8 +1,8 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import {
-  EMPTY_LIVE, FORGET_MS, STALE_MS, deriveBureau, liveMessages, missingRuns, parseAgenticOne, recentConversations, parisTime, parseAgentic, parseConnectors, parseDay, parseEngine,
-  parseQuota, parseQuotas, parseWorkflows, reduceLive, shortTitle, type LiveState, type Sources,
+  EMPTY_LIVE, FORGET_MS, STALE_MS, activeProject, bindConvProject, deriveBureau, mergeConvProjects, unknownConversation, liveMessages, missingRuns, parseAgenticOne, recentConversations, parisTime, parseAgentic, parseConnectors, parseConvProjects, parseDay, parseEngine,
+  parseProjects, parseQuota, parseQuotas, parseWorkflows, reduceLive, shortTitle, type LiveState, type Sources,
 } from "./bureau_state.ts";
 import type { Message, ServerEvent } from "./types.ts";
 
@@ -109,8 +109,8 @@ test("au poste qui tape : une tâche en cours ; bulle = titre court", () => {
   assert.equal(claude.tasks[0].detail, "1 itération, 2 appels d'outils");
   assert.deepEqual(claude.tasks[0].target, { nav: "agentic-runs" });
   assert.equal(v.agents.find((a) => a.key === "codex")!.status, "idle");
-  assert.equal(v.agents.find((a) => a.key === "codex")!.bubble, "aucune tâche suivie");
-  assert.equal(v.agents.find((a) => a.key === "codex")!.line, "Aucune tâche suivie : connectée, prête pour une demande");
+  assert.equal(v.agents.find((a) => a.key === "codex")!.bubble, "au repos");
+  assert.equal(v.agents.find((a) => a.key === "codex")!.line, "Au repos, prête pour une demande");
 });
 
 test("à la porte du chef : une demande à valider vient d'elle", () => {
@@ -396,4 +396,108 @@ test("demandes sans IA : depuis le total non plafonné, moins celles déjà mont
   const runs = Array.from({ length: 21 }, (_, i) => ({ id: `r${i}`, goal: "", model: "simulation:local", agentIds: [], status: "needs_confirm", iterations: 0, toolCalls: 0, updatedAt: NOW }));
   const v = deriveBureau(base({ agentic: runs, day: { ids: runs.slice(0, 20).map((r) => `agentic_run:${r.id}`), total: 21 } }));
   assert.equal(v.pendingOther, 0);
+});
+
+// ── Le bureau par projet (décision D4) ──────────────────────────────────
+
+const run = (id: string, agent: string, projectId?: string) => ({ id, goal: id, model: "m", agentIds: agent ? [agent] : [], status: "running", iterations: 0, toolCalls: 0, updatedAt: NOW, ...(projectId ? { projectId } : {}) });
+const parts = (over: Partial<Sources> = {}): Sources => base({
+  connectors: parseConnectors({ connectors: [conn("claude", "Claude"), conn("codex", "Codex"), conn("gemini", "Gemini"), conn("kimi", "Kimi")] }),
+  agentic: [run("r1", "claude", "p1"), run("r2", "gemini", "p2"), run("r3", "", "p1"), run("r4", "kimi")],
+  engine: [{ id: "e", goal: "Migrer", status: "executing", phase: "execute", agenticRunId: null, updatedAt: NOW, agentIds: ["codex"], projectId: "p1" }],
+  workflows: [{ id: "w", title: "Veille", status: "running", steps: [], current: 0, agentIds: ["gemini"], projectIds: ["p1", "p2"] }],
+  day: { ids: [], total: 3 }, ...over,
+});
+const status = (v: ReturnType<typeof deriveBureau>) => Object.fromEntries(v.agents.map((a) => [a.key, [a.status, a.tasks.map((t) => t.id).sort().join(",")]]));
+
+test("réponses : projet d'un run, d'une mission, d'un workflow ; projets et conversations rattachées", () => {
+  assert.equal(parseAgentic({ runs: [{ id: "r", status: "running", project_id: "p1" }] })?.[0].projectId, "p1");
+  assert.equal(parseAgentic({ runs: [{ id: "r", status: "running", project_id: null }] })?.[0].projectId, undefined);
+  assert.equal(parseEngine({ runs: [{ id: "e", status: "executing", project_id: "p2" }] })?.[0].projectId, "p2");
+  assert.deepEqual(parseWorkflows({ workflows: [{ id: "w", status: "running", project_ids: ["p1", 3, "p2"] }] })?.[0].projectIds, ["p1", "p2"]);
+  assert.deepEqual(parseProjects({ projects: [{ id: "p1", name: "Devis" }, { id: "p2" }, null] }), [{ id: "p1", name: "Devis" }]);
+  assert.equal(parseProjects({ error: "x" }), null);
+  assert.deepEqual(parseConvProjects({ conversations: [{ id: "c1", project_id: "p1" }, { id: "c2", project_id: null }, { id: 3 }] }), { c1: "p1", c2: null });
+  assert.equal(parseConvProjects(null), null);
+});
+
+test("vue d'un projet : une IA n'y travaille que si un travail réel du projet porte son id", () => {
+  assert.deepEqual(status(deriveBureau(parts())), {
+    claude: ["working", "agentic:r1"], codex: ["working", "engine:e"], gemini: ["working", "agentic:r2,workflow:w"], kimi: ["working", "agentic:r4"],
+  });
+  const p1 = deriveBureau(parts({ project: "p1" }));
+  assert.deepEqual(status(p1), { claude: ["working", "agentic:r1"], codex: ["working", "engine:e"], gemini: ["working", "workflow:w"], kimi: ["idle", ""] });
+  assert.deepEqual(p1.unattributed.map((t) => t.id), ["agentic:r3"], "sans IA identifiée : seulement ce projet");
+  assert.equal(p1.pendingOther, 0, "demandes à valider sans projet connu : pas dans la vue d'un projet");
+  const p2 = deriveBureau(parts({ project: "p2" }));
+  assert.deepEqual(status(p2), { claude: ["idle", ""], codex: ["idle", ""], gemini: ["working", "agentic:r2,workflow:w"], kimi: ["idle", ""] });
+  assert.deepEqual(p2.unattributed, []);
+  assert.deepEqual(status(deriveBureau(parts({ project: "p3" }))), { claude: ["idle", ""], codex: ["idle", ""], gemini: ["idle", ""], kimi: ["idle", ""] });
+  assert.deepEqual(deriveBureau(parts()).agents.find((a) => a.key === "gemini")!.tasks.map((t) => t.projects), [["p2"], ["p1", "p2"]]);
+});
+
+test("au repos : sans travail réel dans le projet, assise à son poste, jamais en pause ni en réunion ailleurs", () => {
+  let live = reduceLive(EMPTY_LIVE, msg("m1", "c2", "claude", 1), NOW);
+  live = reduceLive(live, msg("m2", "c2", "gemini", 1), NOW);
+  live = reduceLive(live, msg("m3", "c1", "kimi", 0), NOW);
+  const src = parts({
+    agentic: [], engine: [], workflows: [], live, convProjects: { c1: "p1" },
+    connectors: parseConnectors({ connectors: [conn("claude", "Claude"), conn("gemini", "Gemini"), conn("kimi", "Kimi"), conn("codex", "Codex", { health: { ok: false, cooldownUntil: NOW + 600_000 } })] }),
+  });
+  assert.deepEqual(deriveBureau(src).agents.map((a) => [a.key, a.status]), [["codex", "cooldown"], ["claude", "meeting"], ["gemini", "meeting"], ["kimi", "working"]]);
+  const p1 = deriveBureau({ ...src, project: "p1" });
+  for (const a of p1.agents.filter((x) => x.key !== "kimi")) {
+    assert.deepEqual([a.status, a.place, a.bubble, a.line], ["idle", "desk", "au repos", "Au repos dans ce projet"], a.key);
+  }
+  assert.deepEqual(p1.agents.find((a) => a.key === "kimi")!.tasks.map((t) => [t.id, t.projects]), [["discussion:c1", ["p1"]]]);
+});
+
+test("projet mémorisé : appliqué seulement s'il figure dans la liste lue ; liste absente ou en échec → tous", () => {
+  const list = [{ id: "p1", name: "Devis" }];
+  assert.deepEqual([activeProject("p1", list), activeProject("p1", null), activeProject("p-disparu", list), activeProject(null, list)], ["p1", null, null, null]);
+});
+
+test("conversation rattachée en direct ; réponse dans une conversation pas encore lue → relecture", () => {
+  const bound = { type: "conversation.project_bound", conversationId: "c2", projectId: "p1" } as ServerEvent;
+  assert.deepEqual(bindConvProject({ c1: "p1", c2: null }, bound), { c1: "p1", c2: "p1" });
+  assert.equal(bindConvProject(null, bound), null, "liste pas encore lue : la relecture la donnera");
+  const same = { c1: "p1" };
+  assert.equal(bindConvProject(same, msg("m", "c1", "kimi", 1)), same);
+  assert.deepEqual([unknownConversation({ c1: "p1", c2: null }, msg("m", "c3", "kimi", 1)), unknownConversation({ c1: "p1", c2: null }, msg("m", "c2", "kimi", 1)),
+    unknownConversation(null, msg("m", "c3", "kimi", 1)), unknownConversation({}, bound)], [true, false, false, false]);
+});
+
+test("vue d'un projet : les IA qui vous attendent hors de ce projet restent comptées", () => {
+  const src = parts({ agentic: [run("r1", "claude", "p1"), { ...run("r2", "gemini", "p2"), status: "needs_confirm" }, { ...run("r5", "kimi"), status: "needs_confirm" }], day: { ids: [], total: 2 } });
+  assert.equal(deriveBureau(src).waitingElsewhere, 0);
+  assert.equal(deriveBureau({ ...src, project: "p1" }).waitingElsewhere, 2);
+  assert.equal(deriveBureau({ ...src, project: "p2" }).waitingElsewhere, 1);
+  // Travail sans IA présente (déconnectée) qui attend, et demandes à valider sans IA : comptés aussi.
+  const off = parts({ agentic: [{ ...run("r6", "grok_api", "p2"), status: "needs_confirm" }, { ...run("r7", "", "p1"), status: "needs_confirm" }], day: { ids: [], total: 4 } });
+  assert.equal(deriveBureau({ ...off, project: "p1" }).waitingElsewhere, 1 + 2, "run de Grok absente + 2 demandes sans IA");
+  // La même IA attend dans le projet et ailleurs : l'attente d'ailleurs reste comptée.
+  const both = parts({ agentic: [{ ...run("r8", "gemini", "p1"), status: "needs_confirm" }, { ...run("r9", "gemini", "p2"), status: "needs_confirm" }], day: { ids: [], total: 2 } });
+  assert.equal(deriveBureau({ ...both, project: "p1" }).waitingElsewhere, 1);
+});
+
+test("travaux pas encore lus (ou lecture en échec) : on ne dit pas « rien en cours »", () => {
+  assert.equal(deriveBureau(parts()).tasksKnown, true);
+  for (const k of ["agentic", "engine", "workflows"] as const) assert.equal(deriveBureau(parts({ [k]: null, project: "p1" })).tasksKnown, false, k);
+  assert.equal(deriveBureau(parts({ convProjects: null, project: "p1" })).tasksKnown, false, "discussions du projet inconnues");
+  assert.equal(deriveBureau(parts({ convProjects: null })).tasksKnown, true, "« Tous » : les discussions ne dépendent pas de leur projet");
+});
+
+test("vue d'un projet : accords du projet comptés avec ou sans IA ; accords non attribuables pas classés « hors projet » tant que les travaux ne sont pas lus", () => {
+  const src = parts({ agentic: [{ ...run("r1", "claude", "p1"), status: "needs_confirm" }, { ...run("r3", "", "p1"), status: "needs_confirm" }], engine: [], workflows: [], day: { ids: [], total: 3 } });
+  const p1 = deriveBureau({ ...src, project: "p1" });
+  assert.equal(p1.waitingHere, 2, "run de Claude + run sans IA du projet");
+  assert.equal(p1.waitingElsewhere, 1, "une demande sans IA ni projet connu");
+  assert.equal(deriveBureau({ ...src, workflows: null, project: "p1" }).waitingElsewhere, 0, "travaux pas tous lus : rien d'affirmé hors projet");
+});
+
+test("rattachements reçus en direct : gardés face à une relecture plus ancienne ou avant la première lecture", () => {
+  assert.deepEqual(mergeConvProjects(null, { c1: null, c2: null }, { c1: "p1" }), { c1: "p1", c2: null });
+  assert.deepEqual(mergeConvProjects({ c3: "p2" }, { c1: null }, { c1: "p1" }), { c3: "p2", c1: "p1" });
+  assert.deepEqual(mergeConvProjects({ c3: "p2" }, null, {}), { c3: "p2" });
+  assert.equal(mergeConvProjects(null, null, { c1: "p1" }), null, "pas encore lue : la table reste inconnue");
 });

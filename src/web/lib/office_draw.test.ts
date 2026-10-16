@@ -168,3 +168,17 @@ test("cadence : 30 images/s en marche, 12 pour la micro-vie, 0 sinon ; échelle 
   assert.equal(sceneFps(true, true, true), 0);
   assert.deepEqual([1, 1.25, 1.99, 2, 2.625, 3].map(pixelScale), [1, 1, 1, 2, 2, 3]);
 });
+
+test("stagiaires : un dessin recopié par sous-tâche, de la couleur de son IA, budget tenu", () => {
+  const interns = [0, 1, 2, 3, 4, 5].map((i) => ({ x: 40 + i * 50, y: 230, color: i % 2 ? "#4F6D8F" : "#B8862E" }));
+  const main = new Fake();
+  const c = cache();
+  frame(main, c, lab(), 1000);
+  const before = main.calls;
+  const out = frame(main, c, lab({ interns }), 1300);
+  assert.ok(main.calls - before <= 300, `${main.calls - before} appels`);
+  assert.equal((out.match(/^I\d+,230\|/gm) ?? []).length, 6, "un dessin par stagiaire");
+  assert.ok(out.includes("#4F6D8F") && out.includes("#5d4a3e"), "couleur de l'IA, cheveux");
+  assert.equal(frame(new Fake(), cache(), lab({ interns }), 1300), out, "rendu identique sans cache");
+  assert.equal(frame(main, c, lab({ interns }), 1310), "", "rien ne change : rien n'est redessiné");
+});

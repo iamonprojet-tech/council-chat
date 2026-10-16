@@ -226,6 +226,15 @@ export function listWorkflows(user_id: string, limit = 50): WorkflowRow[] {
   return rows.map(rowToWorkflow);
 }
 
+/** Projets du workflow (le Bureau par projet) : liens projet ↔ workflow et projet de la conversation de sa proposition. */
+export function workflowProjectIds(w: Pick<WorkflowRow, "id" | "proposal_message_id">): string[] {
+  const rows = db.prepare(
+    `SELECT project_id FROM project_workflows WHERE workflow_id = ?
+     UNION SELECT c.project_id FROM messages m JOIN conversations c ON c.id = m.conversation_id WHERE m.id = ? AND c.project_id IS NOT NULL`,
+  ).all(w.id, w.proposal_message_id) as unknown as Array<{ project_id: string }>;
+  return rows.map((r) => r.project_id);
+}
+
 export function listSteps(workflow_id: string): WorkflowStepRow[] {
   const rows = db
     .prepare("SELECT * FROM workflow_steps WHERE workflow_id=? ORDER BY step_index")

@@ -31,6 +31,11 @@
 }
 .bclaude--v2 .v2-qbtn:hover:not(:disabled) { background: var(--row-hover); }
 .bclaude--v2 .v2-qbtn:disabled { color: var(--fg-muted); cursor: not-allowed; }
+.v2-bureau__proj { display: inline-flex; align-items: center; gap: 8px; font-size: 13px; color: var(--fg-2); }
+.bclaude--v2 .v2-bureau__proj select {
+  height: 30px; max-width: 220px; padding: 0 8px; border: 1px solid var(--border-strong); border-radius: 6px;
+  background: var(--surface); color: var(--fg); font: 400 13px/1 var(--sans);
+}
 
 /* ── Scène ───────────────────────────────────────────────────────────────── */
 .v2-office {
@@ -47,17 +52,29 @@
 }
 .bclaude--v2 .v2-otag[aria-pressed="true"] { outline: 2px solid var(--ai); outline-offset: 1px; }
 .v2-otag[data-status="unknown"] { opacity: .75; }
+/* Plaque à droite du nom : projet du travail réel de l'IA (vue « Tous »), ou « au repos ». */
+.v2-oproj {
+  position: absolute; top: 50%; left: calc(100% + 4px); transform: translateY(-50%); pointer-events: none;
+  font: 500 max(11px, .92em)/1 var(--sans); color: var(--fg-2); background: var(--surface); border: 1px solid var(--border-strong);
+  padding: .2em .45em .28em; border-radius: 4px; white-space: nowrap; max-width: 9em; overflow: hidden; text-overflow: ellipsis;
+}
+/* Petite scène : la plaque passerait sous les bulles ; le projet est dit dans « Qui fait quoi ». */
+@container (max-width: 699px) { .v2-oproj { display: none; } }
 .bclaude--v2 .v2-otag--you { background: #B5512F; box-shadow: none; color: #fff; }
 .bclaude--v2 .v2-obub {
-  position: absolute; transform: translate(-50%, calc(-100% - .6em)); font: 500 1em/1 var(--mono); color: #2A2320;
-  background: #FFFDF8; border: 1.5px solid #2A2320; padding: .33em .58em .42em; border-radius: 4px; white-space: nowrap;
+  position: absolute; font: 500 1em/1 var(--mono); color: var(--fg);
+  background: var(--surface); border: 1.5px solid var(--fg); padding: .33em .58em .42em; border-radius: 4px; white-space: nowrap;
 }
 .v2-obub::after {
   content: ""; position: absolute; left: 50%; bottom: -5px; width: 7px; height: 7px; background: inherit;
-  border-right: 1.5px solid #2A2320; border-bottom: 1.5px solid #2A2320; transform: translateX(-50%) rotate(45deg);
+  border-right: 1.5px solid var(--fg); border-bottom: 1.5px solid var(--fg); transform: translateX(-50%) rotate(45deg);
 }
-.bclaude--v2 .v2-obub--wait { background: #B5512F; color: #fff; border-color: #6E2C17; }
-.bclaude--v2 .v2-obub--wait::after { border-color: #6E2C17; }
+.v2-obub--more { transform: translate(-50%, -50%); }
+.v2-obub--more::after { content: none; }
+.v2-obub__ic { display: inline-block; width: 9px; height: 9px; margin-right: .4em; vertical-align: -.05em; }
+.v2-obub__ic svg { display: block; width: 100%; height: 100%; }
+.bclaude--v2 .v2-obub--wait { background: var(--primary); color: var(--primary-fg); border-color: var(--primary-hover); }
+.bclaude--v2 .v2-obub--wait::after { border-color: var(--primary-hover); }
 .v2-office-note { font-size: 12px; color: var(--fg-muted); margin: 10px 2px 0; display: flex; gap: 16px; align-items: center; }
 .v2-office-note > svg { width: 14px; height: 14px; flex: none; }
 .v2-office-note .v2-link { margin-left: auto; font-weight: 400; }
@@ -74,6 +91,8 @@
 .v2-roster__head h2 { margin: 0; font: 600 15px/1.3 var(--sans); }
 .v2-roster__head span { font-size: 12px; color: var(--fg-muted); }
 .v2-roster__empty, .v2-roster__note { margin: 0; padding: 10px 16px; font-size: 12.5px; color: var(--fg-muted); border-top: 1px solid var(--border); }
+.v2-roster__scope b { font-weight: 500; color: var(--fg); }
+.v2-roster__scope .v2-link { display: flex; margin-top: 4px; }
 .v2-roster__group h3 { margin: 0; padding: 12px 16px 6px; border-top: 1px solid var(--border); font: 600 12px/1.3 var(--sans); color: var(--fg-muted); }
 .v2-roster__group h3 + .v2-rrow-wrap .v2-rrow, .v2-roster__group h3 + .v2-roster__note { border-top: 0; }
 .bclaude--v2 .v2-rrow {
@@ -88,6 +107,7 @@
 .v2-rrow b { font-weight: 600; font-size: 13px; display: flex; gap: 8px; align-items: baseline; }
 .v2-rrow b span { font-weight: 400; color: var(--fg-muted); font-size: 12px; }
 .v2-rrow__line { font-size: 12.5px; color: var(--fg-2); line-height: 1.4; }
+.v2-rrow__now { font-size: 12px; color: var(--fg-muted); line-height: 1.4; }
 .v2-rrow--waiting .v2-rrow__line { color: var(--primary); font-weight: 500; }
 .v2-rrow--cooldown .v2-rrow__line, .v2-rrow--unknown .v2-rrow__line { color: var(--fg-muted); }
 .bclaude--v2 .v2-rrow__inbox { margin: -4px 0 0; padding: 0 16px 10px 54px; font-size: 12.5px; }
@@ -134,6 +154,8 @@
 @media (max-width: 900px) {
   .v2-bureau__wrap, .v2-bureau--list .v2-bureau__wrap { grid-template-columns: minmax(0, 1fr); padding: 4px 12px 12px; }
   .v2-bureau > .v2-bureau__actions { padding: 8px 12px 4px; }
+  .v2-bureau__proj { flex: 1 1 100%; }
+  .bclaude--v2 .v2-bureau__proj select { min-height: 44px; flex: 1; max-width: none; }
   .bclaude--v2 .v2-seg button, .bclaude--v2 .v2-qbtn, .bclaude--v2 .v2-rrow, .bclaude--v2 .v2-focus__btns .v2-btn,
   .bclaude--v2 .v2-link, .bclaude--v2 .v2-chip, .bclaude--v2 .v2-av-ed__btns .v2-btn { min-height: 44px; }
   .bclaude--v2 .v2-swatch { width: 44px; height: 44px; }

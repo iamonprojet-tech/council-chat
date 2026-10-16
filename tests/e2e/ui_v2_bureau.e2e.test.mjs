@@ -4,7 +4,7 @@
 import { strict as assert } from "node:assert";
 import { describe, it } from "node:test";
 
-import { setupLab, goBureau, openBureau, startDebate, tag, row, canvasShot } from "./ui_v2_bureau_lab.mjs";
+import { setupLab, goBureau, openBureau, startDebate, tag, row, canvasShot, SCENARIO } from "./ui_v2_bureau_lab.mjs";
 
 setupLab(8898);
 
@@ -76,8 +76,10 @@ describe("interface v2 — Le bureau", () => {
       box.socket.send(JSON.stringify({ type: "message.done", messageId: "m-codex", status: "done" }));
       box.socket.send(JSON.stringify({ type: "turn.complete", conversationId: "conv-debat" }));
       await tag(page, "codex").and(page.locator("[data-status='idle']")).waitFor();
-      assert.equal(await bubble(), "aucune tâche suivie");
-      assert.match(await row(page, "codex").innerText(), /à son poste[\s\S]*Aucune tâche suivie : connectée, prête pour une demande/);
+      // Au repos : la bulle « tour 2 » s'efface et rien ne la remplace (point de contrôle 1) ; « au repos » est écrit à côté du nom (D4).
+      await page.waitForFunction(() => document.querySelector('.v2-otag[data-agent="codex"]').parentElement.previousElementSibling.hidden, null, { timeout: 2_500 });
+      assert.equal(await page.locator(".v2-otag-at:has([data-agent='codex']) .v2-oproj").textContent(), "au repos");
+      assert.match(await row(page, "codex").innerText(), /à son poste[\s\S]*Au repos, prête pour une demande/);
       await page.waitForFunction((pos) => {
         const el = document.querySelector('.v2-otag[data-agent="codex"]');
         return el !== null && `${el.parentElement.style.left} ${el.parentElement.style.top}` === pos;
@@ -124,6 +126,9 @@ describe("interface v2 — Le bureau", () => {
       startDebate(box);
       await tag(page, "codex").and(page.locator("[data-status='meeting']")).waitFor();
       assert.ok(await tag(page, "codex").evaluate((el) => parseFloat(el.parentElement.style.top) < 30), "saut direct, sans marche");
+      // Bulle d'action instantanée, sans fondu (Bureau v3).
+      box.socket.send(JSON.stringify(SCENARIO[0][0]));
+      await page.waitForFunction(() => { const b = document.querySelector('.v2-otag[data-agent="claude"]').parentElement.previousElementSibling; return b.textContent.endsWith("lit devis-perrin.pdf") && b.style.opacity === "1"; }, null, { timeout: 1_000 });
       assert.deepEqual(errors, []);
     } finally {
       await ctx.close();
