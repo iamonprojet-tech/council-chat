@@ -81,3 +81,8 @@ test("postes : les plus anciens d'abord, poste gardé tant qu'il reste libre, le
   assert.deepEqual([...seatInterns([i("b", 2)], [0, 1], next.seats).seats], [["b", 0]]);
   assert.deepEqual(seatInterns([], [0], next.seats), { seats: new Map(), more: 0 });
 });
+
+test("stagiaire d'un run piloté : le run agentique parent est gardé (vue d'un projet)", () => {
+  const s = play([hook("PreToolUse", "Task", "t1", { runId: "agentic-cli", parentRunId: "r1" }), hook("PreToolUse", "Task", "t2")]);
+  assert.deepEqual(Object.values(s).map((i) => i.parent), ["r1", undefined]);
+});

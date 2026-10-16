@@ -16,10 +16,10 @@ import { avatarFigure, avatarPortrait, loadAvatar, randomAvatar, saveAvatar, HAI
 import { CHEF_SPOT, DESKS, SEASON_LABEL, assignSpots, deskSpot, isWalking, moveTo, pct, poseAt, seasonOf, spriteBox, SCENE_H, SCENE_W, type Motion, type Place, type Spot } from "../../lib/office_scene.ts";
 import { drawScene, pixelScale, sceneCache, sceneFps, type DrawAgent, type MakeLayer, type SceneCache, type SceneConfig } from "../../lib/office_draw.ts";
 import {
-  EMPTY_LIVE, deriveBureau, liveMessages, missingRuns, parseAgentic, parseAgenticOne, parseConnectors, parseDay, parseEngine, parseQuotas, parseWorkflows, recentConversations, reduceLive,
-  type AgentView, type BureauView, type Sources, type Task,
+  EMPTY_LIVE, deriveBureau, liveMessages, missingRuns, parseAgentic, parseAgenticOne, parseConnectors, parseConvProjects, parseDay, parseEngine, parseProjects, parseQuotas, parseWorkflows,
+  recentConversations, reduceLive, type AgentView, type BureauView, type ProjectLite, type Sources, type Task,
 } from "../../lib/bureau_state.ts";
-import { EMPTY_BUREAU_LIVE, actionIcon, actionText, currentAction, latestAction, movesAction, nextChange, nextStale, parseBureauActions, reduceBureauLive, shownAction, waitingRuns, VERBS, type BureauLive, type LiveAction } from "../../lib/bureau_live.ts";
+import { EMPTY_BUREAU_LIVE, actionIcon, actionText, currentAction, latestAction, movesAction, nextChange, nextStale, parseBureauActions, reduceBureauLive, runIn, shownAction, taskRuns, waitingRuns, VERBS, type BureauLive, type LiveAction } from "../../lib/bureau_live.ts";
 import { HIDDEN_BUBBLE, bubbleBusy, bubbleFloor, bubbleText, bubbleTo, clampRect, resolveBubbleOverlaps, stepBubble, type BubbleContent, type Rect } from "../../lib/bureau_bubbles.ts";
 import { ICONS } from "../../lib/bureau_icons.ts";
 import { internEnds, reduceInterns, seatInterns, subtasks, type Interns } from "../../lib/bureau_interns.ts";
@@ -34,6 +34,7 @@ const QUOTAS_MS = 60_000;
 const PAUSE_KEY = "boby.bureau.paused";
 const EVENTS_KEY = "boby.bureau.events";
 const VIEW_KEY = "boby.bureau.view";
+const PROJECT_KEY = "boby.bureau.project";
 
 const PLACE_LABEL: Record<Place, string> = { desk: "à son poste", meeting: "salle de réunion", waiting: "à votre porte", kitchen: "cuisine" };
 
@@ -73,7 +74,10 @@ function useDarkShell(ref: React.RefObject<HTMLElement | null>): boolean {
 const settle = <T,>(p: Promise<unknown>, parse: (r: unknown) => T | null): Promise<T | null> => p.then(parse, () => null);
 
 /** Vraies données : relues à chaque événement qui les touche, en filet toutes les 30 s (quotas : 60 s). */
-function useBureauData(connectorList: ConnectorInfo[]): { view: BureauView; reload: () => void; actions: Map<string, LiveAction>; doingNow: Map<string, LiveAction>; interns: Interns } {
+/** `chosen` : projet choisi (`null` : tous) ; un projet qui n'existe plus revient à « Tous ». */
+function useBureauData(connectorList: ConnectorInfo[], chosen: string | null): {
+  view: BureauView; reload: () => void; actions: Map<string, LiveAction>; doingNow: Map<string, LiveAction>; interns: Interns; projects: ProjectLite[] | null; project: string | null;
+} {
   const [live, dispatch] = useReducer((s: typeof EMPTY_LIVE, e: Parameters<typeof reduceLive>[1]) => reduceLive(s, e, Date.now()), EMPTY_LIVE);
   // Action en cours de chaque IA : appliquée dès l'événement, sans attendre la scène.
   // `bureau.replay` : action relue de l'instantané du serveur, rejouée à sa date d'origine.
@@ -84,7 +88,8 @@ function useBureauData(connectorList: ConnectorInfo[]): { view: BureauView; relo
     (e.type === "bureau.replay" ? reduceInterns(s, e.event, e.at) : reduceInterns(s, e, Date.now())), {});
   // Début de la dernière relecture complète : une action plus récente l'emporte sur l'état relu.
   const [polledAt, setPolledAt] = useState(0);
-  const [snap, setSnap] = useState<Omit<Sources, "live" | "now" | "connectors">>({ agentic: null, engine: null, workflows: null, day: null, quotas: null });
+  const [snap, setSnap] = useState<Omit<Sources, "live" | "now" | "connectors" | "project">>({ agentic: null, engine: null, workflows: null, day: null, quotas: null, convProjects: null });
+  const [projects, setProjects] = useState<ProjectLite[] | null>(null);
   // Connecteurs : ceux que l'application tient déjà à jour (événements de pause compris). Les relire
   // ici toutes les 8 s relancerait les sondes de santé des CLI à chaque fois.
   const connectors = useMemo(() => parseConnectors({ connectors: connectorList }), [connectorList]);
@@ -158,11 +163,13 @@ function useBureauData(connectorList: ConnectorInfo[]): { view: BureauView; relo
     const load = async (): Promise<void> => {
       const seq = ++started;
       const asked = Date.now();
-      const [agentic, engine, workflows, day] = await Promise.all([
+      const [agentic, engine, workflows, day, convProjects, projectList] = await Promise.all([
         // Seuls les runs actifs comptent : filtrés côté serveur, aucun n'est caché par l'historique.
         Promise.all([settle(api.bureau.agenticRuns("running"), parseAgentic), settle(api.bureau.agenticRuns("needs_confirm"), parseAgentic)])
           .then(([a, b]) => (a && b ? [...a, ...b] : null)),
         settle(api.bureau.engineRuns(), parseEngine), settle(api.bureau.workflows(), parseWorkflows), settle(api.day(), parseDay),
+        // Projet des discussions (conversation rattachée) et projets proposés au choix.
+        settle(api.listConversations("active"), parseConvProjects), settle(api.listProjects(), parseProjects),
       ]);
       // Une mission qui vérifie ou livre garde l'IA de son run agentique, même terminé.
       const linkedRuns = [];
@@ -173,8 +180,9 @@ function useBureauData(connectorList: ConnectorInfo[]): { view: BureauView; relo
       // Une lecture qui échoue garde la dernière valeur connue de sa source.
       setSnap((s) => ({
         ...s, agentic: runs ?? s.agentic, engine: engine ?? s.engine,
-        workflows: workflows ?? s.workflows, day: day ?? s.day,
+        workflows: workflows ?? s.workflows, day: day ?? s.day, convProjects: convProjects ?? s.convProjects,
       }));
+      if (projectList) setProjects(projectList);
       if (runs && engine && workflows && day) setPolledAt(asked);
       setNow(Date.now());
     };
@@ -212,15 +220,22 @@ function useBureauData(connectorList: ConnectorInfo[]): { view: BureauView; relo
     const t = setTimeout(() => setNow(Date.now()), wait + 10);
     return () => clearTimeout(t);
   }, [acts, now]);
-  const view = useMemo(() => deriveBureau({ ...snap, connectors, live, now }), [snap, connectors, live, now]);
+  const project = chosen !== null && (projects === null || projects.some((p) => p.id === chosen)) ? chosen : null;
+  // Filtre sur les données déjà lues : changer de projet ne relit rien.
+  const view = useMemo(() => deriveBureau({ ...snap, connectors, live, now, project }), [snap, connectors, live, now, project]);
+  // Vue d'un projet : seule une action née d'un run de ce projet (ou du run qu'il pilote) s'y montre.
+  const runsOf = useMemo(() => new Map(view.agents.map((a) => [a.key, taskRuns(a.tasks, snap.engine)])), [view, snap.engine]);
+  const inView = (key: string, run: string, parent: string | undefined): boolean => project === null || runIn(run, parent, runsOf.get(key) ?? []);
   // Bulles : au rythme de 1,5 s par IA ; « Qui fait quoi » : l'action réelle, tout de suite.
   const shown = (of: typeof currentAction): Map<string, LiveAction> => new Map(view.agents.flatMap((a) => {
     const act = shownAction(of(acts, a.key, now), { status: a.status, waitingRuns: waitingRuns(a.tasks, snap.engine) }, polledAt);
-    return act ? [[a.key, act] as const] : [];
+    return act && inView(a.key, act.run, act.parent) ? [[a.key, act] as const] : [];
   }));
   const actions = useMemo(() => shown(currentAction), [view, acts, now, polledAt, snap.engine]);
   const doingNow = useMemo(() => shown(latestAction), [view, acts, now, polledAt, snap.engine]);
-  return { view, reload: () => setTick((n) => n + 1), actions, doingNow, interns };
+  const shownInterns = useMemo(() => (project === null ? interns
+    : Object.fromEntries(Object.entries(interns).filter(([key, i]) => inView(i.agent, key.split("\n")[0], i.parent)))), [interns, runsOf, project]);
+  return { view, reload: () => setTick((n) => n + 1), actions, doingNow, interns: shownInterns, projects, project };
 }
 
 function PixelSvg({ grid, w, h }: { grid: Grid; w: number; h: number }): React.ReactElement {
@@ -256,6 +271,9 @@ interface SceneProps {
   selected: string | null;
   onSelect: (key: string) => void;
   onChef: () => void;
+  /** Projet choisi (`null` : tous) ; noms des projets connus. */
+  project: string | null;
+  projectNames: ReadonlyMap<string, string>;
 }
 
 const makeLayer: MakeLayer = (w, h) => {
@@ -267,6 +285,13 @@ const makeLayer: MakeLayer = (w, h) => {
 function sceneLabel(a: AgentView): string {
   return `${a.name}, ${PLACE_LABEL[a.place]} : ${a.line}`;
 }
+
+/** Projets d'une IA d'après ses travaux réels, dans l'ordre. */
+const projectsOf = (a: AgentView): string[] => [...new Set(a.tasks.flatMap((t) => t.projects ?? []))];
+/** Nom d'un projet ; inconnu s'il n'est pas (ou plus) dans la liste des projets actifs. */
+const projectName = (names: ReadonlyMap<string, string>, id: string): string => names.get(id) ?? "projet inconnu";
+/** Plaque d'îlot (vue « Tous ») : le premier projet de l'IA, « +n » pour les autres. */
+const plaque = (names: ReadonlyMap<string, string>, ids: string[]): string => `${projectName(names, ids[0])}${ids.length > 1 ? ` +${ids.length - 1}` : ""}`;
 
 const subtasksText = (n: number): string => `${n} sous-tâche${n > 1 ? "s" : ""} en cours`;
 /** Bulle d'un stagiaire : verbe fixe de la liste fermée, jamais le texte de la sous-tâche. */
@@ -341,8 +366,12 @@ function OfficeScene(props: SceneProps): React.ReactElement {
   internsAt.current = interns;
   const counts = subtasks(props.interns);
 
-  // Places : recalculées à chaque nouvel état ; un changement de place lance la marche.
+  // Places : recalculées à chaque nouvel état ; un changement de place lance la marche,
+  // sauf au changement de projet : la vue change d'un coup, sans marche.
+  const shownProject = useRef(props.project);
   useEffect(() => {
+    const jump = shownProject.current !== latest.current.project;
+    shownProject.current = latest.current.project;
     const list = onScene.map((a) => ({ key: a.look as LookKey, place: a.place }));
     const spots = assignSpots(list, prevPlaces.current);
     const t = performance.now();
@@ -350,7 +379,7 @@ function OfficeScene(props: SceneProps): React.ReactElement {
     const places = new Map<LookKey, { place: Place; spot: Spot }>();
     for (const { key, place } of list) {
       const spot = spots.get(key) as Spot;
-      next.set(key, moveTo(motions.current.get(key), spot, t, !latest.current.frozen));
+      next.set(key, moveTo(motions.current.get(key), spot, t, !latest.current.frozen && !jump));
       places.set(key, { place, spot });
     }
     motions.current = next;
@@ -528,13 +557,14 @@ function OfficeScene(props: SceneProps): React.ReactElement {
                 type="button"
                 className="v2-otag"
                 aria-pressed={props.selected === a.key}
-                aria-label={sceneLabel(a)}
+                aria-label={sceneLabel(a) + (props.project === null && projectsOf(a).length ? `, projet ${projectsOf(a).map((id) => projectName(props.projectNames, id)).join(", ")}` : "")}
                 data-agent={a.key}
                 data-status={a.status}
                 onClick={() => props.onSelect(a.key)}
               >
                 {a.name}
               </button>
+              {props.project === null && projectsOf(a).length > 0 && <span className="v2-oproj" aria-hidden="true">{plaque(props.projectNames, projectsOf(a))}</span>}
             </span>
           </span>
         ))}
@@ -556,11 +586,13 @@ function OfficeScene(props: SceneProps): React.ReactElement {
 
 interface TaskBlockProps {
   task: Task;
+  /** Vue « Tous » : noms des projets, pour dire celui du travail ; `null` dans la vue d'un projet. */
+  projectNames: ReadonlyMap<string, string> | null;
   onOpen: (t: DayTarget) => void;
   onCancelled: () => void;
 }
 
-function TaskBlock({ task, onOpen, onCancelled }: TaskBlockProps): React.ReactElement {
+function TaskBlock({ task, projectNames, onOpen, onCancelled }: TaskBlockProps): React.ReactElement {
   const [confirm, setConfirm] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const stop = async (): Promise<void> => {
@@ -582,6 +614,7 @@ function TaskBlock({ task, onOpen, onCancelled }: TaskBlockProps): React.ReactEl
       )}
       <div className="v2-focus__meta">
         <span>{task.status.charAt(0).toUpperCase() + task.status.slice(1)}</span>
+        {projectNames && task.projects?.length ? <span>{task.projects.length > 1 ? "Projets" : "Projet"} {task.projects.map((id) => projectName(projectNames, id)).join(", ")}</span> : null}
         {task.detail && <span>{task.detail}</span>}
         {task.costUsd !== null && <span>Coût de la tâche <b className="num">{formatUsd(task.costUsd)}</b>{task.costEstimated && " (estimé)"}</span>}
       </div>
@@ -603,6 +636,7 @@ function TaskBlock({ task, onOpen, onCancelled }: TaskBlockProps): React.ReactEl
 
 interface RosterProps {
   view: BureauView;
+  projectNames: ReadonlyMap<string, string> | null;
   actions: Map<string, LiveAction>;
   subtasks: Map<string, number>;
   selected: string | null;
@@ -649,7 +683,7 @@ function Roster(props: RosterProps): React.ReactElement {
                 {props.subtasks.has(a.key) && <span className="v2-rrow__now">{subtasksText(props.subtasks.get(a.key) as number)}</span>}
               </span>
             </button>
-            {open && a.tasks.map((t) => <TaskBlock key={t.id} task={t} onOpen={props.onOpen} onCancelled={props.onChanged} />)}
+            {open && a.tasks.map((t) => <TaskBlock key={t.id} task={t} projectNames={props.projectNames} onOpen={props.onOpen} onCancelled={props.onChanged} />)}
             {open && a.tasks.length === 0 && <p className="v2-focus v2-focus__none">Aucune tâche en cours.</p>}
             {a.status === "waiting" && <button type="button" className="v2-link v2-rrow__inbox" onClick={props.onInbox}>Voir dans À valider</button>}
           </div>
@@ -665,7 +699,7 @@ function Roster(props: RosterProps): React.ReactElement {
                 <button type="button" className="v2-rrow v2-rrow--task" aria-expanded={open} onClick={() => props.onSelect(t.id)}>
                   <span className="v2-rrow__txt"><b>{t.title}<span>{t.status}</span></b></span>
                 </button>
-                {open && <TaskBlock task={t} onOpen={props.onOpen} onCancelled={props.onChanged} />}
+                {open && <TaskBlock task={t} projectNames={props.projectNames} onOpen={props.onOpen} onCancelled={props.onChanged} />}
               </div>
             );
           })}
@@ -751,7 +785,10 @@ export interface BureauProps {
 
 export default function Bureau({ connectors, onOpen, onInbox }: BureauProps): React.ReactElement {
   const root = useRef<HTMLDivElement>(null);
-  const { view, reload, actions: doing, doingNow, interns } = useBureauData(connectors);
+  const [chosenProject, setChosenProject] = useState(() => readPref(PROJECT_KEY) || null);
+  const { view, reload, actions: doing, doingNow, interns, projects, project } = useBureauData(connectors, chosenProject);
+  const projectNames = useMemo(() => new Map((projects ?? []).map((p) => [p.id, p.name])), [projects]);
+  const pickProject = (id: string): void => { setChosenProject(id || null); writePref(PROJECT_KEY, id); };
   const narrow = useMedia("(max-width: 900px)");
   const reduced = useMedia("(prefers-reduced-motion: reduce)");
   const night = useDarkShell(root);
@@ -776,6 +813,13 @@ export default function Bureau({ connectors, onOpen, onInbox }: BureauProps): Re
 
   const actions = (
     <div className="v2-bureau__actions">
+      <label className="v2-bureau__proj">
+        <span>Projet</span>
+        <select value={project ?? ""} onChange={(e) => pickProject(e.target.value)}>
+          <option value="">Tous les projets</option>
+          {(projects ?? []).map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}
+        </select>
+      </label>
       <div className="v2-seg" role="group" aria-label="Affichage du bureau">
         <button type="button" aria-pressed={mode === "scene"} onClick={() => choose("scene")}><LayoutGrid aria-hidden="true" />Scène</button>
         <button type="button" aria-pressed={mode === "list"} onClick={() => choose("list")}><List aria-hidden="true" />Liste</button>
@@ -814,6 +858,8 @@ export default function Bureau({ connectors, onOpen, onInbox }: BureauProps): Re
               selected={selected}
               onSelect={pick}
               onChef={() => setEditing(true)}
+              project={project}
+              projectNames={projectNames}
             />
             <p className="v2-office-note">
               <Info aria-hidden="true" />
@@ -822,7 +868,7 @@ export default function Bureau({ connectors, onOpen, onInbox }: BureauProps): Re
             </p>
           </div>
         )}
-        <Roster view={view} actions={doingNow} subtasks={subtasks(interns)} selected={selected} onSelect={pick} onOpen={onOpen} onInbox={onInbox} onChanged={reload} />
+        <Roster view={view} projectNames={project === null ? projectNames : null} actions={doingNow} subtasks={subtasks(interns)} selected={selected} onSelect={pick} onOpen={onOpen} onInbox={onInbox} onChanged={reload} />
       </div>
       {mode === "list" && (
         <p className="v2-office-note v2-office-note--list">

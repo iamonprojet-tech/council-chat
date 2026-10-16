@@ -205,6 +205,14 @@ export function shownAction(a: LiveAction | null, agent: { status: string; waiti
   return resumed && a.at > polledAt ? a : null;
 }
 
+/** Runs agentiques des tâches (le sien, ou celui que pilote la mission) : où une action du projet peut naître. */
+export const taskRuns = (tasks: Task[], engine: EngineLite[] | null): string[] => tasks.flatMap((t) => {
+  const run = t.surface === "agentic" ? t.id.slice("agentic:".length) : t.surface === "engine" ? engine?.find((r) => `engine:${r.id}` === t.id)?.agenticRunId : null;
+  return run ? [run] : [];
+});
+/** Le run (ou le run qu'il pilote) fait partie de `runs`. */
+export const runIn = (run: string, parent: string | undefined, runs: string[]): boolean => runs.includes(run) || (parent !== undefined && runs.includes(parent));
+
 /** Runs qui attendent votre accord : tâche autonome, ou run piloté par une mission. */
 export const waitingRuns = (tasks: Task[], engine: EngineLite[] | null): string[] => tasks.filter((t) => t.status === "attend votre accord").map((t) =>
   (t.surface === "agentic" ? t.id.slice("agentic:".length) : engine?.find((r) => `engine:${r.id}` === t.id)?.agenticRunId ?? ""));

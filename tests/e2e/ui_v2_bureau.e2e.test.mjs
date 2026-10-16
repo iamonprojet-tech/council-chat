@@ -78,7 +78,7 @@ describe("interface v2 — Le bureau", () => {
       await tag(page, "codex").and(page.locator("[data-status='idle']")).waitFor();
       // Au repos : la bulle « tour 2 » s'efface et rien ne la remplace (point de contrôle 1).
       await page.waitForFunction(() => document.querySelector('.v2-otag[data-agent="codex"]').parentElement.previousElementSibling.hidden, null, { timeout: 2_500 });
-      assert.match(await row(page, "codex").innerText(), /à son poste[\s\S]*Aucune tâche suivie : connectée, prête pour une demande/);
+      assert.match(await row(page, "codex").innerText(), /à son poste[\s\S]*Au repos : aucune tâche suivie, prête pour une demande/);
       await page.waitForFunction((pos) => {
         const el = document.querySelector('.v2-otag[data-agent="codex"]');
         return el !== null && `${el.parentElement.style.left} ${el.parentElement.style.top}` === pos;

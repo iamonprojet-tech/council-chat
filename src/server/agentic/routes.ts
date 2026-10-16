@@ -46,7 +46,7 @@ import { confirmActionSha256, decideConfirm, getPendingConfirm, isConfirmReissua
 import { normalizeApprovalDecision } from "../approval_decision.ts";
 import { bindRunToolResults } from "./tool_result_store.ts";
 import { abortActiveRun, isRunActive } from "./active_runs.ts";
-import { insertAuditEvent } from "../db.ts";
+import { getConversation, insertAuditEvent } from "../db.ts";
 import { waitAtMost, type StopReport } from "../stop_report.ts";
 import { decisionEffectState } from "../effect_log.ts";
 
@@ -96,6 +96,8 @@ function toSummary(r: AgenticRunRow): Record<string, unknown> {
   return {
     id: r.id,
     conversation_id: r.conversation_id,
+    // Projet de la conversation du run (le Bureau par projet) ; null hors projet.
+    project_id: getConversation(r.conversation_id)?.project_id ?? null,
     goal: r.goal,
     model: r.model,
     agent_ids: r.agent_ids,

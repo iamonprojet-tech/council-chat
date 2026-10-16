@@ -39,6 +39,8 @@ export interface Task {
   cancelId: string | null;
   /** Dernières nouvelles (ms), si la source les date. */
   at: number | null;
+  /** Projets du travail d'après le serveur ; vide : sans projet connu. */
+  projects?: string[];
 }
 
 export interface AgentView {
@@ -101,6 +103,8 @@ export function parseConnectors(res: unknown): ConnectorLite[] | null {
 
 /** `agent_ids` du serveur : IA du registre qui font le travail (vide : sans IA identifiée). */
 const agentIds = (v: unknown): string[] => (Array.isArray(v) ? v.filter(isStr) : []);
+/** Projet du serveur, seulement s'il est donné. */
+const projectOf = (v: unknown): { projectId?: string } => (isStr(v) && v ? { projectId: v } : {});
 
 const time = (v: unknown): number | null => {
   const t = isStr(v) ? Date.parse(v) : NaN;
@@ -112,7 +116,7 @@ export type Cost = ReturnType<typeof measuredCost>;
 /** Champs de coût d'une tâche du bureau. */
 const taskCost = (c: Cost | undefined): Pick<Task, "costUsd" | "costEstimated"> => (c ? { costUsd: c.usd, costEstimated: c.estimated } : { costUsd: null });
 
-export interface AgenticLite { id: string; goal: string; model: string; status: string; iterations: number; toolCalls: number; updatedAt: number | null; cost?: Cost; agentIds: string[] }
+export interface AgenticLite { id: string; goal: string; model: string; status: string; iterations: number; toolCalls: number; updatedAt: number | null; cost?: Cost; agentIds: string[]; projectId?: string }
 export function parseAgentic(res: unknown): AgenticLite[] | null {
   const rows = list(res, "runs");
   if (!rows) return null;
@@ -120,7 +124,7 @@ export function parseAgentic(res: unknown): AgenticLite[] | null {
     id: r.id as string, goal: isStr(r.goal) ? r.goal : "", model: isStr(r.model) ? r.model : "", status: r.status as string,
     iterations: isNum(r.iterations) ? r.iterations : 0, toolCalls: isNum(r.tool_calls) ? r.tool_calls : 0, updatedAt: time(r.updated_at),
     cost: measuredCost(r.cost_usd, r.cost_kind),
-    agentIds: agentIds(r.agent_ids),
+    agentIds: agentIds(r.agent_ids), ...projectOf(r.project_id),
   }));
 }
 
@@ -137,7 +141,7 @@ export function missingRuns(engine: EngineLite[] | null, agentic: AgenticLite[] 
   return (engine ?? []).filter((r) => ACTIVE_ENGINE.has(r.status) && r.agenticRunId !== null && !have.has(r.agenticRunId)).map((r) => r.agenticRunId as string);
 }
 
-export interface EngineLite { id: string; goal: string; status: string; phase: string | null; agenticRunId: string | null; updatedAt: number | null; cost?: Cost; agentIds: string[] }
+export interface EngineLite { id: string; goal: string; status: string; phase: string | null; agenticRunId: string | null; updatedAt: number | null; cost?: Cost; agentIds: string[]; projectId?: string }
 export function parseEngine(res: unknown): EngineLite[] | null {
   const rows = list(res, "runs");
   if (!rows) return null;
@@ -145,11 +149,11 @@ export function parseEngine(res: unknown): EngineLite[] | null {
     id: r.id as string, goal: isStr(r.goal) ? r.goal : "", status: r.status as string,
     phase: isStr(r.phase) ? r.phase : null, agenticRunId: isStr(r.agentic_run_id) ? r.agentic_run_id : null, updatedAt: time(r.updated_at),
     cost: measuredCost(r.cost_usd, r.cost_kind),
-    agentIds: agentIds(r.agent_ids),
+    agentIds: agentIds(r.agent_ids), ...projectOf(r.project_id),
   }));
 }
 
-export interface WorkflowLite { id: string; title: string; status: string; steps: string[]; current: number; cost?: Cost; agentIds: string[] }
+export interface WorkflowLite { id: string; title: string; status: string; steps: string[]; current: number; cost?: Cost; agentIds: string[]; projectIds?: string[] }
 export function parseWorkflows(res: unknown): WorkflowLite[] | null {
   const rows = list(res, "workflows");
   if (!rows) return null;
@@ -162,7 +166,21 @@ export function parseWorkflows(res: unknown): WorkflowLite[] | null {
     // `cost_usd` vaut 0 tant que rien n'est mesuré : seule sa nature (`cost_kind`) le qualifie.
     cost: measuredCost(w.cost_usd, w.cost_kind),
     agentIds: agentIds(w.agent_ids),
+    ...(Array.isArray(w.project_ids) ? { projectIds: agentIds(w.project_ids) } : {}),
   }));
+}
+
+export interface ProjectLite { id: string; name: string }
+/** Projets actifs (`GET /api/projects`) pour le choix du projet. */
+export function parseProjects(res: unknown): ProjectLite[] | null {
+  const rows = list(res, "projects");
+  return rows ? rows.filter((p) => isStr(p.id) && isStr(p.name)).map((p) => ({ id: p.id as string, name: p.name as string })) : null;
+}
+
+/** Conversation → projet (`GET /api/conversations`), seulement pour celles rattachées à un projet. */
+export function parseConvProjects(res: unknown): Record<string, string> | null {
+  const rows = list(res, "conversations");
+  return rows ? Object.fromEntries(rows.filter((c) => isStr(c.id) && isStr(c.project_id)).map((c) => [c.id, c.project_id])) : null;
 }
 
 export interface DayLite { ids: string[]; total: number }
@@ -307,6 +325,10 @@ export interface Sources {
   quotas: QuotaLite[] | null;
   live: LiveState;
   now: number;
+  /** Projet choisi ; absent ou `null` : tous les projets. */
+  project?: string | null;
+  /** Conversation → projet, pour les discussions. */
+  convProjects?: Record<string, string> | null;
 }
 
 const PLACE_OF: Record<AgentStatus, Place> = { working: "desk", meeting: "meeting", waiting: "waiting", cooldown: "kitchen", idle: "desk", unknown: "desk" };
@@ -321,9 +343,13 @@ export function deriveBureau(src: Sources): BureauView {
   const waitingFor = new Set<string>();
   const unattributed: Task[] = [];
   const keyOf = (id: string): string => lookFor(id) ?? id;
+  const project = src.project ?? null;
+  // Vue d'un projet : seuls les travaux que le serveur rattache à ce projet comptent.
+  const inScope = (projects: string[]): boolean => project === null || projects.includes(project);
   // Un travail est posé chez chacune de ses IA (clé de personnage, sinon id du connecteur) ;
   // `waiting` : celles dont l'accord est attendu ; chez les autres, le travail est « en cours ».
   const add = (ids: string[], t: Task, waiting: string[]): void => {
+    if (!inScope(t.projects ?? [])) return;
     if (!ids.length) { unattributed.push(t); return; }
     const waits = new Set(waiting.map(keyOf));
     for (const key of new Set(ids.map(keyOf))) {
@@ -344,7 +370,7 @@ export function deriveBureau(src: Sources): BureauView {
     const waiting = r.status === "needs_confirm";
     add(r.agentIds, {
       id: `agentic:${r.id}`, surface: "agentic", title: r.goal || "Run agentique", status: waiting ? "attend votre accord" : "en cours",
-      target: { nav: "agentic-runs" }, steps: [], detail: steps(r), ...taskCost(r.cost), cancelId: null, at: r.updatedAt,
+      target: { nav: "agentic-runs" }, steps: [], detail: steps(r), ...taskCost(r.cost), cancelId: null, at: r.updatedAt, projects: r.projectId ? [r.projectId] : [],
     }, waiting ? r.agentIds : []);
   }
   // Missions : planificateurs, IA du run agentique et relecteurs, enregistrés par le serveur.
@@ -355,7 +381,7 @@ export function deriveBureau(src: Sources): BureauView {
     // Un run en pause : seule son IA attend l'accord, pas les planificateurs ni les relecteurs.
     add(r.agentIds, {
       id: `engine:${r.id}`, surface: "engine", title: r.goal || "Mission", status: waiting ? "attend votre accord" : "en cours",
-      target: { nav: "engine-runs" }, steps: engineSteps(r.phase), detail: run ? steps(run) : null, ...taskCost(r.cost), cancelId: null, at: at || null,
+      target: { nav: "engine-runs" }, steps: engineSteps(r.phase), detail: run ? steps(run) : null, ...taskCost(r.cost), cancelId: null, at: at || null, projects: r.projectId ? [r.projectId] : [],
     }, run && run.status === "needs_confirm" ? run.agentIds : waiting ? r.agentIds : []);
   }
   // Workflows : l'IA qui les a proposés, si connue (les étapes sont des outils).
@@ -367,15 +393,16 @@ export function deriveBureau(src: Sources): BureauView {
       // Seules les propositions en attente ont un écran (Propositions).
       target: w.status === "pending_approval" ? { nav: "proposals" } : null,
       steps: w.steps.map((label, i) => ({ label, state: i < w.current ? "done" : i === w.current ? "now" : "todo" })),
-      detail: null, ...taskCost(w.cost), cancelId: w.status === "paused" ? w.id : null, at: null,
+      detail: null, ...taskCost(w.cost), cancelId: w.status === "paused" ? w.id : null, at: null, projects: w.projectIds ?? [],
     }, w.status === "pending_approval" ? w.agentIds : []);
   }
 
   // Discussions vues sur le WebSocket.
   const meeting = new Map<string, { round: number; at: number; conv: string }>();
   const talking = new Map<string, { at: number; conv: string }>();
+  const convProject = (conv: string): string[] => (src.convProjects?.[conv] ? [src.convProjects[conv]] : []);
   for (const [conv, c] of Object.entries(live.convs)) {
-    if (now - c.at > FORGET_MS) continue;
+    if (now - c.at > FORGET_MS || !inScope(convProject(conv))) continue;
     const authors = Object.entries(c.authors);
     const many = authors.length > 1;
     for (const [author, sp] of authors) {
@@ -410,13 +437,14 @@ export function deriveBureau(src: Sources): BureauView {
       const conv = (meet ?? talk) as { conv: string };
       tasks.push({
         id: `discussion:${conv.conv}`, surface: "discussion", title: meet ? `Discussion, tour ${meet.round}` : "Répond dans une discussion",
-        status: "en cours", target: { nav: "chats", conversation_id: conv.conv }, steps: [], detail: null, costUsd: null, cancelId: null, at: null,
+        status: "en cours", target: { nav: "chats", conversation_id: conv.conv }, steps: [], detail: null, costUsd: null, cancelId: null, at: null, projects: convProject(conv.conv),
       });
     }
     const resumeAt = cooldown.length ? Math.max(...cooldown) : quota && quota.full ? quota.resetsAt : null;
     let status: AgentStatus;
     if (waitingFor.has(key)) status = "waiting";
-    else if (inCooldown) status = "cooldown";
+    // Vue d'un projet : une IA en pause sans travail de ce projet y reste au repos, à son poste.
+    else if (inCooldown && (project === null || tasks.length > 0)) status = "cooldown";
     else if (meet) status = "meeting";
     else if (tasks.length) status = "working";
     else if (!c.checked || !sourcesOk) status = "unknown";
@@ -450,9 +478,9 @@ export function deriveBureau(src: Sources): BureauView {
         break;
       }
       case "idle":
-        bubble = "aucune tâche suivie";
-        // Connectée et prête à recevoir une demande ; seules les tâches que boby suit sont connues.
-        line = "Aucune tâche suivie : connectée, prête pour une demande";
+        // Aucun travail réel : assise à son poste, écran éteint (décision D4) ; seules les tâches que boby suit sont connues.
+        bubble = "au repos";
+        line = project === null ? "Au repos : aucune tâche suivie, prête pour une demande" : "Au repos : aucun travail en cours dans ce projet";
         break;
       default:
         bubble = "état inconnu";
@@ -472,6 +500,7 @@ export function deriveBureau(src: Sources): BureauView {
   // plusieurs IA aussi), depuis le total non plafonné de « À valider » (sa liste s'arrête à 20).
   const shownWaiting = new Set([...agents.flatMap((a) => a.tasks), ...unattributed].filter((t) => t.status === "attend votre accord").map((t) => t.id)).size;
   const pendingTotal = src.day ? src.day.total : 0;
-  const pendingOther = Math.max(0, pendingTotal - shownWaiting);
+  // Les demandes à valider ne disent pas leur projet : comptées seulement dans « Tous ».
+  const pendingOther = project === null ? Math.max(0, pendingTotal - shownWaiting) : 0;
   return { known: src.connectors !== null, agents, offline: offline.filter((o) => !seen.has(o.id)), unattributed, pendingOther, pendingTotal };
 }

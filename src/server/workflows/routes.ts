@@ -10,6 +10,7 @@ import {
   updateWorkflow,
   expireOldProposals,
   rebindPausedWorkflowConfirm,
+  workflowProjectIds,
 } from "./store.ts";
 import { execute, cancel, workflowInFlight } from "./executor.ts";
 import { auditPath, appendAudit } from "./audit_log.ts";
@@ -334,7 +335,7 @@ export function registerWorkflowsRoutes(app: FastifyInstance): void {
     expireOldProposals();
     const q = req.query as { limit?: string };
     const limit = q.limit ? Math.max(1, Math.min(500, Number(q.limit) || 50)) : 50;
-    return reply.send({ ok: true, workflows: listWorkflows(userIdFromReq(req), limit) });
+    return reply.send({ ok: true, workflows: listWorkflows(userIdFromReq(req), limit).map((w) => ({ ...w, project_ids: workflowProjectIds(w) })) });
   });
 
   app.get("/api/workflows/:id", async (req: FastifyRequest, reply: FastifyReply) => {

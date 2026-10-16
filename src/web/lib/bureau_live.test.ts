@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { ACTION_STALE_MS, BUBBLE_GAP_MS, EMPTY_BUREAU_LIVE, VERBS, actionIcon, actionText, currentAction, latestAction, movesAction, nextChange, nextStale, parseBureauActions, reduceBureauLive, shownAction, waitingRuns, type BureauLive } from "./bureau_live.ts";
+import { ACTION_STALE_MS, BUBBLE_GAP_MS, EMPTY_BUREAU_LIVE, VERBS, actionIcon, actionText, currentAction, latestAction, movesAction, nextChange, nextStale, parseBureauActions, reduceBureauLive, runIn, shownAction, taskRuns, waitingRuns, type BureauLive } from "./bureau_live.ts";
 import type { EngineLite, Task } from "./bureau_state.ts";
 import { ICONS } from "./bureau_icons.ts";
 import type { ServerEvent } from "./types.ts";
@@ -155,4 +155,12 @@ test("actions déjà en cours (montage tardif, reconnexion) : rejouées à leur 
 test("course pendant la relecture : seuls les événements qui posent ou finissent une action priment", () => {
   for (const e of [hook("Read"), hook("Bash", { event: "Notification", decision: "deny" }), hook("Read", { event: "PostToolUse" }), state("working"), tool("x__y", "end")]) assert.equal(movesAction(e as ServerEvent), (e as { runId: string }).runId);
   for (const e of [hook("Read", { event: "Notification" }), { ...hook("Read", { event: "PostToolUse" }), agent: undefined }, { ...hook("Read"), agent: undefined }, { ...state("waiting_human"), agent: undefined }, { type: "message.thinking", messageId: "m" }]) assert.equal(movesAction(e as ServerEvent), null);
+});
+
+test("vue d'un projet : une action ne s'y montre que si son run (ou le run qu'il pilote) est un travail du projet", () => {
+  const task = (id: string, surface: string) => ({ id, surface, status: "en cours" }) as Task;
+  const runs = taskRuns([task("agentic:r1", "agentic"), task("engine:m1", "engine"), task("engine:m2", "engine"), task("workflow:w", "workflow"), task("discussion:c", "discussion")],
+    [{ id: "m1", agenticRunId: "child" }, { id: "m2", agenticRunId: null }] as EngineLite[]);
+  assert.deepEqual(runs, ["r1", "child"]);
+  assert.deepEqual([runIn("r1", undefined, runs), runIn("agentic-cli", "child", runs), runIn("chat-x", undefined, runs), runIn("chat-x", "autre", runs)], [true, true, false, false]);
 });

@@ -1,0 +1,100 @@
+// Interface v2, « Le bureau » par projet (décision D4) : choix du projet (ou « Tous »), mémorisé ;
+// dans la vue d'un projet, seules les IA qu'un travail réel de ce projet nomme y travaillent, les
+// autres restent assises « au repos » ; changement instantané, sans requête ni marche ; plaque de
+// projet sous l'IA en vue « Tous ». Labo : ui_v2_bureau_lab.mjs. Aucune erreur JavaScript tolérée.
+
+import { strict as assert } from "node:assert";
+import { describe, it } from "node:test";
+
+import { setupLab, goBureau, openBureau, json, tag, row } from "./ui_v2_bureau_lab.mjs";
+
+setupLab(8912);
+
+const PROJECTS = [{ id: "p-devis", name: "Devis Perrin" }, { id: "p-site", name: "Site vitrine" }];
+/** Projets simulés ; le run de Claude est rattaché au projet « Devis Perrin » (les autres n'ont pas de projet). */
+const withProjects = async (p) => {
+  await p.route(/\/api\/projects(?:\?|$)/, (r) => json(r, { projects: PROJECTS }));
+  await p.route(/\/api\/agentic\/runs\?status=running/, async (r) => {
+    const body = await (await r.fetch()).json();
+    json(r, { ...body, runs: body.runs.map((x) => (x.id === "b-claude" ? { ...x, project_id: "p-devis" } : x)) });
+  });
+};
+const bubble = (page, key) => page.locator(`span:has(> .v2-otag-at > .v2-otag[data-agent="${key}"]) > .v2-obub`);
+const statuses = (page) => page.locator(".v2-otag[data-agent]").evaluateAll((els) => Object.fromEntries(els.map((el) => [el.dataset.agent, el.dataset.status])));
+
+function countFrames() {
+  window.__frames = 0;
+  let busy = false;
+  const P = CanvasRenderingContext2D.prototype;
+  for (const m of ["fillRect", "drawImage", "fill"]) {
+    const orig = P[m];
+    P[m] = function (...a) {
+      if (this.canvas.isConnected && !busy) { busy = true; window.__frames++; queueMicrotask(() => { busy = false; }); }
+      return orig.apply(this, a);
+    };
+  }
+}
+
+describe("interface v2 — Le bureau par projet", () => {
+  it("projet choisi : ses IA au travail, les autres au repos ; instantané, mémorisé ; rien ne bouge au repos", async () => {
+    const { ctx, page, errors, box } = await openBureau({ before: async (p) => { await p.addInitScript(countFrames); await withProjects(p); } });
+    try {
+      const select = page.getByRole("combobox", { name: "Projet" });
+      await page.locator(".v2-otag-at:has([data-agent='claude']) .v2-oproj").waitFor();
+      assert.deepEqual(await select.locator("option").allTextContents(), ["Tous les projets", "Devis Perrin", "Site vitrine"]);
+      // « Tous » : chacun à sa place réelle ; plaque du projet sous Claude seulement.
+      assert.deepEqual(await page.locator(".v2-oproj").allTextContents(), ["Devis Perrin"]);
+      assert.equal((await statuses(page)).gemini, "waiting");
+      assert.match(await page.locator(".v2-focus").first().innerText(), /Projet Devis Perrin/);
+      // Changement de projet : aucun aller-retour réseau, la scène et la liste suivent aussitôt.
+      const asked = [];
+      page.on("request", (r) => { if (r.url().includes("/api/")) asked.push(r.url()); });
+      await select.selectOption("p-devis");
+      await page.waitForFunction(() => document.querySelector(".v2-otag[data-agent='gemini']")?.dataset.status === "idle", null, { timeout: 300 });
+      assert.deepEqual(asked, []);
+      assert.deepEqual(await statuses(page), { claude: "working", codex: "idle", deepseek: "idle", gemini: "idle", kimi: "idle" });
+      assert.equal(await page.locator(".v2-oproj").count(), 0);
+      await page.waitForFunction(() => document.querySelector("span:has(> .v2-otag-at > .v2-otag[data-agent='gemini']) > .v2-obub")?.textContent === "au repos", null, { timeout: 3_000 });
+      assert.match(await row(page, "deepseek").innerText(), /à son poste[\s\S]*Au repos : aucun travail en cours dans ce projet/);
+      assert.match(await row(page, "gemini").innerText(), /Au repos : aucun travail en cours dans ce projet/);
+      // Action réelle d'un autre travail : Gemini reste au repos ; celle du run du projet s'affiche chez Claude.
+      box.socket.send(JSON.stringify({ type: "agentic.tool", runId: "b-gemini", agentIds: ["gemini"], fnName: "tavily__search", phase: "start", at: new Date().toISOString() }));
+      box.socket.send(JSON.stringify({ type: "agentic.tool", runId: "b-claude", agentIds: ["claude"], fnName: "tavily__search", phase: "start", at: new Date().toISOString() }));
+      await page.waitForFunction(() => document.querySelector("span:has(> .v2-otag-at > .v2-otag[data-agent='claude']) > .v2-obub")?.textContent.includes("cherche sur le web"), null, { timeout: 3_000 });
+      assert.equal(await bubble(page, "gemini").textContent(), "au repos");
+      assert.doesNotMatch(await row(page, "gemini").innerText(), /En ce moment/);
+      // Choix mémorisé dans ce navigateur.
+      await page.reload({ waitUntil: "networkidle" });
+      await goBureau(page, 1440);
+      await page.locator(".v2-otag[data-agent='claude'][data-status='working']").waitFor();
+      assert.equal(await page.getByRole("combobox", { name: "Projet" }).inputValue(), "p-devis");
+      // Projet sans travail réel : tout le monde au repos, assis, écran éteint ; plus aucune image.
+      await page.getByRole("combobox", { name: "Projet" }).selectOption("p-site");
+      await page.locator(".v2-otag[data-agent='claude'][data-status='idle']").waitFor({ timeout: 300 });
+      assert.deepEqual(new Set(Object.values(await statuses(page))), new Set(["idle"]));
+      await page.waitForTimeout(800);
+      const f0 = await page.evaluate(() => window.__frames);
+      await page.waitForTimeout(2_000);
+      assert.ok((await page.evaluate(() => window.__frames)) - f0 <= 1, "au repos : aucun rendu continu");
+      assert.deepEqual(errors, []);
+    } finally {
+      await ctx.close();
+    }
+  });
+
+  it("projet mémorisé qui n'existe plus : retour à « Tous »", async () => {
+    const { ctx, page, errors } = await openBureau({ before: async (p) => {
+      await withProjects(p);
+      await p.addInitScript(() => localStorage.setItem("boby.bureau.project", "p-disparu"));
+    } });
+    try {
+      await page.locator(".v2-otag-at:has([data-agent='claude']) .v2-oproj").waitFor();
+      assert.equal(await page.getByRole("combobox", { name: "Projet" }).inputValue(), "");
+      assert.equal((await statuses(page)).gemini, "waiting");
+      assert.equal(await tag(page, "gemini").count(), 1);
+      assert.deepEqual(errors, []);
+    } finally {
+      await ctx.close();
+    }
+  });
+});

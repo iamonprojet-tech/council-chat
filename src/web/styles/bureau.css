@@ -31,6 +31,11 @@
 }
 .bclaude--v2 .v2-qbtn:hover:not(:disabled) { background: var(--row-hover); }
 .bclaude--v2 .v2-qbtn:disabled { color: var(--fg-muted); cursor: not-allowed; }
+.v2-bureau__proj { display: inline-flex; align-items: center; gap: 8px; font-size: 13px; color: var(--fg-2); }
+.bclaude--v2 .v2-bureau__proj select {
+  height: 30px; max-width: 220px; padding: 0 8px; border: 1px solid var(--border-strong); border-radius: 6px;
+  background: var(--surface); color: var(--fg); font: 400 13px/1 var(--sans);
+}
 
 /* ── Scène ───────────────────────────────────────────────────────────────── */
 .v2-office {
@@ -47,6 +52,12 @@
 }
 .bclaude--v2 .v2-otag[aria-pressed="true"] { outline: 2px solid var(--ai); outline-offset: 1px; }
 .v2-otag[data-status="unknown"] { opacity: .75; }
+/* Plaque d'îlot (vue « Tous ») : le projet du travail réel de l'IA, sous son nom. */
+.v2-oproj {
+  position: absolute; top: calc(100% + .25em); left: 50%; transform: translateX(-50%); pointer-events: none;
+  font: 500 .92em/1 var(--sans); color: var(--fg-2); background: var(--surface); border: 1px solid var(--border-strong);
+  padding: .2em .45em .28em; border-radius: 3px; white-space: nowrap; max-width: 14em; overflow: hidden; text-overflow: ellipsis;
+}
 .bclaude--v2 .v2-otag--you { background: #B5512F; box-shadow: none; color: #fff; }
 .bclaude--v2 .v2-obub {
   position: absolute; font: 500 1em/1 var(--mono); color: var(--fg);
@@ -139,6 +150,7 @@
 @media (max-width: 900px) {
   .v2-bureau__wrap, .v2-bureau--list .v2-bureau__wrap { grid-template-columns: minmax(0, 1fr); padding: 4px 12px 12px; }
   .v2-bureau > .v2-bureau__actions { padding: 8px 12px 4px; }
+  .bclaude--v2 .v2-bureau__proj select { min-height: 44px; }
   .bclaude--v2 .v2-seg button, .bclaude--v2 .v2-qbtn, .bclaude--v2 .v2-rrow, .bclaude--v2 .v2-focus__btns .v2-btn,
   .bclaude--v2 .v2-link, .bclaude--v2 .v2-chip, .bclaude--v2 .v2-av-ed__btns .v2-btn { min-height: 44px; }
   .bclaude--v2 .v2-swatch { width: 44px; height: 44px; }

@@ -8,8 +8,8 @@ import type { ServerEvent } from "./types.ts";
 
 const TASK_TOOLS = new Set(["Task", "Agent"]);
 
-/** `key` : run et identifiant de l'outil ; `agent` : clé de l'IA (personnage, sinon connecteur) ; `at` : ouverture (ms). */
-export interface Intern { key: string; agent: string; at: number }
+/** `key` : run et identifiant de l'outil ; `agent` : clé de l'IA (personnage, sinon connecteur) ; `at` : ouverture (ms) ; `parent` : run agentique piloté. */
+export interface Intern { key: string; agent: string; at: number; parent?: string }
 export type Interns = Readonly<Record<string, Intern>>;
 
 const keyOf = (runId: string, toolUseId: string): string => `${runId}\n${toolUseId}`;
@@ -21,7 +21,7 @@ export function reduceInterns(s: Interns, e: ServerEvent | { type: "bureau.reset
   if (e.type === "cli.hook" && typeof e.runId === "string" && typeof e.agent === "string" && e.agent && typeof e.toolUseId === "string" && e.toolUseId) {
     const key = keyOf(e.runId, e.toolUseId);
     if (e.event === "PreToolUse" && e.decision !== "deny" && TASK_TOOLS.has(e.toolName ?? "")) {
-      return s[key] ? s : { ...s, [key]: { key, agent: lookFor(e.agent) ?? e.agent, at: now } };
+      return s[key] ? s : { ...s, [key]: { key, agent: lookFor(e.agent) ?? e.agent, at: now, ...(typeof e.parentRunId === "string" ? { parent: e.parentRunId } : {}) } };
     }
     if ((e.event === "PostToolUse" || e.event === "PostToolUseFailure") && s[key]) {
       const { [key]: _done, ...rest } = s;
