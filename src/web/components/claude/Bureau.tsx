@@ -300,6 +300,13 @@ function OfficeScene(props: SceneProps): React.ReactElement {
   const onScene = props.view.agents.filter((a) => a.look !== null);
   // Seule une IA encore dans la scène a une info-bulle (une plaque retirée ne prévient pas toujours).
   const tip = hushed ? null : [hover, focused].find((k) => k !== null && onScene.some((a) => a.key === k)) ?? null;
+  // Une IA qui quitte la scène n'emporte ni survol ni focus (son nœud retiré ne prévient pas toujours).
+  const present = onScene.map((a) => a.key).join(" ");
+  useEffect(() => {
+    const keys = present.split(" ");
+    setHover((h) => (h && keys.includes(h) ? h : null));
+    setFocused((f) => (f && keys.includes(f) ? f : null));
+  }, [present]);
 
   // Places : recalculées à chaque nouvel état ; un changement de place lance la marche.
   useEffect(() => {
@@ -378,9 +385,13 @@ function OfficeScene(props: SceneProps): React.ReactElement {
       if (!el) return;
       if (el.tag) {
         Object.assign(el.tag.style, pct(x + 8, y + below));
-        // L'info-bulle s'ouvre vers l'intérieur de la scène.
-        el.tag.dataset.tipX = x > SCENE_W / 2 ? "l" : "r";
+        // L'info-bulle s'ouvre vers l'intérieur de la scène, sans dépasser son bord.
+        const left = x + 8 > SCENE_W / 2;
+        el.tag.dataset.tipX = left ? "l" : "r";
         el.tag.dataset.tipY = y > SCENE_H / 2 ? "u" : "d";
+        const tipEl = el.tag.querySelector<HTMLElement>(".v2-otip");
+        const css = Math.max(1, (el.tag.offsetParent as HTMLElement | null)?.offsetWidth ?? SCENE_W) / SCENE_W;
+        if (tipEl) tipEl.style.maxWidth = `min(24rem, ${Math.max(120, (left ? x + 8 : SCENE_W - x - 8) * css - el.tag.offsetWidth / 2 - 10)}px)`;
       }
       if (key === p.selected && ring.current) Object.assign(ring.current.style, pct(x - 6, y - 2));
       anchors.current.set(key, { x: x + 8, y: y - 1, floor: floor - 1 });

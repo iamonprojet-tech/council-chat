@@ -30,6 +30,16 @@ const platesHidden = (page) => page.evaluate(() => {
   const plates = [...document.querySelectorAll(".v2-otag")].map(box);
   return bubs.flatMap((a) => plates.filter((b) => a.left < b.right && a.right > b.left && a.top < b.bottom && a.bottom > b.top)).length;
 });
+/** Chaque plaque au focus : son info-bulle, seule visible, tient dans la largeur de la scène. */
+async function tipsInside(page) {
+  const office = await page.locator(".v2-office").boundingBox();
+  for (const key of await page.locator(".v2-otag[data-agent]").evaluateAll((els) => els.map((el) => el.dataset.agent))) {
+    await tag(page, key).focus();
+    await page.waitForTimeout(120);
+    const r = await page.locator(`#v2-otip-${key}`).boundingBox();
+    assert.ok(r && r.x >= office.x - 1 && r.x + r.width <= office.x + office.width + 1, `${key} : ${JSON.stringify(r)} hors de ${JSON.stringify(office)}`);
+  }
+}
 const ROWS = ".v2-rrow b, .v2-rrow__line, .v2-rrow__now, .v2-roster__note";
 const isolated = (counts) => counts.filter((c) => c.length > 1 && c.includes(1));
 
@@ -92,6 +102,7 @@ describe("interface v2 — Le bureau, survol et focus", () => {
       assert.equal(await ring.evaluate((el) => getComputedStyle(el).animationName), "v2-oring");
       await page.emulateMedia({ reducedMotion: "reduce" });
       assert.equal(await ring.evaluate((el) => getComputedStyle(el).animationName), "none");
+      await tipsInside(page);
       // « Sans IA identifiée » : le titre tient sur une ligne ; aucun `title` natif dans l'écran.
       assert.deepEqual((await wordsPerLine(page, ".v2-rrow--task b"))[0], [7], "titre et état sur une ligne");
       assert.deepEqual(isolated(await wordsPerLine(page, ROWS)), [], "aucun mot seul sur sa ligne");
@@ -117,6 +128,7 @@ describe("interface v2 — Le bureau, survol et focus", () => {
       await tag(page, "kimi").waitFor();
       await page.waitForTimeout(800);
       assert.equal(await platesHidden(page), 0, "aucune plaque sous une bulle");
+      await tipsInside(page);
       assert.deepEqual(errors, []);
     } finally {
       await ctx.close();
