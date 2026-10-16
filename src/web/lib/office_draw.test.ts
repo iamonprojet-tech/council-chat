@@ -73,7 +73,7 @@ const agent = (over: Partial<DrawAgent> = {}): DrawAgent => ({
   chairBack: true, mug: false, hourglass: false, selected: false, dim: false, ...over,
 });
 const cfg = (over: Partial<SceneConfig> = {}): SceneConfig => ({
-  night: false, season: null, screens: ["doc", null, null, null, null, null], occupied: [0], meetSouth: [], printing: false, agents: [agent()], ...over,
+  night: false, season: null, screens: ["doc", null, null, null, null, null], occupied: [0], meetSouth: [], printing: null, agents: [agent()], ...over,
 });
 /** Le scénario du labo : deux IA au travail, une à votre porte, une en pause café, une en réunion, vous. */
 const lab = (over: Partial<SceneConfig> = {}): SceneConfig => cfg({
@@ -170,12 +170,15 @@ test("imprimante : une feuille seulement après une livraison réelle, figée en
   const draw = (over: Partial<SceneConfig>, time: number | null): string => frame(new Fake(), cache(), cfg(over), time);
   const sheet = "R336,241,16,";
   assert.ok(!draw({}, 1000).includes(sheet), "aucune livraison : imprimante immobile");
-  assert.ok(draw({ printing: true }, 1000).includes(sheet), "livraison : une feuille sort");
-  assert.ok(!draw({ printing: true }, null).includes(sheet), "mouvement réduit : imprimante figée");
+  assert.ok(draw({ printing: 1000 }, 1000).includes(`${sheet}2|`), "livraison : la feuille commence à sortir");
+  assert.ok(!draw({ printing: 1000 }, null).includes(sheet), "mouvement réduit : imprimante figée");
+  // Une seule feuille par livraison, depuis son début : elle avance, puis reste sortie.
+  assert.deepEqual([1000, 1400, 1800, 2200, 3300].map((t) => draw({ printing: 1000 }, t).includes(`${sheet}${2 + Math.min(3, Math.floor((t - 1000) / 400)) * 2}|`)), [true, true, true, true, true]);
+  assert.ok(draw({ printing: 5000 }, 5000).includes(`${sheet}2|`), "nouvelle livraison : nouvelle feuille");
   const main = new Fake();
   const c = cache();
-  frame(main, c, cfg({ printing: true }), 1000);
-  assert.notEqual(frame(main, c, cfg({ printing: true }), 1250), "", "la feuille avance");
+  frame(main, c, cfg({ printing: 1000 }), 1000);
+  assert.notEqual(frame(main, c, cfg({ printing: 1000 }), 1250), "", "le voyant clignote");
   // 14 h 05 puis 14 h 06 à Paris (12 h UTC le 16 octobre) : l'aiguille bouge, rien d'autre à redessiner.
   t.mock.timers.enable({ apis: ["Date"], now: Date.UTC(2026, 9, 16, 12, 5) });
   const clock = new Fake();

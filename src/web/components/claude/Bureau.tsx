@@ -213,16 +213,16 @@ function OfficeScene(props: SceneProps): React.ReactElement {
   const latest = useRef(props);
   latest.current = props;
   // Livraison réelle (run, mission ou workflow terminé) : l'imprimante sort une feuille pendant PRINT_MS.
-  const [printing, setPrinting] = useState(false);
-  const printingRef = useRef(false);
+  const [printing, setPrinting] = useState<number | null>(null);
+  const printingRef = useRef<number | null>(null);
   printingRef.current = printing;
   useEffect(() => {
     let timer: ReturnType<typeof setTimeout> | undefined;
     const off = onServerEvent((e) => {
       if (!isDelivery(e)) return;
-      setPrinting(true);
+      setPrinting(performance.now());
       clearTimeout(timer);
-      timer = setTimeout(() => setPrinting(false), PRINT_MS);
+      timer = setTimeout(() => setPrinting(null), PRINT_MS);
     });
     return () => { off(); clearTimeout(timer); };
   }, []);
@@ -263,7 +263,7 @@ function OfficeScene(props: SceneProps): React.ReactElement {
       const p = latest.current;
       const t = p.frozen ? null : now;
       const walking = t !== null && [...motions.current.values()].some((m) => isWalking(m, t));
-      const lively = p.season === "noel" || printingRef.current || p.view.agents.some((a) => (a.status === "working" && !a.stale) || a.status === "cooldown");
+      const lively = p.season === "noel" || printingRef.current !== null || p.view.agents.some((a) => (a.status === "working" && !a.stale) || a.status === "cooldown");
       const fps = sceneFps(p.frozen, walking, lively);
       // Fin de marche : l'image d'arrivée est dessinée même si plus rien ne bouge ensuite.
       if (walked && !walking) dirty = true;

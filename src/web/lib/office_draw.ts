@@ -77,8 +77,8 @@ export interface SceneConfig {
   occupied: number[];
   /** Chaises sud de la salle de réunion occupées. */
   meetSouth: number[];
-  /** Une livraison réelle vient d'avoir lieu : l'imprimante sort une feuille. */
-  printing: boolean;
+  /** Début (même horloge que `t`) de l'impression qui suit une livraison réelle, sinon `null`. */
+  printing: number | null;
   agents: DrawAgent[];
 }
 
@@ -117,7 +117,7 @@ export function drawScene(ctx: Ctx, cfg: SceneConfig, t: number | null, cache: S
   const slot = Math.floor(Date.now() / 900_000);
   const { hour, minute } = parisParts(new Date());
   // Ce qui change avec le temps : défilement des écrans, vapeur du café, guirlande, feuille imprimée (le reste est dans `cfg`).
-  const phase = t === null ? null : [cfg.screens.some(Boolean) && Math.floor(t / 420) % 3, cfg.agents.some((a) => a.mug) && Math.floor(t / 300) % 3, cfg.season === "noel" && Math.floor(t / 600) % 2, cfg.printing && Math.floor(t / 200) % 4];
+  const phase = t === null ? null : [cfg.screens.some(Boolean) && Math.floor(t / 420) % 3, cfg.agents.some((a) => a.mug) && Math.floor(t / 300) % 3, cfg.season === "noel" && Math.floor(t / 600) % 2, cfg.printing !== null && printStep(t - cfg.printing)];
   const sig = JSON.stringify([cfg, slot, phase, hour, minute]);
   if (sig === cache.last) return;
   cache.last = sig;
@@ -128,10 +128,11 @@ export function drawScene(ctx: Ctx, cfg: SceneConfig, t: number | null, cache: S
   ctx.drawImage(keyed(cache, "bg", bgKey, (c) => drawStatic(c, cfg, cache)), 0, 0);
   // Horloge murale à l'heure de Paris ; feuille qui sort de l'imprimante après une livraison (figée en mouvement réduit).
   ctx.drawImage(stamp(cache, `clock${hour}:${minute}`, 12, 12, (r) => clockHands(r, hour, minute)), 108, 10);
-  if (cfg.printing && t !== null) {
-    const k = Math.floor(t / 200) % 4;
+  if (cfg.printing !== null && t !== null) {
+    // Une seule feuille par livraison : elle sort en 4 temps puis reste, le voyant clignote.
+    const [k, blink] = printStep(t - cfg.printing);
     R(336, 241, 16, 2 + k * 2, P.paper); R(338, 243, 8, 1, P.wallS);
-    R(351, 245, 3, 2, k % 2 ? P.gold : P.teal);
+    R(351, 245, 3, 2, blink ? P.gold : P.teal);
   }
   DESKS.forEach(([dx, dy], i) => { if (cfg.screens[i]) screenLines(R, dx, dy, t); });
   if (cfg.season === "noel") {
@@ -226,6 +227,9 @@ function lamp(R: R, lx: number, ly: number): void {
   R(lx - 2, ly - 4, 4, 1, "#2a2320"); R(lx - 3, ly - 3, 6, 1, "#2a2320"); R(lx - 4, ly - 2, 8, 4, "#2a2320"); R(lx - 3, ly + 2, 6, 1, "#2a2320"); R(lx - 2, ly + 3, 4, 1, "#2a2320");
   R(lx - 2, ly - 3, 4, 1, "#ffe2ad"); R(lx - 3, ly - 2, 6, 4, "#ffe2ad"); R(lx - 2, ly + 2, 4, 1, "#ffe2ad"); R(lx - 1, ly - 1, 2, 2, "#fffaf0");
 }
+
+/** Temps de l'impression (0 à 3, borné) et voyant allumé ou non, `ms` après la livraison. */
+const printStep = (ms: number): [number, number] => [Math.min(3, Math.floor(Math.max(0, ms) / 400)), Math.floor(Math.max(0, ms) / 200) % 2];
 
 /** Aiguilles de l'horloge (cadran de 12 px) : petite aiguille sur 3 px, grande sur 4 px. */
 function clockHands(R: R, hour: number, minute: number): void {
