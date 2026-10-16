@@ -1,6 +1,6 @@
 // Interface v3, écran « À valider » (SYSTEME v3 §1.3, §5.10) : logique pure.
 // Passer d'une demande à l'autre au clavier ; état de la ligne lu dans
-// `/api/day` (`state`, contrat #271) quand il y est, sans rien deviner sinon.
+// `/api/day` (`state`, contrat #271).
 
 import type { InboxKind } from "./a_valider.ts";
 
@@ -23,16 +23,6 @@ export function stepFrom(keys: readonly string[], current: string | null, delta:
 export interface RowState {
   label: string;
   dot: "waiting" | "paused";
-}
-
-/** Demandes `state: "to_renew"` de `/api/day` (contrat #271) ; champ absent : aucune. */
-export function renewKeys(day: unknown): Set<string> {
-  const tv = (day as { to_validate?: { items?: unknown } } | null)?.to_validate;
-  const items: unknown[] = tv && Array.isArray(tv.items) ? tv.items : [];
-  return new Set(items.flatMap((i) => {
-    const it = i as { id?: unknown; state?: unknown } | null;
-    return it && typeof it.id === "string" && it.state === "to_renew" ? [it.id] : [];
-  }));
 }
 
 /** Mot d'état de la ligne : « à renouveler » (confirmation expirée) distinct de « prête à approuver ». */

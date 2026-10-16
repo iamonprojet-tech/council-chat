@@ -51,7 +51,7 @@ async function mock(page, opts) {
         target: { nav: "agentic-runs" }, agent_ids: [], state: k === "av-b" ? "to_renew" : "ready" }));
       const items = opts.empty ? [] : plan ? [{ id: "engine_plan:av-p", title: "Mettre à jour 7 dépendances", status: "awaiting_plan_approval", at: ago(1),
         target: { nav: "engine-runs" }, agent_ids: [], state: "to_renew" }] : [...runs, ...day.to_validate.items];
-      return json(route, { ...day, to_validate: { items, total: items.length } });
+      return json(route, { ...day, to_validate: { items, total: items.length, ready: items.filter((i) => i.state !== "to_renew").length, to_renew: items.filter((i) => i.state === "to_renew").length } });
     }
     if (path === "/api/tools/pending") return json(route, { ok: true, pending: [] });
     if (path.startsWith("/api/day/fiche/")) return json(route, { ok: false, error: "introuvable" }, 404);

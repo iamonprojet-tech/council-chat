@@ -34,7 +34,7 @@ import { Skeleton } from "../ui/skeleton.tsx";
 import { Textarea } from "../ui/textarea.tsx";
 import { DECISION_SURFACE, DecidedLine, DecisionCard } from "../ui/decision-card.tsx";
 import { useV3 } from "./useV3.ts";
-import { renewKeys, rowState, stepFrom, stepKey } from "../../lib/a_valider_v3.ts";
+import { rowState, stepFrom, stepKey } from "../../lib/a_valider_v3.ts";
 import { cn } from "../../lib/cn.ts";
 import { SegmentedControl } from "../ui/segmented-control.tsx";
 import { StatusDot } from "../ui/status-dot.tsx";
@@ -485,7 +485,6 @@ type Decided = { key: string; title: string; line: string; undo: string | null; 
 
 export function AValiderV2({ onOpen, stack = false }: AValiderV2Props): React.ReactElement {
   const v3 = useV3();
-  const [renew, setRenew] = useState<ReadonlySet<string>>(new Set());
   const [decided, setDecided] = useState<Decided[]>([]);
   const card = useRef<HTMLElement>(null);
   // Carte à focaliser au prochain détail chargé (ligne choisie, décision prise) : `Entrée` décide.
@@ -554,7 +553,6 @@ export function AValiderV2({ onOpen, stack = false }: AValiderV2Props): React.Re
         setErr(typeof e === "string" ? e : "réponse illisible");
         return;
       }
-      setRenew(renewKeys(day));
       const qList = parseQuestions(qs);
       setQuestions(qList);
       const down: string[] = [];
@@ -907,7 +905,7 @@ export function AValiderV2({ onOpen, stack = false }: AValiderV2Props): React.Re
                 : visible.length === 0 ? <p className="m-0! p-2! text-meta text-ink-3">{tab === "questions" ? "Aucune question en attente." : "Aucune action en attente."}</p> : (
                   <ul aria-label="Demandes à valider" className="m-0! flex list-none flex-col p-0!" id="v2av-list">
                     {visible.map((it) => {
-                      const st = rowState(it.kind, renew.has(it.key));
+                      const st = rowState(it.kind, it.state === "to_renew");
                       return (
                         <li key={it.key}>
                           <button aria-current={it.key === currentKey ? "true" : undefined} data-slot="list-row" type="button"
