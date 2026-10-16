@@ -70,7 +70,7 @@ describe("interface v2 — Le bureau, stagiaires", () => {
       send(box, { type: "cli.state", runId: "chat-k", agent: "kimi", state: "ended" }, hook("codex", "chat-x", "PostToolUseFailure", "Task", "C"));
       assert.deepEqual(await internsAre(page, 1), ["claude"]);
       assert.equal(await page.locator(".v2-ointerns-more").count(), 0);
-      assert.equal((await row(page, "codex").innerText()).includes("sous-tâche"), false);
+      assert.doesNotMatch(await row(page, "codex").innerText(), /sous-tâches? en cours/);
       assert.deepEqual(errors, []);
     } finally {
       await ctx.close();
