@@ -327,7 +327,7 @@ export const api = {
       newIdemKey(),
     ),
   decideWorkOrder: (id: string, decision: "approved" | "rejected") =>
-    jpost<{ ok: boolean }>(`/api/workorder/${id}/decision`, { decision }, newIdemKey()),
+    jpost<{ ok: boolean; error?: string; httpStatus?: number }>(`/api/workorder/${id}/decision`, { decision }, newIdemKey()),
   projectPatches: (projectId: string) =>
     jget<{ patches: Array<{ id: string; title: string; diff_text: string; status: string; base_ref: string | null; created_at: string; applied_commit_sha?: string | null }> }>(
       `/api/projects/${projectId}/patches`,

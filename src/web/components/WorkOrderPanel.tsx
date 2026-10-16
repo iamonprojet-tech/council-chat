@@ -38,6 +38,8 @@ interface Props {
   generating: boolean;
   result: GenerateResult | null;
   woStatus: string;
+  decisionPending?: boolean;
+  decisionError?: string;
   exec: ExecState | null;
   /**
    * Racines autorisées de l'executor. Vide = aucune exécution possible : on
@@ -281,7 +283,7 @@ export function WorkOrderPanel(props: Props): React.ReactElement {
             )}
             <button
               className="btn btn--primary"
-              disabled={props.generating || noAllowedRoots || missingProjectPath}
+              disabled={props.generating || props.decisionPending || noAllowedRoots || missingProjectPath}
               title={noAllowedRoots
                 ? "Configure d'abord un dossier autorisé"
                 : missingProjectPath ? "Choisis un dossier projet cible" : undefined}
@@ -415,7 +417,7 @@ export function WorkOrderPanel(props: Props): React.ReactElement {
                 <div className="row-actions" style={{ marginTop: 12 }}>
                   <button
                     className="btn btn--success"
-                    disabled={woStatus === "approved" || woStatus === "rejected"}
+                    disabled={props.decisionPending || woStatus === "approved" || woStatus === "rejected"}
                     onClick={() => props.onDecide("approved")}
                     style={{ flex: 1, justifyContent: "center" }}
                   >
@@ -423,13 +425,15 @@ export function WorkOrderPanel(props: Props): React.ReactElement {
                   </button>
                   <button
                     className="btn btn--danger"
-                    disabled={woStatus === "approved" || woStatus === "rejected"}
+                    disabled={props.decisionPending || woStatus === "approved" || woStatus === "rejected"}
                     onClick={() => props.onDecide("rejected")}
                     style={{ flex: 1, justifyContent: "center" }}
                   >
                     <X size={16} aria-hidden="true" /> Rejeter
                   </button>
                 </div>
+
+                {props.decisionError && <div className="note note--warn" role="alert" style={{ marginTop: 12 }}>{props.decisionError}</div>}
 
                 {/* Étape 3 : Exécuter */}
                 {woStatus === "approved" && (

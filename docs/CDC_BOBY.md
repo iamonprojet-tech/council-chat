@@ -5778,3 +5778,8 @@ Bibi répond oui aux 11 questions de la spec 020 « IA embarquée » (llama.cpp 
 ## Session 16-octobre : sélecteur d'IA et équipes (vague 1.4b, PR #317)
 
 - Branche `feat/ui-v3-equipes-20261015`. Récapitulatif « mode · IA · coût » du composer, sélecteur d'IA à recherche (⌘⇧M), équipes enregistrées dans le navigateur appliquées en deux gestes. Pourquoi : SYSTEME v3 §1.2 (changer d'équipe en deux gestes), §5.15.
+
+## Session 17-octobre : L00, décision d'ordre confirmée par le serveur
+
+- Branche `fix/audit-l1-l00-20261017`. Le statut et le son de décision changent uniquement après une réponse HTTP 2xx portant `ok: true`. Un refus 409/500 ou une coupure conserve le plan et son statut, affiche l'erreur dans le panneau et permet une nouvelle tentative ; les deux décisions sont bloquées pendant l'attente.
+- Reproduction navigateur sur SQLite jetable : 409 réel, 500 et rupture réseau injectés ; génération simulée, décisions positives enregistrées par le vrai serveur. Captures avant/après en clair/sombre, 1440×900 et 390×844, hors dépôt dans le dossier de preuves L00. Aucun lancement d'exécutant ni fournisseur réel.

@@ -88,6 +88,8 @@ interface WoState {
   generating: boolean;
   result: GenerateResult | null;
   status: string;
+  deciding?: boolean;
+  decisionError?: string;
 }
 
 export function App(): React.ReactElement {
@@ -1137,7 +1139,7 @@ export function App(): React.ReactElement {
     executor: string,
     isolation: Isolation = "sandbox",
   ): Promise<void> => {
-    if (!conversationId) return;
+    if (!conversationId || wo.deciding) return;
     if (!projectPath.trim()) {
       const result: GenerateResult = {
         ok: false,
@@ -1170,13 +1172,18 @@ export function App(): React.ReactElement {
   };
   const decideWO = async (d: "approved" | "rejected"): Promise<void> => {
     const id = wo.result?.row?.id;
-    if (!id) return;
-    await api.decideWorkOrder(id, d);
-    setWo((w) => ({ ...w, status: d }));
-    if (d === "approved") {
-      playSuccessSound();
-    } else {
-      playCooldownSound();
+    if (!id || wo.deciding) return;
+    setWo((w) => ({ ...w, deciding: true, decisionError: undefined }));
+    try {
+      const response = await api.decideWorkOrder(id, d);
+      if (response?.ok !== true || !response.httpStatus || response.httpStatus < 200 || response.httpStatus >= 300) {
+        throw new Error(response?.error ?? "Décision non confirmée par le serveur. Réessayez.");
+      }
+      setWo((w) => ({ ...w, status: d, deciding: false }));
+      if (d === "approved") playSuccessSound();
+      else playCooldownSound();
+    } catch (error) {
+      setWo((w) => ({ ...w, deciding: false, decisionError: `Décision non enregistrée : ${errorMessage(error)}` }));
     }
   };
   // P1 #21 — renommage / archivage depuis la sidebar. Mise à jour optimiste
@@ -1802,6 +1809,7 @@ export function App(): React.ReactElement {
           <WorkOrderPanel
             asPage
             generating={wo.generating} result={wo.result} woStatus={wo.status} exec={exec}
+            decisionPending={wo.deciding} decisionError={wo.decisionError}
             allowedRoots={settings?.allowedRoots ?? []} runError={runError} runPending={runPending}
             savedDraft={settings?.workOrderDraft} onSaveDraft={saveWorkOrderDraft}
             onGenerate={generateWO} onDecide={decideWO} onRun={runExecutor} onCancel={cancelRun}
@@ -2225,6 +2233,8 @@ export function App(): React.ReactElement {
               generating={wo.generating}
               result={wo.result}
               woStatus={wo.status}
+              decisionPending={wo.deciding}
+              decisionError={wo.decisionError}
               exec={exec}
               allowedRoots={settings?.allowedRoots ?? []}
               runError={runError}
