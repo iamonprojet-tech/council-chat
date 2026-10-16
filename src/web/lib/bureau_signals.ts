@@ -1,9 +1,6 @@
-// Le bureau v3 (PR 9) : signaux au poste, tirés du vrai travail et de rien d'autre (décision D4).
-// Écran du poste : allumé seulement pendant un travail réel, réglé sur la famille du dernier outil
-// (écriture ou commande → frappe ; lecture ou recherche → lecture). Glyphes : attente d'accord,
-// garde-fou contraint ou arrêté (`run.guard`), mémoire rangée (`cli.state` compacting). Fête :
-// un run vu « en cours » sans interruption depuis au moins 60 s qui passe à « fini » (`done`) ;
-// plus court, une étincelle ; un échec, rien.
+// Le bureau v3 (PR 9) : signaux au poste, tirés du vrai travail et de rien d'autre (décision D4) : écran
+// réglé sur l'outil en cours, glyphes (attente d'accord, garde-fou, compactage), fête d'un run vu en cours
+// sans interruption depuis au moins 60 s qui passe à `done` (plus court : étincelle ; un échec : rien).
 
 import type { AgenticLite, AgentView, EngineLite } from "./bureau_state.ts";
 import { lookFor } from "./pixel_avatars.ts";
@@ -65,14 +62,9 @@ export function reduceSignals(s: Signals, e: SignalEvent, now: number): Signals 
       !started.some(([k, run]) => k === key && !ids.some((id) => id.endsWith(`:${run}`)))));
     return { ...s, tools: next, stopped };
   }
-  if (e.type === "message.created") {
-    // Une IA qui se met à répondre travaille de nouveau.
-    if (typeof e.message?.author_id !== "string") return s;
-    const key = lookFor(e.message.author_id) ?? e.message.author_id;
-    if (!s.stopped[key] || (e.message.status !== "pending" && e.message.status !== "streaming")) return s;
-    const { [key]: _gone, ...stopped } = s.stopped;
-    return { ...s, stopped };
-  }
+  // Une IA qui se met à répondre travaille de nouveau.
+  const author = e.type === "message.created" && ["pending", "streaming"].includes(e.message?.status) && typeof e.message.author_id === "string" ? e.message.author_id : null;
+  if (author) return { ...s, stopped: Object.fromEntries(Object.entries(s.stopped).filter(([k]) => k !== (lookFor(author) ?? author))) };
   if (e.type === "run.guard") return { ...s, guards: { ...s.guards, [`${e.surface}:${e.runId}`]: e.level } };
   const surface = FINISHED[e.type];
   if (!surface) return s;

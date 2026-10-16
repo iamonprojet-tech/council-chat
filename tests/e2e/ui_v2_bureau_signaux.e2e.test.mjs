@@ -16,23 +16,16 @@ const codexScreen = (page) => pixel(page, 279, 200);
 const ON = [0xa9, 0xd0, 0xde], OFF = [0x4a, 0x4b, 0x52];
 const bubble = (page, key) => tag(page, key).evaluate((el) => el.parentElement.previousElementSibling.textContent);
 
+/** Compte les images dessinées sur le canvas visible (comme ui_v2_bureau_moteur). */
 function countFrames() {
   window.__frames = 0;
   let busy = false;
-  const P = CanvasRenderingContext2D.prototype;
   for (const m of ["fillRect", "drawImage", "fill"]) {
-    const orig = P[m];
-    P[m] = function (...a) {
-      if (this.canvas.isConnected && !busy) { busy = true; window.__frames++; queueMicrotask(() => { busy = false; }); }
-      return orig.apply(this, a);
-    };
+    const orig = CanvasRenderingContext2D.prototype[m];
+    CanvasRenderingContext2D.prototype[m] = function (...a) { if (this.canvas.isConnected && !busy) { busy = true; window.__frames++; queueMicrotask(() => { busy = false; }); } return orig.apply(this, a); };
   }
 }
-const framesDuring = async (page, ms) => {
-  const a = await page.evaluate(() => window.__frames);
-  await page.waitForTimeout(ms);
-  return (await page.evaluate(() => window.__frames)) - a;
-};
+const framesDuring = async (page, ms) => { const a = await page.evaluate(() => window.__frames); await page.waitForTimeout(ms); return (await page.evaluate(() => window.__frames)) - a; };
 
 describe("interface v2 — Le bureau, signaux au poste", () => {
   it("écran éteint sans travail réel, allumé sur une écriture ; « livré » après plus de 60 s de vrai travail", async () => {
