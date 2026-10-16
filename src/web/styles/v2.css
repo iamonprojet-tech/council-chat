@@ -336,3 +336,8 @@
 .v3 .bclaude--v2 .v2-main--start .bclaude__dock::before { display: none; }
 /* Mode Simple : pas de jetons dans la réflexion d'une IA (SYSTEME v3 règle 10). */
 .v3 .bclaude--v2:not(.bclaude--expert) .msg__thinking-tokens { display: none; }
+
+/* ── Interface v3 : un seul composer (vague 1.4) ─────────────────────────── */
+/* Sur l'Accueil, le composer du fil remplace la barre « Nouvelle demande » ; il garde sa largeur de lecture. */
+.v3 .v2h-ask { display: none; }
+.v3-home-ask { flex: none; width: min(720px, 100%); margin: 0 auto; padding: 16px clamp(24px, 3vw, 48px) 0; }

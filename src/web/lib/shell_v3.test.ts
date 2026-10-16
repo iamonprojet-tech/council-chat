@@ -2,7 +2,7 @@ import { strict as assert } from "node:assert";
 import { test } from "node:test";
 
 import { SPACES } from "./shell_v2.ts";
-import { filterByTitle, simpleCost, spaceLabel, spaceTabs, v3Entries, v3Heading } from "./shell_v3.ts";
+import { filterByTitle, simpleCost, spaceLabel, spaceTabs, v3Entries, v3Heading, requestTitle } from "./shell_v3.ts";
 
 const travaux = SPACES.find((s) => s.id === "travaux")!;
 
@@ -48,4 +48,14 @@ test("simpleCost : rien à zéro, une fraction de centime n'est jamais « 0,00 $
   assert.equal(simpleCost(Number.NaN), null);
   assert.equal(simpleCost(0.004), "moins de 0,01 $");
   assert.match(simpleCost(0.084) ?? "", /^0,08\s\$$/u);
+});
+
+test("requestTitle : la première ligne de la demande, jamais « Conseil 16:13 »", () => {
+  assert.equal(requestTitle("Relancer M. Lefèvre pour la facture F-118\nMerci"), "Relancer M. Lefèvre pour la facture F-118");
+  assert.equal(requestTitle("/search  prix du chêne"), "prix du chêne");
+  assert.equal(requestTitle("## Devis"), "Devis");
+  assert.equal(requestTitle("   "), "Nouvelle demande");
+  const long = requestTitle("Préparer un devis détaillé pour la cuisine de Madame Garnier avec trois variantes de bois");
+  assert.ok(long.length <= 61 && long.endsWith("…"));
+  assert.equal(long, "Préparer un devis détaillé pour la cuisine de Madame…");
 });

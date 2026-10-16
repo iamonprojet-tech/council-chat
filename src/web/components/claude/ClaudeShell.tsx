@@ -26,6 +26,7 @@ import { EmptyState } from "../ui/empty-state.tsx";
 import { Button } from "../ui/button.tsx";
 import { Tip } from "../ui/tooltip.tsx";
 import { ConfirmHost } from "../ui/confirm-dialog.tsx";
+import { draftStoreKey, loadDraft, saveDraft } from "../../lib/draft_store.ts";
 import { StatusDot as V3StatusDot } from "../ui/status-dot.tsx";
 import type { RoundProgress } from "../../lib/discuter_v2.ts";
 import { Composer, type ComposerSendBinding } from "../Composer.tsx";
@@ -99,6 +100,10 @@ export interface ClaudeShellProps {
   /** Mode Expert de la v3 (réglage `ui.expert.enabled`) : machinerie et terminal montrés. */
   uiExpert?: boolean;
   onExpertChange?: (expert: boolean) => void;
+  /** v3 : envoi d'une nouvelle demande (Accueil, ⌘N) — la discussion n'est créée qu'à cet envoi. */
+  onAskNew?: (text: string) => Promise<boolean>;
+  /** v3 : une nouvelle demande est en cours de création ; aucun envoi avant son départ. */
+  holdSend?: boolean;
   /** Spec 019 — entrée « Ma journée », affichée seulement si la gate est allumée. */
   showDay?: boolean;
   /** Spec 019 — entrée « Packs », affichée seulement si `packs.enabled` est allumée. */
@@ -132,7 +137,8 @@ export interface ClaudeShellProps {
   onMaxRounds: (n: number) => void;
   onStop: () => void;
   onSetContext: (path: string) => Promise<void>;
-  onCommand: (cmd: string, args?: string) => void;
+  /** `fresh` : lancée d'une nouvelle demande (aucune discussion visée). */
+  onCommand: (cmd: string, args?: string, fresh?: boolean) => void;
   /** Relayé au Composer : focus la saisie après création de conversation. */
   composerFocusSignal?: number;
   /** Texte à poser dans le composer à son montage (demande saisie sur l'accueil v2). */
@@ -321,6 +327,47 @@ export function ClaudeShell(props: ClaudeShellProps): React.ReactElement {
   const usageCosts = props.historicalCosts ?? [];
   const maxCost = Math.max(0.01, ...usageCosts);
   const isChat = CHAT_NAVS.has(props.activeNav) && props.legacyPanel === null;
+
+  // v3 : un seul composer, dans le fil et sur l'Accueil. Depuis l'Accueil ou une
+  // nouvelle demande (aucune discussion encore), l'envoi crée la discussion : rien avant.
+  const composer = (home: boolean): React.ReactElement => {
+    const ask = v3 && props.onAskNew && (home || props.conversationId === null) ? props.onAskNew : null;
+    return (
+      <Composer
+        connectors={props.connectors}
+        selected={props.selected}
+        mode={props.mode}
+        judgeId={props.judgeId}
+        busy={props.busy}
+        maxRounds={props.maxRounds}
+        onToggle={props.onToggle}
+        onSelectAll={props.onSelectAll}
+        onSelectAllStrict={props.onSelectAllStrict}
+        onSelectCoreCouncil={props.onSelectCoreCouncil}
+        onJudge={props.onJudge}
+        // Réussi, le brouillon de la nouvelle demande est vidé s'il n'a pas changé (le composer de l'Accueil a pu
+      // disparaître entre-temps) ; repris pendant la création, il reste pour la prochaine demande.
+      onSend={ask ? (t) => ask(t).then((ok) => { if (ok && loadDraft(draftStoreKey(null)).trim() === t.trim()) saveDraft(draftStoreKey(null), ""); return ok; }) : props.onSend}
+        onMaxRounds={props.onMaxRounds}
+        onStop={props.onStop}
+        // Accueil ou nouvelle demande : un dépôt ne change pas le contexte de la discussion restée ouverte derrière.
+        onSetContext={ask ? undefined : props.onSetContext}
+        holdSend={props.holdSend}
+        // Accueil ou nouvelle demande : la commande ne vise pas la discussion restée ouverte derrière.
+        onCommand={ask ? (cmd, args) => props.onCommand(cmd, args, true) : props.onCommand}
+        focusSignal={props.composerFocusSignal}
+        draft={props.composerDraft}
+        onDraftUsed={props.onComposerDraftUsed}
+        historyChars={home ? 0 : historyChars}
+        projectTargetName={props.currentProject?.name ?? null}
+        projectTargetId={props.currentProject?.id ?? null}
+        conversationId={home ? null : props.conversationId}
+        draftKey={v3 ? (home ? null : props.conversationId) : undefined}
+        v2={v2 ? (home || props.messages.length === 0 ? "start" : "reply") : undefined}
+        onSwitchMode={props.onSwitchMode}
+      />
+    );
+  };
 
   // `bclaude--expert` : ce que le mode Simple range (jetons de la réflexion…) se montre.
   const rootClass = `bclaude${v2 ? " bclaude--v2" : ""}${expert ? " bclaude--expert" : ""}${dark ? " dark" : ""}${sysOpen ? " bclaude--sys" : ""}${sideOpen ? " bclaude--sideopen" : ""}`;
@@ -662,38 +709,15 @@ export function ClaudeShell(props: ClaudeShellProps): React.ReactElement {
             </div>
             <div className="bclaude__dock">
               <div className="bclaude__dock-inner">
-                <Composer
-                  connectors={props.connectors}
-                  selected={props.selected}
-                  mode={props.mode}
-                  judgeId={props.judgeId}
-                  busy={props.busy}
-                  maxRounds={props.maxRounds}
-                  onToggle={props.onToggle}
-                  onSelectAll={props.onSelectAll}
-                  onSelectAllStrict={props.onSelectAllStrict}
-                  onSelectCoreCouncil={props.onSelectCoreCouncil}
-                  onJudge={props.onJudge}
-                  onSend={props.onSend}
-                  onMaxRounds={props.onMaxRounds}
-                  onStop={props.onStop}
-                  onSetContext={props.onSetContext}
-                  onCommand={props.onCommand}
-                  focusSignal={props.composerFocusSignal}
-                  draft={props.composerDraft}
-                  onDraftUsed={props.onComposerDraftUsed}
-                  historyChars={historyChars}
-                  projectTargetName={props.currentProject?.name ?? null}
-                  projectTargetId={props.currentProject?.id ?? null}
-                  conversationId={props.conversationId}
-                  v2={v2 ? (props.messages.length === 0 ? "start" : "reply") : undefined}
-                  onSwitchMode={props.onSwitchMode}
-                />
+                {composer(false)}
               </div>
             </div>
           </PixelAvatarsContext.Provider>
         ) : (
+          <>
+          {v3 && props.activeNav === "home" && <div className="v3-home-ask">{composer(true)}</div>}
           <div className={`bclaude__panel-wrap${props.activeNav === "editor" || props.activeNav === "inbox" || props.activeNav === "bureau" ? " bclaude__panel-wrap--full" : (props.activeNav === "projects" || props.activeNav === "marketplace") ? " bclaude__panel-wrap--wide" : ""}`}>{props.legacyPanel}</div>
+          </>
         )}
 
         {/* Région live PERMANENTE : une région insérée en même temps que son

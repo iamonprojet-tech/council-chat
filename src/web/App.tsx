@@ -64,6 +64,8 @@ import { playSuccessSound, playErrorSound, playCooldownSound } from "./lib/sound
 import { useUIStore } from "./store/uiStore.ts";
 import { ClaudeShell } from "./components/claude/ClaudeShell.tsx";
 import { HALT_ALL } from "./components/claude/ShellV3.tsx";
+import { requestTitle } from "./lib/shell_v3.ts";
+import { draftStoreKey, saveDraft } from "./lib/draft_store.ts";
 import { classifyWhoami, resolveClassroomAuthGate, resolveV3AuthGate } from "./lib/v3_auth_gate.ts";
 import { takeNavLink, type NavLink } from "./lib/nav_link.ts";
 import { previewAsk } from "./lib/home_ask.ts";
@@ -232,6 +234,8 @@ export function App(): React.ReactElement {
   // envoi que le composer (mêmes réglages, aucun champ en plus). Sans IA connue ou si
   // l'ouverture n'a pas abouti, elle attend dans le composer au lieu de partir.
   const [composerDraft, setComposerDraft] = useState<string | null>(null);
+  const creatingNew = useRef(false);
+  const [creatingNewShown, setCreatingNewShown] = useState(false);
   // `hold` : la demande attend dans le composer au lieu de partir (coût à confirmer, app Mac).
   const askInNew = async (text: string, cancelled: () => boolean, hold = false): Promise<{ conversationId: string; sent: boolean } | null> => {
     // Comme le composer : pas de second tour pendant qu'un autre tourne (état et Stop non séparés par conversation).
@@ -239,18 +243,36 @@ export function App(): React.ReactElement {
       pushAlert("Un tour est en cours : attendez sa fin ou arrêtez-le dans Discuter.");
       return null;
     }
+    // Une création à la fois, quel que soit le composer qui l'a lancée (il peut avoir été remplacé entre-temps) ;
+    // les composers restent verrouillés jusqu'au départ de la demande.
+    if (creatingNew.current) return null;
     const expectedProjectId = currentProject?.id ?? null;
-    const created = await handleCreateConversation(cancelled);
-    // Annulée pendant la préparation (dossier de contexte…) : rien ne part.
-    if (!created || cancelled()) return null;
-    // Envoi fait dans le composer pendant la préparation : la demande attend au lieu de doubler le tour.
-    if (hold || !created.ready || selected.length === 0 || busyRef.current) {
-      setComposerDraft(text);
-      pushAlert("Demande non envoyée : elle attend dans le composer.");
-      return { conversationId: created.id, sent: false };
+    creatingNew.current = true;
+    setCreatingNewShown(true);
+    try {
+      // v3 : titre tiré de la demande, jamais « Conseil 16:13 ».
+      const created = await handleCreateConversation(cancelled, uiV3 ? requestTitle(text) : undefined);
+      // Annulée pendant la préparation (dossier de contexte…) : rien ne part.
+      if (!created || cancelled()) return null;
+      // v3 : une autre discussion ouverte pendant la création — rien ne part dans un fil qui n'est plus à l'écran.
+      if (uiV3 && conversationIdRef.current !== created.id) {
+        void api.archiveConversation(created.id).then(() => reloadConversations(), () => undefined);
+        saveDraft(draftStoreKey(null), text);
+        pushAlert("Demande non envoyée : vous avez ouvert une autre discussion. Elle vous attend dans « Nouvelle demande ».");
+        return null;
+      }
+      // Envoi fait dans le composer pendant la préparation : la demande attend au lieu de doubler le tour.
+      if (hold || !created.ready || selected.length === 0 || busyRef.current) {
+        setComposerDraft(text);
+        pushAlert("Demande non envoyée : elle attend dans le composer.");
+        return { conversationId: created.id, sent: false };
+      }
+      sendTo(created.id, text, mode === "projet" ? { conversationId: created.id, expectedProjectId } : undefined);
+      return { conversationId: created.id, sent: true };
+    } finally {
+      creatingNew.current = false;
+      setCreatingNewShown(false);
     }
-    sendTo(created.id, text, mode === "projet" ? { conversationId: created.id, expectedProjectId } : undefined);
-    return { conversationId: created.id, sent: true };
   };
   const askFromHome = async (text: string, cancelled: () => boolean): Promise<boolean> => (await askInNew(text, cancelled)) !== null;
   const [homeEvent, setHomeEvent] = useState<HomeEvent | null>(null);
@@ -454,14 +476,15 @@ export function App(): React.ReactElement {
   };
 
   // `cancelled` (Accueil) : vrai si l'utilisateur a annulé pendant la création ; rien n'est ouvert.
-  const handleCreateConversation = async (cancelled?: () => boolean): Promise<{ id: string; ready: boolean } | null> => {
+  // `named` (v3) : titre tiré de la demande, jamais « Conseil 16:13 » ; le serveur l'affine au premier tour.
+  const handleCreateConversation = async (cancelled?: () => boolean, named?: string): Promise<{ id: string; ready: boolean } | null> => {
     landedRef.current = true;
     // Heure EN TÊTE : le titre est ellipsé dans la sidebar, un suffixe (HH:MM)
     // rendait toutes les nouvelles conversations visuellement identiques.
     const hhmm = new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
-    const title = currentProject
+    const title = named ?? (currentProject
       ? `Conseil ${hhmm} — ${currentProject.name}`
-      : `Conseil ${hhmm}`;
+      : `Conseil ${hhmm}`);
     // Renseigné dès que la conversation existe et s'affiche, même si une étape suivante échoue.
     let opened: string | null = null;
     let ready = true;
@@ -469,7 +492,11 @@ export function App(): React.ReactElement {
       const conv = await api.createConversation(title, mode, currentProject?.id ?? null);
       // Une erreur HTTP revient en JSON sans id : rien n'est ouvert.
       if (typeof conv.id !== "string") throw new Error("création de conversation refusée");
-      if (cancelled?.()) return null;
+      if (cancelled?.()) {
+        // v3 : la discussion créée pour une demande abandonnée ne reste pas, vide, dans la liste (archivée, réversible).
+        if (uiV3) void api.archiveConversation(conv.id).catch(() => undefined);
+        return null;
+      }
       setConversationId(conv.id);
       setMessages([]);
       // La conversation était bien créée (200) mais la vue restait sur l'écran
@@ -1254,6 +1281,25 @@ export function App(): React.ReactElement {
     }
   };
 
+  // v3 : nouvelle demande sans rien créer (la discussion naît au premier envoi, askFromHome).
+  const openDraft = (): void => {
+    // Pendant un tour (pas un simple chargement), quitter sa discussion perdrait Arrêter ; pendant une création, elle doublerait.
+    if (turnRunning || creatingNew.current) {
+      pushAlert(creatingNew.current ? "Votre demande est en cours de création : un instant." : "Un tour est en cours : attendez sa fin ou arrêtez-le avant une nouvelle demande.");
+      return;
+    }
+    landedRef.current = true;
+    // Un chargement de discussion encore en vol ne rouvre pas celle-ci par-dessus la nouvelle demande ;
+    // abandonné, il ne laisse pas l'écran « occupé » (aucun tour ne tourne ici, voir plus haut).
+    convSelectSeqRef.current += 1;
+    setBusy(false);
+    setConversationId(null);
+    setMessages([]);
+    setActiveNav("chats");
+    setDrawer(null);
+    setComposerFocusSignal((n) => n + 1);
+  };
+
   // P0 #10a — persiste le brouillon d'ordre de travail côté serveur.
   // Best-effort : un brouillon non sauvé ne doit jamais casser la saisie.
   const saveWorkOrderDraft = (draft: { projectPath: string; executor: string }): void => {
@@ -1288,7 +1334,14 @@ export function App(): React.ReactElement {
       setRunPending(false);
     }
   };
+  // v3 : pas de changement de projet pendant un tour ou une création (le fil affiché resterait sous un autre projet).
+  const projectLocked = (): boolean => {
+    if (!uiV3 || !(turnRunning || creatingNew.current)) return false;
+    pushAlert("Un tour ou une création est en cours : attendez sa fin avant de changer de projet.");
+    return true;
+  };
   const switchProject = async (p: Project): Promise<void> => {
+    if (projectLocked()) return;
     ++convSelectSeqRef.current;
     setCurrentProject(p);
     localStorage.setItem("boby.currentProjectId", p.id);
@@ -1303,6 +1356,9 @@ export function App(): React.ReactElement {
       console.error(e);
     }
 
+    // v3 : une nouvelle demande ouverte le reste (son brouillon ne part pas dans une ancienne discussion),
+    // et rien n'est créé avant le premier envoi.
+    if (uiV3 && conversationIdRef.current === null) return;
     const projectConvs = updatedConvs.filter((c) => c.project_id === p.id);
     if (projectConvs.length > 0) {
       const latestConv = projectConvs[0];
@@ -1317,6 +1373,8 @@ export function App(): React.ReactElement {
       } finally {
         setBusy(false);
       }
+    } else if (uiV3) {
+      openDraft();
     } else {
       // Nouvelle conversation liée au projet si aucune n'existe
       const conv = await api.createConversation(`Conseil — ${p.name}`, "direct", p.id);
@@ -1333,6 +1391,7 @@ export function App(): React.ReactElement {
   };
 
   const clearProject = async (): Promise<void> => {
+    if (projectLocked()) return;
     ++convSelectSeqRef.current;
     setCurrentProject(null);
     localStorage.removeItem("boby.currentProjectId");
@@ -1346,6 +1405,9 @@ export function App(): React.ReactElement {
       console.error(e);
     }
 
+    // v3 : une nouvelle demande ouverte le reste (son brouillon ne part pas dans une ancienne discussion),
+    // et rien n'est créé avant le premier envoi.
+    if (uiV3 && conversationIdRef.current === null) return;
     const nonProjectConvs = updatedConvs.filter((c) => c.project_id === null);
     if (nonProjectConvs.length > 0) {
       const latestConv = nonProjectConvs[0];
@@ -1360,6 +1422,8 @@ export function App(): React.ReactElement {
       } finally {
         setBusy(false);
       }
+    } else if (uiV3) {
+      openDraft();
     } else {
       const conv = await api.createConversation("Conseil", "direct", null);
       setConversationId(conv.id);
@@ -1398,7 +1462,13 @@ export function App(): React.ReactElement {
     else pushAlert(r.error ?? "Impossible d'effacer le contexte.");
   };
 
-  const handleCommand = async (cmd: string, args?: string): Promise<void> => {
+  const handleCommand = async (cmd: string, args?: string, fresh?: boolean): Promise<void> => {
+    // v3 : une nouvelle demande (Accueil, ⌘N) n'a pas encore de discussion ; /search, /wo et /cost en visent une
+    // (rien n'est lancé pour rien, ni sur la discussion restée ouverte derrière).
+    if (uiV3 && (fresh || !conversationId) && (cmd === "search" || cmd === "wo" || cmd === "cost")) {
+      pushAlert("Cette commande s'applique à une discussion : envoyez d'abord votre demande, ou ouvrez une discussion.");
+      return;
+    }
     if (cmd === "search") {
       const rawQuery = (args ?? "").trim();
       if (!rawQuery) {
@@ -1711,6 +1781,10 @@ export function App(): React.ReactElement {
           uiV3={uiV3}
           uiExpert={uiExpert}
           // Bascule du pied : l'écran suit tout de suite, le réglage est retenu ; un refus revient en arrière.
+          // v3 : « Nouvelle demande » ouvre une zone vide ; la discussion n'est créée qu'au premier envoi.
+          // Annulée si une autre discussion est ouverte pendant la création.
+          onAskNew={uiV3 ? (t) => { const seq = convSelectSeqRef.current; return askFromHome(t, () => convSelectSeqRef.current !== seq); } : undefined}
+          holdSend={creatingNewShown}
           onExpertChange={(on) => {
             setUiExpert(on);
             // Refusé : l'affichage revient en arrière, et on le dit.
@@ -1725,7 +1799,7 @@ export function App(): React.ReactElement {
           archivedConversations={archivedConversations}
           conversationId={conversationId}
           onSelectConversation={handleSelectConversation}
-          onCreateConversation={handleCreateConversation}
+          onCreateConversation={uiV3 ? openDraft : handleCreateConversation}
           onRenameConversation={(id, t) => void renameConversation(id, t)}
           onArchiveConversation={(id) => void archiveConversation(id)}
           onRestoreConversation={(id) => void restoreConversation(id)}

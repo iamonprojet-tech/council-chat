@@ -58,3 +58,18 @@ export function simpleCost(usd: number): string | null {
   if (!(usd > 0)) return null;
   return usd < 0.01 ? "moins de 0,01 $" : formatUsd(usd);
 }
+
+/**
+ * Titre d'une discussion créée au premier envoi : la première ligne de la
+ * demande (sans commande `/…`), 60 caractères au plus, coupée au mot ; même
+ * règle que le serveur (conversation_title.ts), qui le confirme au premier tour.
+ */
+export function requestTitle(text: string): string {
+  const line = text.trim().replace(/^\/[a-z-]+\s*/i, "").split("\n").map((l) => l.trim()).find(Boolean);
+  const cleaned = (line ?? "").replace(/^[#>\-*\s]+/, "").replace(/\s+/g, " ").trim();
+  if (!cleaned) return "Nouvelle demande";
+  if (cleaned.length <= 60) return cleaned;
+  const cut = cleaned.slice(0, 60);
+  const space = cut.lastIndexOf(" ");
+  return `${(space > 30 ? cut.slice(0, space) : cut).trimEnd()}…`;
+}
