@@ -5778,3 +5778,6 @@ Bibi répond oui aux 11 questions de la spec 020 « IA embarquée » (llama.cpp 
 ## Session 16-octobre : sélecteur d'IA et équipes (vague 1.4b, PR #317)
 
 - Branche `feat/ui-v3-equipes-20261015`. Récapitulatif « mode · IA · coût » du composer, sélecteur d'IA à recherche (⌘⇧M), équipes enregistrées dans le navigateur appliquées en deux gestes. Pourquoi : SYSTEME v3 §1.2 (changer d'équipe en deux gestes), §5.15.
+
+### 2026-10-17 — Audit L33 : document dès la première demande
+La nouvelle demande conserve les fichiers localement jusqu'à Entrée. Une seule discussion est alors créée ; les fichiers sont déposés via l'API existante avant le premier message. Création ou dépôt refusé : texte et fichiers restants restent disponibles, les dépôts réussis ne sont pas répétés. Vérification sur serveur de laboratoire neuf, fournisseur local simulé qui extrait le montant reçu dans le prompt ; aucune connexion ni dépense fournisseur réel.

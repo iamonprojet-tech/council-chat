@@ -138,7 +138,7 @@ export interface ClaudeShellProps {
   onSelectAllStrict: () => void;
   onSelectCoreCouncil: () => void;
   onJudge: (id: string) => void;
-  onSend: (text: string, binding?: ComposerSendBinding) => void;
+  onSend: (text: string, binding?: ComposerSendBinding) => void | Promise<boolean>;
   onMaxRounds: (n: number) => void;
   onStop: () => void;
   onSetContext: (path: string) => Promise<void>;
