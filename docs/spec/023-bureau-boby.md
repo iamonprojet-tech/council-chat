@@ -48,8 +48,10 @@ l'attendent. Rien d'autre.
 - **Aucune activité inventée.** Le bureau n'est pas une simulation : un personnage ne bouge, ne
   tape et ne parle que sur un événement réel (section A.3). Au repos, il est au repos. Pas de
   « faux travail » d'ambiance pour faire vivant.
-- **Aucune reprise de Munder Difflin ni de The Office.** Ni personnages, ni noms, ni dessins, ni
-  décor, ni tileset, ni texte. Lecture seule de leur dépôt pour la licence (section A.9).
+- **Rien de visible repris de Munder Difflin ni de The Office.** Ni personnages, ni noms, ni
+  dessins, ni décor, ni tileset, ni texte, ni apparence reconnaissable. Seul leur **code** sous
+  licence MIT ou ISC peut être repris et amélioré, avec provenance et notice (section A.9 ;
+  décision de Bibi du 15 octobre 2026).
 - **Pas un nouvel écran d'accueil.** L'accueil reste « Ma journée » (spec 019 §5). Le bureau est
   une vue de l'espace « Travaux » (UI_UX P2, P4), qui partage ses données avec la liste des
   travaux.
@@ -407,12 +409,21 @@ licence `MIT`, dernier push 2026-10-13T17:49:38Z, README version 0.5.3) :
 - remerciements : `shahar061/the-office` pour la carte du bureau.
 
 Règles pour boby : aucun fichier, dessin, nom, carte, tileset ou texte de Munder Difflin, de
-LimeZu ou de *The Office* dans le dépôt ; aucun personnage qui évoque la série. Si un mécanisme de
-leur code est un jour cité (comme la spec 007 le fait pour `breaker.ts`), la citation porte le
-fichier et la ligne, sans copie, et la notice MIT est respectée si un extrait devait être repris.
+LimeZu ou de *The Office* dans le dépôt ; aucun personnage qui évoque la série.
 
-**Nos dessins et animations.** Décision de Bibi : **l'animation est faite par nous** (code et
-mouvements du bureau). Pour les dessins, décision D5 (position de Codex) : prototypes
+**Reprise de code autorisée (décision 2 de Bibi, 15 octobre 2026).** La logique sous licence MIT
+(Munder Difflin, tag `v0.5.5`, `41f900f`) ou ISC (`shahar061/the-office`, `9a11be7`) peut être
+reprise et améliorée : fonctions pures et réglages (fondu et anti-chevauchement des bulles,
+recherche de chemin, enveloppes, chorégraphie des tableaux, primitives de dessin sans les
+recettes de personnages). Conditions : licence vérifiée fichier par fichier à la révision copiée ;
+en tête de chaque fichier « Adapté de <projet> (<licence>), <chemin> @ <révision> — voir
+THIRD_PARTY_NOTICES.md » ; bloc correspondant dans `THIRD_PARTY_NOTICES.md` ; rien de ce que voit
+l'utilisateur n'est repris (textes, icônes, noms, images, décor). Ce qui n'existe que dans leur
+application compilée n'est pas copié : seules les mesures et techniques sont reprises, réécrites
+par nous. Premier usage : `src/web/lib/bureau_bubbles.ts`.
+
+**Nos dessins et animations.** Décision de Bibi : **l'animation est faite par nous** (mouvements
+et dessins du bureau ; le code peut reprendre la logique MIT/ISC ci-dessus). Pour les dessins, décision D5 (position de Codex) : prototypes
 géométriques ou générés d'abord, puis illustrateur pour l'identité finale si le concept passe les
 tests ; contractualiser précisément les droits sans ériger l'absence d'IA en obligation
 technique. Décision D6 (position de Codex) : fixer budget, livrables et critères avant

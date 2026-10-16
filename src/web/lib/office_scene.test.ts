@@ -76,8 +76,10 @@ test("marche : position interpolée, pas alternés, arrivée à la pose de la pl
   assert.ok(Math.abs(up.y - 90) < 1e-9);
   const right = walkAt(pts, to, (WALK_MS * 3) / 4);
   assert.equal(right.pose, "front");
-  assert.equal(right.frame, WALK[Math.floor((WALK_MS * 3) / 4 / 170) % 4]);
   assert.equal(walkAt(pts, to, 0).frame, 1, "premier pas : pied gauche levé");
+  // Les 4 images de la marche passent toutes pendant le trajet, rebond compris.
+  const seen = new Set(Array.from({ length: 40 }, (_, i) => walkAt(pts, to, (i * WALK_MS) / 40).frame));
+  assert.deepEqual([...seen].sort(), [...WALK].sort());
   assert.deepEqual(walkAt(pts, to, 1e9), still(to, false, 0));
 });
 
