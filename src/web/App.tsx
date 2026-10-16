@@ -329,6 +329,8 @@ export function App(): React.ReactElement {
 
   const reloadConnectors = async (): Promise<ConnectorInfo[]> => {
     const r = await api.connectors();
+    // Réponse sans liste (limite de requêtes du serveur…) : l'état connu reste, l'écran ne plante pas.
+    if (!Array.isArray(r.connectors)) throw new Error("Liste des IA indisponible.");
     setConnectors(r.connectors);
     setSelected((current) => keepSelectableSelection(current, r.connectors));
     return r.connectors;

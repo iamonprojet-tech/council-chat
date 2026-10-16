@@ -160,9 +160,12 @@ describe("interface v2 : relancer et corriger la demande", () => {
       const stop = page.getByRole("button", { name: "Arrêter", exact: true });
       for (let i = 0; i < 8 && !(await stop.evaluate((el) => el === document.activeElement)); i += 1) await page.keyboard.press("Tab");
       assert.equal(await stop.evaluate((el) => el === document.activeElement), true, "Arrêter atteint au clavier");
+      // Le labo plafonne les requêtes : une liste des IA refusée (429) à la fin du tour ne fait pas planter l'écran.
+      await page.route("**/api/connectors", (r) => r.fulfill({ status: 429, contentType: "application/json", body: JSON.stringify({ statusCode: 429, error: "Too Many Requests" }) }));
       await page.keyboard.press("Escape");
       await page.getByRole("button", { name: "Envoyer", exact: true }).waitFor();
       assert.equal(commands.filter((c) => c.type === "stop").length, 1);
+      await page.waitForTimeout(1_000);
       assert.equal(await page.getByText("Erreur d'affichage", { exact: false }).count(), 0);
       await page.getByText("Génération simulée en cours.").waitFor();
     } finally {
