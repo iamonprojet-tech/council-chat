@@ -326,7 +326,7 @@ function Preview({ d, draft, editing, onDraft, onEdit, numbered }: PreviewProps)
   if (d.kind === "question") {
     return (
       <div className="v2av-preview">
-        <div className="v2av-sec"><h3>Votre réponse</h3></div>
+        <div className="v2av-sec v2av-sec--answer"><h3>Votre réponse</h3></div>
         {d.q && d.q.options.length > 0 && !numbered && (
           <div className="v2av-opts" role="group" aria-label="Réponses proposées">
             {d.q.options.map((o) => (

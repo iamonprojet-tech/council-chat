@@ -204,6 +204,10 @@
 :root.v3 .bclaude--v2 [data-slot=decision-card] .v2av-facts dd { font: 400 13px/18px var(--sans); color: var(--text-1); }
 :root.v3 .bclaude--v2 [data-slot=decision-card] .v2av-facts dd small { font-size: 12px; color: var(--text-3); }
 :root.v3 .bclaude--v2 [data-slot=decision-card] .v2av-preview { margin-top: 12px; }
+/* Premier contenu de la carte (question) : l'écart titre → contenu reste celui de la carte (12 px), et le
+   champ, déjà nommé « Votre réponse », n'a pas d'intitulé v2 en plus. */
+:root.v3 .bclaude--v2 [data-slot=decision-card] .v2av-preview:first-child { margin-top: 0; }
+:root.v3 .bclaude--v2 [data-slot=decision-card] .v2av-sec--answer { display: none; }
 :root.v3 .bclaude--v2 [data-slot=decision-card] .v2av-sec h3 { font: 500 12px/16px var(--sans); color: var(--text-3); }
 :root.v3 .bclaude--v2 [data-slot=decision-card] .v2av-box { border: 0; border-radius: 0; box-shadow: none; background: none; }
 :root.v3 .bclaude--v2 [data-slot=decision-card] .v2av-box__head { padding: 0 0 8px; font-size: 12px; border-bottom: 0; }
