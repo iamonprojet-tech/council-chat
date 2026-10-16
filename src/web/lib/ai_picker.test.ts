@@ -1,7 +1,7 @@
 import { strict as assert } from "node:assert";
 import { test } from "node:test";
 
-import { parseTeams, pickerGroups, recapLabel, recapShort, saveTeam, teamNames } from "./ai_picker.ts";
+import { parseTeams, pickerGroups, recapLabel, saveTeam, teamNames } from "./ai_picker.ts";
 import type { ConnectorInfo } from "./types.ts";
 
 test("teamNames / recapLabel : mode · IA · coût, en clair", () => {
@@ -9,9 +9,6 @@ test("teamNames / recapLabel : mode · IA · coût, en clair", () => {
   assert.equal(teamNames(["Claude", "Gemini"]), "Claude, Gemini");
   assert.equal(teamNames(["Claude", "Gemini", "Kimi"]), "3 IA");
   assert.equal(recapLabel("debate", ["Claude", "Gemini", "Kimi"], "environ 0,08 $"), "Débat · 3 IA · environ 0,08 $");
-  assert.equal(recapShort(3, "environ 0,08 $"), "3 IA · ≈ 0,08 $");
-  assert.equal(recapShort(1, "moins de 0,01 $"), "1 IA · < 0,01 $");
-  assert.equal(recapShort(2, null), "2 IA");
   assert.equal(recapLabel("direct", ["Claude"], null), "Direct · Claude");
   assert.equal(recapLabel("boby", ["Claude"], null), "boby aiguille · Claude");
 });

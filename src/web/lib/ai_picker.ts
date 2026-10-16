@@ -13,12 +13,6 @@ export function teamNames(names: string[]): string {
   return `${names.length} IA`;
 }
 
-/** Forme courte (barre de réponse au téléphone) : le nombre d'IA et le coût, sans le mode. */
-export function recapShort(count: number, cost: string | null): string {
-  const c = cost === null ? null : cost.replace(/^moins de /u, "< ").replace(/^environ /u, "≈ ");
-  return [`${count} IA`, c].filter(Boolean).join(" · ");
-}
-
 /** Récapitulatif cliquable du composer : mode, IA, coût estimé (absent s'il n'y a rien à estimer). */
 export function recapLabel(mode: Mode, names: string[], cost: string | null): string {
   return [mode === "boby" ? "boby aiguille" : MODE_LABEL[mode], teamNames(names), cost].filter(Boolean).join(" · ");

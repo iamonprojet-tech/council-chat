@@ -14,7 +14,7 @@ import type { TurnEstimateInput } from "../../lib/turn_estimate.ts";
 import { AIAvatar } from "../PixelAvatar.tsx";
 import { AppDialog } from "../AppDialog.tsx";
 import { AiPicker } from "./AiPicker.tsx";
-import { recapLabel, recapShort } from "../../lib/ai_picker.ts";
+import { recapLabel } from "../../lib/ai_picker.ts";
 
 /** `start` : conversation vide ; `reply` : barre de réponse sous le fil. */
 export type ComposerV2Variant = "start" | "reply";
@@ -194,9 +194,7 @@ export function ComposerV2(p: ComposerV2Props): React.ReactElement {
               onSettings={() => { setPicking(false); setOpen(true); }}
             >
               <button type="button" className="v2-route" aria-label={recap} aria-haspopup="dialog" aria-expanded={picking} aria-keyshortcuts="Meta+Shift+M">
-                <span className="v3-recap__full" aria-hidden="true">{recap}</span>
-                {/* Au téléphone, dans la barre de réponse : le nombre d'IA seulement, la zone de saisie garde sa place. */}
-                <span className="v3-recap__short" aria-hidden="true">{recapShort(p.selected.length, cost)}</span>
+                <span aria-hidden="true">{recap}</span>
                 <ChevronDown aria-hidden="true" />
               </button>
             </AiPicker>
