@@ -892,11 +892,12 @@ export function AValiderV2({ onOpen, stack = false }: AValiderV2Props): React.Re
             <Taken list={taken} err={takenErr} doing={doing} now={now} onDone={(id) => void markDone(id)} />
           </div>
           <section className="v2av-detail" aria-labelledby="v2av-h">
-            {current && v3 && (
+            {/* Les décisions récentes (et leur « Annuler ») restent à l'écran même si l'onglet n'a plus de demande. */}
+            {v3 && (current || decided.length > 0) && (
               <div className="v2av-body flex flex-col gap-2">
-                <button type="button" className="v2av-back" onClick={() => setOpen(false)}><ChevronLeft aria-hidden="true" />À valider</button>
+                {current && <button type="button" className="v2av-back" onClick={() => setOpen(false)}><ChevronLeft aria-hidden="true" />À valider</button>}
                 {decidedLines}
-                {decisionCard}
+                {current && decisionCard}
               </div>
             )}
             {current && !v3 && (

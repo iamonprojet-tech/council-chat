@@ -107,6 +107,21 @@ describe("interface v3 : carte de décision", () => {
     } finally { await ctx.close(); }
   });
 
+  it("À valider, onglet Actions : la dernière action approuvée garde « Annuler » quand l'onglet se vide", async () => {
+    const { ctx, page } = await openV3(/^À valider/);
+    try {
+      // Onglets en 1.6, contrôle segmenté en 1.7 : même nom.
+      await page.getByRole("tab", { name: /^Actions/ }).or(page.getByRole("radio", { name: /^Actions/ })).first().click();
+      await page.getByRole("button", { name: new RegExp(RUNS["dc-b"]) }).first().click();
+      await card(page).getByRole("heading", { name: RUNS["dc-b"] }).waitFor();
+      await card(page).getByRole("button", { name: /^Approuver/ }).click();
+      await card(page).getByRole("heading", { name: RUNS["dc-a"] }).waitFor();
+      await card(page).getByRole("button", { name: /^Approuver/ }).click();
+      const done = page.locator("[data-slot=decided-line]", { hasText: RUNS["dc-a"] });
+      await done.getByRole("button", { name: "Annuler" }).waitFor();
+    } finally { await ctx.close(); }
+  });
+
   it("Accueil : « Vous attendent » en pile ; Entrée approuve la carte de devant, la suivante passe devant", async () => {
     const { ctx, page, sent } = await openV3("Accueil");
     try {
