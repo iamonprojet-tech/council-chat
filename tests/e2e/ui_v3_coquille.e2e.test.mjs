@@ -158,6 +158,14 @@ describe("interface v3 : coquille", () => {
       assert.equal(await page.getByText("Arrêt d’urgence actif").count(), 0);
       await dialog.getByRole("button", { name: "Annuler" }).click();
       await dialog.waitFor({ state: "detached" });
+      // Réseau coupé : la cause est dite en français.
+      await page.unroute("**/api/autonomy/halt");
+      await page.route("**/api/autonomy/halt", (route) => route.abort("failed"));
+      await page.keyboard.press("ControlOrMeta+Shift+Period");
+      await dialog.getByRole("button", { name: "Tout arrêter" }).click();
+      await dialog.getByText("Le serveur ne répond pas : rien n’a changé. Réessayez.").waitFor();
+      await dialog.getByRole("button", { name: "Annuler" }).click();
+      await dialog.waitFor({ state: "detached" });
       await page.unroute("**/api/autonomy/halt");
 
       // Menu du pied : Tout arrêter → confirmé → bandeau.

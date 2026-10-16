@@ -181,7 +181,10 @@ export function haltAll(halt: boolean, onHalted: (halted: boolean) => void): Pro
     doneLabel: halt ? "Arrêté" : "Arrêt levé",
     destructive: halt,
     onConfirm: async () => {
-      const r = await api.setAutonomyHalt(halt);
+      // Réseau coupé : une cause en clair, jamais le message brut du navigateur.
+      const r = await api.setAutonomyHalt(halt).catch(() => {
+        throw new Error("Le serveur ne répond pas : rien n’a changé. Réessayez.");
+      });
       // Cause en clair ; le texte brut du serveur ne s'affiche pas.
       if (typeof r.halted !== "boolean") throw new Error(halt ? "Le serveur n’a pas confirmé l’arrêt : rien n’a changé. Réessayez." : "Le serveur n’a pas confirmé la levée : rien n’a changé. Réessayez.");
       onHalted(r.halted);
