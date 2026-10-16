@@ -6,7 +6,7 @@
 import { strict as assert } from "node:assert";
 import { describe, it } from "node:test";
 
-import { setupLab, openBureau, playScenario, tag, row } from "./ui_v2_bureau_lab.mjs";
+import { setupLab, openBureau, playScenario, tag, row, json } from "./ui_v2_bureau_lab.mjs";
 
 setupLab(8891);
 
@@ -103,6 +103,26 @@ describe("interface v2 — Le bureau, bulles d'action", () => {
       const pause = await row(page, "deepseek").innerText();
       assert.match(pause, /En ce moment : lit tarifs\.csv/);
       assert.doesNotMatch(pause, /Limite atteinte/, pause);
+      assert.deepEqual(errors, []);
+    } finally {
+      await ctx.close();
+    }
+  });
+
+  it("actions déjà en cours : bulle dès l'ouverture, puis après une reconnexion", async () => {
+    // Outil commencé avant l'ouverture du Bureau, puis un autre pendant une coupure : aucun événement direct.
+    const hook = (toolName, object) => ({ type: "cli.hook", runId: "chat-avant", kind: "chat", agent: "claude", seq: 1, ts: new Date().toISOString(), event: "PreToolUse", decision: "allow", toolName, object });
+    let events = [hook("Read", "devis-perrin.pdf")];
+    const { ctx, page, errors, box } = await openBureau({ before: (p) => p.route(/\/api\/bureau\/actions$/, (r) => json(r, { events })) });
+    try {
+      await bubbleIs(page, "claude", "lit devis-perrin.pdf");
+      events = [hook("Edit", "devis-perrin.md")];
+      const first = box.socket;
+      await first.close();
+      // La page se reconnecte d'elle-même (1,5 s) et relit les actions en cours.
+      while (box.socket === first) await new Promise((resolve) => setTimeout(resolve, 100));
+      await bubbleIs(page, "claude", "modifie devis-perrin.md");
+      assert.ok((await row(page, "claude").innerText()).includes("En ce moment : modifie devis-perrin.md"));
       assert.deepEqual(errors, []);
     } finally {
       await ctx.close();

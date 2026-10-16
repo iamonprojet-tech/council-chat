@@ -146,6 +146,17 @@ export function reduceBureauLive(s: BureauLive, e: ServerEvent | { type: "bureau
   }
 }
 
+const SNAPSHOT_TYPES = new Set(["cli.hook", "cli.state", "agentic.tool"]);
+/** Actions déjà en cours relues (`GET /api/bureau/actions`), à rejouer : les formes inattendues sont ignorées. */
+export function parseBureauActions(r: unknown): ServerEvent[] {
+  const events = (r as { events?: unknown } | null)?.events;
+  if (!Array.isArray(events)) return [];
+  return events.filter((e): e is ServerEvent => {
+    const x = e as { type?: unknown; runId?: unknown; toolName?: unknown } | null;
+    return !!x && typeof x === "object" && SNAPSHOT_TYPES.has(x.type as string) && typeof x.runId === "string" && (x.toolName === undefined || typeof x.toolName === "string");
+  });
+}
+
 /** Action affichée maintenant pour l'IA `key` (personnage, sinon id du connecteur), ou `null`. */
 export function currentAction(s: BureauLive, key: string, now: number): LiveAction | null {
   const a = s.agents[key] && settle(s.agents[key], now).shown;

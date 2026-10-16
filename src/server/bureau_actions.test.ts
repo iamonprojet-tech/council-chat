@@ -1,0 +1,65 @@
+// Bureau v3 : instantané en mémoire des actions en cours (montage tardif, reconnexion).
+import { strict as assert } from "node:assert";
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { after, test } from "node:test";
+
+const TMP = mkdtempSync(join(tmpdir(), "boby-bureau-actions-"));
+process.env.BOBY_DB_PATH = join(TMP, "test.sqlite");
+process.env.BOBY_KEYCHAIN_FILE = join(TMP, "secrets.json");
+process.env.NODE_ENV = "test";
+
+const { buildApp, SESSION_COOKIE, SESSION_TTL } = await import("./app.ts");
+const { createAuthSession } = await import("./db.ts");
+const { emitLive } = await import("./live.ts");
+const { bureauActions, noteBureauAction } = await import("./bureau_actions.ts");
+import type { ServerEvent } from "./protocol.ts";
+after(() => rmSync(TMP, { recursive: true, force: true }));
+
+const hook = (runId: string, event: string, extra: Record<string, unknown> = {}) =>
+  ({ type: "cli.hook", runId, kind: "chat", seq: 1, ts: "", event, agent: "claude", toolName: "Read", ...extra }) as ServerEvent;
+const state = (runId: string, st: string) => ({ type: "cli.state", runId, state: st, agent: "claude" }) as ServerEvent;
+const tool = (runId: string, phase: "start" | "end") =>
+  ({ type: "agentic.tool", runId, agentIds: ["gemini"], fnName: "filesystem__read_text_file", phase, at: "", ...(phase === "start" ? { object: "plan.md" } : {}) }) as ServerEvent;
+const runs = (now?: number): string[] => bureauActions(now).map((e) => `${e.type}:${(e as { runId: string }).runId}`);
+
+test("route : un outil commencé avant l'ouverture du Bureau est relu, session exigée", async () => {
+  const { app } = await buildApp({ port: 0, labIsolated: true });
+  try {
+    emitLive(tool("avant", "start")); // passe par la diffusion WebSocket comme en vrai
+    const cookie = `${SESSION_COOKIE}=${createAuthSession(SESSION_TTL).id}`;
+    assert.equal((await app.inject({ method: "GET", url: "/api/bureau/actions" })).statusCode, 401);
+    const res = await app.inject({ method: "GET", url: "/api/bureau/actions", headers: { cookie } });
+    assert.equal(res.statusCode, 200);
+    assert.deepEqual(res.json().events.filter((e: { runId: string }) => e.runId === "avant"), [JSON.parse(JSON.stringify(tool("avant", "start")))]);
+    emitLive(tool("avant", "end"));
+    const done = await app.inject({ method: "GET", url: "/api/bureau/actions", headers: { cookie } });
+    assert.equal(done.json().events.some((e: { runId: string }) => e.runId === "avant"), false);
+  } finally {
+    await app.close();
+  }
+});
+
+test("début gardé, fin retirée ; fin de run ; IA inconnue ignorée ; périmé oublié ; taille bornée", () => {
+  const T = 1_000_000;
+  noteBureauAction(hook("h", "PreToolUse"), T);
+  noteBureauAction(state("h", "waiting_permission"), T);
+  noteBureauAction(hook("x", "PreToolUse", { agent: undefined }), T);
+  assert.deepEqual(runs(T), ["cli.hook:h", "cli.state:h"]);
+  noteBureauAction(hook("h", "PostToolUse"), T);
+  assert.deepEqual(runs(T), ["cli.state:h"]);
+  noteBureauAction(hook("h", "PreToolUse"), T);
+  noteBureauAction(state("h", "ended"), T);
+  assert.deepEqual(runs(T), []);
+  // Refus : montré comme au direct, jusqu'à la fin du run.
+  noteBureauAction(hook("d", "PreToolUse", { decision: "deny" }), T);
+  assert.deepEqual(runs(T + 120_000), ["cli.hook:d"]);
+  assert.deepEqual(runs(T + 120_001), []);
+  for (let i = 0; i < 250; i++) noteBureauAction(tool(`a${i}`, "start"), T);
+  const kept = runs(T);
+  assert.equal(kept.length, 200);
+  assert.equal(kept[0], "agentic.tool:a50");
+  for (let i = 0; i < 250; i++) noteBureauAction(tool(`a${i}`, "end"), T);
+  assert.deepEqual(runs(T), []);
+});

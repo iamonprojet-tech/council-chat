@@ -93,6 +93,7 @@ import { isPerfModeEnabled, setPerfModeEnabled } from "./connectors/perf_mode.ts
 import { registerWorkflowsRoutes } from "./workflows/routes.ts";
 import { registerAgenticRoutes } from "./agentic/routes.ts";
 import { addLiveEmit } from "./live.ts";
+import { bureauActions, noteBureauAction } from "./bureau_actions.ts";
 import { registerGuardRoutes } from "./guard/routes.ts";
 import { registerMessageSearchRoutes } from "./message_search.ts";
 import { registerFeatureSettingsRoutes } from "./features/routes.ts";
@@ -849,6 +850,7 @@ export async function buildApp(opts: BuildAppOptions = {}): Promise<BuiltApp> {
     return closed;
   }
   function broadcast(event: ServerEvent): void {
+    noteBureauAction(event);
     const data = JSON.stringify(event);
     for (const ws of clients) {
       try {
@@ -861,6 +863,8 @@ export async function buildApp(opts: BuildAppOptions = {}): Promise<BuiltApp> {
   // Temps réel : les stores (runs, workflows, routines, approvals) diffusent leurs transitions.
   const offLive = addLiveEmit(broadcast);
   app.addHook("onClose", async () => { offLive(); });
+  // Bureau v3 : actions en cours, relues à l'ouverture du Bureau et à chaque reconnexion.
+  app.get("/api/bureau/actions", async () => ({ events: bureauActions() }));
 
   // Keepalive WebSocket.
   //

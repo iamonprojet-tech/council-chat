@@ -19,7 +19,7 @@ import {
   EMPTY_LIVE, deriveBureau, liveMessages, missingRuns, parseAgentic, parseAgenticOne, parseConnectors, parseDay, parseEngine, parseQuotas, parseWorkflows, recentConversations, reduceLive,
   type AgentView, type BureauView, type Sources, type Task,
 } from "../../lib/bureau_state.ts";
-import { EMPTY_BUREAU_LIVE, actionIcon, actionText, currentAction, latestAction, nextChange, nextStale, reduceBureauLive, shownAction, waitingRuns, type BureauLive, type LiveAction } from "../../lib/bureau_live.ts";
+import { EMPTY_BUREAU_LIVE, actionIcon, actionText, currentAction, latestAction, nextChange, nextStale, parseBureauActions, reduceBureauLive, shownAction, waitingRuns, type BureauLive, type LiveAction } from "../../lib/bureau_live.ts";
 import { HIDDEN_BUBBLE, bubbleBusy, bubbleFloor, bubbleText, bubbleTo, clampRect, resolveBubbleOverlaps, stepBubble, type BubbleContent, type Rect } from "../../lib/bureau_bubbles.ts";
 import { ICONS } from "../../lib/bureau_icons.ts";
 import type { DayTarget } from "../../lib/my_day.ts";
@@ -89,11 +89,20 @@ function useBureauData(connectorList: ConnectorInfo[]): { view: BureauView; relo
     // on oublie les discussions suivies et on relit les conversations récentes.
     // Fins observées pendant la relecture : une réponse ou un tour déjà terminé n'est pas rejoué.
     let ended: Set<string> | null = null;
+    // Runs dont un événement direct est arrivé pendant la relecture des actions en cours : il prime.
+    let moved: Set<string> | null = null;
     const hydrate = async (): Promise<void> => {
       const seen = new Set<string>();
       ended = seen;
+      const runs = new Set<string>();
+      moved = runs;
       dispatch({ type: "bureau.reset" });
       dispatchAct({ type: "bureau.reset" });
+      // Outils et attentes commencés avant l'ouverture, ou pendant une coupure (instantané du serveur).
+      for (const e of parseBureauActions(await api.bureau.actions().catch(() => null))) {
+        if (!runs.has((e as { runId: string }).runId)) dispatchAct(e);
+      }
+      if (moved === runs) moved = null;
       const ids = recentConversations(await api.listConversations("active").catch(() => null), Date.now());
       for (const id of ids) {
         for (const e of liveMessages(await api.conversation(id).catch(() => null))) {
@@ -108,6 +117,7 @@ function useBureauData(connectorList: ConnectorInfo[]): { view: BureauView; relo
     const offEvent = onServerEvent((e) => {
       if (ended && e.type === "message.done") ended.add(e.messageId);
       if (ended && (e.type === "turn.complete" || e.type === "discussion.stopped")) ended.add(e.conversationId);
+      if (moved && (e.type === "cli.hook" || e.type === "cli.state" || e.type === "agentic.tool")) moved.add(e.runId);
       dispatch(e);
       dispatchAct(e);
       setNow(Date.now());
