@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
 import { readdirSync, readFileSync } from "node:fs";
 import { test } from "node:test";
 import { inflateSync } from "node:zlib";
@@ -83,6 +84,9 @@ test("aucune image tierce : l'atlas est l'œuvre de notre code, dans notre palet
   const raw = inflateSync(Buffer.concat(chunks));
   const rows = Array.from({ length: h }, (_, y) => { assert.equal(raw[y * (w * 4 + 1)], 0); return raw.subarray(y * (w * 4 + 1) + 1, (y + 1) * (w * 4 + 1)); });
   assert.ok(Buffer.concat(rows).equals(atlasPixels()), "office_atlas.png à jour (node scripts/bureau-decor.ts)");
+  // Provenance (spec 023 §A.9) : la planche est inscrite avec son empreinte.
+  const sha = createHash("sha256").update(png).digest("hex");
+  assert.match(readFileSync(new URL("../public/bureau/ATTRIBUTION.md", import.meta.url), "utf8"), new RegExp(`office_atlas\\.png.*${sha}`), "ATTRIBUTION.md à jour");
   // Chaque pixel opaque de l'atlas est une teinte de notre palette.
   const px = atlasPixels();
   const used = new Set<string>();

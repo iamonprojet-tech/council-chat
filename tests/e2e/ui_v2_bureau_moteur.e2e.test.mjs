@@ -25,6 +25,9 @@ function countFrames() {
 }
 
 async function framesDuring(page, ms) {
+  // L'horloge murale redessine une image à chaque nouvelle minute : la mesure l'évite.
+  const left = 60_000 - (Date.now() % 60_000);
+  if (left < ms + 1_500) await page.waitForTimeout(left + 500);
   const a = await page.evaluate(() => window.__frames);
   await page.waitForTimeout(ms);
   return (await page.evaluate(() => window.__frames)) - a;
@@ -90,6 +93,12 @@ describe("interface v2 — Le bureau, moteur", () => {
       box.socket.send(JSON.stringify({ type: "engine.run", runId: "m-livre", status: "done" }));
       assert.ok(await framesDuring(page, 1_500) <= 1, "mouvement réduit : imprimante figée");
       await page.emulateMedia({ reducedMotion: "no-preference" });
+      // Horloge murale à l'heure de Paris : une seule image à la nouvelle minute, boucle arrêtée.
+      await page.waitForTimeout(Math.max(0, 60_000 - (Date.now() % 60_000) - 1_000));
+      const before = await page.evaluate(() => window.__frames);
+      await page.waitForTimeout(2_000);
+      const tick = (await page.evaluate(() => window.__frames)) - before;
+      assert.ok(tick >= 1 && tick <= 2, `${tick} image(s) à la nouvelle minute`);
       // Fenêtre passée sur un écran dense alors que la boucle est arrêtée : l'échelle suit aussitôt. Largeur
       // changée aussi : sans cela, l'émulation sans affichage ne relance pas l'évaluation des requêtes média.
       const cdp = await ctx.newCDPSession(page);

@@ -291,8 +291,12 @@ function OfficeScene(props: SceneProps): React.ReactElement {
     };
     watchDpr();
     document.addEventListener("visibilitychange", onVisible);
+    // Horloge murale : une image à chaque nouvelle minute, même boucle arrêtée.
+    let minute: ReturnType<typeof setTimeout> | undefined;
+    const nextMinute = (): void => { minute = setTimeout(() => { kick.current(); nextMinute(); }, 60_000 - (Date.now() % 60_000) + 50); };
+    nextMinute();
     kick.current();
-    return () => { cancelAnimationFrame(raf); kick.current = () => {}; document.removeEventListener("visibilitychange", onVisible); dpr?.removeEventListener("change", onDpr); };
+    return () => { cancelAnimationFrame(raf); clearTimeout(minute); kick.current = () => {}; document.removeEventListener("visibilitychange", onVisible); dpr?.removeEventListener("change", onDpr); };
   }, []);
 
   const render = (ctx: CanvasRenderingContext2D, p: SceneProps, t: number | null): void => {
