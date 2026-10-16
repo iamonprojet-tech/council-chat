@@ -1,6 +1,6 @@
 // Interface v2, écran « Le bureau » : moteur de rendu (plan Bureau v3, PR 4). Cadence 12 images/s pour
-// la micro-vie, au plus 300 appels de dessin par image, aucune image en pause, onglet caché ou au repos,
-// échelle entière sur un écran dense.
+// la micro-vie, aucune image en pause, onglet caché ou au repos, échelle entière sur un écran dense ;
+// imprimante animée seulement sur une livraison réelle (PR 10), figée en mouvement réduit.
 // Labo et données semées : ui_v2_bureau_lab.mjs. Aucune erreur JavaScript tolérée.
 
 import { strict as assert } from "node:assert";
@@ -29,7 +29,14 @@ function countFrames() {
   }
 }
 
+/** L'horloge murale redessine une image à chaque nouvelle minute : laisse passer la minute si elle tombe dans `ms`. */
+async function clearOfMinute(page, ms) {
+  const left = 60_000 - (Date.now() % 60_000);
+  if (left < ms) await page.waitForTimeout(left + 500);
+}
+
 async function framesDuring(page, ms) {
+  await clearOfMinute(page, ms + 1_500);
   const a = await page.evaluate(() => window.__frames);
   await page.waitForTimeout(ms);
   return (await page.evaluate(() => window.__frames)) - a;
@@ -69,7 +76,7 @@ describe("interface v2 — Le bureau, moteur", () => {
       await ctx.close();
     }
   });
-  it("au repos (aucune IA au travail ni en pause café) : une image, puis plus rien ; DPR 2 suivi aussitôt", async () => {
+  it("au repos (aucune IA au travail ni en pause café) : une image, puis plus rien ; imprimante sur livraison réelle ; DPR 2 suivi aussitôt", async () => {
     const healthy = { ok: true, detail: "", available: true, authenticated: true, inference_tested: true, failed: false };
     const c = (id, displayName) => ({ id, displayName, tier: 1, kind: "cli", experimental: false, requiresManualLogin: false, supportsGroupDebate: true, supportsStreaming: true, enabled: true, request_ready: true, health: healthy });
     // Codex est d'abord arrêté par le garde-fou, puis son run quitte la relecture : l'arrêt reste dit, sans animer la scène.
@@ -92,6 +99,27 @@ describe("interface v2 — Le bureau, moteur", () => {
       const a = await canvasShot(page);
       assert.equal(await framesDuring(page, 2_000), 0, "rien ne bouge : aucune image");
       assert.equal(await canvasShot(page), a);
+      // Livraison réelle (run terminé) : l'imprimante s'anime, puis la scène se rendort (hors bascule de minute).
+      await clearOfMinute(page, 9_000);
+      box.socket.send(JSON.stringify({ type: "agentic.run", runId: "b-livre", status: "done" }));
+      const printing = await framesDuring(page, 1_000);
+      assert.ok(printing >= 4 && printing <= 14, `${printing} images pendant l'impression`);
+      await page.waitForTimeout(2_000);
+      assert.equal(await framesDuring(page, 1_000), 0, "impression finie : plus aucune image");
+      // Mouvement réduit : l'imprimante reste figée (au plus l'image de début et celle de fin).
+      await page.emulateMedia({ reducedMotion: "reduce" });
+      await page.waitForTimeout(300);
+      box.socket.send(JSON.stringify({ type: "engine.run", runId: "m-livre", status: "done" }));
+      assert.ok(await framesDuring(page, 1_500) <= 1, "mouvement réduit : imprimante figée");
+      // Impression finie avant de réactiver le mouvement : la mesure de l'horloge ne compte qu'elle.
+      await page.waitForTimeout(1_200);
+      await page.emulateMedia({ reducedMotion: "no-preference" });
+      // Horloge murale à l'heure de Paris : une seule image à la nouvelle minute, boucle arrêtée.
+      await page.waitForTimeout(Math.max(0, 60_000 - (Date.now() % 60_000) - 1_000));
+      const before = await page.evaluate(() => window.__frames);
+      await page.waitForTimeout(2_000);
+      const tick = (await page.evaluate(() => window.__frames)) - before;
+      assert.ok(tick >= 1 && tick <= 2, `${tick} image(s) à la nouvelle minute`);
       // Fenêtre passée sur un écran dense alors que la boucle est arrêtée : l'échelle suit aussitôt. Largeur
       // changée aussi : sans cela, l'émulation sans affichage ne relance pas l'évaluation des requêtes média.
       const cdp = await ctx.newCDPSession(page);

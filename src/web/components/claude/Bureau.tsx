@@ -14,7 +14,7 @@ import { AIAvatar } from "../PixelAvatar.tsx";
 import { LOOKS, runs, type Grid, type LookKey } from "../../lib/pixel_avatars.ts";
 import { PORTRAIT_H, SPRITE_H, SPRITE_W, portrait, sprite } from "../../lib/pixel_composer.ts";
 import { avatarFigure, avatarPortrait, loadAvatar, randomAvatar, saveAvatar, HAIRS, SKINS, STYLES, TOPS, YOU_COLOR, type UserAvatar } from "../../lib/user_avatar.ts";
-import { CHEF_SPOT, DESKS, GRID, NOEL_GRID, SEASON_LABEL, assignSpots, deskSpot, pct, seasonOf, spriteBox, SCENE_H, SCENE_W, type Place, type Spot } from "../../lib/office_scene.ts";
+import { CHEF_SPOT, DESKS, GRID, NOEL_GRID, SEASON_LABEL, PRINT_MS, assignSpots, deskSpot, isDelivery, pct, seasonOf, spriteBox, SCENE_H, SCENE_W, type Place, type Spot } from "../../lib/office_scene.ts";
 import { isWalking, moveTo, poseAt, type Motion } from "../../lib/bureau_actor.ts";
 import { drawScene, pixelScale, sceneCache, sceneFps, type DrawAgent, type MakeLayer, type SceneCache, type SceneConfig } from "../../lib/office_draw.ts";
 import {
@@ -435,6 +435,20 @@ function OfficeScene(props: SceneProps): React.ReactElement {
   const flying = useRef<Envelope[]>([]);
   // Liens arrivés avant l'ouverture de la scène : déjà passés, rien ne vole.
   const flown = useRef(props.links.at(-1)?.seq ?? 0);
+  // Livraison réelle (run, mission ou workflow terminé) : l'imprimante sort une feuille pendant PRINT_MS.
+  const [printing, setPrinting] = useState<number | null>(null);
+  const printingRef = useRef<number | null>(null);
+  printingRef.current = printing;
+  useEffect(() => {
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const off = onServerEvent((e) => {
+      if (!isDelivery(e)) return;
+      setPrinting(performance.now());
+      clearTimeout(timer);
+      timer = setTimeout(() => setPrinting(null), PRINT_MS);
+    });
+    return () => { off(); clearTimeout(timer); };
+  }, []);
   const onScene = props.view.agents.filter((a) => a.look !== null);
   // Stagiaires : sur la chaise d'un poste dont l'IA n'est pas à son bureau ; au-delà, « +n ». Apparition immédiate.
   const seats = useRef(new Map<string, number>());
@@ -529,7 +543,7 @@ function OfficeScene(props: SceneProps): React.ReactElement {
       const t = p.frozen ? null : now;
       const walking = t !== null && ([...motions.current.values()].some((m) => isWalking(m, t)) || flying.current.length > 0);
       const sigs = [...p.signals.values()];
-      const lively = p.season === "noel" || p.view.agents.some((a) => a.status === "cooldown") || sigs.some(animated);
+      const lively = p.season === "noel" || printingRef.current !== null || p.view.agents.some((a) => a.status === "cooldown") || sigs.some(animated);
       // Confettis et enveloppes en vol : 30 images/s, comme une marche.
       const fps = sceneFps(p.frozen, walking || sigs.some((g) => g.cheer !== null), lively);
       // Fin de marche : l'image d'arrivée est dessinée même si plus rien ne bouge ensuite.
@@ -558,8 +572,12 @@ function OfficeScene(props: SceneProps): React.ReactElement {
     };
     watchDpr();
     document.addEventListener("visibilitychange", onVisible);
+    // Horloge murale : une image à chaque nouvelle minute, même boucle arrêtée.
+    let minute: ReturnType<typeof setTimeout> | undefined;
+    const nextMinute = (): void => { minute = setTimeout(() => { kick.current(); nextMinute(); }, 60_000 - (Date.now() % 60_000) + 50); };
+    nextMinute();
     kick.current();
-    return () => { cancelAnimationFrame(raf); kick.current = () => {}; document.removeEventListener("visibilitychange", onVisible); dpr?.removeEventListener("change", onDpr); };
+    return () => { cancelAnimationFrame(raf); clearTimeout(minute); kick.current = () => {}; document.removeEventListener("visibilitychange", onVisible); dpr?.removeEventListener("change", onDpr); };
   }, []);
 
   const render = (ctx: CanvasRenderingContext2D, p: SceneProps, t: number | null): void => {
@@ -620,7 +638,7 @@ function OfficeScene(props: SceneProps): React.ReactElement {
       const k = agentAt(p.view.agents, pointer.current)?.key ?? null;
       if (k !== hover) hoverTo(k);
     }
-    drawScene(ctx, { night: p.night, season: p.season, screens, occupied, meetSouth, agents, interns: internsAt.current, envelopes: envelopes.filter((f) => f !== null) }, t, cache.current ??= sceneCache(makeLayer));
+    drawScene(ctx, { night: p.night, season: p.season, screens, occupied, meetSouth, agents, interns: internsAt.current, printing: printingRef.current, envelopes: envelopes.filter((f) => f !== null) }, t, cache.current ??= sceneCache(makeLayer));
   };
   const draw = useRef(render);
   draw.current = render;

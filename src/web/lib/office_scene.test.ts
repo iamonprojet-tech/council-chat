@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { poseAt } from "./bureau_actor.ts";
-import { CHEF_SPOT, DESKS, SCENE_H, SCENE_W, assignSpots, deskSpot, parisClock, parisParts, pct, seasonOf, spriteBox, still } from "./office_scene.ts";
+import { CHEF_SPOT, DESKS, SCENE_H, SCENE_W, assignSpots, deskSpot, isDelivery, parisClock, parisParts, pct, seasonOf, spriteBox, still } from "./office_scene.ts";
 
 test("chaque IA a son poste fixe ; Grok lit à la bibliothèque", () => {
   assert.deepEqual(deskSpot("claude"), { x: DESKS[0][0] + 18, y: DESKS[0][1] + 14, room: "open", pose: "back", seated: true, desk: 0 });
@@ -77,4 +77,13 @@ test("saisons à l'heure de Paris : Halloween du 24 au 31 octobre, Noël en déc
   assert.equal(seasonOf(new Date("2026-12-31T23:00:00Z")), null);
   assert.deepEqual(parisParts(new Date("2026-07-14T10:05:00Z")), { month: 7, day: 14, hour: 12, minute: 5 });
   assert.equal(parisClock(new Date("2026-01-15T17:05:00Z")), "18 h 05");
+});
+
+test("livraison réelle : seul un run, une mission ou un workflow terminé fait imprimer", () => {
+  assert.equal(isDelivery({ type: "agentic.run", runId: "r", status: "done" }), true);
+  assert.equal(isDelivery({ type: "engine.run", runId: "m", status: "done" }), true);
+  assert.equal(isDelivery({ type: "workflow.update", workflowId: "w", status: "done" }), true);
+  assert.equal(isDelivery({ type: "agentic.run", runId: "r", status: "running" }), false);
+  assert.equal(isDelivery({ type: "engine.run", runId: "m", status: "aborted" }), false);
+  assert.equal(isDelivery({ type: "routine.run", routineId: "x", runId: "y", status: "done" } as never), false);
 });

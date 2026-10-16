@@ -82,6 +82,8 @@ Budget : eval cost-stop $10, Spheron $0.88/h, H24 ≥60M tokens/mois 30j.
 
 ## 7. JOURNAL
 
+### 2026-10-16 — Bureau v3, PR 10 : décor dense v3 (à valider par Bibi)
+Quoi : atlas de tuiles 16 × 16 dessiné par notre code (`office_atlas.ts`, 31 teintes) et carte Tiled du plan actuel (`office_map.json`, `scripts/bureau-decor.ts`) : sols, murs, 55 objets, collision, places et zones lus depuis la carte (coordonnées des places inchangées, test) ; imprimante animée seulement sur une livraison réelle (run, mission ou workflow `done`), figée en mouvement réduit ; horloge à l'heure de Paris. Aucune image tierce. Pourquoi : décision D3 de Bibi (décor : le nôtre), plan Bureau v3 §5 option B et §9 ligne 10. Branche `feat/bureau-v3-decor-20261016`.
 ### 2026-10-16 — Bureau v3, PR 5b : nos signes, le profil et « Vous » agrandi
 Quoi : chaque IA retrouve sa coiffure et ses signes de `LOOKS` (casque, deux macarons, bonnet, salopette, carré, chignon, barbe), écrits par nous, de face, de dos et de profil (vers la droite, pas un miroir) ; frappe en 3 images au poste, lecture en 2 à la bibliothèque, rien en mouvement réduit ; « Vous » au même composeur et à la taille des IA (décision 7), avatars enregistrés convertis sans migration ; ancien dessin 16 × 24 retiré. ≤ 14 couleurs par personnage (test). La marche de profil se branchera après la PR 6.
 Pourquoi : plan Bureau v3 §9 ligne 5b ; la 5a seule rendait la scène moins reconnaissable que `main`. Branche `feat/bureau-v3-signes-20261016`, empilée sur la 5a. Planche ×4 à valider par Bibi.
