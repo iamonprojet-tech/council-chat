@@ -617,7 +617,7 @@ export function Composer(props: Props): React.ReactElement {
         onStop={() => { setStopping(true); props.onStop(); }}
         sendDisabled={sendDisabled}
         sending={creating || props.holdSend === true}
-        hint={props.draftKey !== undefined && !text ? "/ pour les commandes" : null}
+        hint={props.draftKey !== undefined && props.v2 === "start" && !text ? "/ pour les commandes" : null}
         onSend={send}
         dictation={dictationSupported ? { listening, onToggle: toggleDictation } : null}
         onAttach={props.onSetContext && props.conversationId ? props.onSetContext : null}
