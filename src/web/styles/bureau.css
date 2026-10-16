@@ -52,11 +52,11 @@
 }
 .bclaude--v2 .v2-otag[aria-pressed="true"] { outline: 2px solid var(--ai); outline-offset: 1px; }
 .v2-otag[data-status="unknown"] { opacity: .75; }
-/* Plaque sous le nom : projet du travail réel de l'IA (vue « Tous »), ou « au repos ». */
+/* Plaque à droite du nom : projet du travail réel de l'IA (vue « Tous »), ou « au repos ». */
 .v2-oproj {
-  position: absolute; top: calc(100% + .25em); left: 50%; transform: translateX(-50%); pointer-events: none;
+  position: absolute; top: 50%; left: calc(100% + 4px); transform: translateY(-50%); pointer-events: none;
   font: 500 max(11px, .92em)/1 var(--sans); color: var(--fg-2); background: var(--surface); border: 1px solid var(--border-strong);
-  padding: .2em .45em .28em; border-radius: 4px; white-space: nowrap; max-width: 14em; overflow: hidden; text-overflow: ellipsis;
+  padding: .2em .45em .28em; border-radius: 4px; white-space: nowrap; max-width: 9em; overflow: hidden; text-overflow: ellipsis;
 }
 /* Petite scène : la plaque passerait sous les bulles ; le projet est dit dans « Qui fait quoi ». */
 @container (max-width: 699px) { .v2-oproj { display: none; } }
@@ -92,6 +92,7 @@
 .v2-roster__head span { font-size: 12px; color: var(--fg-muted); }
 .v2-roster__empty, .v2-roster__note { margin: 0; padding: 10px 16px; font-size: 12.5px; color: var(--fg-muted); border-top: 1px solid var(--border); }
 .v2-roster__scope b { font-weight: 500; color: var(--fg); }
+.v2-roster__scope .v2-link { display: flex; margin-top: 4px; }
 .v2-roster__group h3 { margin: 0; padding: 12px 16px 6px; border-top: 1px solid var(--border); font: 600 12px/1.3 var(--sans); color: var(--fg-muted); }
 .v2-roster__group h3 + .v2-rrow-wrap .v2-rrow, .v2-roster__group h3 + .v2-roster__note { border-top: 0; }
 .bclaude--v2 .v2-rrow {

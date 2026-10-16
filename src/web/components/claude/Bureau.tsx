@@ -303,7 +303,7 @@ const projectsOf = (a: AgentView): string[] => [...new Set(a.tasks.flatMap((t) =
 /** Nom d'un projet ; inconnu s'il n'est pas (ou plus) dans la liste des projets actifs. */
 const projectName = (names: ReadonlyMap<string, string>, id: string): string => names.get(id) ?? "projet inconnu";
 /**
- * Plaque sous le nom : en vue « Tous », le premier projet de l'IA (« +n » pour les autres) ; sinon « au repos »
+ * Plaque à côté du nom : en vue « Tous », le premier projet de l'IA (« +n » pour les autres) ; sinon « au repos »
  * pour une IA sans travail ni action (D4 ; sans bulle, point de contrôle 1) ; rien sinon.
  */
 const plaque = (a: AgentView, names: ReadonlyMap<string, string>, all: boolean, acting: boolean): string | null => {
@@ -530,6 +530,12 @@ function OfficeScene(props: SceneProps): React.ReactElement {
     const main = items.filter((i) => !i.intern);
     const lifts = resolveBubbleOverlaps(main.map((i) => i.r));
     main.forEach(({ el, r }, i) => { Object.assign(el.style, pct(r.x, r.y - lifts[i])); taken.push({ ...r, y: r.y - lifts[i] }); });
+    // Plaques sous les noms : elles cèdent à une bulle qui les couvre (le projet reste dit dans la liste et le nom accessible).
+    const shown = main.map(({ el }) => el.getBoundingClientRect());
+    for (const pl of canvas.current?.parentElement?.querySelectorAll<HTMLElement>(".v2-oproj") ?? []) {
+      const r = pl.getBoundingClientRect();
+      pl.style.visibility = shown.some((b) => r.left < b.right && r.right > b.left && r.top < b.bottom && r.bottom > b.top) ? "hidden" : "";
+    }
     // Stagiaires : leur bulle cède toujours (masquée si elle touche une autre bulle ou un personnage), sans rien pousser.
     for (const { el, r } of items.filter((i) => i.intern)) {
       const free = !taken.some((p) => r.x < p.x + p.w && r.x + r.w > p.x && r.y < p.y + p.h && r.y + r.h > p.y);
@@ -679,7 +685,8 @@ function Roster(props: RosterProps): React.ReactElement {
   const { view } = props;
   const waiting = view.agents.filter((a) => a.status === "waiting").length;
   const label = props.projectLabel;
-  const nothing = view.tasksKnown && view.agents.every((a) => a.tasks.length === 0) && view.unattributed.length === 0;
+  // « Rien en cours » seulement si c'est établi : travaux lus, aucune tâche, toutes les IA connues au repos.
+  const nothing = view.tasksKnown && view.unattributed.length === 0 && view.agents.length > 0 && view.agents.every((a) => a.status === "idle" && a.tasks.length === 0);
   const elsewhere = view.waitingElsewhere;
   return (
     <aside className="v2-roster" aria-labelledby="v2-roster-h">
@@ -689,10 +696,10 @@ function Roster(props: RosterProps): React.ReactElement {
       </div>
       {label !== null && (
         <p className="v2-roster__note v2-roster__scope">
-          <b>{nothing ? `Rien en cours dans ${label}.` : `Vue du projet ${label}.`}</b>{" "}
-          {nothing ? "Toutes les IA y sont au repos." : "Les IA sans travail de ce projet y sont au repos."}{" "}
+          <b>{nothing ? `Rien en cours dans ${label}.` : `Vue du projet ${label} :`}</b>{" "}
+          {nothing ? "Les IA connectées y sont au repos." : "seules les IA qui y travaillent sont à l'œuvre."}{" "}
           {waiting === 0 ? "Personne ne vous y attend" : `${waiting} vous y attend${waiting > 1 ? "ent" : ""}`}
-          {elsewhere > 0 && ` ; ${elsewhere} vous attend${elsewhere > 1 ? "ent" : ""} hors de ce projet`}.{" "}
+          {elsewhere > 0 && ` ; ${elsewhere} demande${elsewhere > 1 ? "s attendent" : " attend"} votre accord hors de ce projet`}.{" "}
           <button type="button" className="v2-link" onClick={props.onAllProjects}>Voir tous les projets</button>
         </p>
       )}

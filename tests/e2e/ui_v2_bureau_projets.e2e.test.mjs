@@ -41,11 +41,20 @@ describe("interface v2 — Le bureau par projet", () => {
     try {
       const select = page.getByRole("combobox", { name: "Projet" });
       await page.locator(".v2-otag-at:has([data-agent='claude']) .v2-oproj").waitFor();
+      await page.locator(".v2-otag[data-agent='kimi'][data-status='working']").waitFor();
       assert.deepEqual(await select.locator("option").allTextContents(), ["Tous les projets", "Devis Perrin", "Site vitrine"]);
       // « Tous » : chacun à sa place réelle ; plaque du projet sous Claude seulement.
       assert.deepEqual((await page.locator(".v2-oproj").allTextContents()).sort(), ["Devis Perrin", "au repos"], "Claude : son projet ; Codex : au repos");
       assert.equal((await statuses(page)).gemini, "waiting");
       assert.match(await page.locator(".v2-focus").first().innerText(), /Projet Devis Perrin/);
+      // Une plaque visible n'est jamais couverte par une bulle.
+      await page.waitForTimeout(1_500);
+      assert.equal(await page.evaluate(() => {
+        const box = (el) => el.getBoundingClientRect();
+        const bubbles = [...document.querySelectorAll(".v2-obub")].filter((el) => !el.hidden && el.style.opacity !== "0" && el.style.visibility !== "hidden").map(box);
+        return [...document.querySelectorAll(".v2-oproj")].filter((el) => getComputedStyle(el).visibility !== "hidden" && getComputedStyle(el).display !== "none").map(box)
+          .filter((p) => bubbles.some((b) => p.left < b.right && p.right > b.left && p.top < b.bottom && p.bottom > b.top)).length;
+      }), 0, "plaques couvertes");
       // Changement de projet : aucun aller-retour réseau, la scène et la liste suivent aussitôt.
       const asked = [];
       page.on("request", (r) => { if (r.url().includes("/api/")) asked.push(r.url()); });
@@ -53,14 +62,14 @@ describe("interface v2 — Le bureau par projet", () => {
       await page.waitForFunction(() => document.querySelector(".v2-otag[data-agent='gemini']")?.dataset.status === "idle", null, { timeout: 300 });
       assert.deepEqual(asked, []);
       assert.deepEqual(await statuses(page), { claude: "working", codex: "idle", deepseek: "idle", gemini: "idle", kimi: "idle" });
-      // Au repos : sans bulle (point de contrôle 1), « au repos » sous le nom ; aucune plaque de projet dans la vue d'un projet.
+      // Au repos : sans bulle (point de contrôle 1), « au repos » à côté du nom ; aucune plaque de projet dans la vue d'un projet.
       assert.deepEqual(await page.locator(".v2-oproj").allTextContents(), ["au repos", "au repos", "au repos", "au repos"]);
       await page.waitForFunction(() => document.querySelector("span:has(> .v2-otag-at > .v2-otag[data-agent='gemini']) > .v2-obub")?.hidden, null, { timeout: 3_000 });
       assert.match(await row(page, "deepseek").innerText(), /à son poste[\s\S]*Au repos dans ce projet/);
       assert.match(await row(page, "gemini").innerText(), /Au repos dans ce projet/);
       // La portée est dite, et l'accord attendu hors de ce projet n'est pas caché.
       assert.equal(await page.locator(".v2-roster__head span").count(), 0);
-      assert.match(await page.locator(".v2-roster__scope").innerText(), /^Vue du projet Devis Perrin\. .* Personne ne vous y attend ; 1 vous attend hors de ce projet\. Voir tous les projets$/);
+      assert.match(await page.locator(".v2-roster__scope").innerText(), /^Vue du projet Devis Perrin : seules les IA qui y travaillent sont à l'œuvre\. Personne ne vous y attend ; 1 demande attend votre accord hors de ce projet\.\s+Voir tous les projets$/);
       // Action réelle d'un autre travail : Gemini reste au repos ; celle du run du projet s'affiche chez Claude.
       box.socket.send(JSON.stringify({ type: "agentic.tool", runId: "b-gemini", agentIds: ["gemini"], fnName: "tavily__search", phase: "start", at: new Date().toISOString() }));
       box.socket.send(JSON.stringify({ type: "agentic.tool", runId: "b-claude", agentIds: ["claude"], fnName: "tavily__search", phase: "start", at: new Date().toISOString() }));
@@ -80,7 +89,7 @@ describe("interface v2 — Le bureau par projet", () => {
       const f0 = await page.evaluate(() => window.__frames);
       await page.waitForTimeout(2_000);
       assert.ok((await page.evaluate(() => window.__frames)) - f0 <= 1, "au repos : aucun rendu continu");
-      assert.match(await page.locator(".v2-roster__scope").innerText(), /^Rien en cours dans Site vitrine\. Toutes les IA y sont au repos\./);
+      assert.match(await page.locator(".v2-roster__scope").innerText(), /^Rien en cours dans Site vitrine\. Les IA connectées y sont au repos\./);
       await page.getByRole("button", { name: "Voir tous les projets" }).click();
       assert.equal(await page.getByRole("combobox", { name: "Projet" }).inputValue(), "");
       await page.locator(".v2-otag[data-agent='gemini'][data-status='waiting']").waitFor({ timeout: 300 });

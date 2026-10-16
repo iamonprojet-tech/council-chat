@@ -475,6 +475,9 @@ test("vue d'un projet : les IA qui vous attendent hors de ce projet restent comp
   // Travail sans IA présente (déconnectée) qui attend, et demandes à valider sans IA : comptés aussi.
   const off = parts({ agentic: [{ ...run("r6", "grok_api", "p2"), status: "needs_confirm" }, { ...run("r7", "", "p1"), status: "needs_confirm" }], day: { ids: [], total: 4 } });
   assert.equal(deriveBureau({ ...off, project: "p1" }).waitingElsewhere, 1 + 2, "run de Grok absente + 2 demandes sans IA");
+  // La même IA attend dans le projet et ailleurs : l'attente d'ailleurs reste comptée.
+  const both = parts({ agentic: [{ ...run("r8", "gemini", "p1"), status: "needs_confirm" }, { ...run("r9", "gemini", "p2"), status: "needs_confirm" }], day: { ids: [], total: 2 } });
+  assert.equal(deriveBureau({ ...both, project: "p1" }).waitingElsewhere, 1);
 });
 
 test("travaux pas encore lus (ou lecture en échec) : on ne dit pas « rien en cours »", () => {

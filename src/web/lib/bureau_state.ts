@@ -70,7 +70,7 @@ export interface BureauView {
   /** Demandes à valider qu'aucune donnée ne rattache à une IA. */
   pendingOther: number;
   pendingTotal: number;
-  /** Vue d'un projet : attentes de votre accord hors de ce projet (IA, travail sans IA, demandes sans IA ; 0 dans « Tous »). */
+  /** Vue d'un projet : demandes de votre accord hors de ce projet (travaux et demandes sans IA ; 0 dans « Tous »). */
   waitingElsewhere: number;
   /** Runs, missions et workflows lus au moins une fois : sans eux, « rien en cours » n'est pas établi. */
   tasksKnown: boolean;
@@ -524,8 +524,8 @@ export function deriveBureau(src: Sources): BureauView {
   let waitingElsewhere = 0;
   if (project !== null) {
     const all = deriveBureau({ ...src, project: null });
-    waitingElsewhere = all.agents.filter((a) => a.status === "waiting" && !waitingFor.has(a.key)).length + all.pendingOther
-      + all.unattributed.filter((t) => t.status === "attend votre accord" && !(t.projects ?? []).includes(project)).length;
+    const outside = [...all.agents.flatMap((a) => a.tasks), ...all.unattributed].filter((t) => t.status === "attend votre accord" && !(t.projects ?? []).includes(project));
+    waitingElsewhere = new Set(outside.map((t) => t.id)).size + all.pendingOther;
   }
   return { known: src.connectors !== null, agents, offline: offline.filter((o) => !seen.has(o.id)), unattributed, pendingOther, pendingTotal, waitingElsewhere,
     tasksKnown: sourcesOk && src.workflows !== null && (project === null || (src.convProjects ?? null) !== null) };
