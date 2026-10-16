@@ -67,8 +67,9 @@ export function ComposerV2(p: ComposerV2Props): React.ReactElement {
     // Recalculé aussi quand la fenêtre change (rotation d'un téléphone).
     const measure = (): void => {
       const r = root.current!.getBoundingClientRect();
+      // Un terminal masqué (mode Simple de la v3) n'occupe aucune place.
       const term = document.querySelector(".cc-terminal");
-      const below = (term ? term.getBoundingClientRect().top : window.innerHeight) - r.bottom - 16;
+      const below = (term && term.getClientRects().length > 0 ? term.getBoundingClientRect().top : window.innerHeight) - r.bottom - 16;
       const above = r.top - 68;
       const up = start ? below < 200 && above > below : !(above < 200 && below > above);
       setPlace({ up, room: Math.min(520, Math.max(0, Math.floor(up ? above : below))) });
