@@ -11,7 +11,8 @@ import { api } from "../../lib/api.ts";
 import { onServerEvent, onServerReconnect } from "../../lib/ws.ts";
 import { coalesce, liveTopic } from "../../lib/live_refresh.ts";
 import { AIAvatar } from "../PixelAvatar.tsx";
-import { LOOKS, person, portrait, runs, type Grid, type LookKey } from "../../lib/pixel_avatars.ts";
+import { LOOKS, runs, type Grid, type LookKey } from "../../lib/pixel_avatars.ts";
+import { PORTRAIT_H, SPRITE_H, SPRITE_W, portrait, sprite } from "../../lib/pixel_composer.ts";
 import { avatarFigure, avatarPortrait, loadAvatar, randomAvatar, saveAvatar, HAIRS, SKINS, STYLES, TOPS, YOU_COLOR, type UserAvatar } from "../../lib/user_avatar.ts";
 import { CHEF_SPOT, DESKS, GRID, NOEL_GRID, SEASON_LABEL, assignSpots, deskSpot, pct, seasonOf, spriteBox, SCENE_H, SCENE_W, type Place, type Spot } from "../../lib/office_scene.ts";
 import { isWalking, moveTo, poseAt, type Motion } from "../../lib/bureau_actor.ts";
@@ -310,7 +311,7 @@ interface FaceProps {
 /** Portrait pixel du personnage ; logo de l'IA si elle n'en a pas. */
 function Face({ look, connectorId }: FaceProps): React.ReactElement {
   if (!look) return <AIAvatar id={connectorId} />;
-  return <span className="v2-av" style={{ "--ai": LOOKS[look].color } as CSSProperties}><PixelSvg grid={portrait(look)} w={14} h={15} /></span>;
+  return <span className="v2-av" style={{ "--ai": LOOKS[look].color } as CSSProperties}><PixelSvg grid={portrait(look)} w={SPRITE_W} h={PORTRAIT_H} /></span>;
 }
 
 // ── Scène ────────────────────────────────────────────────────────────────
@@ -596,7 +597,7 @@ function OfficeScene(props: SceneProps): React.ReactElement {
       if (!pose.walking && s.south !== undefined) meetSouth.push(s.south);
       const box = spriteBox(s, pose);
       agents.push({
-        id: a.key, color: LOOKS[look].color, sprite: (po, fr) => person(look, po, fr),
+        id: a.key, color: LOOKS[look].color, sprite: (po, fr) => sprite(look, po, fr),
         x: pose.x, y: pose.y, pose: pose.pose, frame: pose.frame, h: box.h,
         chairBack: pose.seated && pose.pose === "back", mug: !pose.walking && s.mug === true, hourglass: !pose.walking && s.hourglass === true,
         selected: p.selected === a.key, dim: a.status === "unknown",
@@ -692,13 +693,13 @@ function OfficeScene(props: SceneProps): React.ReactElement {
   // Position dessinée (en marche comprise), pas la place d'arrivée.
   const agentAt = (agents: AgentView[], { x, y }: { x: number; y: number }): AgentView | undefined => agents.find((a) => {
     const at = a.look ? anchors.current.get(a.key) : undefined;
-    return at !== undefined && x >= at.x - 12 && x <= at.x + 12 && y >= at.y - 1 && y <= at.y + 27;
+    return at !== undefined && x >= at.x - 12 && x <= at.x + 12 && y >= at.y - 9 && y <= at.y + 27;
   });
   const onClick = (e: React.MouseEvent<HTMLCanvasElement>): void => {
     const pt = toScene(e);
     const hit = agentAt(onScene, pt);
     if (hit) props.onSelect(hit.key);
-    else if (pt.x >= CHEF_SPOT.x - 4 && pt.x <= CHEF_SPOT.x + 20 && pt.y >= CHEF_SPOT.y && pt.y <= CHEF_SPOT.y + 24) props.onChef();
+    else if (pt.x >= CHEF_SPOT.x - 4 && pt.x <= CHEF_SPOT.x + 20 && pt.y >= CHEF_SPOT.y - 9 && pt.y <= CHEF_SPOT.y + 24) props.onChef();
   };
   // Échap vaut jusqu'au prochain focus ou à la prochaine IA survolée, pas à la sortie du pointeur.
   const hoverTo = (key: string | null): void => { setHover(key); if (key !== null) setHushed(false); };
@@ -969,7 +970,7 @@ function AvatarEditor({ initial, onSave, onClose }: AvatarEditorProps): React.Re
       <div ref={box} className="v2-av-ed" role="dialog" aria-modal="true" aria-labelledby="v2-av-ed-h">
         <h2 id="v2-av-ed-h">Modifier mon avatar</h2>
         <div className="v2-av-ed__body">
-          <div className="v2-av-ed__preview"><PixelSvg grid={avatarFigure(a, "front", 0)} w={16} h={24} /></div>
+          <div className="v2-av-ed__preview"><PixelSvg grid={avatarFigure(a, "front", 0)} w={SPRITE_W} h={SPRITE_H} /></div>
           <div>
             {swatches("Teint", SKINS, a.skin, (skin) => setA({ ...a, skin }))}
             {swatches("Cheveux", HAIRS, a.hair, (hair) => setA({ ...a, hair }))}
@@ -1108,7 +1109,7 @@ export default function Bureau({ connectors, onOpen, onInbox }: BureauProps): Re
         <Roster view={view} projectNames={project === null ? projectNames : null} projectLabel={project === null ? null : projectName(projectNames, project)} onAllProjects={() => pickProject("")} actions={doingNow} signals={signals} subtasks={subtasks(interns)} selected={selected} onSelect={pick} onOpen={onOpen} onInbox={onInbox} onChanged={reload} />
         {mode === "list" && (
           <p className="v2-office-note v2-office-note--list">
-            <span className="v2-me-av" aria-hidden="true"><PixelSvg grid={avatarPortrait(avatar)} w={14} h={15} /></span>
+            <span className="v2-me-av" aria-hidden="true"><PixelSvg grid={avatarPortrait(avatar)} w={SPRITE_W} h={PORTRAIT_H} /></span>
             <span>Vous êtes le chef de ce bureau.</span>
             <button type="button" className="v2-link" onClick={() => setEditing(true)}>Modifier mon avatar</button>
           </p>

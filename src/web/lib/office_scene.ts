@@ -5,6 +5,7 @@
 // place que si son état change.
 
 import type { Frame, LookKey, Pose } from "./pixel_avatars.ts";
+import { READ, TYPE, WALK } from "./pixel_composer.ts";
 
 export const SCENE_W = 528;
 export const SCENE_H = 368;
@@ -156,9 +157,10 @@ export interface Pose2D {
   walking: boolean;
 }
 
-/** Pose immobile à sa place ; `typing` alterne deux images (au poste, tâche en cours). */
+/** Pose immobile à sa place ; tâche en cours : frappe en 3 images au poste, lecture en 2 à la bibliothèque. */
 export function still(s: Spot, typing: boolean, t: number): Pose2D {
-  const frame: Frame = !s.seated ? 0 : typing && Math.floor(t / 260) % 2 === 0 ? 4 : 3;
+  const reading = typing && s.room === "library";
+  const frame: Frame = s.seated ? (typing ? TYPE[Math.floor(t / 260) % TYPE.length] : 3) : reading ? READ[Math.floor(t / 900) % READ.length] : 0;
   return { x: s.x, y: s.y, pose: s.pose, frame, seated: s.seated, walking: false };
 }
 

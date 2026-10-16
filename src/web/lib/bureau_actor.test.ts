@@ -78,7 +78,7 @@ test("direction par axe dominant ; un pas toutes les 8 px ; jambes entières en 
   assert.equal(poseAt(m, false, 1500).pose, "front", "vers la droite : de face (profil : PR 5b)");
   assert.equal(poseAt(m, false, 2500).pose, "front", "vers le bas");
   const frames = [0, 8, 16, 24, 32].map((d) => poseAt(m, false, (d / 48) * 1000 + 1).frame);
-  assert.deepEqual(frames, [1, 0, 2, 0, 1]);
+  assert.deepEqual(frames, [1, 0, 2, 5, 1]);
   assert.equal(spriteBox(to, up).h, 24);
 });
 

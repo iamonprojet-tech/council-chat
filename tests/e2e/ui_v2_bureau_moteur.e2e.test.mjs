@@ -1,5 +1,6 @@
 // Interface v2, écran « Le bureau » : moteur de rendu (plan Bureau v3, PR 4). Cadence 12 images/s pour
-// la micro-vie, aucune image en pause, onglet caché ou au repos, échelle entière sur un écran dense.
+// la micro-vie, au plus 300 appels de dessin par image, aucune image en pause, onglet caché ou au repos,
+// échelle entière sur un écran dense.
 // Labo et données semées : ui_v2_bureau_lab.mjs. Aucune erreur JavaScript tolérée.
 
 import { strict as assert } from "node:assert";
@@ -9,15 +10,20 @@ import { setupLab, openBureau, json, canvasShot } from "./ui_v2_bureau_lab.mjs";
 
 setupLab(8889);
 
-/** Compte les images dessinées sur le canvas visible (les calques hors écran ne comptent pas). */
+/** Compte les images dessinées sur le canvas visible et le plus d'appels de dessin d'une image (les calques hors écran ne comptent pas). */
 function countFrames() {
   window.__frames = 0;
+  window.__maxCalls = 0;
   let busy = false;
+  let calls = 0;
   const P = CanvasRenderingContext2D.prototype;
   for (const m of ["fillRect", "drawImage", "fill"]) {
     const orig = P[m];
     P[m] = function (...a) {
-      if (this.canvas.isConnected && !busy) { busy = true; window.__frames++; queueMicrotask(() => { busy = false; }); }
+      if (this.canvas.isConnected) {
+        calls++;
+        if (!busy) { busy = true; window.__frames++; queueMicrotask(() => { busy = false; window.__maxCalls = Math.max(window.__maxCalls, calls); calls = 0; }); }
+      }
       return orig.apply(this, a);
     };
   }
@@ -42,6 +48,8 @@ describe("interface v2 — Le bureau, moteur", () => {
       // Claude tape, DeepSeek boit son café : la scène vit, au plus 12 images/s.
       const lively = await framesDuring(page, 2_000);
       assert.ok(lively >= 6 && lively <= 26, `${lively} images en 2 s`);
+      const calls = await page.evaluate(() => window.__maxCalls);
+      assert.ok(calls > 0 && calls <= 300, `${calls} appels de dessin pour une image`);
       await setHidden(page, true);
       await page.waitForTimeout(200);
       assert.equal(await framesDuring(page, 1_000), 0, "onglet caché : aucune image");

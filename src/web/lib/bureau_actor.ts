@@ -13,6 +13,7 @@
 import { findPath } from "./bureau_path.ts";
 import { CELL, GRID, still, type Pose2D, type Spot } from "./office_scene.ts";
 import type { Frame } from "./pixel_avatars.ts";
+import { WALK } from "./pixel_composer.ts";
 
 type Pt = readonly [number, number];
 
@@ -24,7 +25,7 @@ export const WALK_PX_PER_S = 48;
 /** Plafond d'un trajet (ms) : un trajet plus long que 6 s à 48 px/s est parcouru plus vite. */
 export const WALK_MAX_MS = 6_000;
 /** Images de marche (pas gauche, debout, pas droit, debout), une toutes les 8 px parcourus. */
-const STEPS: readonly Frame[] = [1, 0, 2, 0];
+const STEPS: readonly Frame[] = WALK;
 const STEP_PX = 8;
 
 export interface Motion {

@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import { poseAt } from "./bureau_actor.ts";
 import { CHEF_SPOT, DESKS, SCENE_H, SCENE_W, assignSpots, deskSpot, parisClock, parisParts, pct, seasonOf, spriteBox, still } from "./office_scene.ts";
 
 test("chaque IA a son poste fixe ; Grok lit à la bibliothèque", () => {
@@ -49,8 +50,11 @@ test("aucun déplacement sans changement d'état : qui reste dans le lieu garde 
 test("pose immobile : assis, frappe au clavier seulement en travail, debout sinon", () => {
   const desk = deskSpot("claude");
   assert.equal(still(desk, false, 0).frame, 3);
-  assert.equal(still(desk, true, 0).frame, 4);
-  assert.equal(still(desk, true, 260).frame, 3);
+  assert.deepEqual([0, 260, 520, 780].map((t) => still(desk, true, t).frame), [4, 6, 7, 4], "frappe en 3 images");
+  const library = deskSpot("grok");
+  assert.deepEqual([0, 900, 1800].map((t) => still(library, true, t).frame), [8, 9, 8], "lecture en 2 images");
+  assert.equal(still(library, false, 900).frame, 0);
+  assert.equal(poseAt({ spot: library, path: null, start: 0, ms: 0 }, true, null).frame, 0, "mouvement réduit : ni lecture ni frappe");
   assert.equal(still({ ...desk, seated: false }, true, 0).frame, 0);
 });
 

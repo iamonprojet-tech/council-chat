@@ -7,6 +7,7 @@
 // accessoires sont mis en cache ; chaque image ne redessine que ce qui vit.
 
 import { runs, type Frame, type Grid, type Pose } from "./pixel_avatars.ts";
+import { SPRITE_W, isSeated } from "./pixel_composer.ts";
 import { DESKS, SCENE_H as H, SCENE_W as W, type Season } from "./office_scene.ts";
 import { confetti, drawGlyph, halo, type Glyph } from "./office_fx.ts";
 import { ENVELOPE_H, ENVELOPE_W, drawEnvelope, envelopePixels, type EnvelopeFrame } from "./bureau_envelope.ts";
@@ -422,11 +423,23 @@ function blit(R: R, g: Grid, x: number, y: number, h: number): void {
   for (const r of runs(g.slice(0, h))) R(x + r.x, y + r.y, r.w, 1, r.fill);
 }
 
-// Les dessins opaques sont recopiés depuis le cache ; ce qui est translucide (halo, silhouette
-// estompée, vapeur) est rempli directement, pour un mélange identique au pixel près.
+/**
+ * Personnage 18 × 32 (pixel_composer) calé sur une place prévue pour l'ancien 16 × 24 : même centre,
+ * buste assis à la même hauteur, pieds au même sol ; `h` (hauteur visible de l'ancien) garde la coupe
+ * sous la table.
+ */
+function figure(R: R, a: DrawAgent, g: Grid): void {
+  const top = isSeated(a.frame) ? 2 : 0;
+  blit(R, g, 0, top, a.h + 9 - top);
+}
+
+// Les dessins opaques sont recopiés depuis le cache ; ce qui est translucide (halo, vapeur) est
+// rempli directement, pour un mélange identique au pixel près.
 function drawAgent(ctx: Ctx, R: R, cache: SceneCache, a: DrawAgent, t: number | null): void {
   const x = Math.round(a.x), y = Math.round(a.y);
-  const cx = x + 8, cy = y + 12;
+  const g = a.sprite(a.pose, a.frame);
+  // Halo et anneau au centre du dessin 18 × 32, dessiné de y − 9.
+  const cx = x + 8, cy = y + 6;
   // halo de la couleur de l'IA, plus marqué si elle est sélectionnée, en un seul remplissage
   const hl = a.breathe && !a.selected ? halo(t) : { alpha: a.selected ? 0.5 : 0.28, scale: 1 };
   const rr = Math.round(12 * hl.scale);
@@ -437,19 +450,10 @@ function drawAgent(ctx: Ctx, R: R, cache: SceneCache, a: DrawAgent, t: number | 
   ctx.fill();
   ctx.globalAlpha = 1;
   // L'anneau de sélection, qui respire, est dans le DOM (`.v2-oring`) : aucune image de plus sur la toile.
-  if (a.dim) {
-    // silhouette estompée : un remplissage par couleur (les plages ne se chevauchent pas)
-    const byColor = new Map<string, Array<{ x: number; y: number; w: number }>>();
-    for (const r of runs(a.sprite(a.pose, a.frame).slice(0, a.h))) byColor.set(r.fill, [...(byColor.get(r.fill) ?? []), r]);
-    ctx.globalAlpha = 0.45;
-    for (const [fill, rs] of byColor) {
-      ctx.fillStyle = fill;
-      ctx.beginPath();
-      for (const r of rs) ctx.rect(x + r.x, y + r.y, r.w, 1);
-      ctx.fill();
-    }
-    ctx.globalAlpha = 1;
-  } else ctx.drawImage(stamp(cache, `${a.id}|${a.pose}|${a.frame}|${a.h}`, 16, a.h, (r) => blit(r, a.sprite(a.pose, a.frame), 0, 0, a.h)), x, y);
+  // Silhouette estompée (état inconnu) : le même dessin, recopié à 45 %.
+  ctx.globalAlpha = a.dim ? 0.45 : 1;
+  ctx.drawImage(stamp(cache, `${a.id}|${a.pose}|${a.frame}|${a.h}`, SPRITE_W, a.h + 9, (r) => figure(r, a, g)), x - 1, y - 9);
+  ctx.globalAlpha = 1;
   if (a.chairBack) ctx.drawImage(stamp(cache, "chair", 16, 30, (r) => chairBack(r, 0, 13)), x, y);
   if (a.mug) {
     ctx.drawImage(stamp(cache, "mug", 21, 19, (r) => { r(14, 13, 5, 5, "#fbf7ef"); r(19, 14, 1, 3, "#fbf7ef"); r(15, 14, 3, 2, "#6e4630"); }), x, y);
