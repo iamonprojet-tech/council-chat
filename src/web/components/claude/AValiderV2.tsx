@@ -636,7 +636,7 @@ export function AValiderV2({ onOpen, stack = false }: AValiderV2Props): React.Re
   const decide = async (decision: "approved" | "denied", answer = draft): Promise<void> => {
     if (!current || !detail || busy) return;
     setBusy(true);
-    setActionErr(null);
+    setActionErr(null); setDecided((list) => list.map((x) => (x.key === current.key ? { ...x, undo: null } : x))); // nouvelle décision : l’ancien « Annuler » ne vaut plus
     try {
       const out = await sendDecision(current, detail, decision, answer);
       // Décidée (ou workflow approuvé puis en pause, encore annulable) : repliée en une ligne.
