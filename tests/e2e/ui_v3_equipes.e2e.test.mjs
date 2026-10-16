@@ -1,0 +1,80 @@
+// Interface v3, sélecteur d'IA (vague 1.4b du plan v3), contre le vrai serveur de
+// labo : le récapitulatif « mode · IA · coût » ouvre un panneau à recherche (aussi
+// par ⌘⇧M) ; une équipe enregistrée s'applique en deux gestes ; l'option active
+// est annoncée ; au téléphone, la zone de réponse garde sa place. Fichier à part :
+// le labo limite les requêtes par session.
+
+import { strict as assert } from "node:assert";
+import { after, before, describe, it } from "node:test";
+
+import { startHarness } from "./harness.mjs";
+
+let harness;
+
+before(async () => {
+  harness = await startHarness({ port: 8989, fixtureConnector: true });
+}, { timeout: 120_000 });
+
+after(async () => {
+  if (harness) await harness.close();
+});
+
+const setFeature = (page, key, value) => page.evaluate(async ([k, v]) => (await fetch("/api/settings/features", {
+  method: "POST", credentials: "same-origin", headers: { "content-type": "application/json" },
+  body: JSON.stringify({ key: k, value: v }),
+})).json(), [key, value]);
+const reply = (page) => page.getByText("Réponse locale du fournisseur simulé.", { exact: true });
+
+async function openV3(page) {
+  for (const [k, v] of [["ui.v2.enabled", true], ["ui.v3.enabled", true]]) {
+    const r = await setFeature(page, k, v);
+    assert.equal(r.ok, true, `${k} : ${JSON.stringify(r)}`);
+  }
+  await page.reload({ waitUntil: "networkidle" });
+  await page.waitForFunction(() => document.documentElement.classList.contains("v3"));
+}
+
+describe("interface v3 : sélecteur d'IA", () => {
+  it("sélecteur d'IA : récapitulatif « mode · IA · coût », ⌘⇧M, équipe enregistrée appliquée en deux gestes", async () => {
+    const { ctx, page } = await harness.newPage();
+    try {
+      await openV3(page);
+      await page.keyboard.press("ControlOrMeta+n");
+      const recap = page.locator(".bclaude__dock .v2-route");
+      await recap.waitFor();
+      assert.match(await recap.textContent(), /^Direct · Claude/);
+      await page.keyboard.press("ControlOrMeta+Shift+M");
+      const picker = page.getByRole("dialog", { name: "Choisir les IA" });
+      await picker.waitFor();
+      assert.equal(await picker.getByRole("combobox", { name: "Chercher une IA ou une équipe" }).evaluate((el) => el === document.activeElement), true);
+      // Aux flèches, l'option active est annoncée (aria-activedescendant).
+      const search = picker.getByRole("combobox", { name: "Chercher une IA ou une équipe" });
+      await search.press("ArrowDown");
+      const activeId = await search.getAttribute("aria-activedescendant");
+      assert.ok(activeId && await picker.locator(`#${activeId}`).count() === 1);
+      await picker.getByRole("button", { name: "Enregistrer cette équipe" }).click();
+      await picker.getByRole("textbox", { name: "Nom de l'équipe" }).fill("Mon équipe devis");
+      await picker.getByRole("button", { name: "Enregistrer", exact: true }).click();
+      await picker.getByRole("option", { name: /Mon équipe devis/ }).waitFor();
+      await page.keyboard.press("Escape");
+      await picker.waitFor({ state: "detached" });
+
+      await page.reload({ waitUntil: "networkidle" });
+      await page.keyboard.press("ControlOrMeta+n");
+      await recap.click();
+      await page.getByRole("dialog", { name: "Choisir les IA" }).getByRole("option", { name: /Mon équipe devis/ }).click();
+      await page.getByRole("dialog", { name: "Choisir les IA" }).waitFor({ state: "detached" });
+      assert.match(await recap.textContent(), /^Direct · Claude/);
+
+      // Au téléphone, dans une discussion, la zone de réponse garde sa place.
+      await page.setViewportSize({ width: 390, height: 844 });
+      await page.locator(".bclaude__dock textarea").first().fill("Bonjour");
+      await page.getByRole("button", { name: "Envoyer", exact: true }).click();
+      await page.getByText("Réponse locale du fournisseur simulé.", { exact: true }).waitFor();
+      const area = await page.locator(".bclaude__dock textarea").first().boundingBox();
+      assert.ok(area.width >= 150, `zone de réponse de ${area.width} px`);
+    } finally {
+      await ctx.close();
+    }
+  });
+});
