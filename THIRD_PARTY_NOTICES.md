@@ -119,7 +119,8 @@ SOFTWARE.
 - Auteur : LibreChat
 - Contenu repris (adapté) :
   - `client/src/components/Chat/Messages/ScrollButton.tsx` → `src/web/components/claude/ScrollToEnd.tsx` ;
-  - `client/src/components/Chat/Messages/Elapsed.tsx` → `src/web/components/claude/Elapsed.tsx`.
+  - `client/src/components/Chat/Messages/Elapsed.tsx` → `src/web/components/claude/Elapsed.tsx` ;
+  - `client/src/components/Conversations/running.ts` (partition « en cours » / « terminées, non lues ») → `src/web/lib/live_history.ts`.
 - Modifications : libellés traduits en français ; dépendances LibreChat retirées
   (`librechat-data-provider`, Recoil, Jotai, `react-transition-group`, `@librechat/client`) ; types et
   styles de boby ; seules les fonctions listées sont conservées.
