@@ -547,7 +547,10 @@ export function Composer(props: Props): React.ReactElement {
       ref={textareaRef}
       className="composer__input"
       aria-label="Message au conseil"
-      placeholder={props.v2 === "start"
+      // v3 (brouillon tenu, `draftKey`) : la demande en langue métier ; l'indice « / » est à droite, à part.
+      placeholder={props.draftKey !== undefined && props.v2 === "start"
+        ? "Décrivez le résultat voulu"
+        : props.v2 === "start"
         ? "Décrivez le résultat voulu (/ commandes, @ une IA, $ une skill)"
         : props.v2 === "reply"
           ? "Répondre ou préciser la demande"
@@ -613,6 +616,8 @@ export function Composer(props: Props): React.ReactElement {
         stopping={stopping}
         onStop={() => { setStopping(true); props.onStop(); }}
         sendDisabled={sendDisabled}
+        sending={creating || props.holdSend === true}
+        hint={props.draftKey !== undefined && !text ? "/ pour les commandes" : null}
         onSend={send}
         dictation={dictationSupported ? { listening, onToggle: toggleDictation } : null}
         onAttach={props.onSetContext && props.conversationId ? props.onSetContext : null}

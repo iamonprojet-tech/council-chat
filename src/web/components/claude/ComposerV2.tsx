@@ -32,6 +32,10 @@ export interface ComposerV2Props {
   stopping: boolean;
   onStop: () => void;
   sendDisabled: boolean;
+  /** v3 : une nouvelle demande part (création de la discussion) ; Envoyer montre l'attente. */
+  sending?: boolean;
+  /** v3 : indice discret à droite quand la zone est vide (« / pour les commandes »). */
+  hint?: string | null;
   onSend: () => void;
   /** `null` : navigateur sans dictée, le bouton n'existe pas. */
   dictation: { listening: boolean; onToggle: () => void } | null;
@@ -157,6 +161,7 @@ export function ComposerV2(p: ComposerV2Props): React.ReactElement {
               <span>{dictation.listening ? "Écoute…" : "Dicter"}</span>
             </button>
           )}
+          {p.hint && <span className="v3-hint" aria-hidden="true">{p.hint}</span>}
           {start ? (
             <button type="button" className="v2-route" {...toggle}>
               <span>{routeLabel(p.mode, p.selected.length)}{cost && `, ${cost}`}</span>
@@ -185,8 +190,8 @@ export function ComposerV2(p: ComposerV2Props): React.ReactElement {
               {p.stopping ? <span className="v2-live v2-live--on-accent" aria-hidden="true" /> : <Square aria-hidden="true" />}
             </button>
           ) : (
-            <button type="button" className="v2-send" aria-label="Envoyer" disabled={p.sendDisabled} onClick={p.onSend}>
-              <ArrowUp aria-hidden="true" />
+            <button type="button" className="v2-send" aria-label={p.sending ? "Envoi en cours…" : "Envoyer"} aria-busy={p.sending || undefined} disabled={p.sendDisabled} onClick={p.onSend}>
+              {p.sending ? <span className="v2-live v2-live--on-accent" aria-hidden="true" /> : <ArrowUp aria-hidden="true" />}
             </button>
           )}
         </div>
