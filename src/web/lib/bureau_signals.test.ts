@@ -73,6 +73,11 @@ test("glyphes : attente d'accord, garde-fou, rangement de la mémoire", () => {
   const gone = view(stop, [agent()], 1_000);
   assert.equal(sig(agent(), gone).glyph, "arret");
   assert.equal(sig(agent(), view(gone, [agent({ status: "working", tasks: [task("agentic:r2")] })], 2_000)).glyph, null);
+  // Un vrai travail hors du run arrêté (outil d'un chat, réponse) efface aussi l'arrêt retenu, sans attendre la relecture.
+  const edit = ev(gone, { type: "cli.hook", runId: "chat-1", kind: "chat", agent: "claude", seq: 1, ts: "", event: "PreToolUse", toolName: "Edit" }, 2_000);
+  assert.deepEqual([sig(agent(), edit, act("modifier")).glyph, sig(agent(), edit, act("modifier")).screen], [null, "frappe"]);
+  const msg = { id: "m", conversation_id: "c", role: "assistant", author_id: "claude", status: "streaming" };
+  assert.equal(sig(agent(), ev(gone, { type: "message.created", message: msg }, 2_000)).glyph, null);
 });
 
 test("acclamation seulement après ≥ 60 s de vrai travail qui passe à « fini » ; sinon étincelle ; jamais sur un échec", () => {

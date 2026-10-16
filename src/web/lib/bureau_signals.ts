@@ -58,7 +58,20 @@ export function reduceSignals(s: Signals, e: SignalEvent, now: number): Signals 
   }
   if (e.type === "cli.hook" || e.type === "cli.state" || e.type === "agentic.tool") {
     const next = tools(s.tools, e);
-    return next === s.tools ? s : { ...s, tools: next };
+    if (next === s.tools) return s;
+    // Un outil qui démarre hors des runs arrêtés : l'IA travaille de nouveau, l'arrêt retenu s'efface.
+    const started = Object.keys(next).filter((k) => !s.tools[k]).map((k) => k.split("|"));
+    const stopped = Object.fromEntries(Object.entries(s.stopped).filter(([key, ids]) =>
+      !started.some(([k, run]) => k === key && !ids.some((id) => id.endsWith(`:${run}`)))));
+    return { ...s, tools: next, stopped };
+  }
+  if (e.type === "message.created") {
+    // Une IA qui se met à répondre travaille de nouveau.
+    if (typeof e.message?.author_id !== "string") return s;
+    const key = lookFor(e.message.author_id) ?? e.message.author_id;
+    if (!s.stopped[key] || (e.message.status !== "pending" && e.message.status !== "streaming")) return s;
+    const { [key]: _gone, ...stopped } = s.stopped;
+    return { ...s, stopped };
   }
   if (e.type === "run.guard") return { ...s, guards: { ...s.guards, [`${e.surface}:${e.runId}`]: e.level } };
   const surface = FINISHED[e.type];

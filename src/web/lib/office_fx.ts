@@ -11,7 +11,7 @@ import type { Ctx } from "./office_draw.ts";
 export type Glyph = "attente" | "freine" | "arret" | "rangement" | "etincelle";
 
 // Encres d'au moins 3:1 sur le fond crème de la pastille.
-const INK = { bord: "#2a2320", fond: "#fbf7ef", attente: "#c2412b", freine: "#a8461f", freineOff: "#9c8f7e", arret: "#8f2a1a", rangement: "#8e4f7c", etincelle: "#8a5a0b" };
+const INK = { bord: "#2a2320", fond: "#fbf7ef", attente: "#c2412b", freine: "#a8461f", freineOff: "#8f8270", arret: "#8f2a1a", rangement: "#8e4f7c", etincelle: "#8a5a0b" };
 const CONFETTI = ["#e6c07a", "#2f8077", "#6b7a36", "#4f6d8f", "#8e4f7c"];
 export const CHEER_MS = 1_600;
 
