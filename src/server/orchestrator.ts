@@ -855,6 +855,13 @@ async function runTurnInner(input: SendCommand, emit: Emit, signal?: AbortSignal
       if (filesBlock) updateMessage(userMsg.id, { meta: { ...userMsg.meta, from_attachment: true } });
     }
 
+    if (mode === "debate" && participants.length < 2) {
+      releaseClaimedFiles(conversationId, userMsg.id);
+      emit({ type: "error", conversationId, message: "Débat non lancé : il faut au moins deux IA disponibles. Aucun appel IA lancé. Pour une réponse simple, choisissez « Chacun répond » avec la seule IA disponible, puis renvoyez votre demande." });
+      emit({ type: "turn.complete", conversationId });
+      return;
+    }
+
     // PR4 — projectId pour l'injection mémoire (no-op si null).
     const projectId: string | null = conv.project_id ?? null;
 
@@ -1025,11 +1032,6 @@ async function runDebate(
 ): Promise<void> {
   const { conversationId, text } = input;
   const question: ChatTurn = { role: "user", name: "Vous", content: text };
-
-  if (participants.length < 2) {
-    emit({ type: "error", conversationId, message: "Débat non lancé : il faut au moins deux IA disponibles. Aucun appel IA lancé. Pour une réponse simple, choisissez « Chacun répond » avec la seule IA disponible, puis renvoyez votre demande." });
-    return;
-  }
 
   // --- Round 1 : réponses indépendantes ---
   emit({ type: "round.start", round: 1, label: "Round 1 — réponses indépendantes", totalAgents: participants.length });

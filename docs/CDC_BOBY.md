@@ -5816,3 +5816,8 @@ Cartes activables au clavier, dialogue v3 avec Échap et retour du focus, remise
 
 - Le test d’arrêt utilisait un seul participant et échouait avant tout lancement. Fixture portée à deux participants locaux, assertions existantes conservées et arrêt sans erreur de débat explicitement vérifié. Le garde-fou d’annulation existant est confirmé par une contre-épreuve rouge lorsqu’il est retiré temporairement ; aucun changement produit nécessaire. Test isolé et 17 tests WebSocket/débat verts.
 - Le dossier `lot1/` est retiré du dépôt ; bilan et preuves sont conservés dans le dossier d’audit externe.
+
+### 17 octobre 2026 — Débat refusé : pièces jointes rendues au réessai
+
+- Le contrôle des deux IA se fait dans `runTurnInner`, après les filtres, où les fichiers du message refusé peuvent être libérés avant de proposer le repli. Aucun appel IA n’est lancé et un seul événement de fin est émis.
+- Test rouge puis vert : fichier remis en attente, contenu reçu au réessai direct et rattachement au nouveau message. Cas d’une IA sélectionnée et de deux IA dont une filtrée couverts ; 40 tests fichiers/débats/WebSocket et TypeScript verts. Preuves dans le dossier d’audit externe.

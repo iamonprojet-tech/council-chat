@@ -274,3 +274,27 @@ test("annonce dans le tour : fichiers désignés seulement, rattachés au messag
     mock.fetchReply = originalFetch;
   }
 });
+
+for (const filtered of [false, true]) test(`débat refusé : libère la pièce jointe puis le réessai reçoit le document (filtrage ${filtered})`, async (t) => {
+  const mock = getConnector("mock")!;
+  const prompts: string[] = [];
+  t.mock.method(mock, "sendMessage", async (req: AskRequest) => { prompts.push(req.prompt); return { connectorId: mock.id, internal: req }; });
+  t.mock.method(mock, "fetchReply", async function* () { yield { delta: "document reçu" }; });
+  const unsafe = getConnector("codex")!;
+  t.mock.method(unsafe, "healthCheck", async () => ({ ok: true, available: true, authenticated: true, detail: "fixture locale" }));
+  t.mock.method(unsafe, "sendMessage", async () => { assert.fail("aucun appel à l’IA retirée du tour"); });
+  const conv = createConversation("débat refusé avec document", "debate");
+  const fileId = (await upload(conv.id, "devis.txt", Buffer.from("Montant du devis : 731 euros"))).json().file.id as string;
+  const events: Array<{ type: string; message?: unknown }> = [];
+  await runTurn({ type: "send", conversationId: conv.id, mode: "debate", text: "compare", participantIds: filtered ? ["mock", "codex"] : ["mock"], fileIds: [fileId] }, e => events.push(e));
+  assert.equal(prompts.length, 0, "aucun appel avant le repli explicite");
+  if (filtered) assert.ok(events.some(e => e.type === "error" && String(e.message).includes("retiré(s) de ce tour")));
+  assert.ok(events.some(e => e.type === "error" && String(e.message).includes("au moins deux IA")));
+  assert.equal(events.filter(e => e.type === "turn.complete").length, 1);
+  assert.equal((await list(conv.id)).json().files[0].message_id, null, "le refus ne consomme pas le document");
+  await runTurn({ type: "send", conversationId: conv.id, mode: "direct", text: "lis le devis", participantIds: ["mock"], fileIds: [fileId] }, () => {});
+  assert.equal(prompts.length, 1);
+  assert.match(prompts[0]!, /Montant du devis : 731 euros/);
+  const retry = listMessages(conv.id).find(m => m.role === "user" && m.content === "lis le devis")!;
+  assert.equal((await list(conv.id)).json().files[0].message_id, retry.id);
+});
