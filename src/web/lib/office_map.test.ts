@@ -68,6 +68,15 @@ test("les trajets passent les murs par les portes de la carte", () => {
   }
 });
 
+test("bibliothèque : la dernière ligne droite vers la place de lecture ne passe sur aucun meuble", () => {
+  const pts = route(deskSpot("claude"), deskSpot("grok"));
+  const [[x0, y0], [x1, y1]] = pts.slice(-2);
+  for (let k = 0; k <= 16; k++) {
+    const x = x0 + ((x1 - x0) * k) / 16, y = y0 + ((y1 - y0) * k) / 16;
+    assert.ok(!SOLIDS.some(([ox, oy, ow, oh]) => x + 4 < ox + ow && ox < x + 12 && y + 20 < oy + oh && oy < y + 24), `${Math.round(x)},${Math.round(y)}`);
+  }
+});
+
 test("décor dense : une quarantaine d'objets, trois calques de tuiles qui couvrent toute la scène", () => {
   const objects = new Set(FURNITURE.map((f) => f.name));
   assert.ok(objects.size >= 40, `${objects.size} objets`);
