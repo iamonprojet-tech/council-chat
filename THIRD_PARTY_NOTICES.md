@@ -160,8 +160,6 @@ SOFTWARE.
   des personnages (`portraitArt.ts`, sans les recettes de personnages), réglages de marche, de pose
   assise, de glyphes et d'acclamation (`Character.ts`). Dans boby : `src/web/lib/bureau_bubbles.ts`,
   `bureau_board.ts`, `bureau_envelope.ts`, `pixel_composer.ts`, `bureau_actor.ts`, `office_fx.ts`.
-- État au 15 octobre 2026 : seul `src/web/lib/bureau_bubbles.ts` (bulles) est présent ; les autres
-  fichiers cités arrivent avec les PR suivantes du plan Bureau v3.
 - Non repris : aucun tileset, carte, personnage, nom, texte ni image (le décor de ce dépôt est sous
   licence LimeZu, pas sous MIT).
 - Modifications : passage de Pixi.js à Canvas 2D et au DOM, logique extraite en fonctions pures,
@@ -202,8 +200,6 @@ SOFTWARE.
   `ThoughtBubble.ts`) et machine d'état du personnage (`office/characters/Character.ts`, adaptée
   par Munder Difflin), dans boby `src/web/lib/bureau_path.ts`, `bureau_bubbles.ts` et
   `bureau_actor.ts`.
-- État au 15 octobre 2026 : seule la machine de fondu des bulles est reprise
-  (`src/web/lib/bureau_bubbles.ts`).
 - Modifications : voir le bloc Munder Difflin ci-dessus.
 
 ```
