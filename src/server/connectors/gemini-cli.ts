@@ -1,6 +1,12 @@
-// Tier 1 — connecteur Gemini via l'Antigravity CLI `agy` (mode -p / headless).
-// Utilise l'abonnement Antigravity déjà configuré (~/.gemini/antigravity-cli,
+// Tier 1 — connecteur « Gemini (Antigravity) » via l'Antigravity CLI `agy` (mode -p / headless).
+// Utilise l'abonnement Google AI déjà configuré (~/.gemini/antigravity-cli,
 // auth OAuth). Pas de clé API en clair, pas d'OpenRouter.
+//
+// Vérifié le 2026-10-16 (agy 1.4.0, Mac et VPS) : pas de sous-commande `login`.
+// La connexion se fait en lançant `agy` sans argument (écran de connexion : adresse
+// Google à ouvrir, puis code à coller — fonctionne sans navigateur sur le serveur).
+// En mode `-p` non connecté, agy affiche l'adresse, attend 60 s puis sort en erreur
+// (« Authentication required ») : jamais de blocage, et le délai ci-dessous borne le reste.
 //
 // 2026-06-24 (Bibi) : MIGRÉ de `gemini` → `agy`. Google a déprécié Gemini CLI
 // pour les comptes individuels le 18-juin-2026 (IneligibleTierError /
@@ -29,7 +35,7 @@ import type {
 } from "./types.ts";
 import { runCli, runCliStream, safeEnv } from "./process.ts";
 import { flattenPrompt } from "./prompt.ts";
-import { cliMissingDetail } from "./user_messages.ts";
+import { cliMissingDetail, explainConnectorError } from "./user_messages.ts";
 import { resolveModel } from "./model_catalog.ts";
 
 // `agy` est dans ~/.local/bin (ajouté au PATH par safeEnv). Override via GEMINI_CLI.
@@ -65,8 +71,12 @@ export function geminiChildEnv(base: NodeJS.ProcessEnv = safeEnv()): NodeJS.Proc
 export const GOOGLE_ACCOUNT_ENDED = "Gemini : connexion par compte Google arrêtée par Google — utiliser une clé API";
 export const GOOGLE_ACCOUNT_ENDED_RE = /IneligibleTier|no longer supported for Gemini|migrate to the Antigravity|arrêtée par Google/i;
 
+// `agy` non connecté : « Authentication required », « Please sign in », « not logged in ».
+export const AGY_SIGNED_OUT_RE = /Authentication required|Authentication expired|Please sign in|sign in to view|not logged in|authentication failed or timed out/i;
+
 export function classifyGeminiProviderError(error: unknown): string {
   const message = error instanceof Error ? error.message : String(error);
+  if (AGY_SIGNED_OUT_RE.test(message)) return "agy : not logged in (Authentication required)";
   if (GOOGLE_ACCOUNT_ENDED_RE.test(message)) return GOOGLE_ACCOUNT_ENDED;
   return /User location is not supported/i.test(message)
     ? "région réseau non prise en charge"
@@ -117,7 +127,7 @@ export function buildGeminiCliArgs(prompt: string, model = CLI_MODEL): string[] 
 
 export class GeminiCliConnector implements Connector {
   readonly id = "gemini";
-  readonly displayName = "Gemini";
+  readonly displayName = "Gemini (Antigravity)";
   readonly tier = 1 as const;
   readonly kind = "cli";
 
@@ -138,7 +148,7 @@ export class GeminiCliConnector implements Connector {
       internal: {
         model,
         prompt: flattenPrompt(req, {
-          name: this.displayName,
+          name: "Gemini",
           model: `${model} (Antigravity CLI)`,
         }),
         signal: req.signal,
@@ -200,6 +210,13 @@ export class GeminiCliConnector implements Connector {
         inference_tested: false,
         failed: true,
         detail: "CLI disponible, liste des modèles inaccessible.",
+      };
+    }
+    if (AGY_SIGNED_OUT_RE.test(`${models.stdout}\n${models.stderr}`)) {
+      return {
+        ok: false, available: true, authenticated: false, inference_tested: false, failed: true, needsLogin: true,
+        detail: "Antigravity n'est pas connecté à votre compte Google.",
+        reason: explainConnectorError(this, new Error("agy : not logged in")),
       };
     }
     const modelState = classifyAgyModelList(models, CLI_MODEL);

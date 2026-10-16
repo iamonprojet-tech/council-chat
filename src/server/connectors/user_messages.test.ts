@@ -27,7 +27,7 @@ test("commande de connexion propre à chaque CLI", () => {
   assert.match(explainConnectorError({ id: "codex", displayName: "Codex", kind: "cli" }, auth), /`codex login`.*Réglages/);
   assert.match(explainConnectorError({ id: "kimi", displayName: "Kimi", kind: "cli" }, auth), /`kimi login`/);
   assert.match(explainConnectorError({ id: "grok_api", displayName: "Grok", kind: "cli" }, auth), /`grok login --device-code`/);
-  assert.match(explainConnectorError({ id: "gemini", displayName: "Gemini", kind: "cli" }, auth), /reconnectez `agy`/);
+  assert.match(explainConnectorError({ id: "gemini", displayName: "Gemini (Antigravity)", kind: "cli" }, auth), /lancez `agy` \(sans rien ajouter\)/);
 });
 
 test("clé API refusée (401) : dire de remplacer la clé", () => {

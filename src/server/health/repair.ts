@@ -129,6 +129,7 @@ export async function repairConnector(connectorId: string): Promise<RepairResult
       "codex",
       "gemini",
       "kimi",
+      "opencode",
       "deepseek_api",
       "grok_api",
       "mistral_api",

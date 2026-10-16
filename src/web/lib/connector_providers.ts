@@ -5,6 +5,7 @@ export const CONNECTOR_PROVIDER: Record<string, string> = {
   codex: "OpenAI",
   gemini: "Google",
   kimi: "Moonshot AI",
+  opencode: "OpenCode (modèles gratuits)",
   deepseek_api: "DeepSeek",
   grok_api: "xAI",
   glm_api: "Zhipu AI (Z.ai)",

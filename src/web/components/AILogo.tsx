@@ -54,6 +54,14 @@ export function AILogo({ id, size = 18 }: Props): React.ReactElement {
           <path d="M20.5 13.3 A 9 9 0 1 1 10.7 3.5 A 7 7 0 0 0 20.5 13.3 Z" />
         </svg>
       );
+    case "opencode":
+      // Chevrons de code — OpenCode
+      return (
+        <svg {...common}>
+          <polyline points="8 7 3 12 8 17" />
+          <polyline points="16 7 21 12 16 17" />
+        </svg>
+      );
     case "ollama":
       // Lama stylisé — silhouette simple
       return (

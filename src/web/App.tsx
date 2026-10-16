@@ -195,6 +195,9 @@ export function App(): React.ReactElement {
   // sauf si l'utilisateur a déjà choisi où aller (écran, discussion, nouvelle demande).
   const landedRef = useRef(false);
   const inSettings = activeNav === "settings";
+  // « Ajouter une IA » demandé depuis le sélecteur d'IA du composer : la boîte vit dans Réglages.
+  const addAiOpen = useUIStore((s) => s.addAiOpen);
+  useEffect(() => { if (addAiOpen) setActiveNav("settings"); }, [addAiOpen]);
   useEffect(() => {
     if (authState !== "authed" || inSettings) return;
     // Lecture refusée (plafond de requêtes, réseau) : on réessaie, sinon le

@@ -2,6 +2,7 @@ import type { ProjectBuild } from "../../server/projects/builds.ts";
 type BuildResponse = { ok: boolean; build: ProjectBuild | null; error?: string };
 // Client REST minimal vers le backend local.
 import type { ConnectorInfo, Conversation, Message, UsageQuotas, WorkOrder } from "./types.ts";
+import type { IaView } from "./ia_add.ts";
 import type { CodexConnectionState } from "../../server/connectors/codex_connection.ts";
 import { questionsQuery, type HumanQuestion, type HumanQuestionStatus } from "./ask_human.ts";
 import type { FeatureState } from "./feature_settings.ts";
@@ -227,6 +228,9 @@ export const api = {
     jget<{ connectors: ConnectorInfo[] }>("/api/connectors"),
   testConnectors: () =>
     jpost<{ connectors: ConnectorInfo[] }>("/api/connectors/test"),
+  iaCatalog: () => jget<{ ias: IaView[] }>("/api/ia/catalog"),
+  iaSaveKey: (id: string, key: string) => jpost<{ ok: boolean; error?: string }>(`/api/ia/${encodeURIComponent(id)}/key`, { key }),
+  iaRemoveKey: (id: string) => jdelete<{ ok: boolean; error?: string }>(`/api/ia/${encodeURIComponent(id)}/key`, {}),
   connectorHealth: (id: string) =>
     jpost<ConnectorInfo>(`/api/connectors/${id}/health`),
   codexConnection: () => jget<CodexConnectionResult>("/api/connectors/codex/connection", 30_000),

@@ -44,6 +44,9 @@ interface UIState {
 
   // V3 — slash menu du composer
   slashOpen: boolean;
+  /** « Ajouter une IA » (Réglages) : ouvert depuis Réglages ou depuis le sélecteur d'IA du composer. */
+  addAiOpen: boolean;
+  setAddAiOpen: (open: boolean) => void;
   setSlashOpen: (open: boolean) => void;
   toggleSlash: () => void;
 
@@ -100,6 +103,8 @@ export const useUIStore = create<UIState>((set) => ({
 
   // V3 — slash menu
   slashOpen: false,
+  addAiOpen: false,
+  setAddAiOpen: (addAiOpen) => set({ addAiOpen }),
   setSlashOpen: (open) => set({ slashOpen: open }),
   toggleSlash: () => set((s) => ({ slashOpen: !s.slashOpen })),
 

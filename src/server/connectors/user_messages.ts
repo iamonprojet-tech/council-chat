@@ -9,14 +9,16 @@ import type { CooldownError } from "./types.ts";
 export const AUTH_FAILURE_RE = /\b(?:401|unauthori[sz]ed|unauthenticated|not logged in|not signed in|login required|authentication failed|invalid_grant|session (?:expired|revoked)|credentials? (?:expired|revoked))\b|pas authentifié/iu;
 
 // Commandes vérifiées le 13 octobre 2026 (`--help` de claude 2.1.296,
-// codex-cli 0.162.1, kimi 0.29.1, grok 1.0.13). `agy` n'a pas de commande
-// de connexion documentée dans son aide.
+// codex-cli 0.162.1, kimi 0.29.1, grok 1.0.13). `agy` 1.4.0 n'a pas de sous-commande
+// de connexion : on lance `agy` seul (écran de connexion, vérifié le 16 octobre 2026).
+// opencode-ai 1.18.34 : les modèles gratuits n'exigent aucun compte.
 const LOGIN_HINT: Record<string, string> = {
   claude: "dans un terminal, lancez `claude auth login`",
   codex: "dans un terminal, lancez `codex login` (ou Réglages → Codex)",
   kimi: "dans un terminal, lancez `kimi login`",
   grok_api: "sur le serveur, lancez `grok login --device-code`",
-  gemini: "reconnectez `agy` à votre compte Google depuis un terminal",
+  gemini: "sur le serveur, lancez `agy` (sans rien ajouter), ouvrez l'adresse Google affichée, connectez-vous puis collez le code dans le terminal",
+  opencode: "aucun compte n'est requis pour les modèles gratuits ; pour un autre fournisseur, lancez `opencode providers login`",
 };
 
 const RETRY = "Réessayez ; si cela se répète, cliquez sur « Tester » dans Réglages.";
@@ -37,7 +39,9 @@ export function explainConnectorError(
   const message = err instanceof Error ? err.message : String(err);
   if (/arrêtée par Google/u.test(message)) return `${message}. Aucune reconnexion possible : ajoutez une clé API Gemini côté serveur.`;
   if (c.kind === "http" && /\b401\b/u.test(message)) {
-    return `${name} refuse la clé API configurée sur le serveur : remplacez-la par une clé valide, puis redémarrez boby.`;
+    return ["deepseek_api", "glm_api"].includes(c.id)
+      ? `${name} refuse la clé API : collez-en une valide dans Réglages, « Ajouter une IA » (ou remplacez-la côté serveur, puis redémarrez boby).`
+      : `${name} refuse la clé API configurée sur le serveur : remplacez-la par une clé valide, puis redémarrez boby.`;
   }
   // 403 = accès interdit (modèle, offre, région…) : la clé n'est pas forcément
   // invalide, on ne demande donc pas de la remplacer.

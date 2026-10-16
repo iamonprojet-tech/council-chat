@@ -1603,6 +1603,7 @@
 .bclaude .msg[data-author="codex"]    .msg__avatar, .bclaude .bcl-agent-ic[data-author="codex"]    { color: #10a37f; }
 .bclaude .msg[data-author="gemini"]   .msg__avatar, .bclaude .bcl-agent-ic[data-author="gemini"]   { color: #4285f4; }
 .bclaude .msg[data-author="kimi"]     .msg__avatar, .bclaude .bcl-agent-ic[data-author="kimi"]     { color: #ec4899; }
+.bclaude .msg[data-author="opencode"]     .msg__avatar, .bclaude .bcl-agent-ic[data-author="opencode"]     { color: #ca8a04; }
 /* deepseek/grok : le connecteur réel porte un suffixe (_api) → starts-with. */
 .bclaude .msg[data-author^="deepseek"] .msg__avatar, .bclaude .bcl-agent-ic[data-author^="deepseek"] { color: #06b6d4; }
 .bclaude .msg[data-author^="grok"]     .msg__avatar, .bclaude .bcl-agent-ic[data-author^="grok"]     { color: #4b5563; }
