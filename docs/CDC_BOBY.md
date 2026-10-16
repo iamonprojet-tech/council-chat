@@ -5743,3 +5743,7 @@ Bibi répond oui aux 11 questions de la spec 020 « IA embarquée » (llama.cpp 
 ## Session 16-octobre : coquille v3, partie A (vague 1.3a, PR #312)
 
 - Branche `feat/ui-v3-coquille-20261015`. Sous `ui.v3.enabled` : cinq espaces sans sous-listes (onglets en tête des espaces à plusieurs écrans), liste des discussions sur tous les écrans avec recherche filtrante (⌘⇧F), bascule Simple / Expert (réglage `ui.expert.enabled`, terminal masqué sans être démonté en Simple). Pourquoi : SYSTEME v3 §1.1 et §4 ; spec 030.
+
+## Session 16-octobre : coquille v3, partie B (vague 1.3b, PR #313)
+
+- Branche `feat/ui-v3-coquille-b-20261015`. Arrêt d'urgence dans le menu du pied, la palette et ⌘⇧. (confirm()), bandeau seulement quand il est actif ; barres de 48 et 24 px ; panneau système en Expert. Pourquoi : SYSTEME v3 §1.1 (l'arrêt quitte la barre du haut).
