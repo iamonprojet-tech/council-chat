@@ -30,14 +30,17 @@ const platesHidden = (page) => page.evaluate(() => {
   const plates = [...document.querySelectorAll(".v2-otag")].map(box);
   return bubs.flatMap((a) => plates.filter((b) => a.left < b.right && a.right > b.left && a.top < b.bottom && a.bottom > b.top)).length;
 });
-/** Chaque plaque au focus : son info-bulle, seule visible, tient dans la largeur de la scène. */
+/** Chaque plaque au focus : son info-bulle, seule visible, tient dans la scène et dans la fenêtre. */
 async function tipsInside(page) {
   for (const key of await page.locator(".v2-otag[data-agent]").evaluateAll((els) => els.map((el) => el.dataset.agent))) {
     await tag(page, key).focus();
     await page.waitForTimeout(120);
     const office = await page.locator(".v2-office").boundingBox();
     const r = await page.locator(`#v2-otip-${key}`).boundingBox();
-    assert.ok(r && r.x >= office.x - 1 && r.x + r.width <= office.x + office.width + 1, `${key} : ${JSON.stringify(r)} hors de ${JSON.stringify(office)}`);
+    // Partie visible de la scène : la toile, coupée par la zone qui défile.
+    const view = await page.locator(".v2-bureau__scene").boundingBox();
+    const left = Math.max(view.x, office.x), right = Math.min(view.x + view.width, office.x + office.width);
+    assert.ok(r && r.x >= left - 1 && r.x + r.width <= right + 1, `${key} : ${JSON.stringify(r)} hors de [${left}, ${right}]`);
   }
 }
 /** Bulles posées sur le personnage d'une autre IA (silhouette de 16 × 24 px de scène au-dessus de sa plaque). */
@@ -139,10 +142,11 @@ describe("interface v2 — Le bureau, survol et focus", () => {
       const [roster, note] = await Promise.all([page.locator(".v2-roster").boundingBox(), page.locator(".v2-office-note--list").boundingBox()]);
       assert.ok(note.y >= roster.y + roster.height, `note à ${note.y}, liste jusqu'à ${roster.y + roster.height}`);
       assert.deepEqual(isolated(await wordsPerLine(page, ROWS)), [], "aucun mot seul sur sa ligne");
-      // Scène à 390 : textes à 11 px sur une toile étroite, aucune plaque cachée par une bulle.
+      // Scène à 390 : elle garde une taille lisible et défile ; aucune plaque cachée par une bulle.
       await page.getByRole("button", { name: "Scène" }).click();
       await tag(page, "kimi").waitFor();
       await page.waitForTimeout(800);
+      assert.ok((await page.locator(".v2-office").boundingBox()).width >= 760);
       assert.equal(await platesHidden(page), 0, "aucune plaque sous une bulle");
       assert.deepEqual(await bubblesOnOthers(page), [], "aucune bulle sur le personnage d'une autre IA");
       await tipsInside(page);

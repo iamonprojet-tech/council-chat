@@ -484,6 +484,10 @@ function OfficeScene(props: SceneProps): React.ReactElement {
     window.addEventListener("keydown", onKey, true);
     return () => window.removeEventListener("keydown", onKey, true);
   }, [tip]);
+  // Au clavier, sur une scène qui défile (écran étroit), l'info-bulle ouverte est amenée à l'écran.
+  useLayoutEffect(() => {
+    if (tip && tip === focused) document.getElementById(`v2-otip-${tip}`)?.scrollIntoView({ block: "nearest", inline: "nearest" });
+  }, [tip, focused]);
 
   const ref = (key: string, part: "tag" | "bub") => (el: HTMLElement | null): void => {
     const cur = tags.current.get(key) ?? { tag: null, bub: null };
