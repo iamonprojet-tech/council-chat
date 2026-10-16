@@ -912,6 +912,12 @@ export function App(): React.ReactElement {
   // `over` : « Relancer avec… » une autre IA ou le débat, sans attendre que l'état suive.
   const sendTo = (target: string, text: string, binding?: ComposerSendBinding, over?: { mode: Mode; participantIds: string[]; judgeId?: string; maxRounds?: number }): void => {
     if (!wsRef.current) return;
+    // Pendant qu'une relance prépare sa variante, seul son propre envoi (avec `over`) part :
+    // un autre tour se mêlerait à elle et serait facturé en plus.
+    if (relaunching.current && !over) {
+      pushAlert("Une relance se prépare : attendez qu'elle s'ouvre.");
+      return;
+    }
     const turnMode = over?.mode ?? mode;
     const ids = over?.participantIds ?? selected;
     if (turnMode === "projet") {
@@ -1218,7 +1224,8 @@ export function App(): React.ReactElement {
         if (!edit) pushAlert("Relance prête dans la zone de saisie : vérifiez le coût, puis envoyez.");
         return;
       }
-      sendTo(r.conversation.id, text, undefined, turn);
+      // Même juge de repli que ci-dessus : l'envoi immédiat ne dépend pas du juge affiché.
+      sendTo(r.conversation.id, text, undefined, { ...turn, judgeId: turn.judgeId ?? turn.participantIds[0] });
     } finally {
       relaunching.current = false;
     }

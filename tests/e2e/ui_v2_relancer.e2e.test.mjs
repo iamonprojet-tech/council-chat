@@ -126,6 +126,24 @@ describe("interface v2 : relancer et corriger la demande", () => {
     }
   });
 
+  it("pendant qu'une relance prépare sa variante, un envoi de la zone de saisie ne part pas", async () => {
+    const commands = [];
+    const { ctx, page } = await open("rl-6", commands);
+    try {
+      // La création de la variante prend du temps : on écrit et on envoie pendant ce temps.
+      await page.route("**/fork", async (route) => { await new Promise((r) => setTimeout(r, 1_500)); await route.fallback(); });
+      await bar(page).getByRole("button", { name: "Relancer", exact: true }).click();
+      const box = page.getByRole("textbox", { name: "Message au conseil" });
+      await box.fill("Autre question");
+      await box.press("Enter");
+      await page.getByText("Une relance se prépare : attendez qu'elle s'ouvre.").first().waitFor();
+      await page.getByText("Réponse locale du fournisseur simulé.").waitFor();
+      assert.deepEqual(sends(commands).map((c) => c.text), ["Quel délai pour la pose ?"]);
+    } finally {
+      await ctx.close();
+    }
+  });
+
   it("pendant un tour, ni Relancer ni Corriger n'ouvrent de variante", async () => {
     const commands = [];
     const { ctx, page } = await open("rl-4", commands);
