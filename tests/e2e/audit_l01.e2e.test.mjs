@@ -34,7 +34,7 @@ async function catalogue({ width = 1440, height = 900, theme = "light" } = {}) {
 async function fiche(page, name) {
   await page.getByRole("searchbox", { name: "Rechercher un connecteur" }).fill(name);
   await page.getByRole("heading", { name, exact: true }).click();
-  return page.locator(".fixed.inset-0.z-50");
+  return page.getByRole("dialog", { name, exact: true });
 }
 
 test("captures du formulaire et de la méthode native dans les quatre variantes", async () => {
@@ -46,7 +46,8 @@ test("captures du formulaire et de la méthode native dans les quatre variantes"
       for (const name of ["Notion", "SQLite", "Slack"]) {
         const modal = await fiche(page, name);
         await modal.getByRole("button", { name: "Annuler" }).waitFor();
-        if (directory) await page.screenshot({ path: join(directory, `${name.toLowerCase()}-${width}x${height}-${theme}.png`) });
+        await page.waitForTimeout(400);
+        if (directory) await page.screenshot({ animations: "disabled", path: join(directory, `${name.toLowerCase()}-${width}x${height}-${theme}.png`) });
         assert.equal(await modal.locator("input").count(), 0, name);
         await modal.getByRole("button", { name: "Annuler" }).click();
       }

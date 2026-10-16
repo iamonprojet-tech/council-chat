@@ -209,7 +209,7 @@ test("une pièce jointe ne déclenche aucune proposition d'outil", async () => {
   }
 });
 
-test("annonce dans le tour : fichiers désignés seulement, rattachés au message, jamais réannoncés", async () => {
+test("annonce dans le tour : fichiers désignés seulement, rattachés au message, jamais réannoncés", async (t) => {
   const mock = getConnector("mock")!;
   const originalSend = mock.sendMessage;
   const originalFetch = mock.fetchReply;
@@ -251,16 +251,24 @@ test("annonce dans le tour : fichiers désignés seulement, rattachés au messag
     assert.match(String(events.find((e) => e.type === "error")?.message), /Pièces jointes non lues/);
     assert.equal(listMessages(conv.id).filter((m) => m.role === "user").length, 2);
 
+    // Un débat exige deux participants disponibles ; les deux réponses restent locales.
+    const second = getConnector("claude")!;
+    const secondPrompts: string[] = [];
+    t.mock.method(second, "healthCheck", async () => ({ ok: true, available: true, authenticated: true, detail: "fixture locale" }));
+    t.mock.method(second, "sendMessage", async (req: AskRequest) => { secondPrompts.push(req.prompt); return { connectorId: second.id, internal: req }; });
+    t.mock.method(second, "fetchReply", async function* () { yield { delta: "avis local" }; });
     // Mode délégué (débat) : l'annonce arrive aussi, le texte total reste borné.
     const debate = createConversation("débat", "debate");
     const big = [];
     for (const n of ["a", "b", "c"]) big.push(await id(debate.id, `${n}.txt`, Buffer.from(n.repeat(30_000))));
-    await runTurn({ type: "send", conversationId: debate.id, mode: "debate", text: "lis", participantIds: ["mock"], fileIds: big }, () => {});
+    await runTurn({ type: "send", conversationId: debate.id, mode: "debate", text: "lis", participantIds: ["mock", "claude"], fileIds: big }, () => {});
     assert.ok(!prompts.some((p) => p.includes("brouillon.txt")));
     assert.ok(files.some((f) => f.id === abandoned && f.message_id === null));
-    const first = prompts[2]!;
-    assert.ok(first.includes("a.txt") && first.includes("c.txt"), first.slice(0, 300));
-    assert.ok(first.length < 45_000, `bloc borné : ${first.length}`);
+    for (const first of [prompts[2], secondPrompts[0]]) {
+      assert.ok(first, "chaque participant reçoit le premier tour");
+      assert.ok(first.includes("a.txt") && first.includes("c.txt"), first.slice(0, 300));
+      assert.ok(first.length < 45_000, `bloc borné : ${first.length}`);
+    }
   } finally {
     mock.sendMessage = originalSend;
     mock.fetchReply = originalFetch;
