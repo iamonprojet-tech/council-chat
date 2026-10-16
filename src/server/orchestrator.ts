@@ -12,6 +12,9 @@ import {
   type Message,
 } from "./db.ts";
 import { deriveConversationTitle } from "./conversation_title.ts";
+import { AsyncLocalStorage } from "node:async_hooks";
+import { claimPendingFiles } from "./conversation_files.ts";
+import { UNTRUSTED_TOOL_OUTPUT_GUARD } from "./security/tool_output_guard.ts";
 import { log } from "./logger.ts";
 import type { Emit, SendCommand } from "./protocol.ts";
 import { canCall, getBreakerState, recordFailure, recordSuccess, releaseProbeInFlight } from "./health/circuit_breaker.ts";
@@ -29,6 +32,7 @@ import {
 import { explainConnectorError } from "./connectors/user_messages.ts";
 import {
   CooldownError,
+  FILES_BLOCK_HEADER,
   type AskRequest,
   type ChatTurn,
   type Connector,
@@ -75,7 +79,8 @@ export const DEFAULT_DISCUSSION_GATE = runDiscussionConsensusGate;
  *  (utilisé comme query pour le retrieval RAG V2). req.prompt en priorité. */
 function lastUserText(req: AskRequest): string | null {
   if (typeof req.prompt === "string" && req.prompt.trim().length > 0) {
-    return req.prompt;
+    // Plan v3 2.5 — une pièce jointe (non fiable) ne choisit pas la mémoire injectée.
+    return req.noTools ? req.prompt.split(FILES_BLOCK_HEADER)[0]! : req.prompt;
   }
   const turns = req.history ?? [];
   for (let i = turns.length - 1; i >= 0; i--) {
@@ -167,6 +172,27 @@ async function computeGroundingSystem(
   return g.block;
 }
 
+/** IA en ligne de commande qui savent tourner sans aucun outil (Claude : `--tools ""` ; Kimi : agent sans outil). */
+const NO_TOOLS_CLI = new Set(["claude", "kimi"]);
+
+/**
+ * IA d'un tour avec pièce jointe : celles en ligne de commande qui ne savent pas couper leurs
+ * outils sont retirées ; si le sous-pool rapide n'en laisse aucune, on reprend les IA sûres de la sélection.
+ */
+export function attachmentParticipants(pool: Connector[], selected: Connector[]): { participants: Connector[]; removed: Connector[] } {
+  const unsafe = (p: Connector) => p.kind === "cli" && !NO_TOOLS_CLI.has(p.id);
+  const safe = pool.filter((p) => !unsafe(p));
+  return { participants: safe.length > 0 ? safe : selected.filter((p) => !unsafe(p)), removed: pool.filter(unsafe) };
+}
+
+/** Plan v3 2.5 — le tour en cours porte-t-il une pièce jointe ? Posé par runTurnInner, lu par runConnector. */
+const attachmentTurn = new AsyncLocalStorage<{ files: boolean }>();
+
+/** Tour avec pièce jointe : garde « données non fiables » dans le system, aucun outil. */
+export function attachmentRequest(req: AskRequest, files: boolean): AskRequest {
+  return files ? { ...req, noTools: true, system: `${req.system ?? ""}\n\n${UNTRUSTED_TOOL_OUTPUT_GUARD}`.trim() } : req;
+}
+
 async function runConnector(
   c: Connector,
   conversationId: string,
@@ -183,6 +209,7 @@ async function runConnector(
   // d'où l'ordre final [BOBY_CONTEXT] [MEMORY] [SKILLS] [Consigne]. No-op strict
   // si skills.enabled est OFF. Les jetons `$nom` viennent du texte de Bibi (runTurn).
   req = { ...req, system: withSkillsPrefix(req.system ?? "", { conversationId }) };
+  req = attachmentRequest(req, attachmentTurn.getStore()?.files === true);
   // PR4 — injection mémoire projet V1 (no-op si pas de projectId ou pas
   // d'items active). Touch last_used_at sur les items inclus.
   if (projectId) {
@@ -603,7 +630,7 @@ async function resolveParticipants(ids: string[], emit: Emit, signal?: AbortSign
 export async function runTurn(input: SendCommand, emit: Emit, signal?: AbortSignal): Promise<void> {
   // Spec 009 — les jetons `$nom` ne proviennent QUE du texte de Bibi : posés ici
   // pour tout le tour, lus par withSkillsPrefix (jamais depuis une sortie de modèle).
-  return runWithSkillInvocations(input.text, () => runTurnInner(input, emit, signal));
+  return runWithSkillInvocations(input.text, () => attachmentTurn.run({ files: false }, () => runTurnInner(input, emit, signal)));
 }
 
 async function runTurnInner(input: SendCommand, emit: Emit, signal?: AbortSignal): Promise<void> {
@@ -638,6 +665,13 @@ async function runTurnInner(input: SendCommand, emit: Emit, signal?: AbortSignal
       emit({ type: "turn.complete", conversationId });
       return;
     }
+    // Plan v3 2.5 — pas d'agent outillé sur la base d'une pièce jointe
+    // (docs/AUDIT_CODEX_ATTACHMENTS.md P3) : refus net, les fichiers restent en attente.
+    if (input.fileIds?.length && (mode === "agentique" || mode === "projet")) {
+      emit({ type: "error", message: "Pièces jointes non lues dans ce mode : choisissez une réponse des IA. Aucun appel IA lancé." });
+      emit({ type: "turn.complete", conversationId });
+      return;
+    }
     const contextPath = conv.context_path ?? undefined;
 
     // Le mode n'était écrit qu'à la CRÉATION : une conversation démarrée en
@@ -660,6 +694,7 @@ async function runTurnInner(input: SendCommand, emit: Emit, signal?: AbortSignal
     // Council rapide (gated `council.fast_pool.enabled`) : sous-pool de modèles
     // vifs par défaut → latence réduite. Council 8-IA complet "sur demande"
     // (« council complet »). Filet anti-pool-vide à l'intérieur. OFF ⇒ inchangé.
+    const selected = participants;
     participants = applyFastPool(participants, text, mode).participants;
 
     // Contexte antérieur (avant le message courant), borné selon le mode.
@@ -689,6 +724,9 @@ async function runTurnInner(input: SendCommand, emit: Emit, signal?: AbortSignal
       meta: userMeta,
     });
     emit({ type: "message.created", message: userMsg });
+    // Plan v3 2.5 — les fichiers désignés par l'envoi sont rattachés à ce message
+    // (jamais réannoncés), même si ASI01 refuse le tour plus bas.
+    const filesBlock = claimPendingFiles(conversationId, userMsg.id, input.fileIds ?? []);
 
     // Titre dérivé du premier message : sans ça, toutes les conversations
     // héritaient du gabarit `Conseil HH:MM — <projet>` et étaient
@@ -769,6 +807,31 @@ async function runTurnInner(input: SendCommand, emit: Emit, signal?: AbortSignal
       }
     }
 
+    // Leur annonce ne rejoint QUE le prompt des réponses : titre, ASI01, routage,
+    // recherche, mémoire, moteur et propositions gardent le texte de Bibi, et
+    // aucun outil de lecture (dossier de contexte) n'est ouvert à ce tour.
+    const promptText = filesBlock ? `${text}${filesBlock}` : text;
+    const answerInput = filesBlock ? { ...input, text: promptText } : input;
+    const answerContextPath = filesBlock ? undefined : contextPath;
+    if (filesBlock) {
+      const store = attachmentTurn.getStore();
+      if (store) store.files = true;
+      // Les IA en ligne de commande qui ne savent pas couper leurs outils sont
+      // retirées de tout le tour (juge et chef compris) : elles verraient le
+      // fichier, ou les réponses qui le reprennent, avec leurs outils ouverts.
+      // Le repli ne réintroduit jamais une IA écartée par ASI01.
+      const asiKept = selected.filter((p) => !(asi01.action === "exclude-gemini" && asi01.excludeConnectorIds.includes(p.id)));
+      const { participants: safe, removed } = attachmentParticipants(participants, asiKept);
+      participants = safe;
+      if (removed.length > 0) {
+        emit({ type: "error", message: `${removed.map((p) => p.displayName).join(", ")} : pièces jointes non lues sans outils, retiré(s) de ce tour.` });
+      }
+      if (participants.length === 0) {
+        emit({ type: "turn.complete", conversationId });
+        return;
+      }
+    }
+
     // PR4 — projectId pour l'injection mémoire (no-op si null).
     const projectId: string | null = conv.project_id ?? null;
 
@@ -779,7 +842,7 @@ async function runTurnInner(input: SendCommand, emit: Emit, signal?: AbortSignal
       await routeAndRun({
         text,
         emit,
-        canAct: isEngineEnabled(),
+        canAct: isEngineEnabled() && !filesBlock,
         runAct: () =>
           runEngine({ goal: text, projectId, conversationId, participants, emit, signal }).then(() => {}),
         runAnswer: async (decision) => {
@@ -801,9 +864,9 @@ async function runTurnInner(input: SendCommand, emit: Emit, signal?: AbortSignal
                 c,
                 conversationId,
                 {
-                  prompt: text,
+                  prompt: promptText,
                   history: priorHistory,
-                  contextPath,
+                  contextPath: answerContextPath,
                   signal,
                   system,
                   // tools-dans-chat — outils suggérés par le cerveau, priorisés
@@ -815,7 +878,7 @@ async function runTurnInner(input: SendCommand, emit: Emit, signal?: AbortSignal
                 emit,
                 "assistant",
                 projectId,
-                true, // parseProposal
+                !filesBlock, // parseProposal — jamais d'outil proposé depuis une pièce jointe
               ),
             ),
           );
@@ -869,12 +932,12 @@ async function runTurnInner(input: SendCommand, emit: Emit, signal?: AbortSignal
             runConnector(
               c,
               conversationId,
-              { prompt: text, history: priorHistory, contextPath, signal, system: groundBlock },
+              { prompt: promptText, history: priorHistory, contextPath: answerContextPath, signal, system: groundBlock },
               0,
               emit,
               "assistant",
               projectId,
-              true, // parseProposal
+              !filesBlock, // parseProposal — jamais d'outil proposé depuis une pièce jointe
             ),
           ),
         );
@@ -893,7 +956,7 @@ async function runTurnInner(input: SendCommand, emit: Emit, signal?: AbortSignal
         const m = await runConnector(
           c,
           conversationId,
-          { prompt: text, history: [...priorHistory, ...additions], contextPath, signal, system },
+          { prompt: promptText, history: [...priorHistory, ...additions], contextPath: answerContextPath, signal, system },
           0,
           emit,
           "assistant",
@@ -905,11 +968,11 @@ async function runTurnInner(input: SendCommand, emit: Emit, signal?: AbortSignal
         prevMessages.push(m);
       }
     } else if (mode === "discussion") {
-      await runDiscussion(input, participants, priorHistory, emit, contextPath, signal, projectId);
+      await runDiscussion(answerInput, participants, priorHistory, emit, answerContextPath, signal, projectId);
     } else if (mode === "boss") {
-      await runBoss(input, participants, priorHistory, emit, contextPath, signal, projectId);
+      await runBoss(answerInput, participants, priorHistory, emit, answerContextPath, signal, projectId);
     } else {
-      await runDebate(input, participants, priorHistory, emit, contextPath, signal, projectId);
+      await runDebate(answerInput, participants, priorHistory, emit, answerContextPath, signal, projectId);
     }
     // PR-UX-V2 — `shareThinking` est wired plus bas dans runDebate/runDiscussion
     // via `effectiveShareThinking(input)` ; le default est ON pour ces modes.
@@ -1151,7 +1214,8 @@ export async function runDiscussion(
     if (additions.length > 0 && fairGroup.length > 0) {
       const last = additions[additions.length - 1];
       for (const p of fairGroup) {
-        if (mentionRegex(p).test(last.content)) {
+        // Une pièce jointe ne désigne pas le prochain locuteur (plan v3 2.5).
+        if (mentionRegex(p).test(last.content.split(FILES_BLOCK_HEADER)[0]!)) {
           nextSpeaker = p;
           break;
         }
@@ -1502,7 +1566,7 @@ async function runBoss(
     emit,
     "assistant",
     projectId,
-    true, // parseProposal — synthèse du chef uniquement
+    !text.includes(FILES_BLOCK_HEADER), // parseProposal — synthèse du chef, jamais depuis une pièce jointe
   );
 
   insertAuditEvent("boss.done", "orchestrator", {

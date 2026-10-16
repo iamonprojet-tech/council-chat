@@ -84,6 +84,7 @@ export class ClaudeCliConnector implements Connector {
           model: `${MODEL_LABEL} (Claude Max, effort ${REASONING})`,
         }),
         contextPath: req.contextPath,
+        noTools: req.noTools === true,
         signal: req.signal,
       },
     };
@@ -97,8 +98,12 @@ export class ClaudeCliConnector implements Connector {
     // ET denylist explicites (audit Codex v0.2.1) : --allowedTools n'est
     // pas une garantie dure quand des MCP utilisateur sont chargés.
     // Spec 008 — pont hooks (kind chat = lecture seule) ; null tant que cli_hooks.enabled est OFF.
-    const hooks = registerCliRun({ runId: `chat-${randomUUID()}`, kind: "chat", agent: "claude" });
+    // Plan v3 2.5 — tour avec pièce jointe : ni pont de hooks ni `--settings`, le prompt ne quitte pas `conversation_files`.
+    const noTools = (handle.internal as { noTools?: boolean }).noTools === true;
+    const hooks = noTools ? null : registerCliRun({ runId: `chat-${randomUUID()}`, kind: "chat", agent: "claude" });
     const args = buildClaudeCliArgs((handle.internal as { contextPath?: string }).contextPath, hooks?.host.settingsPath);
+    // Aucun outil intégré ni MCP, session non écrite sur disque, hooks et réglages perso ignorés (CLI 2.1.299).
+    if (noTools) args.push("--tools", "", "--strict-mcp-config", "--no-session-persistence", "--safe-mode");
     let buf = "";
     let streamedText = false;
     let resultFallback = "";
