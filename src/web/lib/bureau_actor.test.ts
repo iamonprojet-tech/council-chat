@@ -97,6 +97,8 @@ test("contourne un collègue immobile s'il le peut ; sinon passe quand même", (
   assert.ok(cells(free).has(seatCell(other).join()));
   const round = moveTo(moveTo(undefined, from, 0, true), to, 0, true, [other]);
   assert.ok(round.path && !cells(round).has(seatCell(other).join()));
+  // Les dessins (16 × 24) ne se recouvrent jamais en chemin.
+  assert.ok(round.path.every(([x, y]) => Math.abs(x - other.x) >= 16 || Math.abs(y - other.y) >= 24));
   // Seul passage bloqué (la chaise d'arrivée elle-même) : on garde le chemin.
   assert.ok(moveTo(moveTo(undefined, from, 0, true), to, 0, true, [to]).path);
 });

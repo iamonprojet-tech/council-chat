@@ -93,7 +93,16 @@ export function moveTo(m: Motion | undefined, spot: Spot, now: number, animate: 
     from = [];
   }
   const [gx, gy] = seatCell(spot);
-  const taken = new Set(avoid.map((s) => seatCell(s)).map(([x, y]) => y * GRID.width + x));
+  // Cases où notre dessin (16 × 24) recouvrirait celui d'un collègue immobile, et sa propre case.
+  const taken = new Set<number>();
+  for (const o of avoid) {
+    const [sx, sy] = seatCell(o);
+    taken.add(sy * GRID.width + sx);
+    for (let cy = 0; cy < GRID.height; cy++) for (let cx = 0; cx < GRID.width; cx++) {
+      const [ax, ay] = anchor([cx, cy]);
+      if (Math.abs(ax - o.x) < 16 && Math.abs(ay - o.y) < 24) taken.add(cy * GRID.width + cx);
+    }
+  }
   const around = taken.size ? { ...GRID, isWalkable: (x: number, y: number) => GRID.isWalkable(x, y) && !taken.has(y * GRID.width + x) } : GRID;
   const cells = findPath(around, { x: cell[0], y: cell[1] }, { x: gx, y: gy }) ?? findPath(GRID, { x: cell[0], y: cell[1] }, { x: gx, y: gy });
   if (!cells) return placed;

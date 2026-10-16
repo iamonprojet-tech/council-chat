@@ -38,11 +38,11 @@ function instrument() {
 }
 
 const frames = (page) => page.evaluate(() => window.__frames);
+const healthy = { ok: true, detail: "", available: true, authenticated: true, inference_tested: true, failed: false };
+const c = (id, displayName) => ({ id, displayName, tier: 1, kind: "cli", experimental: false, requiresManualLogin: false, supportsGroupDebate: true, supportsStreaming: true, enabled: true, request_ready: true, health: healthy });
 
 describe("interface v2 — Le bureau, marche", () => {
   it("48 px/s mesurés, 30 images/s en marche et 0 au repos ; l'état n'attend pas l'arrivée", async () => {
-    const healthy = { ok: true, detail: "", available: true, authenticated: true, inference_tested: true, failed: false };
-    const c = (id, displayName) => ({ id, displayName, tier: 1, kind: "cli", experimental: false, requiresManualLogin: false, supportsGroupDebate: true, supportsStreaming: true, enabled: true, request_ready: true, health: healthy });
     const { ctx, page, errors, box } = await openBureau({ before: async (p) => {
       // Hors décembre : la guirlande de Noël anime la scène même au repos (12 images/s).
       await p.clock.setFixedTime(new Date("2026-11-16T10:00:00+01:00"));
@@ -91,6 +91,40 @@ describe("interface v2 — Le bureau, marche", () => {
       f = await frames(page);
       await page.waitForTimeout(1_000);
       assert.equal(await frames(page) - f, 0, "arrivés : aucune image");
+      assert.deepEqual(errors, []);
+    } finally {
+      await ctx.close();
+    }
+  });
+  it("après une coupure, un changement rattrapé par la relecture n'est pas une marche", async () => {
+    let late = null;
+    const { ctx, page, errors, box } = await openBureau({ before: async (p) => {
+      await p.addInitScript(instrument);
+      await p.route(/\/api\/connectors(?:\?|$)/, (r) => json(r, { connectors: [c("claude", "Claude"), c("codex", "Codex"), c("kimi", "Kimi")] }));
+      await p.route(/\/api\/conversations\?scope=active/, (r) => json(r, { conversations: [] }));
+      // Après la coupure, la lecture des demandes d'accord arrive tard et apprend que Codex vous attend.
+      await p.route(/\/api\/agentic\/runs\?status=needs_confirm/, async (r) => {
+        if (!late) return json(r, { runs: [] });
+        await late;
+        return json(r, { runs: [{ id: "r-codex", status: "needs_confirm", goal: "Publier la note", agent_ids: ["codex"], updated_at: new Date().toISOString() }] });
+      });
+      await p.route(/\/api\/agentic\/runs\?status=running/, (r) => json(r, { runs: [] }));
+    } });
+    try {
+      await tag(page, "codex").and(page.locator("[data-status='idle']")).waitFor();
+      let release;
+      late = new Promise((resolve) => { release = resolve; });
+      const before = box.socket;
+      await before.close();
+      for (let i = 0; i < 50 && box.socket === before; i += 1) await page.waitForTimeout(100);
+      assert.notEqual(box.socket, before, "socket rouverte");
+      await page.waitForTimeout(1_500);
+      release();
+      await tag(page, "codex").and(page.locator("[data-status='waiting']")).waitFor({ timeout: 15_000 });
+      await page.waitForTimeout(300);
+      const a = await tag(page, "codex").evaluate((el) => el.parentElement.style.cssText);
+      await page.waitForTimeout(1_000);
+      assert.equal(await tag(page, "codex").evaluate((el) => el.parentElement.style.cssText), a, "placé d'un coup, sans marche");
       assert.deepEqual(errors, []);
     } finally {
       await ctx.close();
