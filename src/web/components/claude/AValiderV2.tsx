@@ -761,11 +761,12 @@ export function AValiderV2({ onOpen, stack = false }: AValiderV2Props): React.Re
   const note = detail ? noteOf(detail) : "";
   const heading = current && current.kind === "question" && detail && detail.kind === "question" && detail.q ? detail.q.question : current?.title;
   const decidedLines = decided.map((x) => <DecidedLine key={x.key} title={x.title} line={x.line} onUndo={x.undo ? () => void undo(x) : undefined} />);
+  const crumb = current && detail ? crumbOf(current, detail, now) : null; // v3 : sans avatar (taille réglée par la v2)
   const decisionCard = current && (
     <DecisionCard
       ref={(el) => { if (el) card.current = el; }} // la carte qui part (pile) ne l’efface pas
       titleId="v2av-h"
-      meta={detail && <Crumb {...crumbOf(current, detail, now)} />}
+      meta={crumb && `${crumb.context} · ${crumb.requested}`}
       title={heading}
       options={detail && detail.kind === "question" && detail.q ? detail.q.options : undefined}
       chosen={draft}
