@@ -142,11 +142,11 @@ describe("interface v2 — Le bureau, survol et focus", () => {
       const [roster, note] = await Promise.all([page.locator(".v2-roster").boundingBox(), page.locator(".v2-office-note--list").boundingBox()]);
       assert.ok(note.y >= roster.y + roster.height, `note à ${note.y}, liste jusqu'à ${roster.y + roster.height}`);
       assert.deepEqual(isolated(await wordsPerLine(page, ROWS)), [], "aucun mot seul sur sa ligne");
-      // Scène à 390 : elle garde une taille lisible et défile ; aucune plaque cachée par une bulle.
+      // Scène à 390, à l'échelle : les bulles laissent la place aux plaques et aux personnages (texte dans la liste).
       await page.getByRole("button", { name: "Scène" }).click();
       await tag(page, "kimi").waitFor();
       await page.waitForTimeout(800);
-      assert.ok((await page.locator(".v2-office").boundingBox()).width >= 760);
+      assert.equal(await page.locator(".v2-obub:visible").count(), 0);
       assert.equal(await platesHidden(page), 0, "aucune plaque sous une bulle");
       assert.deepEqual(await bubblesOnOthers(page), [], "aucune bulle sur le personnage d'une autre IA");
       await tipsInside(page);
