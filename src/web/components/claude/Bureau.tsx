@@ -504,7 +504,9 @@ function OfficeScene(props: SceneProps): React.ReactElement {
   const ref = (key: string, part: "tag" | "bub") => (el: HTMLElement | null): void => {
     const cur = tags.current.get(key) ?? { tag: null, bub: null };
     cur[part] = el;
-    tags.current.set(key, cur);
+    // Stagiaire parti (identifiants jamais réutilisés) : son entrée part aussi.
+    if (cur.tag || cur.bub) tags.current.set(key, cur);
+    else tags.current.delete(key);
   };
   const desc = `Plan du bureau. ${onScene.map((a) => sceneLabel(a) + (counts.has(a.key) ? `, ${subtasksText(counts.get(a.key) as number)}` : "")).join(". ")}.`;
   return (
