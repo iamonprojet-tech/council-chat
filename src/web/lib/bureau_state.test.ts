@@ -110,7 +110,7 @@ test("au poste qui tape : une tâche en cours ; bulle = titre court", () => {
   assert.deepEqual(claude.tasks[0].target, { nav: "agentic-runs" });
   assert.equal(v.agents.find((a) => a.key === "codex")!.status, "idle");
   assert.equal(v.agents.find((a) => a.key === "codex")!.bubble, "au repos");
-  assert.equal(v.agents.find((a) => a.key === "codex")!.line, "Au repos : aucune tâche suivie, prête pour une demande");
+  assert.equal(v.agents.find((a) => a.key === "codex")!.line, "Au repos, prête pour une demande");
 });
 
 test("à la porte du chef : une demande à valider vient d'elle", () => {
@@ -447,7 +447,7 @@ test("au repos : sans travail réel dans le projet, assise à son poste, jamais 
   assert.deepEqual(deriveBureau(src).agents.map((a) => [a.key, a.status]), [["codex", "cooldown"], ["claude", "meeting"], ["gemini", "meeting"], ["kimi", "working"]]);
   const p1 = deriveBureau({ ...src, project: "p1" });
   for (const a of p1.agents.filter((x) => x.key !== "kimi")) {
-    assert.deepEqual([a.status, a.place, a.bubble, a.line], ["idle", "desk", "au repos", "Au repos : aucun travail en cours dans ce projet"], a.key);
+    assert.deepEqual([a.status, a.place, a.bubble, a.line], ["idle", "desk", "au repos", "Au repos dans ce projet"], a.key);
   }
   assert.deepEqual(p1.agents.find((a) => a.key === "kimi")!.tasks.map((t) => [t.id, t.projects]), [["discussion:c1", ["p1"]]]);
 });
@@ -465,4 +465,11 @@ test("conversation rattachée en direct ; réponse dans une conversation pas enc
   assert.equal(bindConvProject(same, msg("m", "c1", "kimi", 1)), same);
   assert.deepEqual([unknownConversation({ c1: "p1", c2: null }, msg("m", "c3", "kimi", 1)), unknownConversation({ c1: "p1", c2: null }, msg("m", "c2", "kimi", 1)),
     unknownConversation(null, msg("m", "c3", "kimi", 1)), unknownConversation({}, bound)], [true, false, false, false]);
+});
+
+test("vue d'un projet : les IA qui vous attendent hors de ce projet restent comptées", () => {
+  const src = parts({ agentic: [run("r1", "claude", "p1"), { ...run("r2", "gemini", "p2"), status: "needs_confirm" }, { ...run("r5", "kimi"), status: "needs_confirm" }] });
+  assert.equal(deriveBureau(src).waitingElsewhere, 0);
+  assert.equal(deriveBureau({ ...src, project: "p1" }).waitingElsewhere, 2);
+  assert.equal(deriveBureau({ ...src, project: "p2" }).waitingElsewhere, 1);
 });

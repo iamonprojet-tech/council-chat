@@ -6,7 +6,7 @@
 import { strict as assert } from "node:assert";
 import { describe, it } from "node:test";
 
-import { setupLab, goBureau, openBureau, json, tag, row } from "./ui_v2_bureau_lab.mjs";
+import { setupLab, goBureau, openBureau, json, row } from "./ui_v2_bureau_lab.mjs";
 
 setupLab(8912);
 
@@ -55,8 +55,11 @@ describe("interface v2 — Le bureau par projet", () => {
       assert.deepEqual(await statuses(page), { claude: "working", codex: "idle", deepseek: "idle", gemini: "idle", kimi: "idle" });
       assert.equal(await page.locator(".v2-oproj").count(), 0);
       await page.waitForFunction(() => document.querySelector("span:has(> .v2-otag-at > .v2-otag[data-agent='gemini']) > .v2-obub")?.textContent === "au repos", null, { timeout: 3_000 });
-      assert.match(await row(page, "deepseek").innerText(), /à son poste[\s\S]*Au repos : aucun travail en cours dans ce projet/);
-      assert.match(await row(page, "gemini").innerText(), /Au repos : aucun travail en cours dans ce projet/);
+      assert.match(await row(page, "deepseek").innerText(), /à son poste[\s\S]*Au repos dans ce projet/);
+      assert.match(await row(page, "gemini").innerText(), /Au repos dans ce projet/);
+      // La portée est dite, et l'accord attendu hors de ce projet n'est pas caché.
+      assert.equal(await page.locator(".v2-roster__head span").textContent(), "personne ne vous attend dans ce projet");
+      assert.match(await page.locator(".v2-roster__scope").innerText(), /^Vue du projet Devis Perrin\. .*1 IA vous attend hors de ce projet\. Voir tous les projets$/);
       // Action réelle d'un autre travail : Gemini reste au repos ; celle du run du projet s'affiche chez Claude.
       box.socket.send(JSON.stringify({ type: "agentic.tool", runId: "b-gemini", agentIds: ["gemini"], fnName: "tavily__search", phase: "start", at: new Date().toISOString() }));
       box.socket.send(JSON.stringify({ type: "agentic.tool", runId: "b-claude", agentIds: ["claude"], fnName: "tavily__search", phase: "start", at: new Date().toISOString() }));
@@ -76,22 +79,29 @@ describe("interface v2 — Le bureau par projet", () => {
       const f0 = await page.evaluate(() => window.__frames);
       await page.waitForTimeout(2_000);
       assert.ok((await page.evaluate(() => window.__frames)) - f0 <= 1, "au repos : aucun rendu continu");
+      assert.match(await page.locator(".v2-roster__scope").innerText(), /^Rien en cours dans Site vitrine\. Toutes les IA y sont au repos\./);
+      await page.getByRole("button", { name: "Voir tous les projets" }).click();
+      assert.equal(await page.getByRole("combobox", { name: "Projet" }).inputValue(), "");
+      await page.locator(".v2-otag[data-agent='gemini'][data-status='waiting']").waitFor({ timeout: 300 });
       assert.deepEqual(errors, []);
     } finally {
       await ctx.close();
     }
   });
 
-  it("projet mémorisé qui n'existe plus : retour à « Tous »", async () => {
-    const { ctx, page, errors } = await openBureau({ before: async (p) => {
+  it("projet mémorisé qui n'existe plus : retour à « Tous » ; petite scène : projet dans la liste, pas sous les bulles", async () => {
+    const { ctx, page, errors } = await openBureau({ width: 390, height: 844, before: async (p) => {
       await withProjects(p);
       await p.addInitScript(() => localStorage.setItem("boby.bureau.project", "p-disparu"));
     } });
     try {
-      await page.locator(".v2-otag-at:has([data-agent='claude']) .v2-oproj").waitFor();
+      await page.getByRole("button", { name: "Scène" }).click();
+      await page.locator(".v2-otag-at:has([data-agent='claude']) .v2-oproj").waitFor({ state: "attached" });
       assert.equal(await page.getByRole("combobox", { name: "Projet" }).inputValue(), "");
       assert.equal((await statuses(page)).gemini, "waiting");
-      assert.equal(await tag(page, "gemini").count(), 1);
+      assert.equal(await page.locator(".v2-oproj").isVisible(), false);
+      assert.match(await row(page, "claude").innerText(), /à son poste · Devis Perrin/);
+      assert.equal(await page.locator(".v2-roster__scope").count(), 0);
       assert.deepEqual(errors, []);
     } finally {
       await ctx.close();

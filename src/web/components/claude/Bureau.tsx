@@ -648,6 +648,9 @@ function TaskBlock({ task, projectNames, onOpen, onCancelled }: TaskBlockProps):
 interface RosterProps {
   view: BureauView;
   projectNames: ReadonlyMap<string, string> | null;
+  /** Vue d'un projet : son nom ; `null` dans « Tous ». */
+  projectLabel: string | null;
+  onAllProjects: () => void;
   actions: Map<string, LiveAction>;
   subtasks: Map<string, number>;
   selected: string | null;
@@ -667,12 +670,23 @@ function waitingText(n: number): string {
 function Roster(props: RosterProps): React.ReactElement {
   const { view } = props;
   const waiting = view.agents.filter((a) => a.status === "waiting").length;
+  const label = props.projectLabel;
+  const nothing = view.agents.every((a) => a.tasks.length === 0) && view.unattributed.length === 0;
+  const elsewhere = view.waitingElsewhere;
   return (
     <aside className="v2-roster" aria-labelledby="v2-roster-h">
       <div className="v2-roster__head">
         <h2 id="v2-roster-h">Qui fait quoi</h2>
-        <span>{waitingText(waiting)}</span>
+        <span>{waitingText(waiting)}{label !== null && " dans ce projet"}</span>
       </div>
+      {label !== null && (
+        <p className="v2-roster__note v2-roster__scope">
+          <b>{nothing ? `Rien en cours dans ${label}.` : `Vue du projet ${label}.`}</b>{" "}
+          {nothing ? "Toutes les IA y sont au repos." : "Les IA sans travail de ce projet y sont au repos."}
+          {elsewhere > 0 && ` ${elsewhere} IA vous attend${elsewhere > 1 ? "ent" : ""} hors de ce projet.`}{" "}
+          <button type="button" className="v2-link" onClick={props.onAllProjects}>Voir tous les projets</button>
+        </p>
+      )}
       {view.agents.length === 0 && <p className="v2-roster__empty">{view.known ? "Aucune IA connectée pour le moment." : "Lecture de l'état des IA…"}</p>}
       {view.agents.map((a) => {
         const open = props.selected === a.key;
@@ -687,9 +701,8 @@ function Roster(props: RosterProps): React.ReactElement {
             >
               <span className="v2-rrow__av"><Face look={a.look} connectorId={a.connectorId} /></span>
               <span className="v2-rrow__txt">
-                <b>{a.name}<span>{PLACE_LABEL[a.place]}</span></b>
-                {/* La ligne relue (« Aucune tâche suivie… », pause, attente reprise) ne contredit pas l'action en cours (point de contrôle 1). */}
-                {!superseded(a, props.actions.get(a.key)) && <span className="v2-rrow__line">{a.line}</span>}
+                <b>{a.name}<span>{PLACE_LABEL[a.place]}{props.projectNames && projectsOf(a).length > 0 && ` · ${projectsOf(a).map((id) => projectName(props.projectNames as ReadonlyMap<string, string>, id)).join(", ")}`}</span></b>
+                <span className="v2-rrow__line">{a.line}</span>
                 {props.actions.has(a.key) && <span className="v2-rrow__now">{rosterAction(props.actions.get(a.key) as LiveAction)}</span>}
                 {props.subtasks.has(a.key) && <span className="v2-rrow__now">{subtasksText(props.subtasks.get(a.key) as number)}</span>}
               </span>
@@ -879,7 +892,7 @@ export default function Bureau({ connectors, onOpen, onInbox }: BureauProps): Re
             </p>
           </div>
         )}
-        <Roster view={view} projectNames={project === null ? projectNames : null} actions={doingNow} subtasks={subtasks(interns)} selected={selected} onSelect={pick} onOpen={onOpen} onInbox={onInbox} onChanged={reload} />
+        <Roster view={view} projectNames={project === null ? projectNames : null} projectLabel={project === null ? null : projectName(projectNames, project)} onAllProjects={() => pickProject("")} actions={doingNow} subtasks={subtasks(interns)} selected={selected} onSelect={pick} onOpen={onOpen} onInbox={onInbox} onChanged={reload} />
       </div>
       {mode === "list" && (
         <p className="v2-office-note v2-office-note--list">

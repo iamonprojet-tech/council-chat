@@ -55,9 +55,11 @@
 /* Plaque d'îlot (vue « Tous ») : le projet du travail réel de l'IA, sous son nom. */
 .v2-oproj {
   position: absolute; top: calc(100% + .25em); left: 50%; transform: translateX(-50%); pointer-events: none;
-  font: 500 .92em/1 var(--sans); color: var(--fg-2); background: var(--surface); border: 1px solid var(--border-strong);
-  padding: .2em .45em .28em; border-radius: 3px; white-space: nowrap; max-width: 14em; overflow: hidden; text-overflow: ellipsis;
+  font: 500 max(11px, .92em)/1 var(--sans); color: var(--fg-2); background: var(--surface); border: 1px solid var(--border-strong);
+  padding: .2em .45em .28em; border-radius: 4px; white-space: nowrap; max-width: 14em; overflow: hidden; text-overflow: ellipsis;
 }
+/* Petite scène : la plaque passerait sous les bulles ; le projet est dit dans « Qui fait quoi ». */
+@container (max-width: 699px) { .v2-oproj { display: none; } }
 .bclaude--v2 .v2-otag--you { background: #B5512F; box-shadow: none; color: #fff; }
 .bclaude--v2 .v2-obub {
   position: absolute; font: 500 1em/1 var(--mono); color: var(--fg);
@@ -89,6 +91,7 @@
 .v2-roster__head h2 { margin: 0; font: 600 15px/1.3 var(--sans); }
 .v2-roster__head span { font-size: 12px; color: var(--fg-muted); }
 .v2-roster__empty, .v2-roster__note { margin: 0; padding: 10px 16px; font-size: 12.5px; color: var(--fg-muted); border-top: 1px solid var(--border); }
+.v2-roster__scope b { font-weight: 500; color: var(--fg); }
 .v2-roster__group h3 { margin: 0; padding: 12px 16px 6px; border-top: 1px solid var(--border); font: 600 12px/1.3 var(--sans); color: var(--fg-muted); }
 .v2-roster__group h3 + .v2-rrow-wrap .v2-rrow, .v2-roster__group h3 + .v2-roster__note { border-top: 0; }
 .bclaude--v2 .v2-rrow {
@@ -150,7 +153,8 @@
 @media (max-width: 900px) {
   .v2-bureau__wrap, .v2-bureau--list .v2-bureau__wrap { grid-template-columns: minmax(0, 1fr); padding: 4px 12px 12px; }
   .v2-bureau > .v2-bureau__actions { padding: 8px 12px 4px; }
-  .bclaude--v2 .v2-bureau__proj select { min-height: 44px; }
+  .v2-bureau__proj { flex: 1 1 100%; }
+  .bclaude--v2 .v2-bureau__proj select { min-height: 44px; flex: 1; max-width: none; }
   .bclaude--v2 .v2-seg button, .bclaude--v2 .v2-qbtn, .bclaude--v2 .v2-rrow, .bclaude--v2 .v2-focus__btns .v2-btn,
   .bclaude--v2 .v2-link, .bclaude--v2 .v2-chip, .bclaude--v2 .v2-av-ed__btns .v2-btn { min-height: 44px; }
   .bclaude--v2 .v2-swatch { width: 44px; height: 44px; }

@@ -70,6 +70,8 @@ export interface BureauView {
   /** Demandes à valider qu'aucune donnée ne rattache à une IA. */
   pendingOther: number;
   pendingTotal: number;
+  /** Vue d'un projet : IA qui vous attendent pour un travail hors de ce projet (0 dans « Tous »). */
+  waitingElsewhere: number;
 }
 
 // ── Lecture prudente des réponses du serveur ─────────────────────────────
@@ -494,7 +496,7 @@ export function deriveBureau(src: Sources): BureauView {
       case "idle":
         // Aucun travail réel : assise à son poste, écran éteint (décision D4) ; seules les tâches que boby suit sont connues.
         bubble = "au repos";
-        line = project === null ? "Au repos : aucune tâche suivie, prête pour une demande" : "Au repos : aucun travail en cours dans ce projet";
+        line = project === null ? "Au repos, prête pour une demande" : "Au repos dans ce projet";
         break;
       default:
         bubble = "état inconnu";
@@ -516,5 +518,7 @@ export function deriveBureau(src: Sources): BureauView {
   const pendingTotal = src.day ? src.day.total : 0;
   // Les demandes à valider ne disent pas leur projet : comptées seulement dans « Tous ».
   const pendingOther = project === null ? Math.max(0, pendingTotal - shownWaiting) : 0;
-  return { known: src.connectors !== null, agents, offline: offline.filter((o) => !seen.has(o.id)), unattributed, pendingOther, pendingTotal };
+  // Une attente hors du projet choisi ne disparaît pas : elle est comptée à part.
+  const waitingElsewhere = project === null ? 0 : deriveBureau({ ...src, project: null }).agents.filter((a) => a.status === "waiting" && !waitingFor.has(a.key)).length;
+  return { known: src.connectors !== null, agents, offline: offline.filter((o) => !seen.has(o.id)), unattributed, pendingOther, pendingTotal, waitingElsewhere };
 }
