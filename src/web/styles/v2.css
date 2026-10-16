@@ -352,4 +352,9 @@
 /* Le récapitulatif ne mange pas la zone de réponse : coupé avec « … », plus étroit au téléphone. */
 .v3 .v2-composer .v2-route { min-width: 0; max-width: 45%; }
 .v3 .v2-composer .v2-route span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-@media (max-width: 600px) { .v3 .v2-composer--reply .v2-route { max-width: 96px; } }
+.v3-recap__short { display: none; }
+@media (max-width: 600px) {
+  .v3 .v2-composer--reply .v3-recap__full, .v3 .v2-composer--reply .v2-route svg { display: none; }
+  .v3 .v2-composer--reply .v3-recap__short { display: inline; }
+  .v3 .v2-composer--reply .v2-route { padding: 0 8px; }
+}

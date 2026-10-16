@@ -135,6 +135,7 @@ export function ComposerV2(p: ComposerV2Props): React.ReactElement {
   const toggle = { "aria-expanded": open, "aria-controls": panelId, onClick: () => setOpen((v) => !v) };
   const dictation = p.dictation;
   const [picking, setPicking] = useState(false);
+  const recap = recapLabel(p.mode, team.map((c) => c.displayName), cost);
   // ⌘⇧M : choisir les IA de la prochaine réponse, d'où que l'on soit dans l'écran.
   const v3 = p.onSetTeam !== undefined;
   useEffect(() => {
@@ -190,8 +191,10 @@ export function ComposerV2(p: ComposerV2Props): React.ReactElement {
               onSetTeam={p.onSetTeam}
               onSettings={() => { setPicking(false); setOpen(true); }}
             >
-              <button type="button" className="v2-route" aria-haspopup="dialog" aria-expanded={picking} aria-keyshortcuts="Meta+Shift+M" onClick={() => setPicking((v) => !v)}>
-                <span>{recapLabel(p.mode, team.map((c) => c.displayName), cost)}</span>
+              <button type="button" className="v2-route" aria-label={recap} aria-haspopup="dialog" aria-expanded={picking} aria-keyshortcuts="Meta+Shift+M" onClick={() => setPicking((v) => !v)}>
+                <span className="v3-recap__full" aria-hidden="true">{recap}</span>
+                {/* Au téléphone, dans la barre de réponse : le nombre d'IA seulement, la zone de saisie garde sa place. */}
+                <span className="v3-recap__short" aria-hidden="true">{p.selected.length} IA</span>
                 <ChevronDown aria-hidden="true" />
               </button>
             </AiPicker>
