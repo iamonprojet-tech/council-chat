@@ -468,10 +468,13 @@ test("conversation rattachée en direct ; réponse dans une conversation pas enc
 });
 
 test("vue d'un projet : les IA qui vous attendent hors de ce projet restent comptées", () => {
-  const src = parts({ agentic: [run("r1", "claude", "p1"), { ...run("r2", "gemini", "p2"), status: "needs_confirm" }, { ...run("r5", "kimi"), status: "needs_confirm" }] });
+  const src = parts({ agentic: [run("r1", "claude", "p1"), { ...run("r2", "gemini", "p2"), status: "needs_confirm" }, { ...run("r5", "kimi"), status: "needs_confirm" }], day: { ids: [], total: 2 } });
   assert.equal(deriveBureau(src).waitingElsewhere, 0);
   assert.equal(deriveBureau({ ...src, project: "p1" }).waitingElsewhere, 2);
   assert.equal(deriveBureau({ ...src, project: "p2" }).waitingElsewhere, 1);
+  // Travail sans IA présente (déconnectée) qui attend, et demandes à valider sans IA : comptés aussi.
+  const off = parts({ agentic: [{ ...run("r6", "grok_api", "p2"), status: "needs_confirm" }, { ...run("r7", "", "p1"), status: "needs_confirm" }], day: { ids: [], total: 4 } });
+  assert.equal(deriveBureau({ ...off, project: "p1" }).waitingElsewhere, 1 + 2, "run de Grok absente + 2 demandes sans IA");
 });
 
 test("travaux pas encore lus (ou lecture en échec) : on ne dit pas « rien en cours »", () => {
