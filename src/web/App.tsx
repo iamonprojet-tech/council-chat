@@ -391,6 +391,11 @@ export function App(): React.ReactElement {
       setBusy(true);
       const res = await api.conversation(id);
       if (seq !== convSelectSeqRef.current) return false; // stale
+      // Réponse d'erreur (401, 429, 500) : rien n'est touché, l'appelant sait que rien n'est ouvert.
+      if (!res.conversation || !Array.isArray(res.messages)) {
+        pushAlert("Impossible de charger la conversation.");
+        return false;
+      }
       setConversationId(id);
       setMessages(res.messages ?? []);
       const matchingConv = res.conversation;
@@ -1197,6 +1202,8 @@ export function App(): React.ReactElement {
       return;
     }
     relaunching.current = true;
+    // Une autre discussion ouverte pendant la préparation annule la relance.
+    const opened = convSelectSeqRef.current;
     try {
       const at = messages.findIndex((m) => m.id === userMessageId);
       const historyChars = messages.slice(0, Math.max(0, at)).reduce((n, m) => n + m.content.length, 0);
@@ -1206,6 +1213,7 @@ export function App(): React.ReactElement {
         return;
       }
       await reloadConversations();
+      if (convSelectSeqRef.current !== opened) return;
       // Variante créée mais pas affichée : rien n'est envoyé ni posé ailleurs.
       if (!(await handleSelectConversation(r.conversation.id))) return;
       setActiveNav("chats");

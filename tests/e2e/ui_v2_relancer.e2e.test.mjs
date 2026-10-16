@@ -144,6 +144,32 @@ describe("interface v2 : relancer et corriger la demande", () => {
     }
   });
 
+  it("une autre discussion ouverte, ou une variante illisible, pendant la préparation : rien n'est envoyé", async () => {
+    const commands = [];
+    seed("rl-7b");
+    const { ctx, page } = await open("rl-7", commands);
+    try {
+      await page.route("**/fork", async (route) => { await new Promise((r) => setTimeout(r, 1_500)); await route.fallback(); });
+      await bar(page).getByRole("button", { name: "Relancer", exact: true }).click();
+      await page.locator(".bclaude__conv", { hasText: "Délai de pose rl-7b" }).first().click();
+      await page.waitForTimeout(3_000);
+      assert.equal(sends(commands).length, 0, "la relance abandonnée n'envoie rien");
+      await page.unroute("**/fork");
+      // La variante ne se charge pas (429) : ni ouverte, ni envoi.
+      await page.locator(".bclaude__conv", { hasText: "Délai de pose rl-7" }).filter({ hasNotText: "rl-7b" }).filter({ hasNotText: "variante" }).first().click();
+      await page.getByText("Ancienne réponse : trois semaines.").first().waitFor();
+      await page.route(/\/api\/conversations\/[^/]+$/, (route) => (route.request().method() === "GET" && !/rl-7$/.test(route.request().url())
+        ? route.fulfill({ status: 429, contentType: "application/json", body: JSON.stringify({ statusCode: 429, error: "Too Many Requests" }) })
+        : route.fallback()));
+      await bar(page).getByRole("button", { name: "Relancer", exact: true }).click();
+      await page.getByText("Impossible de charger la conversation.").first().waitFor();
+      await page.waitForTimeout(1_000);
+      assert.equal(sends(commands).length, 0);
+    } finally {
+      await ctx.close();
+    }
+  });
+
   it("pendant un tour, ni Relancer ni Corriger n'ouvrent de variante", async () => {
     const commands = [];
     const { ctx, page } = await open("rl-4", commands);
