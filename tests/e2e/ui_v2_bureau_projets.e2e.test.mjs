@@ -1,7 +1,8 @@
 // Interface v2, « Le bureau » par projet (décision D4) : choix du projet (ou « Tous »), mémorisé ;
 // dans la vue d'un projet, seules les IA qu'un travail réel de ce projet nomme y travaillent, les
 // autres restent assises « au repos » ; changement instantané, sans requête ni marche ; plaque de
-// projet sous l'IA en vue « Tous ». Labo : ui_v2_bureau_lab.mjs. Aucune erreur JavaScript tolérée.
+// projet à côté du nom de l'IA en vue « Tous » (elle cède aux bulles et aux noms).
+// Labo : ui_v2_bureau_lab.mjs. Aucune erreur JavaScript tolérée.
 
 import { strict as assert } from "node:assert";
 import { describe, it } from "node:test";
@@ -57,7 +58,7 @@ describe("interface v2 — Le bureau par projet", () => {
       await page.locator(".v2-otag-at:has([data-agent='claude']) .v2-oproj").waitFor();
       await page.locator(".v2-otag[data-agent='kimi'][data-status='working']").waitFor();
       assert.deepEqual(await select.locator("option").allTextContents(), ["Tous les projets", "Devis Perrin", "Site vitrine"]);
-      // « Tous » : chacun à sa place réelle ; plaque du projet sous Claude seulement.
+      // « Tous » : chacun à sa place réelle ; plaque du projet à côté de Claude, « au repos » à côté de Codex.
       assert.deepEqual((await page.locator(".v2-oproj").allTextContents()).sort(), ["Devis Perrin", "au repos"], "Claude : son projet ; Codex : au repos");
       assert.equal((await statuses(page)).gemini, "waiting");
       assert.match(await page.locator(".v2-focus").first().innerText(), /Projet Devis Perrin/);
