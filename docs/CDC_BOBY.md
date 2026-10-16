@@ -5778,3 +5778,8 @@ Bibi répond oui aux 11 questions de la spec 020 « IA embarquée » (llama.cpp 
 ## Session 16-octobre : sélecteur d'IA et équipes (vague 1.4b, PR #317)
 
 - Branche `feat/ui-v3-equipes-20261015`. Récapitulatif « mode · IA · coût » du composer, sélecteur d'IA à recherche (⌘⇧M), équipes enregistrées dans le navigateur appliquées en deux gestes. Pourquoi : SYSTEME v3 §1.2 (changer d'équipe en deux gestes), §5.15.
+
+## Session 17-octobre : débat avec au moins deux avis (audit L35)
+
+- Branche `fix/audit-l1-l35-20261017` : après admission et filtrage, moins de deux IA arrête le débat avant tout appel ; le refus propose explicitement « Chacun répond », sans bascule automatique. Après le premier tour, moins de deux réponses terminées et non vides arrête critiques et synthèse ; seuls les avis effectivement reçus participent à la suite.
+- L'interface relit la disponibilité des IA après un refus de débat. Tests déterministes sur connecteurs simulés et parcours navigateur contre une base de laboratoire neuve ; aucune inférence fournisseur réelle, aucune publication en production.
