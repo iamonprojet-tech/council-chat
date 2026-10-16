@@ -86,7 +86,7 @@ describe("interface v3 : À valider", () => {
       assert.ok((await page.locator("[data-slot=decision-card]").evaluate((e) => e.getBoundingClientRect().width)) <= 720);
       const row = (t) => rows(page).filter({ hasText: t });
       await row(RUNS["av-a"]).getByText("prête à approuver").waitFor();
-      await row(RUNS["av-b"]).getByText("à renouveler").waitFor();
+      await row(RUNS["av-b"]).getByText("à renouveler", { exact: true }).waitFor();
       assert.equal(await row("Quel jour").getByText("à répondre").count(), 1);
 
       const filters = page.getByRole("radiogroup", { name: "Filtrer les demandes" });
@@ -115,7 +115,7 @@ describe("interface v3 : À valider", () => {
   it("chargement en squelette sans le mot « Chargement » ; état vide v3 avec son action", async () => {
     const slow = await openInbox({ slow: true, empty: true });
     try {
-      await slow.page.locator("[data-slot=a-valider] .animate-pulse").first().waitFor();
+      await slow.page.locator("[data-slot=a-valider] [data-slot=skeleton]").first().waitFor();
       assert.equal(await slow.page.getByText(/Chargement/).count(), 0);
       await slow.page.getByText("Rien à valider.", { exact: true }).waitFor();
       await slow.page.getByText("Les demandes des IA arrivent ici, et sur Telegram si vous l’avez activé.").waitFor();
@@ -139,7 +139,7 @@ describe("interface v3 : À valider", () => {
     const plan = { sent: [] };
     const { ctx, page } = await openInbox({ plan });
     try {
-      await rows(page).first().getByText("à renouveler").waitFor();
+      await rows(page).first().getByText("à renouveler", { exact: true }).waitFor();
       await page.locator("[data-slot=decision-card]").getByRole("button", { name: /^Renouveler/ }).click();
       await page.locator("[data-slot=decision-card]").getByRole("button", { name: /^Approuver le plan/ }).waitFor();
       assert.deepEqual(plan.sent, [{ decision: "approved", confirm_id: "k1" }]);

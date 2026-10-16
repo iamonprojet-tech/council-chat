@@ -37,6 +37,7 @@ import { useV3 } from "./useV3.ts";
 import { rowState, stepFrom, stepKey } from "../../lib/a_valider_v3.ts";
 import { cn } from "../../lib/cn.ts";
 import { SegmentedControl } from "../ui/segmented-control.tsx";
+import { Skeleton } from "../ui/skeleton.tsx";
 import { StatusDot } from "../ui/status-dot.tsx";
 
 type Detail =
@@ -776,8 +777,8 @@ export function AValiderV2({ onOpen, stack = false }: AValiderV2Props): React.Re
       const next = d ? stepFrom(step.current.keys, step.current.at, d) : null;
       if (!d || !next) return;
       e.preventDefault();
-      if (next !== step.current.at) stick.current = null;
-      focusCard.current = true;
+      if (next === step.current.at) setTimeout(() => card.current?.focus()); // au bord : rien ne change, la carte reprend le focus
+      else { stick.current = null; focusCard.current = true; }
       setSelected(next);
       setOpen(true); // téléphone : la carte choisie s'ouvre, pour que Entrée décide
     };
@@ -897,11 +898,11 @@ export function AValiderV2({ onOpen, stack = false }: AValiderV2Props): React.Re
           </div>
         ) : (
           <>
-            <div className={cn("flex min-h-0 flex-col gap-2 overflow-auto border-r border-line p-3!", open && "max-[900px]:hidden")}>
+            <div aria-busy={items === null || undefined} className={cn("flex min-h-0 flex-col gap-2 overflow-auto border-r border-line p-3!", open && "max-[900px]:hidden")}>
               <SegmentedControl aria-label="Filtrer les demandes" onChange={pick} options={filters} value={tab} />
               {err && <p className="m-0! text-meta text-danger" role="alert">Impossible de charger les demandes : {err}</p>}
               {missing.length > 0 && <p className="m-0! text-meta text-danger" role="alert">Liste complète, mais détail indisponible pour l’instant : {missing.join(", ")}.</p>}
-              {items === null ? (err ? [] : [0, 1, 2]).map((i) => <div aria-hidden="true" className="h-11 animate-pulse rounded-md bg-fill-active motion-reduce:animate-none" key={i} />)
+              {items === null ? (err ? [] : [0, 1, 2]).map((i) => <Skeleton className="h-11 rounded-md" key={i} />)
                 : visible.length === 0 ? <p className="m-0! p-2! text-meta text-ink-3">{tab === "questions" ? "Aucune question en attente." : "Aucune action en attente."}</p> : (
                   <ul aria-label="Demandes à valider" className="m-0! flex list-none flex-col p-0!" id="v2av-list">
                     {visible.map((it) => {
