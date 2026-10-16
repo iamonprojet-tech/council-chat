@@ -107,6 +107,9 @@ describe("interface v2 — Le bureau, survol et focus", () => {
       assert.deepEqual((await wordsPerLine(page, ".v2-rrow--task b"))[0], [7], "titre et état sur une ligne");
       assert.deepEqual(isolated(await wordsPerLine(page, ROWS)), [], "aucun mot seul sur sa ligne");
       assert.equal(await page.locator(".v2-bureau [title], .v2-tbar__slot [title]").count(), 0);
+      // Fenêtre réduite, boucle de dessin arrêtée (mouvement réduit) : les info-bulles restent dans la scène.
+      await page.setViewportSize({ width: 960, height: 900 });
+      await tipsInside(page);
       assert.deepEqual(errors, []);
     } finally {
       await ctx.close();

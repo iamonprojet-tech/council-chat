@@ -389,9 +389,8 @@ function OfficeScene(props: SceneProps): React.ReactElement {
         const left = x + 8 > SCENE_W / 2;
         el.tag.dataset.tipX = left ? "l" : "r";
         el.tag.dataset.tipY = y > SCENE_H / 2 ? "u" : "d";
-        const tipEl = el.tag.querySelector<HTMLElement>(".v2-otip");
-        const css = Math.max(1, (el.tag.offsetParent as HTMLElement | null)?.offsetWidth ?? SCENE_W) / SCENE_W;
-        if (tipEl) tipEl.style.maxWidth = `min(24rem, ${Math.max(120, (left ? x + 8 : SCENE_W - x - 8) * css - el.tag.offsetWidth / 2 - 10)}px)`;
+        // Place de ce côté, en part de la largeur de la scène : la borne suit la scène redimensionnée (CSS).
+        el.tag.style.setProperty("--room", String((left ? x + 8 : SCENE_W - x - 8) / SCENE_W));
       }
       if (key === p.selected && ring.current) Object.assign(ring.current.style, pct(x - 6, y - 2));
       anchors.current.set(key, { x: x + 8, y: y - 1, floor: floor - 1 });
