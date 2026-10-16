@@ -142,6 +142,8 @@ export function ComposerV2(p: ComposerV2Props): React.ReactElement {
     if (!v3) return;
     const onKey = (e: KeyboardEvent): void => {
       if ((e.metaKey || e.ctrlKey) && e.shiftKey && e.key.toLowerCase() === "m") {
+        // Pas derrière un dialogue (confirmation de coût) : l'équipe confirmée ne change pas en dessous.
+        if (document.querySelector('[role="dialog"][aria-modal="true"]')) return;
         e.preventDefault();
         setPicking((v) => !v);
       }

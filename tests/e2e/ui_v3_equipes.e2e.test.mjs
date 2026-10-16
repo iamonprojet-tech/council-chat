@@ -71,6 +71,13 @@ describe("interface v3 : sélecteur d'IA", () => {
       await page.locator(".bclaude__dock textarea").first().fill("Bonjour");
       await page.getByRole("button", { name: "Envoyer", exact: true }).click();
       await page.getByText("Réponse locale du fournisseur simulé.", { exact: true }).waitFor();
+      // Un dialogue ouvert (ici « Joindre ») : ⌘⇧M ne change pas l'équipe en dessous.
+      await page.getByRole("button", { name: "Joindre un dossier ou un fichier" }).click();
+      await page.getByRole("dialog", { name: "Joindre un dossier ou un fichier" }).waitFor();
+      await page.keyboard.press("ControlOrMeta+Shift+M");
+      await page.waitForTimeout(300);
+      assert.equal(await page.getByRole("dialog", { name: "Choisir les IA" }).count(), 0);
+      await page.keyboard.press("Escape");
       const area = await page.locator(".bclaude__dock textarea").first().boundingBox();
       assert.ok(area.width >= 150, `zone de réponse de ${area.width} px`);
     } finally {
