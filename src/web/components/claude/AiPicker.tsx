@@ -11,6 +11,7 @@ import { isConnectorSelectable } from "../../lib/connector_selection.ts";
 import { parseTeams, pickerGroups, saveTeam, type Team } from "../../lib/ai_picker.ts";
 import { AIAvatar } from "../PixelAvatar.tsx";
 import { Button } from "../ui/button.tsx";
+import { Input } from "../ui/input.tsx";
 import { Popover, PopoverContent, PopoverTrigger } from "../ui/popover.tsx";
 import { cn } from "../../lib/cn.ts";
 
@@ -128,14 +129,14 @@ export function AiPicker(p: AiPickerProps): ReactElement {
             </>
           ) : (
             <>
-              <input
+              <Input
                 autoFocus
                 value={naming}
                 onChange={(e) => setNaming(e.target.value)}
                 onKeyDown={(e) => { if (e.key === "Enter") { e.preventDefault(); save(); } }}
                 placeholder="Nom de l'équipe"
                 aria-label="Nom de l'équipe"
-                className="h-7 min-w-0 flex-1 rounded-md border border-line-strong bg-surface px-2! font-ui! text-ui! text-ink-1 outline-none focus:border-accent"
+                className="min-w-0 flex-1"
               />
               <Button size="sm" disabled={!naming.trim()} onClick={save}>Enregistrer</Button>
             </>

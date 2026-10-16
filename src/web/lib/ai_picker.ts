@@ -6,11 +6,17 @@
 import type { ConnectorInfo, Mode } from "./types.ts";
 import { MODE_LABEL } from "./modes.ts";
 
-/** Les IA nommées jusqu'à trois, puis « et N autres ». */
+/** Les IA nommées jusqu'à deux, puis leur nombre : le récapitulatif ne coupe jamais le coût. */
 export function teamNames(names: string[]): string {
   if (names.length === 0) return "aucune IA";
-  if (names.length <= 3) return names.join(", ");
-  return `${names.slice(0, 2).join(", ")} et ${names.length - 2} autres`;
+  if (names.length <= 2) return names.join(", ");
+  return `${names.length} IA`;
+}
+
+/** Forme courte (barre de réponse au téléphone) : le nombre d'IA et le coût, sans le mode. */
+export function recapShort(count: number, cost: string | null): string {
+  const c = cost === null ? null : cost.replace(/^moins de /u, "< ").replace(/^environ /u, "≈ ");
+  return [`${count} IA`, c].filter(Boolean).join(" · ");
 }
 
 /** Récapitulatif cliquable du composer : mode, IA, coût estimé (absent s'il n'y a rien à estimer). */

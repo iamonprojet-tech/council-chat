@@ -350,8 +350,8 @@
 .v3 .bclaude--v2 .v2-send { border-radius: 8px; }
 .v3-hint { margin-left: auto; padding-right: 8px; font: 400 12px/16px var(--sans); color: var(--text-4); }
 /* Le récapitulatif ne mange pas la zone de réponse : coupé avec « … », plus étroit au téléphone. */
-.v3 .v2-composer .v2-route { min-width: 0; max-width: 45%; }
-.v3 .v2-composer .v2-route span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+/* Jamais coupé (le coût reste lisible) ; 12 px, à l'échelle (§3). */
+.v3 .bclaude--v2 .v2-route { flex: none; font-size: 12px; }
 .v3-recap__short { display: none; }
 @media (max-width: 600px) {
   .v3 .v2-composer--reply .v3-recap__full, .v3 .v2-composer--reply .v2-route svg { display: none; }
