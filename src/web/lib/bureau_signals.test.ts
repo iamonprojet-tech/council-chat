@@ -121,3 +121,19 @@ test("acclamation seulement après ≥ 60 s de vrai travail qui passe à « fini
   const back = view(reduceSignals(s, { type: "bureau.reset" }, t0 + 30_000), [a], t0 + 30_000);
   assert.equal(sig(agent(), ev(back, { type: "agentic.run", runId: "r1", status: "done" }, t0 + 61_000), undefined, t0 + 61_100).cheer, null);
 });
+
+test("arrêt par le garde-fou : retenu avec son projet, visible dans ce projet et dans « Tous », absent d'un autre projet", () => {
+  const stop = reduceSignals(EMPTY_SIGNALS, { type: "bureau.stopped", key: "claude", tasks: ["agentic:r1"], projects: ["A"] }, 0);
+  const at = (project: string | null) => agentSignals(agent(), undefined, stop, { agentic: null, engine: null }, 0, project);
+  assert.equal(at("A").glyph, "arret", "projet A, après la fin du run");
+  assert.equal(at(null).glyph, "arret", "vue globale");
+  assert.equal(at("B").glyph, null, "projet B : l'IA y est au repos");
+  assert.equal(at("B").screen, null);
+  // Un arrêt sans projet connu ne se montre que dans la vue globale ; une reconnexion le garde avec son projet.
+  const orphan = reduceSignals(EMPTY_SIGNALS, { type: "bureau.stopped", key: "claude", tasks: ["agentic:r2"], projects: [] }, 0);
+  assert.equal(agentSignals(agent(), undefined, orphan, { agentic: null, engine: null }, 0, "A").glyph, null);
+  assert.equal(agentSignals(agent(), undefined, orphan, { agentic: null, engine: null }, 0, null).glyph, "arret");
+  const again = reduceSignals(stop, { type: "bureau.reset" }, 1);
+  assert.equal(agentSignals(agent(), undefined, again, { agentic: null, engine: null }, 1, "B").glyph, null);
+  assert.equal(agentSignals(agent(), undefined, again, { agentic: null, engine: null }, 1, "A").glyph, "arret");
+});

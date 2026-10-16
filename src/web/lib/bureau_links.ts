@@ -5,6 +5,7 @@
 
 import type { LinkKind } from "./bureau_envelope.ts";
 import type { AgenticLite, EngineLite, WorkflowLite } from "./bureau_state.ts";
+import { lookFor } from "./pixel_avatars.ts";
 import type { ServerEvent } from "./types.ts";
 
 export const YOU = "vous";
@@ -62,13 +63,33 @@ export function reduceLinks(m: LinkMemory, e: ServerEvent, known: Known): { memo
   }
 }
 
+/** Clé de personnage d'un identifiant de connecteur (`claude_api` → `claude`), comme les actions et les tâches ; `YOU` reste `YOU`. */
+export const linkKey = (id: string): string => (id === YOU ? YOU : lookFor(id) ?? id);
+
+/** Run, mission ou workflow d'où vient un lien : de quoi retrouver son projet. */
+export type LinkScope = { surface: "agentic" | "engine" | "workflow"; id: string };
+/** `null` : rien ne dit de quel projet vient l'événement (débat, état d'un chat) : il ne se montre que dans « Tous les projets ». */
+export function linkScope(e: ServerEvent): LinkScope | null {
+  if (e.type === "agentic.run" || e.type === "engine.run" || e.type === "engine.phase") return { surface: e.type === "agentic.run" ? "agentic" : "engine", id: e.runId };
+  if (e.type === "workflow.update") return { surface: "workflow", id: e.workflowId };
+  return e.type === "cli.state" && isStr(e.parentRunId) ? { surface: "agentic", id: e.parentRunId } : null;
+}
+/** Un lien se montre en vue « Tous » ; dans un projet, seulement si son run appartient à ce projet (projet inconnu : non). */
+export function linkVisible(scope: LinkScope | null, known: Known, project: string | null): boolean {
+  if (project === null) return true;
+  if (!scope) return false;
+  const projects = scope.surface === "workflow" ? known.workflows?.find((w) => w.id === scope.id)?.projectIds
+    : [(scope.surface === "agentic" ? known.agentic : known.engine)?.find((r) => r.id === scope.id)?.projectId].filter(isStr);
+  return !!projects?.includes(project);
+}
+
 /** Mention courte qui remplace le vol en mouvement réduit, une ligne par expéditeur et par sorte de lien. */
 export function mentions(links: Link[], name: (id: string) => string | null): string[] {
   const lines = new Map<string, { from: string; to: string[]; kind: LinkKind }>();
   for (const l of links) {
     const from = name(l.from), to = name(l.to);
-    if (!from || !to) continue;
-    const k = `${l.from} ${l.kind}`;
+    if (!from || !to || linkKey(l.from) === linkKey(l.to)) continue;
+    const k = `${linkKey(l.from)} ${l.kind}`;
     const line = lines.get(k) ?? { from, to: [], kind: l.kind };
     if (!line.to.includes(to)) line.to.push(to);
     lines.set(k, line);

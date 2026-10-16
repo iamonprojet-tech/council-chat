@@ -26,7 +26,7 @@ import { HIDDEN_BUBBLE, bubbleBusy, bubbleFloor, bubbleText, bubbleTo, clampRect
 import { ICONS } from "../../lib/bureau_icons.ts";
 import { internEnds, reduceInterns, seatInterns, subtasks, type Interns } from "../../lib/bureau_interns.ts";
 import { EMPTY_SIGNALS, agentSignals, animated, nextFx, reduceSignals, type AgentSignals, type Signals, type SignalEvent } from "../../lib/bureau_signals.ts";
-import { EMPTY_LINKS, YOU, mentions, reduceLinks, type Link } from "../../lib/bureau_links.ts";
+import { EMPTY_LINKS, YOU, linkKey, linkScope, linkVisible, mentions, reduceLinks, type Link, type LinkScope } from "../../lib/bureau_links.ts";
 import { envelopeAt, launch, type Envelope } from "../../lib/bureau_envelope.ts";
 import { parseSpent, tipRows } from "../../lib/bureau_tip.ts";
 import type { DayTarget } from "../../lib/my_day.ts";
@@ -43,7 +43,7 @@ const VIEW_KEY = "boby.bureau.view";
 const PROJECT_KEY = "boby.bureau.project";
 
 /** Liens réels d'un même événement (`seq` croissant) : enveloppes, ou mention en mouvement réduit. */
-interface LinkBatch { seq: number; at: number; links: Link[] }
+interface LinkBatch { seq: number; at: number; links: Link[]; scope: LinkScope | null }
 const MENTION_MS = 8_000;
 
 const PLACE_LABEL: Record<Place, string> = { desk: "à son poste", meeting: "salle de réunion", waiting: "à votre porte", kitchen: "cuisine" };
@@ -182,7 +182,7 @@ function useBureauData(connectorList: ConnectorInfo[], chosen: string | null): {
       dispatchSig(e);
       const r = reduceLinks(linkMemory.current, e, known.current);
       linkMemory.current = r.memory;
-      if (r.links.length) setLinks((l) => [...l.slice(-7), { seq: (l.at(-1)?.seq ?? 0) + 1, at: Date.now(), links: r.links }]);
+      if (r.links.length) setLinks((l) => [...l.slice(-7), { seq: (l.at(-1)?.seq ?? 0) + 1, at: Date.now(), links: r.links, scope: linkScope(e) }]);
       setNow(Date.now());
     });
     const offReconnect = onServerReconnect(() => void hydrate());
@@ -286,12 +286,14 @@ function useBureauData(connectorList: ConnectorInfo[], chosen: string | null): {
   const doingNow = useMemo(() => shown(latestAction), [view, acts, now, polledAt, snap.engine, runsOf]);
   const shownInterns = useMemo(() => (project === null ? interns
     : Object.fromEntries(Object.entries(interns).filter(([key, i]) => inView(i.agent, key.split("\n")[0], i.parent)))), [interns, runsOf, project]);
-  const signals = useMemo(() => new Map(view.agents.map((a) => [a.key, agentSignals(a, doingNow.get(a.key), sig, snap, now)])), [view, doingNow, sig, snap, now]);
+  const signals = useMemo(() => new Map(view.agents.map((a) => [a.key, agentSignals(a, doingNow.get(a.key), sig, snap, now, project)])), [view, doingNow, sig, snap, now, project]);
   // Arrêt par le garde-fou montré : retenu au-delà de la fin du run (la relecture ne le montre plus).
   useEffect(() => {
-    for (const a of view.agents) { const h = signals.get(a.key)?.halted ?? []; if (h.length && !sig.stopped[a.key]) dispatchSig({ type: "bureau.stopped", key: a.key, tasks: h }); }
+    for (const a of view.agents) { const h = signals.get(a.key)?.halted ?? []; if (h.length && !sig.stopped[a.key]) dispatchSig({ type: "bureau.stopped", key: a.key, tasks: h, projects: [...new Set(a.tasks.filter((t) => h.includes(t.id)).flatMap((t) => t.projects ?? []))] }); }
   }, [signals]);
-  return { view, reload: () => setTick((n) => n + 1), actions, doingNow, interns: shownInterns, signals, spent, settled: loaded && !hydrating, links, projects, project };
+  // Dans un projet, seuls les liens de ses runs ; les autres gardent leur numéro (rien ne vole en retard au retour) mais sans lien.
+  const shownLinks = useMemo(() => links.map((b) => (linkVisible(b.scope, snap, project) ? b : { ...b, links: [] })), [links, snap, project]);
+  return { view, reload: () => setTick((n) => n + 1), actions, doingNow, interns: shownInterns, signals, spent, settled: loaded && !hydrating, links: shownLinks, projects, project };
 }
 
 function PixelSvg({ grid, w, h }: { grid: Grid; w: number; h: number }): React.ReactElement {
@@ -504,14 +506,14 @@ function OfficeScene(props: SceneProps): React.ReactElement {
     flown.current = fresh[fresh.length - 1].seq;
     if (props.frozen) return;
     const at = (id: string): { x: number; y: number } | undefined => {
-      const key = id === YOU ? "vous" : onScene.find((a) => a.connectorId === id)?.key;
+      const key = id === YOU ? "vous" : onScene.find((a) => a.key === linkKey(id))?.key;
       const p = key ? anchors.current.get(key) : undefined;
       return p && { x: p.x, y: p.y + 6 };
     };
     const t = performance.now();
     for (const l of fresh.flatMap((b) => b.links)) {
       const a = at(l.from), b = at(l.to);
-      if (a && b) flying.current = launch(flying.current, a, b, l.kind, t);
+      if (a && b && linkKey(l.from) !== linkKey(l.to)) flying.current = launch(flying.current, a, b, l.kind, t);
     }
     kick.current();
   }, [props.links]);
@@ -1030,11 +1032,11 @@ export default function Bureau({ connectors, onOpen, onInbox }: BureauProps): Re
   const frozen = paused || reduced;
   // Scène figée (même en plein vol) : pas de vol, une mention courte du dernier lien réel encore récent.
   const [mention, setMention] = useState<string[]>([]);
-  const lastLinks = links.at(-1);
+  const lastLinks = links.findLast((b) => b.links.length > 0);
   useEffect(() => {
     const left = lastLinks ? lastLinks.at + MENTION_MS - Date.now() : 0;
     if (!lastLinks || !frozen || left <= 0) { setMention([]); return; }
-    const name = (id: string): string | null => (id === YOU ? "Vous" : view.agents.find((a) => a.connectorId === id)?.name ?? null);
+    const name = (id: string): string | null => (id === YOU ? "Vous" : view.agents.find((a) => a.key === linkKey(id))?.name ?? null);
     setMention(mentions(lastLinks.links, name).slice(0, 3));
     const t = setTimeout(() => setMention([]), left);
     return () => clearTimeout(t);

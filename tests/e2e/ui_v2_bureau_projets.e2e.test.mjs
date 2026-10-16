@@ -132,4 +132,29 @@ describe("interface v2 — Le bureau par projet", () => {
       await ctx.close();
     }
   });
+  it("liens : la livraison d'un run du projet A ne se montre ni dans le projet B (mention en mouvement réduit), ni après changement de projet", async () => {
+    const { ctx, page, errors, box } = await openBureau({ before: withProjects });
+    try {
+      await page.emulateMedia({ reducedMotion: "reduce" });
+      const select = page.getByRole("combobox", { name: "Projet" });
+      const mention = page.locator(".v2-office-link span");
+      await page.locator(".v2-otag[data-agent='claude'][data-status='working']").waitFor();
+      await select.selectOption("p-site");
+      // Le run « b-claude » du projet « Devis Perrin » livre pendant que « Site vitrine » est affiché.
+      box.socket.send(JSON.stringify({ type: "agentic.run", runId: "b-claude", status: "done" }));
+      await page.waitForTimeout(600);
+      assert.equal(await mention.count(), 0, "projet B : rien en cours, aucune mention");
+      // Même lien, vu depuis son projet puis en vue « Tous » (mention encore récente) : montré.
+      await select.selectOption("p-devis");
+      await mention.first().waitFor({ timeout: 2_000 });
+      assert.deepEqual(await mention.allTextContents(), ["Claude vous livre son travail"]);
+      await select.selectOption("p-site");
+      await page.waitForFunction(() => document.querySelectorAll(".v2-office-link span").length === 0, null, { timeout: 2_000 });
+      await select.selectOption("");
+      await mention.first().waitFor({ timeout: 2_000 });
+      assert.deepEqual(errors, []);
+    } finally {
+      await ctx.close();
+    }
+  });
 });

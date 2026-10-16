@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { EMPTY_LINKS, YOU, mentions, reduceLinks, type Known, type Link } from "./bureau_links.ts";
+import { EMPTY_LINKS, YOU, linkKey, linkScope, linkVisible, mentions, reduceLinks, type Known, type Link } from "./bureau_links.ts";
 import type { ServerEvent } from "./types.ts";
 
 const KNOWN: Known = {
@@ -68,4 +68,44 @@ test("mention (mouvement réduit) : courte, groupée par expéditeur ; une IA in
   assert.deepEqual(mentions([L("claude", "codex", "debat"), L("claude", "kimi", "debat"), L("codex", "claude", "debat"), L("x", "claude", "debat")], name),
     ["Claude transmet sa réponse à Codex et Kimi", "Codex transmet sa réponse à Claude"]);
   assert.deepEqual(mentions([L("codex", YOU, "livraison"), L("kimi", YOU, "accord")], name), ["Codex vous livre son travail", "Kimi vous demande votre accord"]);
+});
+
+test("personnage regroupant plusieurs connecteurs : `claude_api` se résout sur le personnage `claude`, jamais vers lui-même", () => {
+  assert.equal(linkKey("claude_api"), "claude");
+  assert.equal(linkKey("claude"), "claude");
+  assert.equal(linkKey("autre"), "autre");
+  assert.equal(linkKey(YOU), YOU);
+  // Les mentions nomment le personnage par la même clé ; un lien entre deux connecteurs d'un même personnage n'a pas de sens.
+  const name = (id: string): string | null => ({ claude: "Claude", codex: "Codex", [YOU]: "Vous" } as Record<string, string>)[linkKey(id)] ?? null;
+  assert.deepEqual(mentions([L("claude_api", YOU, "livraison"), L("claude_api", "codex", "relais"), L("claude_api", "claude", "relais")], name),
+    ["Claude vous livre son travail", "Claude passe le relais à Codex"]);
+});
+
+test("liens et projets : un lien suit le projet de son run ; projet inconnu = vue « Tous » seulement", () => {
+  const known: Known = { ...KNOWN,
+    agentic: [{ ...KNOWN.agentic?.[0] as NonNullable<Known["agentic"]>[number], projectId: "A" }, { ...KNOWN.agentic?.[1] as NonNullable<Known["agentic"]>[number] }],
+    engine: [{ ...KNOWN.engine?.[0] as NonNullable<Known["engine"]>[number], projectId: "A" }],
+    workflows: [{ ...KNOWN.workflows?.[0] as NonNullable<Known["workflows"]>[number], projectIds: ["A", "C"] }] };
+  const scopes = {
+    agentic: linkScope({ type: "agentic.run", runId: "a-gem", status: "done" } as ServerEvent),
+    engine: linkScope({ type: "engine.phase", runId: "e1", phase: "deliver", status: "started" } as ServerEvent),
+    workflow: linkScope({ type: "workflow.update", workflowId: "w1", status: "done" } as ServerEvent),
+    piloted: linkScope({ type: "cli.state", runId: "chat-1", state: "waiting_human", agent: "claude", parentRunId: "a-gem" } as ServerEvent),
+    sansProjet: linkScope({ type: "agentic.run", runId: "a-mission", status: "done" } as ServerEvent),
+    debat: linkScope({ type: "round.start", round: 1, label: "" } as ServerEvent),
+    chat: linkScope({ type: "cli.state", runId: "chat-1", state: "waiting_human", agent: "claude" } as ServerEvent),
+  };
+  assert.equal(scopes.debat, null);
+  assert.equal(scopes.chat, null);
+  for (const k of ["agentic", "engine", "workflow", "piloted"] as const) {
+    assert.equal(linkVisible(scopes[k], known, null), true, `${k} : vue Tous`);
+    assert.equal(linkVisible(scopes[k], known, "A"), true, `${k} : projet A`);
+    assert.equal(linkVisible(scopes[k], known, "B"), false, `${k} : projet B n'affiche rien`);
+  }
+  assert.equal(linkVisible(scopes.workflow, known, "C"), true);
+  for (const k of ["sansProjet", "debat", "chat"] as const) {
+    assert.equal(linkVisible(scopes[k], known, null), true, `${k} : vue Tous`);
+    assert.equal(linkVisible(scopes[k], known, "A"), false, `${k} : projet inconnu absent d'un projet`);
+  }
+  assert.equal(linkVisible(scopes.agentic, { agentic: null, engine: null, workflows: null }, "A"), false, "relecture pas faite : pas de projet connu");
 });
