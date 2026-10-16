@@ -1,5 +1,5 @@
 import type { FastifyInstance, FastifyRequest, FastifyReply } from "fastify";
-import { MARKETPLACE } from "./catalog.ts";
+import { MARKETPLACE, type MarketplaceEntry } from "./catalog.ts";
 import { listAll as listAllTools } from "../mcp/gateway/tools_registry.ts";
 import { listMcpExternalServers, upsertMcpExternalServer, setMcpExternalServerStatus } from "../mcp/external/registry_table.ts";
 import { discoverTools } from "../mcp/external/discovery.ts";
@@ -22,6 +22,18 @@ const ADAPTER_ENV_VAR: Record<string, string> = {
   tavily: "TAVILY_API_KEY",
   perplexity: "PERPLEXITY_API_KEY",
 };
+
+function installUnavailable(entry: MarketplaceEntry): string | undefined {
+  if (entry.coming_soon) return entry.notes || "Ce connecteur n'est pas encore raccordé.";
+  if (entry.auth_type === "api_key" && !ADAPTER_ENV_VAR[entry.id]) {
+    return "Ce connecteur n'est pas encore raccordé. Aucune clé ne sera demandée ni enregistrée.";
+  }
+  if (entry.auth_type === "mcp_url") {
+    if (entry.mcp_transport === "stdio") return "Transport stdio indisponible : exécution hôte interdite, sandbox MCP requise.";
+    if (!mcpExternalRoutesEnabled()) return mcpExternalDisabledError();
+  }
+  return undefined;
+}
 
 /**
  * Active un adapter built-in après stockage de sa credential via l'UI :
@@ -79,6 +91,7 @@ export function registerMarketplaceRoutes(app: FastifyInstance): void {
       const honesty = getServiceHonesty(userId, entry.id);
       const callableToolCount = tools.filter((t) => t.install_status === "ready").length;
       const mcpEnabled = mcpExternalRoutesEnabled();
+      const unavailable = installUnavailable(entry);
       const status = marketplaceCardStatus({
         coming_soon: entry.coming_soon,
         auth_type: entry.auth_type,
@@ -100,7 +113,8 @@ export function registerMarketplaceRoutes(app: FastifyInstance): void {
 
       return {
         ...entry,
-        status,
+        status: unavailable ? "disabled" : status,
+        install_unavailable: unavailable,
         installed_mcp_id: mcpServer?.id
       };
     });
@@ -119,6 +133,12 @@ export function registerMarketplaceRoutes(app: FastifyInstance): void {
         error: "coming_soon",
         message: entry.notes || "Connecteur pas encore wired. Reviens plus tard.",
       });
+    }
+
+    const unavailable = installUnavailable(entry);
+    if (unavailable) {
+      const status = !entry.coming_soon && entry.auth_type === "mcp_url" ? 403 : 409;
+      return reply.code(status).send({ ok: false, error: "installation_indisponible", message: unavailable });
     }
 
     const userId = userIdFromReq(req);
@@ -209,7 +229,7 @@ export function registerMarketplaceRoutes(app: FastifyInstance): void {
         }
       }
 
-      return reply.send({ ok: true, message: "No action required for this connector type" });
+      return reply.code(409).send({ ok: false, error: "configuration_separee", message: "Ce service se configure par sa méthode dédiée, indiquée dans le catalogue." });
     } catch (err) {
       // Idem : 200 + ok:false pour bypass le wrapping CF des 5xx.
       return reply.send({ ok: false, error: (err as Error).message });

@@ -5778,3 +5778,9 @@ Bibi répond oui aux 11 questions de la spec 020 « IA embarquée » (llama.cpp 
 ## Session 16-octobre : sélecteur d'IA et équipes (vague 1.4b, PR #317)
 
 - Branche `feat/ui-v3-equipes-20261015`. Récapitulatif « mode · IA · coût » du composer, sélecteur d'IA à recherche (⌘⇧M), équipes enregistrées dans le navigateur appliquées en deux gestes. Pourquoi : SYSTEME v3 §1.2 (changer d'équipe en deux gestes), §5.15.
+
+## Session 17-octobre : catalogue sans collecte inutile (audit L01)
+
+- Les 17 services sans adaptateur refusent l'installation avant stockage ; le catalogue ne propose plus leur champ de clé. Les transports stdio et les MCP désactivés restent fermés et leur indisponibilité est visible avant le formulaire. Une ancienne clé ne réactive pas ces fiches et reste intacte.
+- Slack, Telegram et Pennylane ouvrent les réglages existants ; GitHub, Tavily et Perplexity indiquent leur administration serveur ; Supabase reste non raccordé. La route d'installation des natifs refuse désormais le faux succès sans action.
+- Vérification sur bases jetables, sans compte fournisseur : tests de refus et de conservation, parcours navigateur et captures avant/après clair/sombre au bureau et au téléphone. Aucun déploiement ni activation fournisseur dans ce lot.

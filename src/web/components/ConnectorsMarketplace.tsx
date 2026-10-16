@@ -1,6 +1,7 @@
 import React, { useEffect, useState } from "react";
 import { api } from "../lib/api.ts";
 import { errorMessage, formatApiError } from "../lib/api_error.ts";
+import { legacyCredentialFields, serverManagedServiceNote } from "../lib/legacy_credential_fields.ts";
 import {
   Search,
   ExternalLink,
@@ -32,6 +33,7 @@ export interface MarketplaceEntry {
   status: "ready" | "pending" | "not_installed" | "disabled";
   coming_soon?: boolean;
   notes?: string;
+  install_unavailable?: string;
 }
 
 const CATEGORIES = [
@@ -46,7 +48,7 @@ const CATEGORIES = [
   { id: "automation", label: "Automatisation" },
 ];
 
-export function ConnectorsMarketplace(): React.ReactElement {
+export function ConnectorsMarketplace({ onOpenConnectors }: { onOpenConnectors: () => void }): React.ReactElement {
   const [marketplace, setMarketplace] = useState<MarketplaceEntry[]>([]);
   const [loading, setLoading] = useState(true);
   const [filter, setFilter] = useState("all");
@@ -82,7 +84,7 @@ export function ConnectorsMarketplace(): React.ReactElement {
   }, []);
 
   const handleInstall = async () => {
-    if (!selected) return;
+    if (!selected || selected.install_unavailable || selected.coming_soon || selected.auth_type === "native") return;
     setBusy(true);
     setInstallErr(null);
     try {
@@ -199,7 +201,7 @@ export function ConnectorsMarketplace(): React.ReactElement {
                     item.status === 'pending' ? 'bg-amber/10 text-amber border border-amber/20' :
                     'bg-cc-bg-deep text-muted border border-border-soft'
                   }`}>
-                    {item.coming_soon ? 'Bientôt' : item.status === 'ready' ? 'Configuré' : item.status === 'pending' ? 'En attente' : 'Non connecté'}
+                    {item.coming_soon ? 'Bientôt' : item.install_unavailable ? 'Indisponible' : item.status === 'ready' ? 'Configuré' : item.status === 'pending' ? 'En attente' : 'Non connecté'}
                   </span>
                   {item.free_tier && !item.coming_soon && <span className="text-[9px] font-bold text-accent uppercase tracking-tighter">Gratuit</span>}
                 </div>
@@ -298,6 +300,11 @@ export function ConnectorsMarketplace(): React.ReactElement {
                       Le backend de ce connecteur n'est pas encore raccordé. Reviens à la prochaine version de boby.
                     </p>
                   </div>
+                ) : selected.install_unavailable ? (
+                  <div className="p-4 bg-cc-bg-deep border border-border-soft rounded-2xl space-y-2" role="status">
+                    <div className="font-bold text-muted">Indisponible</div>
+                    <p className="text-xs text-muted">{selected.install_unavailable}</p>
+                  </div>
                 ) : selected.auth_type === 'native' ? (
                   <div className="p-4 bg-cc-bg-deep border border-border-soft rounded-2xl text-center space-y-2">
                     <div className="font-bold text-muted">
@@ -309,6 +316,16 @@ export function ConnectorsMarketplace(): React.ReactElement {
                     </div>
                     {selected.status !== "ready" && (
                       <p className="text-xs text-muted-dim">Pas de sonde fournisseur vérifiée — ce n'est pas READY.</p>
+                    )}
+                    {legacyCredentialFields(selected.id).length > 0 ? (
+                      <button className="btn btn--primary" onClick={onOpenConnectors}>Ouvrir les réglages de connexion</button>
+                    ) : selected.id === "supabase" ? (
+                      <p className="text-xs text-muted">Ce connecteur n'est pas encore raccordé. Aucune connexion disponible.</p>
+                    ) : (
+                      <p className="text-xs text-muted">Administré sur le serveur. {selected.id === "tavily"
+                        ? "L'administrateur configure TAVILY_API_KEY."
+                        : selected.id === "perplexity" ? "L'administrateur configure PERPLEXITY_API_KEY."
+                          : serverManagedServiceNote(selected.id)}</p>
                     )}
                   </div>
                 ) : selected.auth_type === 'api_key' ? (
