@@ -5755,3 +5755,7 @@ Bibi répond oui aux 11 questions de la spec 020 « IA embarquée » (llama.cpp 
 ## Session 16-octobre : composer unique et création au premier envoi (vague 1.4a, PR #315)
 
 - Branche `feat/ui-v3-composer-20261015`. Nouvelle demande sans création, discussion créée au premier envoi et titrée par la demande, même composer à l'Accueil et dans le fil, brouillon gardé ; garde-fous contre les créations concurrentes et les envois dans une discussion qui n'est plus à l'écran. Pourquoi : Hermes 13 + LibreChat 10 du plan v3 (« rien n'est créé avant le premier envoi »).
+
+## Session 16-octobre : historique vivant (vague 1.4c, PR #316)
+
+- Branche `feat/ui-v3-historique-20261015`. « En cours · N » et « Terminées, non lues · N » en tête de la liste des discussions (partition reprise de LibreChat running.ts, MIT) ; correctif préexistant : le fil ouvert ne reçoit plus les messages d'une autre discussion. Pourquoi : LibreChat 12 du plan v3.
