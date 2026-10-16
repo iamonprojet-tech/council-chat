@@ -241,7 +241,7 @@ function ThinkingBlock({ text, streaming }: { text: string; streaming?: boolean 
         aria-expanded={open}
       >
         <span className="msg__thinking-icon"><Brain size={13} aria-hidden="true" /></span>
-        <span>{streaming ? "Réflexion en cours" : "Réflexion"}<span className="msg__thinking-tokens"> (~{tokens} tokens)</span></span>
+        <span>{streaming ? "Réflexion en cours" : "Réflexion"}<span className="msg__thinking-tokens"> (~{tokens} jetons)</span></span>
         <span className="msg__thinking-caret">{open ? "▾" : "▸"}</span>
       </button>
       {open && (
