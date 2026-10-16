@@ -295,7 +295,7 @@ function OfficeScene(props: SceneProps): React.ReactElement {
         // La bulle reste dans le cadre : centrée sur le personnage, poussée vers l'intérieur au bord.
         const box = el.bub.offsetParent as HTMLElement | null;
         const half = box ? (el.bub.offsetWidth / 2 / Math.max(1, box.offsetWidth)) * SCENE_W : 0;
-        Object.assign(el.bub.style, pct(Math.min(SCENE_W - half - 2, Math.max(half + 2, x + 8)), y - 9));
+        Object.assign(el.bub.style, pct(Math.min(SCENE_W - half - 2, Math.max(half + 2, x + 8)), y - 1));
       }
     };
     for (const a of p.view.agents) {

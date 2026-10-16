@@ -44,6 +44,16 @@ test("recettes tirées de LOOKS : haut, cheveux et pantalon de chaque IA", () =>
   }
 });
 
+test("regard droit : pupilles du même côté, aucun reflet dans l'œil, lunettes plus claires que le contour", () => {
+  for (const key of KEYS) {
+    const g = sprite(key, "front", 0), o = hexOf(OUTLINE);
+    assert.deepEqual([g[9][6], g[9][11]], [o, o], key);
+    const hi = hexOf(shades(CAST[key].skin)[0]);
+    assert.ok([8, 9].every((y) => g[y][5] !== hi), `${key} : reflet près de l'œil`);
+  }
+  assert.equal(sprite("claude", "front", 0)[8][5], hexOf(shades(CAST.claude.hairc)[2]));
+});
+
 test("face et dos : les yeux seulement de face", () => {
   const white = (g: ReturnType<typeof sprite>): boolean => g.flat().includes("#faf8f4");
   for (const key of KEYS) {

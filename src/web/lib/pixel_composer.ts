@@ -2,7 +2,8 @@
 // Primitives reprises (l. 1-492 et 510-591) : tons, pixels, contour, tête, visage, coiffures, pilosité,
 // lunettes, buste et jambes de scène, nuque. Non repris : la table des personnages, son repli, `cast.ts`.
 // Modifications : un seul tampon 18 × 32 (le portrait en est tiré), palette à 14 couleurs au plus
-// (contour pour les pupilles, les chaussures et les montures), une image de rebond, une image de frappe,
+// (contour pour les pupilles et les chaussures, ombre des cheveux pour les montures), regard droit,
+// reflet de peau sous l'œil, nuque sans raie, une image de rebond, une image de frappe,
 // sortie en grille de couleurs pour le cache du bureau ; nos recettes, tirées de `LOOKS`.
 
 import { LOOKS, type Frame, type Grid, type LookKey, type Pose } from "./pixel_avatars.ts";
@@ -57,7 +58,7 @@ function drawHead(buf: Buf, s: [RGB, RGB, RGB]): void {
       set(buf, x, y, base);
     }
   }
-  for (let y = 6; y < 12; y++) set(buf, 5, y, hi);
+  for (let y = 10; y < 12; y++) set(buf, 5, y, hi);
   set(buf, 6, 5, hi); set(buf, 7, 5, hi);
   for (let y = 6; y < 15; y++) set(buf, 12, y, sh);
   for (const x of [7, 8, 9, 10, 11]) set(buf, x, 16, sh);
@@ -68,7 +69,7 @@ function drawHead(buf: Buf, s: [RGB, RGB, RGB]): void {
 type Brow = "flat" | "raised" | "soft";
 type Mouth = "neutral" | "smile";
 function drawFace(buf: Buf, skinSh: RGB, line: RGB, brow: Brow, mouth: Mouth): void {
-  for (const [a, b, p] of [[5, 6, 6], [10, 11, 10]] as const) {
+  for (const [a, b, p] of [[5, 6, 6], [10, 11, 11]] as const) {
     set(buf, a, 9, WHITE); set(buf, b, 9, WHITE); set(buf, p, 9, OUTLINE);
   }
   if (brow === "flat") for (const x of [5, 6, 10, 11]) set(buf, x, 7, line);
@@ -97,19 +98,6 @@ const styleShort: HairFn = (buf, color, _skin, a) => {
   for (let y = 2; y < 6; y++) set(buf, hx, y, sh);
   for (let x = HX0; x < hx; x++) if (alphaAt(buf, x, 3)) set(buf, x, 3, hi);
   for (let x = HX0; x <= HX1; x++) if (alphaAt(buf, x, 2)) set(buf, x, 2, hi);
-};
-
-const styleFloppy: HairFn = (buf, color) => {
-  const [hi, base] = shades(color);
-  rect(buf, HX0, 2, HX1, 4, base);
-  for (let x = HX0 - 1; x <= HX1 + 1; x++) set(buf, x, 3, base);
-  rect(buf, HX0 - 1, 4, HX1 + 1, 5, base);
-  for (let x = HX0; x <= HX1; x++) set(buf, x, 5, base);
-  for (let x = 6; x <= 12; x++) set(buf, x, 6, base);
-  set(buf, 9, 7, base); set(buf, 10, 7, base); set(buf, 11, 7, base);
-  for (let y = 6; y < 9; y++) { set(buf, HX0 - 1, y, base); set(buf, HX0, y, base); set(buf, HX1, y, base); set(buf, HX1 + 1, y, base); }
-  for (let x = HX0; x <= HX1; x++) if (alphaAt(buf, x, 2)) set(buf, x, 2, hi);
-  for (const x of [7, 8, 9]) set(buf, x, 6, hi);
 };
 
 const styleFrame: HairFn = (buf, color, skinBase, a) => {
@@ -167,7 +155,7 @@ const styleSpiky: HairFn = (buf, color, skinBase) => {
   for (const [x, y] of spikes) set(buf, x, y, hi);
 };
 
-const HAIR = { short: styleShort, floppy: styleFloppy, frame: styleFrame, bun: styleBun, curly: styleCurly, spiky: styleSpiky };
+const HAIR = { short: styleShort, frame: styleFrame, bun: styleBun, curly: styleCurly, spiky: styleSpiky };
 
 // ─── pilosité et lunettes ────────────────────────────────────────────────────
 type Facial = "mustache" | "goatee";
@@ -183,11 +171,11 @@ function drawFacial(buf: Buf, kind: Facial, color: RGB): void {
   }
 }
 
-/** Lunettes transparentes : une monture fine autour de chaque œil et un reflet. */
-function drawGlasses(buf: Buf): void {
-  for (const x of [5, 6, 10, 11]) { set(buf, x, 8, OUTLINE); set(buf, x, 10, OUTLINE); }
-  for (const x of [4, 7, 9, 12]) { set(buf, x, 9, OUTLINE); set(buf, x, 8, OUTLINE); }
-  set(buf, 8, 8, OUTLINE); set(buf, 3, 9, OUTLINE); set(buf, 13, 9, OUTLINE);
+/** Lunettes transparentes : une monture fine (ombre des cheveux) autour de chaque œil et un reflet. */
+function drawGlasses(buf: Buf, rim: RGB): void {
+  for (const x of [5, 6, 10, 11]) { set(buf, x, 8, rim); set(buf, x, 10, rim); }
+  for (const x of [4, 7, 9, 12]) { set(buf, x, 9, rim); set(buf, x, 8, rim); }
+  set(buf, 8, 8, rim); set(buf, 3, 9, rim); set(buf, 13, 9, rim);
   set(buf, 4, 8, WHITE); set(buf, 9, 8, WHITE);
 }
 
@@ -246,8 +234,6 @@ function drawHeadBack(buf: Buf, r: Recipe): void {
   for (let y = 4; y <= 12; y++) { set(buf, 4, y, sh); set(buf, 13, y, sh); }
   for (const [x, y] of [[5, 3], [12, 3], [5, 13], [12, 13], [6, 14], [11, 14]] as const) set(buf, x, y, sh);
   for (const [x, y] of [[7, 2], [8, 2], [9, 2], [10, 2], [7, 3], [8, 3], [9, 3]] as const) set(buf, x, y, hi);
-  for (let y = 4; y <= 11; y++) set(buf, 9, y, hi);
-  for (let y = 4; y <= 12; y++) set(buf, 8, y, sh);
   rect(buf, 7, 14, 10, 14, sh);
   rect(buf, 7, 15, 10, 17, ssh);
   rect(buf, 7, 15, 9, 15, sbase);
@@ -285,7 +271,7 @@ const PARTS: Record<LookKey, Omit<Recipe, "skin" | "hairc" | "top" | "pants">> =
   deepseek: { hair: "curly", cloth: "polo", facial: "goatee", brow: "flat", mouth: "neutral" },
   kimi: { hair: "frame", hairargs: { length: 12, vol: 2 }, cloth: "polo", brow: "raised", mouth: "smile" },
   grok: { hair: "spiky", cloth: "sweater", facial: "mustache", brow: "flat", mouth: "neutral" },
-  locale: { hair: "floppy", cloth: "dressshirt", brow: "raised", mouth: "smile" },
+  locale: { hair: "short", hairargs: { part: "L" }, cloth: "polo", brow: "raised", mouth: "smile" },
 };
 
 export const CAST = Object.fromEntries((Object.keys(LOOKS) as LookKey[]).map((k) => {
@@ -300,7 +286,7 @@ function drawHeadGroup(buf: Buf, r: Recipe): void {
   drawFace(buf, skin[2], shades(r.hairc)[2], r.brow, r.mouth);
   if (r.facial) drawFacial(buf, r.facial, r.hairc);
   HAIR[r.hair](buf, r.hairc, skin[1], r.hairargs ?? {});
-  if (r.glasses) drawGlasses(buf);
+  if (r.glasses) drawGlasses(buf, shades(r.hairc)[2]);
 }
 
 /**
