@@ -43,6 +43,10 @@ describe("interface v3 : sélecteur d'IA", () => {
       const recap = page.locator(".bclaude__dock .v2-route");
       await recap.waitFor();
       assert.match(await recap.textContent(), /^Direct · Claude/);
+      // Le coût se lit en entier (jamais coupé) à 1440 px.
+      const cost = page.locator(".bclaude__dock .v3-recap__cost");
+      assert.match(await cost.textContent(), /\$/);
+      assert.equal(await cost.evaluate((el) => el.scrollWidth <= el.clientWidth + 1), true, "coût entier");
       await page.keyboard.press("ControlOrMeta+Shift+M");
       const picker = page.getByRole("dialog", { name: "Choisir les IA" });
       await picker.waitFor();
@@ -81,6 +85,13 @@ describe("interface v3 : sélecteur d'IA", () => {
       await page.keyboard.press("Escape");
       const area = await page.locator(".bclaude__dock textarea").first().boundingBox();
       assert.ok(area.width >= 150, `zone de réponse de ${area.width} px`);
+      // Accueil au téléphone : Envoyer reste dans l'écran.
+      await page.getByRole("navigation", { name: "Espaces" }).getByRole("button", { name: "Accueil" }).click().catch(async () => {
+        await page.getByRole("button", { name: "Ouvrir le menu" }).first().click();
+        await page.getByRole("navigation", { name: "Espaces" }).getByRole("button", { name: "Accueil" }).click();
+      });
+      const send = await page.locator(".v3-home-ask").getByRole("button", { name: "Envoyer", exact: true }).boundingBox();
+      assert.ok(send.x + send.width <= 390, `Envoyer dépasse : ${send.x + send.width} px`);
     } finally {
       await ctx.close();
     }

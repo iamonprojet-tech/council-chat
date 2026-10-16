@@ -194,7 +194,9 @@ export function ComposerV2(p: ComposerV2Props): React.ReactElement {
               onSettings={() => { setPicking(false); setOpen(true); }}
             >
               <button type="button" className="v2-route" aria-label={recap} aria-haspopup="dialog" aria-expanded={picking} aria-keyshortcuts="Meta+Shift+M">
-                <span aria-hidden="true">{recap}</span>
+                {/* Le mode et l'équipe peuvent se couper ; le coût, jamais. */}
+                <span aria-hidden="true" className="v3-recap__who">{recapLabel(p.mode, team.map((c) => c.displayName), null)}</span>
+                {cost && <span aria-hidden="true" className="v3-recap__cost">{` · ${cost}`}</span>}
                 <ChevronDown aria-hidden="true" />
               </button>
             </AiPicker>

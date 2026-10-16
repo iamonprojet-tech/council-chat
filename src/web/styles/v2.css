@@ -349,8 +349,10 @@
 .v3 .bclaude--v2 .v2-composer--start .composer__input { min-height: 48px; }
 .v3 .bclaude--v2 .v2-send { border-radius: 8px; }
 .v3-hint { margin-left: auto; padding-right: 8px; font: 400 12px/16px var(--sans); color: var(--text-4); }
-/* Jamais coupé (le coût reste lisible) ; 12 px, à l'échelle (§3). */
-.v3 .bclaude--v2 .v2-route { flex: none; font-size: 12px; }
+/* 12 px, à l'échelle (§3) ; s'il manque de place, le mode et l'équipe se coupent, jamais le coût. */
+.v3 .bclaude--v2 .v2-route { flex: 0 1 auto; min-width: 0; font-size: 12px; }
+.v3 .bclaude--v2 .v2-route .v3-recap__who { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.v3 .bclaude--v2 .v2-route .v3-recap__cost { flex: none; white-space: nowrap; }
 /* Au téléphone, la barre de réponse passe sous la zone de saisie : la zone garde toute la largeur
    et le récapitulatif reste entier (coût compris). */
 @media (max-width: 600px) {
