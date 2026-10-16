@@ -622,6 +622,22 @@ try { db.exec("ALTER TABLE mcp_external_servers ADD COLUMN install_status TEXT N
 try { db.exec("ALTER TABLE mcp_external_servers ADD COLUMN last_seen TEXT"); } catch { /* déjà là */ }
 try { db.exec("ALTER TABLE mcp_external_servers ADD COLUMN tools_count INTEGER NOT NULL DEFAULT 0"); } catch { /* déjà là */ }
 
+// Plan v3 2.5 — pièces jointes d'une discussion (conversation_files.ts).
+// message_id NULL = déposé, pas encore annoncé aux IA.
+db.exec(`
+  CREATE TABLE IF NOT EXISTS conversation_files (
+    id              TEXT PRIMARY KEY,
+    conversation_id TEXT NOT NULL REFERENCES conversations(id) ON DELETE CASCADE,
+    message_id      TEXT,
+    original_name   TEXT NOT NULL,
+    storage_name    TEXT NOT NULL,
+    mime            TEXT NOT NULL,
+    size            INTEGER NOT NULL,
+    created_at      TEXT NOT NULL
+  );
+  CREATE INDEX IF NOT EXISTS idx_conversation_files_conv ON conversation_files(conversation_id, message_id);
+`);
+
 // ---------------------------------------------------------------------------
 // PR-OMEGA PR-2 — Multimodal media (v0.87.0)
 // media_generations : trace de chaque génération (image/vidéo) avec cost +

@@ -327,12 +327,14 @@ interface ConversationIndexRow {
  * La reconstruction de la source est transactionnelle : une erreur conserve
  * l'index précédent au lieu de laisser une source partiellement reconstruite.
  */
-function indexConversations(stats: IndexStats, pageSize: number): void {
+export function indexConversations(stats: IndexStats, pageSize: number): void {
   const selectPage = db.prepare(
     `SELECT m.rowid AS cursor, m.id, m.conversation_id AS conv, m.author_name AS author,
             m.content, m.created_at AS ts, c.project_id
      FROM messages m JOIN conversations c ON c.id = m.conversation_id
      WHERE m.status = 'done' AND length(trim(m.content)) > 0 AND m.rowid > ?
+       -- Plan v3 2.5 — une discussion qui reprend une pièce jointe ne nourrit pas la mémoire des autres.
+       AND NOT EXISTS (SELECT 1 FROM messages u WHERE u.conversation_id = m.conversation_id AND json_extract(u.meta, '$.from_attachment') = 1)
      ORDER BY m.rowid ASC
      LIMIT ?`,
   );
