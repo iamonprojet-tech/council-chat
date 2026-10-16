@@ -473,3 +473,8 @@ test("vue d'un projet : les IA qui vous attendent hors de ce projet restent comp
   assert.equal(deriveBureau({ ...src, project: "p1" }).waitingElsewhere, 2);
   assert.equal(deriveBureau({ ...src, project: "p2" }).waitingElsewhere, 1);
 });
+
+test("travaux pas encore lus (ou lecture en échec) : on ne dit pas « rien en cours »", () => {
+  assert.equal(deriveBureau(parts()).tasksKnown, true);
+  for (const k of ["agentic", "engine", "workflows"] as const) assert.equal(deriveBureau(parts({ [k]: null, project: "p1" })).tasksKnown, false, k);
+});

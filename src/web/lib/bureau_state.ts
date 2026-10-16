@@ -72,6 +72,8 @@ export interface BureauView {
   pendingTotal: number;
   /** Vue d'un projet : IA qui vous attendent pour un travail hors de ce projet (0 dans « Tous »). */
   waitingElsewhere: number;
+  /** Runs, missions et workflows lus au moins une fois : sans eux, « rien en cours » n'est pas établi. */
+  tasksKnown: boolean;
 }
 
 // ── Lecture prudente des réponses du serveur ─────────────────────────────
@@ -520,5 +522,6 @@ export function deriveBureau(src: Sources): BureauView {
   const pendingOther = project === null ? Math.max(0, pendingTotal - shownWaiting) : 0;
   // Une attente hors du projet choisi ne disparaît pas : elle est comptée à part.
   const waitingElsewhere = project === null ? 0 : deriveBureau({ ...src, project: null }).agents.filter((a) => a.status === "waiting" && !waitingFor.has(a.key)).length;
-  return { known: src.connectors !== null, agents, offline: offline.filter((o) => !seen.has(o.id)), unattributed, pendingOther, pendingTotal, waitingElsewhere };
+  return { known: src.connectors !== null, agents, offline: offline.filter((o) => !seen.has(o.id)), unattributed, pendingOther, pendingTotal, waitingElsewhere,
+    tasksKnown: sourcesOk && src.workflows !== null };
 }

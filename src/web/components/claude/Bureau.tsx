@@ -671,7 +671,7 @@ function Roster(props: RosterProps): React.ReactElement {
   const { view } = props;
   const waiting = view.agents.filter((a) => a.status === "waiting").length;
   const label = props.projectLabel;
-  const nothing = view.agents.every((a) => a.tasks.length === 0) && view.unattributed.length === 0;
+  const nothing = view.tasksKnown && view.agents.every((a) => a.tasks.length === 0) && view.unattributed.length === 0;
   const elsewhere = view.waitingElsewhere;
   return (
     <aside className="v2-roster" aria-labelledby="v2-roster-h">
