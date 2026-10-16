@@ -180,7 +180,6 @@ describe("interface v3 : coquille", () => {
       await page.getByRole("button", { name: "Ouvrir le menu" }).first().click();
       const more = await page.getByRole("button", { name: "Plus d’actions" }).boundingBox();
       assert.deepEqual([Math.round(more.width), Math.round(more.height)], [44, 44]);
-      await page.getByRole("button", { name: "Fermer le menu" }).click();
       await page.setViewportSize({ width: 1440, height: 900 });
 
       // Palette : l'entrée existe.
