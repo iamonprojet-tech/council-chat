@@ -29,10 +29,10 @@ test("toasts : l'expiration s'arrête pendant l'interaction et reprend pour le t
   toastStore.setState({ toasts: [] });
   const id = toast({ tone: "success", text: "Relance envoyée.", action: { label: "Annuler", run: () => {} } });
   t.mock.timers.tick(3000);
-  pauseToast(id);
+  pauseToast(id, "survol");
   t.mock.timers.tick(10_000);
   assert.equal(toastStore.getState().toasts.length, 1, "en pause : le toast reste");
-  resumeToast(id);
+  resumeToast(id, "survol");
   t.mock.timers.tick(999);
   assert.equal(toastStore.getState().toasts.length, 1, "il reste 1 s, pas 4");
   t.mock.timers.tick(1);
@@ -53,4 +53,44 @@ test("toasts : une action asynchrone est attendue ; un échec devient une erreur
   await runToastAction(toastStore.getState().toasts[0]);
   assert.deepEqual(toastStore.getState().toasts.map((x) => [x.tone, x.text]), [["error", "Annulation impossible : le message est parti."]]);
   dismissToast(toastStore.getState().toasts[0].id);
+});
+
+test("toasts : le délai ne reprend que lorsqu'aucune pause ne reste (survol, focus, onglet caché)", (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout", "Date"] });
+  toastStore.setState({ toasts: [] });
+  const id = toast({ tone: "success", text: "Relance envoyée." });
+  pauseToast(id, "survol");
+  pauseToast(id, "focus");
+  resumeToast(id, "survol");
+  t.mock.timers.tick(10_000);
+  assert.equal(toastStore.getState().toasts.length, 1, "le focus est encore dedans");
+  resumeToast(id, "focus");
+  t.mock.timers.tick(4000);
+  assert.equal(toastStore.getState().toasts.length, 0);
+
+  const g = globalThis as { document?: unknown };
+  g.document = { hidden: true };
+  try {
+    const cache = toast({ tone: "success", text: "Fini pendant votre absence." });
+    t.mock.timers.tick(10_000);
+    assert.equal(toastStore.getState().toasts.length, 1, "créé dans un onglet caché : il attend d'être vu");
+    resumeToast(cache, "cache");
+    t.mock.timers.tick(4000);
+    assert.equal(toastStore.getState().toasts.length, 0);
+  } finally {
+    delete g.document;
+  }
+});
+
+test("toasts : une action en cours ne se relance pas au second clic", async () => {
+  toastStore.setState({ toasts: [] });
+  let runs = 0;
+  let finish!: () => void;
+  toast({ tone: "success", text: "Archivée.", action: { label: "Annuler", run: () => { runs += 1; return new Promise<void>((r) => { finish = r; }); } } });
+  const [shown] = toastStore.getState().toasts;
+  const first = runToastAction(shown);
+  await runToastAction(shown);
+  finish();
+  await first;
+  assert.equal(runs, 1);
 });

@@ -27,12 +27,14 @@ export interface Toast extends Required<Pick<ToastInput, "tone" | "text">> {
 export const TOAST_MS = 4000;
 export const toastStore = createStore<{ toasts: Toast[] }>(() => ({ toasts: [] }));
 let nextId = 0;
-// Temps restant avant expiration, compté seulement hors pause (survol, focus, onglet caché).
-const timers = new Map<number, { left: number; started: number; handle?: ReturnType<typeof setTimeout> }>();
+// Temps restant avant expiration, compté seulement quand aucune pause ne reste.
+export type ToastPause = "survol" | "focus" | "action" | "cache";
+const timers = new Map<number, { left: number; started: number; pauses: Set<ToastPause>; handle?: ReturnType<typeof setTimeout> }>();
+const running = new Set<number>();
 
 function arm(id: number): void {
   const t = timers.get(id);
-  if (!t || t.handle) return;
+  if (!t || t.handle || t.pauses.size) return;
   t.started = Date.now();
   t.handle = setTimeout(() => dismissToast(id), t.left);
 }
@@ -44,7 +46,9 @@ export function toast(input: ToastInput): number {
   const t: Toast = { id: ++nextId, tone, text: input.text, action: input.action, place: placeOf(tone) };
   toastStore.setState((s) => ({ toasts: [...s.toasts, t] }));
   if (t.place === "bottom-right") {
-    timers.set(t.id, { left: TOAST_MS, started: 0 });
+    // Créé dans un onglet caché : il attend d'avoir été vu.
+    const hidden = typeof document !== "undefined" && document.hidden;
+    timers.set(t.id, { left: TOAST_MS, started: 0, pauses: new Set(hidden ? ["cache"] : []) });
     arm(t.id);
   }
   return t.id;
@@ -56,25 +60,35 @@ export function dismissToast(id: number): void {
   toastStore.setState((s) => ({ toasts: s.toasts.filter((t) => t.id !== id) }));
 }
 
-export function pauseToast(id: number): void {
+export function pauseToast(id: number, why: ToastPause): void {
   const t = timers.get(id);
-  if (!t?.handle) return;
+  if (!t) return;
+  t.pauses.add(why);
+  if (!t.handle) return;
   clearTimeout(t.handle);
   t.handle = undefined;
   t.left -= Date.now() - t.started;
 }
 
-export const resumeToast = arm;
+export function resumeToast(id: number, why: ToastPause): void {
+  timers.get(id)?.pauses.delete(why);
+  arm(id);
+}
 
-/** Lance l'action du toast et le garde jusqu'à la fin ; un échec le remplace par une erreur. */
+/** Lance l'action du toast (une seule fois à la fois) et le garde jusqu'à la fin ;
+ *  un échec le remplace par une erreur. */
 export async function runToastAction(t: Toast): Promise<void> {
-  pauseToast(t.id);
+  if (running.has(t.id)) return;
+  running.add(t.id);
+  pauseToast(t.id, "action");
   try {
     await t.action?.run();
     dismissToast(t.id);
   } catch (e) {
     dismissToast(t.id);
     toast({ tone: "error", text: e instanceof Error ? e.message : String(e) });
+  } finally {
+    running.delete(t.id);
   }
 }
 

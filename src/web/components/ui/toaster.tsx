@@ -35,10 +35,10 @@ function Place({ toasts, place }: { toasts: Toast[]; place: Toast["place"] }): R
           <div
             key={t.id}
             data-slot="toast"
-            onBlur={() => resumeToast(t.id)}
-            onFocus={() => pauseToast(t.id)}
-            onMouseEnter={() => pauseToast(t.id)}
-            onMouseLeave={() => resumeToast(t.id)}
+            onBlur={() => resumeToast(t.id, "focus")}
+            onFocus={() => pauseToast(t.id, "focus")}
+            onMouseEnter={() => pauseToast(t.id, "survol")}
+            onMouseLeave={() => resumeToast(t.id, "survol")}
             className="pointer-events-auto flex max-w-[min(440px,100%)] items-center gap-2 rounded-lg bg-surface py-1! pr-1! pl-3! font-ui text-ui text-ink-1 shadow-(--shadow-overlay) animate-[v3-pop-in_var(--dur-3)_var(--ease-out)]">
             <Icon aria-hidden="true" className={cn("size-4 shrink-0", TONE[t.tone])} />
             <span className="min-w-0">{t.text}</span>
@@ -60,7 +60,7 @@ export function Toaster(): React.ReactElement {
   // Onglet caché : les toasts attendent d'avoir été vus.
   useEffect(() => {
     const onVisibility = () => {
-      for (const t of toastStore.getState().toasts) (document.hidden ? pauseToast : resumeToast)(t.id);
+      for (const t of toastStore.getState().toasts) (document.hidden ? pauseToast : resumeToast)(t.id, "cache");
     };
     document.addEventListener("visibilitychange", onVisibility);
     return () => document.removeEventListener("visibilitychange", onVisibility);
