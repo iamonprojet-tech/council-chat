@@ -167,6 +167,26 @@ const DEFS: readonly FeatureDef[] = [
     read: () => getSetting("ui.v2.enabled") === "true",
   },
   {
+    key: "ui.v3.enabled",
+    label: "Interface v3 (en préparation)",
+    description:
+      "Applique la présentation v3 de boby, écran par écran à mesure qu'ils sont refaits : une seule encre, quatre arrondis, ombres réservées à ce qui flotte. Les écrans pas encore refaits restent comme dans la nouvelle interface. Éteint : retour immédiat à la nouvelle interface. S'applique en quittant Réglages.",
+    group: "essentiel",
+    restart_required: false,
+    requires: "ui.v2.enabled",
+    read: () => getSetting("ui.v3.enabled") === "true",
+  },
+  {
+    key: "ui.expert.enabled",
+    label: "Mode Expert",
+    description:
+      "Montre ce que le mode Simple range : Studio, Atelier, Missions et le terminal. Se règle aussi dans le pied du menu latéral.",
+    group: "essentiel",
+    restart_required: false,
+    requires: "ui.v3.enabled",
+    read: () => getSetting("ui.expert.enabled") === "true",
+  },
+  {
     key: "engine.enabled",
     label: "Mode Projet (plusieurs IA)",
     description:

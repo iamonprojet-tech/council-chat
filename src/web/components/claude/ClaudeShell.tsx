@@ -2,7 +2,7 @@
 // Clair par défaut + toggle sombre. Réutilise les vraies briques (ChatThread,
 // Composer) re-stylées dans le scope .bclaude (cf styles/claude.css).
 // Activée via ?ui=claude (cf App.tsx), puis basculée par défaut une fois validée.
-import { useEffect, useMemo, useRef, useState, type ReactNode, type ComponentType } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode, type ComponentType } from "react";
 import {
   Sun, Moon, Search, Plus, BarChart3, Menu, X,
   MessageSquare, FolderKanban, Hammer, FileCode, Bot, Bell,
@@ -17,14 +17,44 @@ import type { ActivityEvent } from "../ActivityFeed.tsx";
 import { AutonomyHaltButton } from "../AutonomyHaltButton.tsx";
 import { ChatThread } from "../ChatThread.tsx";
 import { PixelAvatarsContext } from "../PixelAvatar.tsx";
-import { ThreadV2 } from "./ThreadV2.tsx";
+import { ThreadV2, type RelaunchChoice } from "./ThreadV2.tsx";
 import { V2Me, V2SettingsButton, V2SideNav, V2StatusBar, V2Toolbar, useNewRequestShortcut, useShellStatus } from "./ShellV2.tsx";
 import { chatMeta, conversationTitle, groupRecents, projectLine } from "../../lib/shell_v2.ts";
+import { V3ConvSearch, V3ModeSwitch, V3SideNav, V3SpaceTabs, HALT_ALL, V3FootMenu, V3HaltBanner, haltAll, useHaltShortcut } from "./ShellV3.tsx";
+import { filterByTitle, v3Heading, simpleCost } from "../../lib/shell_v3.ts";
+import { EmptyState } from "../ui/empty-state.tsx";
+import { Button } from "../ui/button.tsx";
+import { Tip } from "../ui/tooltip.tsx";
+import { ConfirmHost } from "../ui/confirm-dialog.tsx";
+import { draftStoreKey, loadDraft, saveDraft } from "../../lib/draft_store.ts";
+import { EMPTY_HISTORY, groupByStatus, type LiveHistory } from "../../lib/live_history.ts";
+import { StatusDot as V3StatusDot } from "../ui/status-dot.tsx";
 import type { RoundProgress } from "../../lib/discuter_v2.ts";
 import { Composer, type ComposerSendBinding } from "../Composer.tsx";
 import { isConnectorSelectable, selectableConnectorIds } from "../../lib/connector_selection.ts";
 import { formatEstimatedUsd } from "../../lib/pricing.ts";
 import { systemHealth } from "../../lib/system_health.ts";
+
+
+/**
+ * v3 : titre complet en infobulle seulement quand la ligne le coupe (mesuré à l'affichage et à
+ * chaque changement de taille), jamais de `title` natif.
+ */
+function TitleTip({ on, title, children }: { on: boolean; title: string; children: React.ReactElement }): React.ReactElement {
+  const box = useRef<HTMLSpanElement>(null);
+  const [cut, setCut] = useState(false);
+  useLayoutEffect(() => {
+    const t = box.current?.querySelector<HTMLElement>(".bclaude__conv-title");
+    if (!on || !t) return;
+    const measure = (): void => setCut(t.scrollWidth > t.clientWidth);
+    measure();
+    const ro = new ResizeObserver(measure);
+    ro.observe(t);
+    return () => ro.disconnect();
+  }, [on, title]);
+  if (!on) return children;
+  return <span ref={box} className="contents"><Tip label={title} side="right" disabled={!cut}>{children}</Tip></span>;
+}
 
 type LucideIcon = ComponentType<LucideProps>;
 
@@ -66,6 +96,19 @@ export interface ClaudeShellProps {
   activeNav: NavId;
   /** Interface v2 (réglage `ui.v2.enabled`). Éteinte : rendu inchangé. */
   uiV2?: boolean;
+  /** Interface v3 (réglage `ui.v3.enabled`) : jetons v3 sur <html> (styles/tokens.css). */
+  uiV3?: boolean;
+  /** Mode Expert de la v3 (réglage `ui.expert.enabled`) : machinerie et terminal montrés. */
+  uiExpert?: boolean;
+  onExpertChange?: (expert: boolean) => void;
+  /** v3 : envoi d'une nouvelle demande (Accueil, ⌘N) — la discussion n'est créée qu'à cet envoi. */
+  onAskNew?: (text: string) => Promise<boolean>;
+  /** v3 : une nouvelle demande est en cours de création ; aucun envoi avant son départ. */
+  holdSend?: boolean;
+  /** v3 : discussions en cours et terminées non lues (lib/live_history.ts). */
+  liveHistory?: LiveHistory;
+  /** v3 : appliquer une équipe d'IA enregistrée. */
+  onSetTeam?: (ids: string[]) => void;
   /** Spec 019 — entrée « Ma journée », affichée seulement si la gate est allumée. */
   showDay?: boolean;
   /** Spec 019 — entrée « Packs », affichée seulement si `packs.enabled` est allumée. */
@@ -75,7 +118,8 @@ export interface ClaudeShellProps {
   conversations: Conversation[];
   archivedConversations: Conversation[];
   conversationId: string | null;
-  onSelectConversation: (id: string) => void;
+  /** `false` : la discussion n'a pas pu être chargée. */
+  onSelectConversation: (id: string) => void | Promise<boolean>;
   onCreateConversation: () => void;
   projects: Project[];
   currentProject: Project | null;
@@ -98,7 +142,8 @@ export interface ClaudeShellProps {
   onMaxRounds: (n: number) => void;
   onStop: () => void;
   onSetContext: (path: string) => Promise<void>;
-  onCommand: (cmd: string, args?: string) => void;
+  /** `fresh` : lancée d'une nouvelle demande (aucune discussion visée). */
+  onCommand: (cmd: string, args?: string, fresh?: boolean) => void;
   /** Relayé au Composer : focus la saisie après création de conversation. */
   composerFocusSignal?: number;
   /** Texte à poser dans le composer à son montage (demande saisie sur l'accueil v2). */
@@ -123,6 +168,8 @@ export interface ClaudeShellProps {
   roundProgress?: RoundProgress | null;
   /** Un tour tourne (contrairement à `busy`, vrai aussi pendant un chargement). */
   generating?: boolean;
+  /** v2 : Relancer ou Corriger la demande d'un tour (barre d'actions). */
+  onRelaunch?: (userMessageId: string, text: string, edit: boolean, over?: RelaunchChoice["over"]) => void;
   /** Plafond de contexte du mode courant, en caractères (#48). */
   contextBudgetChars?: number;
   /** Repart d'une conversation neuve amorcée par un résumé (#48 / #49). */
@@ -177,7 +224,8 @@ export function ClaudeShell(props: ClaudeShellProps): React.ReactElement {
     try { return localStorage.getItem("boby.claudeSys.v2") === "1"; } catch { return false; }
   });
   const v2 = props.uiV2 === true;
-  const sysOpen = v2 ? sysOpenV2 : sysOpenLegacy;
+  // v3 en mode Simple : pas de panneau système (son bouton n'y est pas), même s'il était resté ouvert.
+  const sysOpen = (v2 ? sysOpenV2 : sysOpenLegacy) && !(props.uiV2 === true && props.uiV3 === true && props.uiExpert !== true);
   const setSysOpen = v2 ? setSysOpenV2 : setSysOpenLegacy;
   const [projOpen, setProjOpen] = useState(false);
   const projBtn = useRef<HTMLButtonElement>(null);
@@ -193,11 +241,38 @@ export function ClaudeShell(props: ClaudeShellProps): React.ReactElement {
     return () => document.removeEventListener("keydown", onKey);
   }, [projOpen]);
   const [showArchived, setShowArchived] = useState(false);
+  const [convQuery, setConvQuery] = useState("");
+  const navNow = useRef(props.activeNav);
+  navNow.current = props.activeNav;
   // Mobile (≤900px) : sidebar off-canvas, fermée par défaut, ouverte au hamburger.
   const [sideOpen, setSideOpen] = useState(false);
   useEffect(() => {
     try { localStorage.setItem("boby.claudeTheme", dark ? "dark" : "light"); } catch { /* quota */ }
   }, [dark]);
+  // Sur <html> et non sur ce conteneur : les surcouches en portail lisent les mêmes jetons.
+  const v3 = props.uiV2 === true && props.uiV3 === true;
+  useEffect(() => {
+    const root = document.documentElement;
+    root.classList.toggle("v3", v3);
+    if (v3) root.dataset.theme = dark ? "dark" : "light";
+    else delete root.dataset.theme;
+    // Démonté (déconnexion), le shell ne laisse pas la v3 à l'écran suivant.
+    return () => {
+      root.classList.remove("v3");
+      delete root.dataset.theme;
+    };
+  }, [v3, dark]);
+  // Mode Simple : pas de terminal, donc pas de place réservée pour lui en bas.
+  const expert = v3 && props.uiExpert === true;
+  const terminal = !v3 || expert;
+  useEffect(() => {
+    if (terminal) return;
+    const root = document.documentElement;
+    root.style.setProperty("--boby-terminal-h", "0px");
+    return () => {
+      root.style.removeProperty("--boby-terminal-h");
+    };
+  }, [terminal]);
   useEffect(() => {
     try { localStorage.setItem("boby.claudeSys", sysOpenLegacy ? "1" : "0"); } catch { /* quota */ }
   }, [sysOpenLegacy]);
@@ -216,10 +291,22 @@ export function ClaudeShell(props: ClaudeShellProps): React.ReactElement {
   const shellStatus = useShellStatus(v2, props.activeNav);
   const newRequest = (): void => { setSideOpen(false); props.onCreateConversation(); };
   useNewRequestShortcut(v2, newRequest);
+  // v3 : « Tout arrêter » depuis le menu du pied, la palette (événement) ou ⌘⇧., toujours confirmé.
+  const halt = (on: boolean): void => { void haltAll(on, shellStatus.setHalted); };
+  useHaltShortcut(v3, () => halt(true));
+  useEffect(() => {
+    if (!v3) return;
+    const onHalt = (): void => halt(true);
+    window.addEventListener(HALT_ALL, onHalt);
+    return () => window.removeEventListener(HALT_ALL, onHalt);
+  });
   // Calcul peu coûteux NON mémoïsé : recompute à chaque render → les buckets
   // "Aujourd'hui/Hier" ne deviennent pas stale si l'app reste ouverte (fix Codex).
-  const convList = showArchived ? archivedForProject : convForProject;
-  const convGroups = v2 ? groupRecents(convList, new Date()) : groupConversations(convList);
+  const convList = filterByTitle(showArchived ? archivedForProject : convForProject, v3 ? convQuery : "");
+  const recents = v2 ? groupRecents(convList, new Date()) : groupConversations(convList);
+  // v3 : « En cours · N » et « Terminées, non lues · N » en tête de la liste.
+  const live = v3 ? props.liveHistory ?? EMPTY_HISTORY : EMPTY_HISTORY;
+  const convGroups = v3 && !showArchived ? groupByStatus(recents, live) : recents;
 
   const currentConvTitle =
     props.conversations.find((c) => c.id === props.conversationId)?.title ?? "Discussion";
@@ -240,12 +327,59 @@ export function ClaudeShell(props: ClaudeShellProps): React.ReactElement {
   const contexteTendu = remplissage >= 0.7;
 
   const { ready: okCount, total, ratio: health } = systemHealth(props.connectors);
+  // « Relancer avec… » : chaque IA disponible seule, puis le débat de l'équipe choisie.
+  const relaunchWith: RelaunchChoice[] = props.connectors.filter(isConnectorSelectable)
+    .map((c): RelaunchChoice => ({ label: `${c.displayName} seul`, over: { mode: "direct", participantIds: [c.id] } }))
+    .concat(props.selected.length > 1 ? [{ label: `Le débat (${props.selected.length} IA)`, over: { mode: "debate", participantIds: props.selected } }] : []);
   const recent = props.activityEvents.slice(-6).reverse();
   const usageCosts = props.historicalCosts ?? [];
   const maxCost = Math.max(0.01, ...usageCosts);
   const isChat = CHAT_NAVS.has(props.activeNav) && props.legacyPanel === null;
 
-  const rootClass = `bclaude${v2 ? " bclaude--v2" : ""}${dark ? " dark" : ""}${sysOpen ? " bclaude--sys" : ""}${sideOpen ? " bclaude--sideopen" : ""}`;
+  // v3 : un seul composer, dans le fil et sur l'Accueil. Depuis l'Accueil ou une
+  // nouvelle demande (aucune discussion encore), l'envoi crée la discussion : rien avant.
+  const composer = (home: boolean): React.ReactElement => {
+    const ask = v3 && props.onAskNew && (home || props.conversationId === null) ? props.onAskNew : null;
+    return (
+      <Composer
+        connectors={props.connectors}
+        selected={props.selected}
+        mode={props.mode}
+        judgeId={props.judgeId}
+        busy={props.busy}
+        maxRounds={props.maxRounds}
+        onToggle={props.onToggle}
+        onSelectAll={props.onSelectAll}
+        onSelectAllStrict={props.onSelectAllStrict}
+        onSelectCoreCouncil={props.onSelectCoreCouncil}
+        onSetTeam={v3 ? props.onSetTeam : undefined}
+        onJudge={props.onJudge}
+        // Réussi, le brouillon de la nouvelle demande est vidé s'il n'a pas changé (le composer de l'Accueil a pu
+      // disparaître entre-temps) ; repris pendant la création, il reste pour la prochaine demande.
+      onSend={ask ? (t) => ask(t).then((ok) => { if (ok && loadDraft(draftStoreKey(null)).trim() === t.trim()) saveDraft(draftStoreKey(null), ""); return ok; }) : props.onSend}
+        onMaxRounds={props.onMaxRounds}
+        onStop={props.onStop}
+        // Accueil ou nouvelle demande : un dépôt ne change pas le contexte de la discussion restée ouverte derrière.
+        onSetContext={ask ? undefined : props.onSetContext}
+        holdSend={props.holdSend}
+        // Accueil ou nouvelle demande : la commande ne vise pas la discussion restée ouverte derrière.
+        onCommand={ask ? (cmd, args) => props.onCommand(cmd, args, true) : props.onCommand}
+        focusSignal={props.composerFocusSignal}
+        draft={props.composerDraft}
+        onDraftUsed={props.onComposerDraftUsed}
+        historyChars={home ? 0 : historyChars}
+        projectTargetName={props.currentProject?.name ?? null}
+        projectTargetId={props.currentProject?.id ?? null}
+        conversationId={home ? null : props.conversationId}
+        draftKey={v3 ? (home ? null : props.conversationId) : undefined}
+        v2={v2 ? (home || props.messages.length === 0 ? "start" : "reply") : undefined}
+        onSwitchMode={props.onSwitchMode}
+      />
+    );
+  };
+
+  // `bclaude--expert` : ce que le mode Simple range (jetons de la réflexion…) se montre.
+  const rootClass = `bclaude${v2 ? " bclaude--v2" : ""}${expert ? " bclaude--expert" : ""}${dark ? " dark" : ""}${sysOpen ? " bclaude--sys" : ""}${sideOpen ? " bclaude--sideopen" : ""}`;
 
   return (
     <div className={rootClass}>
@@ -258,7 +392,17 @@ export function ClaudeShell(props: ClaudeShellProps): React.ReactElement {
       />
       {/* ── Sidebar ─────────────────────────────────────────────── */}
       <aside className={`bclaude__side${v2 ? " v2-side" : ""}`}>
-        {v2 ? (
+        {v3 ? (
+          <V3SideNav
+            activeNav={props.activeNav}
+            showPacks={props.showPacks === true}
+            expert={expert}
+            inboxTotal={shellStatus.inboxTotal}
+            onSelectNav={(id) => { props.onSelectNav(id); setSideOpen(false); }}
+            onNew={newRequest}
+            onSearch={() => { setSideOpen(false); props.onOpenSearch(); }}
+          />
+        ) : v2 ? (
           <V2SideNav
             activeNav={props.activeNav}
             showPacks={props.showPacks === true}
@@ -301,7 +445,9 @@ export function ClaudeShell(props: ClaudeShellProps): React.ReactElement {
         </nav>
         </>)}
 
-        {props.activeNav === "chats" && (
+        {/* v3 : la liste des discussions reste là sur tous les écrans, avec sa recherche. */}
+        {v3 && <V3ConvSearch value={convQuery} onChange={setConvQuery} />}
+        {(v3 || props.activeNav === "chats") && (
           <div className="bclaude__recents">
             <div style={{ padding: "6px 10px 0" }}>
               <button
@@ -316,9 +462,24 @@ export function ClaudeShell(props: ClaudeShellProps): React.ReactElement {
               </button>
             </div>
             {convGroups.length === 0 && (
+              v3 ? (
+                // États vides v3 (SYSTEME v3 §1.6) : une phrase et une action, par la primitive.
+                convQuery.trim() ? (
+                  <EmptyState className="min-h-0" title={`Rien pour « ${convQuery.trim()} ».`} description="La recherche porte sur les titres.">
+                    <Button variant="text" onClick={() => setConvQuery("")}>Effacer le filtre</Button>
+                  </EmptyState>
+                ) : showArchived ? (
+                  <EmptyState className="min-h-0" title="Aucune discussion archivée." />
+                ) : (
+                  <EmptyState className="min-h-0" title="Aucune discussion." description="Posez une question à une ou plusieurs IA.">
+                    <Button variant="text" onClick={newRequest}>Nouvelle demande</Button>
+                  </EmptyState>
+                )
+              ) : (
               <div className="bclaude__empty-list">
                 {showArchived ? "Aucune conversation archivée" : "Aucune conversation"}
               </div>
+              )
             )}
             {convGroups.map((g) => (
               <div key={g.label}>
@@ -328,7 +489,7 @@ export function ClaudeShell(props: ClaudeShellProps): React.ReactElement {
                   // un bouton DANS un bouton (HTML invalide, clic capturé).
                   <div
                     key={c.id}
-                    className={`bclaude__conv-row ${props.conversationId === c.id ? "bclaude__conv-row--active" : ""}`}
+                    className={`bclaude__conv-row ${props.conversationId === c.id && (!v3 || props.activeNav === "chats") ? "bclaude__conv-row--active" : ""}`}
                   >
                     {showArchived ? (
                       <div className="bclaude__conv" title={c.title}>
@@ -341,11 +502,23 @@ export function ClaudeShell(props: ClaudeShellProps): React.ReactElement {
                         </div>
                       </div>
                     ) : (
+                      <TitleTip on={v3} title={c.title}>
                       <button
-                        className={`bclaude__conv ${props.conversationId === c.id ? "bclaude__conv--active" : ""}`}
-                        onClick={() => { props.onSelectConversation(c.id); setSideOpen(false); }}
-                        title={c.title}
+                        // v3 : hors de Discussions, seul l'espace est « ici » ; la discussion ouverte n'est pas surlignée en plus.
+                        className={`bclaude__conv ${props.conversationId === c.id && (!v3 || props.activeNav === "chats") ? "bclaude__conv--active" : ""}`}
+                        // v3 : la liste est là sur tous les écrans ; choisir une discussion l'ouvre aussi à l'écran, une fois chargée.
+                        onClick={() => {
+                          setSideOpen(false);
+                          // Un autre écran choisi pendant le chargement l'emporte.
+                          const from = navNow.current;
+                          void Promise.resolve(props.onSelectConversation(c.id)).then((ok) => { if (v3 && ok !== false && navNow.current === from) props.onSelectNav("chats"); });
+                        }}
+                        // v3 : jamais de `title` natif (SYSTEME v3 §1.4) ; le titre complet est dans la barre d'outils une fois ouverte.
+                        title={v3 ? undefined : c.title}
                       >
+                        {/* Colonne de marque réservée même vide (§5.10) : la pastille dit qu'une réponse s'écrit. */}
+                        {/* La pastille porte l'état dans le nom du bouton (« en cours Chantier Garnier »). */}
+                        {v3 && <span className="v3-conv__mark">{live.running.has(c.id) ? <V3StatusDot status="running" /> : live.unseen.has(c.id) && <V3StatusDot status="unread" />}</span>}
                         <div className="bclaude__conv-title">{c.title}</div>
                         <div className="bclaude__conv-meta">
                           <span className="mono">{MODE_LABEL[c.mode] ?? c.mode}</span>
@@ -358,6 +531,7 @@ export function ClaudeShell(props: ClaudeShellProps): React.ReactElement {
                           </span>
                         </div>
                       </button>
+                      </TitleTip>
                     )}
                     {showArchived && props.onRestoreConversation ? (
                       <button
@@ -382,14 +556,15 @@ export function ClaudeShell(props: ClaudeShellProps): React.ReactElement {
             ))}
           </div>
         )}
-        {props.activeNav !== "chats" && <div className="bclaude__recents" />}
+        {!v3 && props.activeNav !== "chats" && <div className="bclaude__recents" />}
 
         <div className="bclaude__side-foot">
+          {v3 && props.onExpertChange && <V3ModeSwitch expert={expert} onChange={props.onExpertChange} />}
           <button
             ref={projBtn}
             className="bclaude__proj"
             onClick={() => setProjOpen((v) => !v)}
-            title="Changer de projet"
+            title={v3 ? undefined : "Changer de projet"}
             aria-label={v2 ? projectLine(props.currentProject).label : undefined}
             aria-haspopup="menu"
             aria-expanded={projOpen}
@@ -400,6 +575,7 @@ export function ClaudeShell(props: ClaudeShellProps): React.ReactElement {
             <span style={{ marginLeft: "auto", color: "var(--fg-subtle)", fontSize: 11 }}>{projOpen ? "▾" : "▸"}</span>
             </>)}
           </button>
+          {v3 && <V3FootMenu halted={shellStatus.halted} onHalt={halt} onHaltedKnown={shellStatus.setHalted} />}
           {v2 && <V2SettingsButton alerts={props.alertCount} active={props.activeNav === "settings"} onClick={() => { props.onSelectNav("settings"); setSideOpen(false); }} />}
           {projOpen && (
             <div className="bclaude__proj-menu" role="menu">
@@ -417,7 +593,7 @@ export function ClaudeShell(props: ClaudeShellProps): React.ReactElement {
                   className={`bclaude__proj-mi ${props.currentProject?.id === p.id ? "bclaude__proj-mi--active" : ""}`}
                   role="menuitem"
                   onClick={() => { props.onSwitchProject(p); setProjOpen(false); }}
-                  title={p.root_path ?? ""}
+                  title={v3 ? undefined : p.root_path ?? ""}
                 >
                   <span className="bclaude__proj-dot" style={{ background: p.color }} />
                   <span className="bclaude__proj-name">{p.name}</span>
@@ -436,8 +612,10 @@ export function ClaudeShell(props: ClaudeShellProps): React.ReactElement {
           <V2Toolbar
             nav={props.activeNav}
             heading={{ conversationTitle: conversationTitle(props.conversations, props.conversationId), modeLabel: MODE_LABEL[props.mode], inboxTotal: shellStatus.inboxTotal, inboxOldestAt: shellStatus.inboxOldestAt, now: new Date() }}
-            meta={isChat ? chatMeta(props.tokenCount, budget, historyChars, props.sessionCost) : null}
-            metaWarn={contexteTendu}
+            // v3 Simple : le coût seulement ; jetons et contexte en mode Expert.
+            meta={!isChat ? null : v3 && !expert ? simpleCost(props.sessionCost) : chatMeta(props.tokenCount, budget, historyChars, props.sessionCost)}
+            // En Simple, seul le coût est montré : l'alerte de contexte ne le colore pas.
+            metaWarn={contexteTendu && !(v3 && !expert)}
             sideOpen={sideOpen}
             sysOpen={sysOpen}
             dark={dark}
@@ -445,6 +623,8 @@ export function ClaudeShell(props: ClaudeShellProps): React.ReactElement {
             onToggleSys={() => setSysOpen((v) => !v)}
             onToggleTheme={() => setDark((v) => !v)}
             onHaltChange={shellStatus.setHalted}
+            relabel={v3 ? (h) => v3Heading(props.activeNav, h) : undefined}
+            v3={v3 ? { expert } : undefined}
           />
         ) : (
         <header className="bclaude__top">
@@ -504,6 +684,8 @@ export function ClaudeShell(props: ClaudeShellProps): React.ReactElement {
 
         {/* Le contexte se remplit : on le dit AVANT la troncature, avec la
             sortie de secours à portée de clic (#48, #49). */}
+        {v3 && shellStatus.halted === true && <V3HaltBanner onResume={() => halt(false)} />}
+        {v3 && <V3SpaceTabs activeNav={props.activeNav} showPacks={props.showPacks === true} expert={expert} onSelectNav={props.onSelectNav} />}
         {isChat && contexteTendu && props.onSummarizeRestart && (
           <div className="bclaude__ctx-warn" role="status">
             <span>
@@ -529,7 +711,7 @@ export function ClaudeShell(props: ClaudeShellProps): React.ReactElement {
                         fil d'Ariane, d'où le rendu hors écran. */}
                     <h1 className="sr-only">{currentConvTitle}</h1>
                     {v2
-                      ? <ThreadV2 messages={props.messages} onFork={props.onForkMessage} busy={props.generating} progress={props.roundProgress} />
+                      ? <ThreadV2 messages={props.messages} onFork={props.onForkMessage} onRelaunch={props.onRelaunch} relaunchWith={relaunchWith} busy={props.generating} progress={props.roundProgress} />
                       : <ChatThread messages={props.messages} onFork={props.onForkMessage} />}
                   </>
                 )}
@@ -537,38 +719,15 @@ export function ClaudeShell(props: ClaudeShellProps): React.ReactElement {
             </div>
             <div className="bclaude__dock">
               <div className="bclaude__dock-inner">
-                <Composer
-                  connectors={props.connectors}
-                  selected={props.selected}
-                  mode={props.mode}
-                  judgeId={props.judgeId}
-                  busy={props.busy}
-                  maxRounds={props.maxRounds}
-                  onToggle={props.onToggle}
-                  onSelectAll={props.onSelectAll}
-                  onSelectAllStrict={props.onSelectAllStrict}
-                  onSelectCoreCouncil={props.onSelectCoreCouncil}
-                  onJudge={props.onJudge}
-                  onSend={props.onSend}
-                  onMaxRounds={props.onMaxRounds}
-                  onStop={props.onStop}
-                  onSetContext={props.onSetContext}
-                  onCommand={props.onCommand}
-                  focusSignal={props.composerFocusSignal}
-                  draft={props.composerDraft}
-                  onDraftUsed={props.onComposerDraftUsed}
-                  historyChars={historyChars}
-                  projectTargetName={props.currentProject?.name ?? null}
-                  projectTargetId={props.currentProject?.id ?? null}
-                  conversationId={props.conversationId}
-                  v2={v2 ? (props.messages.length === 0 ? "start" : "reply") : undefined}
-                  onSwitchMode={props.onSwitchMode}
-                />
+                {composer(false)}
               </div>
             </div>
           </PixelAvatarsContext.Provider>
         ) : (
+          <>
+          {v3 && props.activeNav === "home" && <div className="v3-home-ask">{composer(true)}</div>}
           <div className={`bclaude__panel-wrap${props.activeNav === "editor" || props.activeNav === "inbox" || props.activeNav === "bureau" ? " bclaude__panel-wrap--full" : (props.activeNav === "projects" || props.activeNav === "marketplace") ? " bclaude__panel-wrap--wide" : ""}`}>{props.legacyPanel}</div>
+          </>
         )}
 
         {/* Région live PERMANENTE : une région insérée en même temps que son
@@ -667,8 +826,10 @@ export function ClaudeShell(props: ClaudeShellProps): React.ReactElement {
         </>
       )}
 
-      {props.terminalSlot}
+      {/* Simple : le terminal est masqué, jamais démonté (le démonter fermerait sa session et la commande en cours). */}
+      {v3 ? <div style={{ display: terminal ? "contents" : "none" }}>{props.terminalSlot}</div> : props.terminalSlot}
       {props.overlaySlot}
+      {v3 && <ConfirmHost />}
       {props.alertsSlot}
     </div>
   );

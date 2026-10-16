@@ -130,6 +130,8 @@ describe("a_valider", () => {
     const raw = { id: "e", goal: "G", status: "awaiting_plan_approval", project_id: "p", project_name: "Garnier", access_mode: "WRITE", confirm_id: "k", plan_preview: "1. faire", planned_by_council: true, created_at: "x" };
     const run = parseEngineRun({ ok: false, code: "PLAN_CONFIRM_REISSUED", run: raw }) as EngineRun;
     assert.equal(run.legacy_plan_upgrade_available, false);
+    assert.equal(run.plan_confirm_reissue_available, false);
+    assert.equal((parseEngineRun({ run: { ...raw, plan_confirm_reissue_available: true } }) as EngineRun).plan_confirm_reissue_available, true);
     assert.deepEqual(planDecisionBody(run, "approved"), { decision: "approved", confirm_id: "k" });
     assert.equal(planApprovable(run), true);
     assert.equal(planPending(run), true);

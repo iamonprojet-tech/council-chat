@@ -38,6 +38,8 @@ export const DAY_CHANGED = "boby:day-changed";
  */
 export function useShellStatus(enabled: boolean, activeNav: NavId): ShellStatus & { setHalted: (halted: boolean) => void } {
   const [s, setS] = useState<ShellStatus>({ inboxTotal: null, inboxOldestAt: null, budget: null, halted: null, degraded: null });
+  // Un arrêt confirmé par le serveur pendant une lecture d'état : la lecture, plus ancienne, ne l'écrase pas.
+  const haltGen = useRef(0);
   const loadDay = async (): Promise<void> => {
     const day = dayStatus(await api.day().catch(() => null));
     if (day) setS((prev) => ({ ...prev, ...day }));
@@ -46,8 +48,9 @@ export function useShellStatus(enabled: boolean, activeNav: NavId): ShellStatus 
     if (!enabled) return;
     const unknown: { halted?: unknown; degraded?: unknown } = {};
     const load = async (): Promise<void> => {
+      const gen = haltGen.current;
       const [auto, health] = await Promise.all([api.autonomyStatus().catch(() => unknown), api.health().catch(() => unknown)]);
-      setS((prev) => ({ ...prev, halted: keepKnown(auto.halted, prev.halted), degraded: keepKnown(health.degraded, prev.degraded) }));
+      setS((prev) => ({ ...prev, halted: gen === haltGen.current ? keepKnown(auto.halted, prev.halted) : prev.halted, degraded: keepKnown(health.degraded, prev.degraded) }));
     };
     const refresh = (): void => {
       void load();
@@ -78,7 +81,10 @@ export function useShellStatus(enabled: boolean, activeNav: NavId): ShellStatus 
       onChanged.stop();
     };
   }, [enabled, activeNav]);
-  const setHalted = (halted: boolean): void => setS((prev) => ({ ...prev, halted }));
+  const setHalted = (halted: boolean): void => {
+    haltGen.current += 1;
+    setS((prev) => ({ ...prev, halted }));
+  };
   return { ...s, setHalted };
 }
 
@@ -203,12 +209,16 @@ interface ToolbarProps {
   onToggleSys: () => void;
   onToggleTheme: () => void;
   onHaltChange: (halted: boolean) => void;
+  /** v3 : titre et sous-titre aux noms de la v3. */
+  relabel?: (h: { title: string; sub: string }) => { title: string; sub: string };
+  /** v3 : arrêt d'urgence rangé (palette, menu du pied) ; panneau système en mode Expert seulement. */
+  v3?: { expert: boolean };
 }
 
 export const TOOLBAR_SLOT = "v2-tbar-slot";
 
 export function V2Toolbar(props: ToolbarProps): React.ReactElement {
-  const { title, sub } = screenHeading(props.nav, props.heading);
+  const { title, sub } = (props.relabel ?? ((h) => h))(screenHeading(props.nav, props.heading));
   return (
     <header className="bclaude__top v2-tbar">
       <button className="bclaude__icon-btn bclaude__menu-btn" onClick={props.onMenu} aria-label="Ouvrir le menu" aria-expanded={props.sideOpen}>
@@ -222,15 +232,15 @@ export function V2Toolbar(props: ToolbarProps): React.ReactElement {
         {/* Commandes propres à l'écran (onglets de « À valider », actions du bureau), rendues par portail. */}
         <div id={TOOLBAR_SLOT} className="v2-tbar__slot" />
         {props.meta && <span className="v2-tbar__meta" data-warn={props.metaWarn}>{props.meta}</span>}
-        <AutonomyHaltButton onChange={props.onHaltChange} />
-        <button
+        {!props.v3 && <AutonomyHaltButton onChange={props.onHaltChange} />}
+        {(!props.v3 || props.v3.expert) && <button
           className="bclaude__icon-btn"
           onClick={props.onToggleSys}
           aria-label={props.sysOpen ? "Masquer le panneau système" : "Afficher le panneau système"}
           aria-pressed={props.sysOpen}
         >
           <BarChart3 size={17} />
-        </button>
+        </button>}
         {/* Mobile seulement : la barre d'état n'y garde que l'information. */}
         <button className="bclaude__icon-btn v2-tbar__theme" onClick={props.onToggleTheme} aria-label={props.dark ? "Passer en thème clair" : "Passer en thème sombre"}>
           {props.dark ? <Sun size={17} /> : <Moon size={17} />}

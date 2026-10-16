@@ -25,6 +25,20 @@ import { canTakeOver, parseTakeovers, shownConfirmId, TAKE_CONFIRM, takenLine, t
 import { lookFor } from "../../lib/pixel_avatars.ts";
 import { AIAvatar, PixelAvatarsContext } from "../PixelAvatar.tsx";
 import { DAY_CHANGED, TOOLBAR_SLOT } from "./ShellV2.tsx";
+import { cardMeta, decidedLine, hourText, stopLine, undoRoute, UNDO_MS } from "../../lib/decision_card.ts";
+import { LOOKS } from "../../lib/pixel_avatars.ts";
+import { Button } from "../ui/button.tsx";
+import { CardStack } from "../ui/card-stack.tsx";
+import { EmptyState } from "../ui/empty-state.tsx";
+import { ErrorState } from "../ui/error-state.tsx";
+import { Skeleton } from "../ui/skeleton.tsx";
+import { Textarea } from "../ui/textarea.tsx";
+import { DECISION_SURFACE, DecidedLine, DecisionCard } from "../ui/decision-card.tsx";
+import { useV3 } from "./useV3.ts";
+import { rowMeta, rowState, stepFrom, stepKey } from "../../lib/a_valider_v3.ts";
+import { cn } from "../../lib/cn.ts";
+import { SegmentedControl } from "../ui/segmented-control.tsx";
+import { StatusDot } from "../ui/status-dot.tsx";
 
 type Detail =
   | { kind: "question"; q: HumanQuestion | null }
@@ -109,6 +123,8 @@ interface Outcome {
   done: boolean;
   error: string | null;
   detail: Detail | null;
+  /** Route d'arrêt qui vaut « Annuler » : seulement si le serveur dit l'effet pas encore parti. */
+  undo?: string | null;
 }
 
 const AGENTIC_STALE = "L’action a changé ou a expiré : relisez-la avant de décider.";
@@ -118,6 +134,7 @@ const RETRY_NOT_YET = "Pas encore possible : l’envoi précédent peut encore p
 async function sendDecision(item: InboxItem, d: Detail, decision: "approved" | "denied", answer: string): Promise<Outcome> {
   const id = encodeURIComponent(item.ref);
   const ok: Outcome = { done: true, error: null, detail: null };
+  const okFrom = (r: Reply): Outcome => ({ ...ok, undo: undoRoute(item.kind, item.ref, decision, r.body) });
   if (d.kind === "question") {
     const res = await api.questions.answer(item.ref, answer.trim());
     return res.ok ? ok : { done: false, error: res.error, detail: null };
@@ -135,7 +152,7 @@ async function sendDecision(item: InboxItem, d: Detail, decision: "approved" | "
   if (d.kind === "engine_plan") {
     const r = await postJson(`/api/engine/runs/${id}/approve-plan`, planDecisionBody(d.run, decision));
     const b = r.body as { ok?: unknown; code?: unknown } | null;
-    if (b && b.ok === true) return ok;
+    if (b && b.ok === true) return okFrom(r);
     // Confirmation réémise ou sécurisée : le serveur renvoie le run à jour, à relire avant un second clic.
     const fresh = parseEngineRun(r.body);
     if (fresh) return { done: false, error: errorOf(r), detail: { kind: "engine_plan", run: fresh, fiche: await loadFiche(item) } };
@@ -147,10 +164,10 @@ async function sendDecision(item: InboxItem, d: Detail, decision: "approved" | "
     const b = r.body as { needs_human?: unknown } | null;
     // 202 : accord pris, puis arrêt sur une étape à confirmer. Le workflow reste listé (source
     // GET /api/workflows), relu avec l'étape exacte à confirmer.
-    if (r.status === 202 || (b && b.needs_human)) return { done: false, error: null, detail: await loadDetail(item, []) };
+    if (r.status === 202 || (b && b.needs_human)) return { done: false, error: null, detail: await loadDetail(item, []), undo: okFrom(r).undo };
     // Refus après accord consommé (exécution en échec : workflow « failed ») : le détail relu
     // n'offre plus de bouton, aucun second clic sur une confirmation déjà utilisée.
-    return r.status < 300 ? ok : { done: false, error: errorOf(r), detail: await loadDetail(item, []).catch(() => null) };
+    return r.status < 300 ? okFrom(r) : { done: false, error: errorOf(r), detail: await loadDetail(item, []).catch(() => null) };
   }
   if (d.kind === "agentic_run" && agenticDecidable(d.pending)) {
     // Accord porté par la confirmation de la fiche affichée, jamais sans elle.
@@ -161,7 +178,7 @@ async function sendDecision(item: InboxItem, d: Detail, decision: "approved" | "
     if (r.status !== 200) return { done: false, error: errorOf(r), detail: null };
     // Repris puis arrêté sur une nouvelle action : relue, elle se décide à son tour.
     const b = r.body as { status?: unknown } | null;
-    return b && b.status === "needs_confirm" ? { done: false, error: null, detail: await loadDetail(item, []) } : ok;
+    return b && b.status === "needs_confirm" ? { done: false, error: null, detail: await loadDetail(item, []), undo: okFrom(r).undo } : okFrom(r);
   }
   // Telegram : aucune décision depuis cet écran (aucun bouton ne mène ici).
   return { done: false, error: "Cette demande ne se décide pas ici.", detail: null };
@@ -306,25 +323,30 @@ interface PreviewProps {
   editing: string | null;
   onDraft: (text: string) => void;
   onEdit: (text: string | null) => void;
+  /** v3 : les réponses proposées sont dans la carte de décision (touches 1 2 3). */
+  numbered?: boolean;
 }
 
-function Preview({ d, draft, editing, onDraft, onEdit }: PreviewProps): React.ReactElement {
+function Preview({ d, draft, editing, onDraft, onEdit, numbered }: PreviewProps): React.ReactElement {
   if (d.kind === "question") {
     return (
       <div className="v2av-preview">
-        <div className="v2av-sec"><h3>Votre réponse</h3></div>
-        {d.q && d.q.options.length > 0 && (
+        <div className="v2av-sec v2av-sec--answer"><h3>Votre réponse</h3></div>
+        {d.q && d.q.options.length > 0 && !numbered && (
           <div className="v2av-opts" role="group" aria-label="Réponses proposées">
             {d.q.options.map((o) => (
               <button key={o} type="button" className="v2av-opt" aria-pressed={draft === o} onClick={() => onDraft(o)}>{o}</button>
             ))}
           </div>
         )}
-        <textarea className="v2av-text" aria-label="Votre réponse" placeholder="Écrivez votre réponse" maxLength={ANSWER_MAX_CHARS}
-          value={draft} onChange={(e) => onDraft(e.target.value)} />
+        {numbered ? <Textarea aria-label="Votre réponse" className="w-full" maxLength={ANSWER_MAX_CHARS} onChange={(e) => onDraft(e.target.value)} placeholder="Ou écrivez votre réponse" value={draft} />
+          : <textarea className="v2av-text" aria-label="Votre réponse" placeholder="Écrivez votre réponse" maxLength={ANSWER_MAX_CHARS}
+          value={draft} onChange={(e) => onDraft(e.target.value)} />}
       </div>
     );
   }
+  // v3, mode Simple : ni outil ni niveau de risque (règle 10) ; le fait métier est dans la fiche.
+  if (d.kind === "agentic_run" && numbered && d.pending) return <></>;
   if (d.kind === "agentic_run") {
     return (
       <div className="v2av-preview">
@@ -350,6 +372,8 @@ function Preview({ d, draft, editing, onDraft, onEdit }: PreviewProps): React.Re
         <div className="v2av-sec"><h3>Le plan à juger</h3></div>
         {d.run.legacy_plan_upgrade_available ? (
           <p className="v2av-alert">Plan historique signé : sécurisez d’abord sa cible, sans nouvel appel IA. Son contenu sera visible ensuite.</p>
+        ) : numbered && d.run.plan_confirm_reissue_available ? (
+          <p className="v2av-alert">Demande expirée : « Renouveler » réémet le même plan, sans l’approuver ni rappeler d’IA. Vous le lirez avant d’approuver.</p>
         ) : (
           <p className="v2av-alert" role="alert">Plan illisible : approbation bloquée. Refusez ou ouvrez la mission.</p>
         )}
@@ -411,7 +435,8 @@ function Preview({ d, draft, editing, onDraft, onEdit }: PreviewProps): React.Re
             {editing === null ? (
               <div className="v2av-box__body">{e.texte}</div>
             ) : (
-              <textarea className="v2av-text v2av-text--box" aria-label="Texte modifié" value={editing} onChange={(ev) => onEdit(ev.target.value)} />
+              numbered ? <Textarea aria-label="Texte modifié" className="min-h-50 w-full" onChange={(ev) => onEdit(ev.target.value)} value={editing} />
+                : <textarea className="v2av-text v2av-text--box" aria-label="Texte modifié" value={editing} onChange={(ev) => onEdit(ev.target.value)} />
             )}
           </div>
         </>
@@ -452,9 +477,21 @@ function Taken(p: TakenProps): React.ReactElement | null {
 
 interface AValiderV2Props {
   onOpen: (target: DayTarget) => void;
+  /** v3, Accueil : « Vous attendent », les demandes en pile de cartes, sans liste. */
+  stack?: boolean;
 }
 
-export function AValiderV2({ onOpen }: AValiderV2Props): React.ReactElement {
+/** Décision prise ici, repliée en une ligne (v3) ; `undo` tant que l'arrêt vaut encore « Annuler ». */
+type Decided = { key: string; title: string; line: string; undo: string | null; refused?: boolean; undoing?: boolean };
+
+export function AValiderV2({ onOpen, stack = false }: AValiderV2Props): React.ReactElement {
+  const v3 = useV3();
+  const [decided, setDecided] = useState<Decided[]>([]);
+  const card = useRef<HTMLElement>(null);
+  // Carte à focaliser au prochain détail chargé (ligne choisie, décision prise) : `Entrée` décide.
+  const focusCard = useRef(false);
+  // Décision prise ici : sa ligne repliée est ramenée à l'écran (téléphone, §1.5).
+  const reveal = useRef<string | null>(null);
   const [items, setItems] = useState<InboxItem[] | null>(null);
   const [more, setMore] = useState(0);
   const [total, setTotal] = useState(0);
@@ -502,7 +539,7 @@ export function AValiderV2({ onOpen }: AValiderV2Props): React.ReactElement {
   const agenticShown = useRef<string | null>(null);
   const load = useCallback(async () => {
     const mine = ++generation.current;
-    void loadTaken();
+    if (!stack) void loadTaken(); // Accueil : les prises en charge ne s’y affichent pas
     try {
       // Courtier : gate éteinte, la route répond 404 et rien n'en est affiché.
       const [day, qs, broker, workflows, pending] = await Promise.all([
@@ -540,7 +577,7 @@ export function AValiderV2({ onOpen }: AValiderV2Props): React.ReactElement {
     } catch {
       if (mine === generation.current) setErr("serveur injoignable");
     }
-  }, [loadTaken]);
+  }, [loadTaken, stack]);
 
   useEffect(() => {
     void load();
@@ -603,6 +640,7 @@ export function AValiderV2({ onOpen }: AValiderV2Props): React.ReactElement {
 
   const done = (key: string): void => {
     stick.current = null;
+    focusCard.current = true;
     setSelected(nextKey(visible, key));
     setItems((list) => (list ?? []).filter((i) => i.key !== key));
     // Le total suit la liste tout de suite ; la relecture ci-dessous le resynchronise.
@@ -612,18 +650,27 @@ export function AValiderV2({ onOpen }: AValiderV2Props): React.ReactElement {
     void load();
   };
 
-  const decide = async (decision: "approved" | "denied"): Promise<void> => {
+  const decide = async (decision: "approved" | "denied", answer = draft): Promise<void> => {
     if (!current || !detail || busy) return;
     setBusy(true);
-    setActionErr(null);
+    setActionErr(null); setDecided((list) => list.map((x) => (x.key === current.key ? { ...x, undo: null } : x))); // nouvelle décision : l’ancien « Annuler » ne vaut plus
     try {
-      const out = await sendDecision(current, detail, decision, draft);
+      const out = await sendDecision(current, detail, decision, answer);
+      // Décidée (ou workflow approuvé puis en pause, encore annulable) : repliée en une ligne.
+      if (out.done || out.undo) {
+        const key = current.key;
+        reveal.current = key;
+        setDecided((list) => [{ key, title: current.title, line: decidedLine(detail.kind === "question" ? "answered" : decision, new Date()), undo: out.undo ?? null, refused: decision === "denied" },
+          ...list.filter((x) => x.key !== key)].slice(0, 3));
+        if (out.undo) setTimeout(() => setDecided((list) => list.map((x) => (x.key === key ? { ...x, undo: null } : x))), UNDO_MS);
+      }
       if (out.done) done(current.key);
       // Workflow arrêté sur une étape : la liste relue le présente comme tel (source durable).
       else if (out.detail && out.detail.kind === "workflow" && out.detail.wf.checkpoint) void load();
+      else if (v3 && out.detail && out.detail.kind === "engine_plan") void load(); // plan réémis : la ligne n'est plus « à renouveler »
       if (!out.done && shown.current === current.key) {
         stick.current = current;
-        setActionErr(out.error);
+        setActionErr(v3 && decision === "approved" && renewing && out.detail?.kind === "engine_plan" ? null : out.error); // réémission : attendue, pas une erreur
         if (out.detail) setLoaded({ key: current.key, d: out.detail });
       }
     } catch (e) {
@@ -698,6 +745,47 @@ export function AValiderV2({ onOpen }: AValiderV2Props): React.ReactElement {
     }
   };
 
+  // « Annuler » = la route d'arrêt existante (contrat #286) ; la ligne dit ce qui s'est passé.
+  const undo = async (x: Decided): Promise<void> => {
+    if (!x.undo || x.undoing) return;
+    // Le bouton reste en place, occupé, jusqu'à la réponse ; le focus revient ensuite à la ligne (§1.3).
+    setDecided((list) => list.map((y) => (y.key === x.key ? { ...y, undoing: true } : y)));
+    const r = await postJson(x.undo, {}).catch(() => null);
+    const line = stopLine(x.line, r ? r.status : 0, r ? r.body : null, new Date());
+    setDecided((list) => list.map((y) => (y.key === x.key ? { ...y, line, undo: null, undoing: false } : y)));
+    setTimeout(() => document.getElementById(`decided-${x.key}`)?.focus());
+    void load();
+  };
+
+  useEffect(() => {
+    if (v3 && currentKey && detail && focusCard.current) card.current?.focus({ preventScroll: true });
+    if (v3 && reveal.current && (detail || !currentKey)) {
+      document.getElementById(`decided-${reveal.current}`)?.scrollIntoView({ block: "nearest" });
+      reveal.current = null;
+    }
+    if (!v3 || !currentKey || detail) focusCard.current = false;
+  }, [v3, currentKey, detail]);
+
+  // v3 : J/K et ↑/↓ passent d'une demande à l'autre (SYSTEME v3 §1.3) ; la carte prend le focus.
+  const step = useRef({ keys: [] as string[], at: null as string | null });
+  step.current = { keys: visible.map((i) => i.key), at: currentKey };
+  useEffect(() => {
+    if (!v3 || stack) return;
+    const onKey = (e: KeyboardEvent): void => {
+      if (e.defaultPrevented) return; // flèches déjà prises par le filtre
+      const d = stepKey(e.key, (e.target as HTMLElement).tagName, e.metaKey || e.ctrlKey || e.altKey);
+      const next = d ? stepFrom(step.current.keys, step.current.at, d) : null;
+      if (!d || !next) return;
+      e.preventDefault();
+      if (next === step.current.at) setTimeout(() => card.current?.focus()); // au bord : rien ne change, la carte reprend le focus
+      else { stick.current = null; focusCard.current = true; }
+      setSelected(next);
+      setOpen(true); // téléphone : la carte choisie s'ouvre, pour que Entrée décide
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [v3, stack]);
+
   const counts = tabCounts(items ?? [], total);
   const pick = (t: InboxTab): void => {
     // Changer d'onglet, c'est quitter l'élément : son refus affiché ne le retient plus.
@@ -716,6 +804,174 @@ export function AValiderV2({ onOpen }: AValiderV2Props): React.ReactElement {
   const canDeny = detail !== null && deniable(detail);
   const canEdit = detail !== null && detail.kind === "broker" && brokerEditable(detail.effect);
   const note = detail ? noteOf(detail) : "";
+  // Plan expiré que le serveur réémet (même plan, sans approbation) : « Renouveler », sans aperçu requis.
+  const renewing = detail !== null && detail.kind === "engine_plan" && planPending(detail.run) && detail.run.plan_confirm_reissue_available;
+  const heading = current && current.kind === "question" && detail && detail.kind === "question" && detail.q ? detail.q.question : current?.title;
+  const decidedLines = decided.map((x) => (
+    <DecidedLine id={`decided-${x.key}`} key={x.key} line={x.line} onUndo={x.undo ? () => void undo(x) : undefined} refused={x.refused} title={x.title} undoing={x.undoing} />
+  ));
+  // v3 : contexte en langue métier (Claude, votre équipe d'IA), jamais l'identifiant du modèle.
+  const look = detail && detail.kind === "agentic_run" && detail.run.model ? lookFor(detail.run.model) : null;
+  const by = look ? LOOKS[look].name : detail && detail.kind === "engine_plan" && detail.run.planned_by_council ? "votre équipe d’IA" : null;
+  const decisionCard = current && (
+    <DecisionCard
+      ref={(el) => { if (el) card.current = el; }} // la carte qui part (pile) ne l’efface pas
+      titleId="v2av-h"
+      meta={cardMeta(current.kind, by, formatAge(current.at, now))}
+      title={heading}
+      options={detail && detail.kind === "question" && detail.q ? detail.q.options : undefined}
+      chosen={draft}
+      onOption={(o) => { setDraft(o); void decide("approved", o); }}
+      primary={editing === null ? (primary && renewing ? "Renouveler" : primary) : null}
+      primaryDisabled={busy || (blocked && !renewing)}
+      busy={busy}
+      onPrimary={() => void decide("approved")}
+      onDeny={canDeny ? () => void decide("denied") : undefined}
+      note={hourText(note)}
+      error={actionErr}
+      folded={stack}
+      // Accueil : une action (pas une question, dont tout est déjà à l'écran) ne s'approuve qu'une fois son détail ouvert.
+      mustSee={stack && current.kind !== "question"}
+      extra={<>
+        {current.target && <Button variant="quiet" onClick={() => onOpen(current.target as DayTarget)}><ArrowUpRight aria-hidden="true" />Ouvrir</Button>}
+        {canTakeOver(current.kind) && <Button variant="quiet" disabled={busy} onClick={() => setConfirmTake(true)}><Hand aria-hidden="true" />Je le fais moi-même</Button>}
+        {stack && visible.length > 1 && /* une demande qui ne se décide pas ici ne bloque pas la pile */ (
+          <Button variant="quiet" onClick={() => setSelected(visible[(visible.indexOf(current) + 1) % visible.length].key)}>Suivante</Button>)}
+        {canEdit && (editing === null
+          ? <Button onClick={() => setEditing(detail !== null && detail.kind === "broker" ? detail.effect.texte : null)}><Pencil aria-hidden="true" />Modifier</Button>
+          : <Button disabled={busy} onClick={() => void saveEdit()}><Pencil aria-hidden="true" />Proposer ce texte</Button>)}
+      </>}
+      footer={confirmTake ? (
+        <div className="flex flex-wrap items-center justify-end gap-2">
+          <span className="mr-auto text-meta text-ink-2">{TAKE_CONFIRM}</span>
+          <Button variant="quiet" onClick={() => setConfirmTake(false)}>Annuler</Button>
+          <Button variant="primary" loading={busy} onClick={() => void takeOver()}><Hand aria-hidden="true" />Je m’en occupe</Button>
+        </div>
+      ) : undefined}
+    >
+      {detail ? <><Facts facts={factsOf(detail)} /><Preview d={detail} draft={draft} editing={editing} onDraft={setDraft} onEdit={setEditing} numbered /></>
+        : detailErr ? (
+          <ErrorState className="min-h-0 p-2!" description={detailErr} title="Détail illisible pour l’instant.">
+            <Button onClick={() => setReread((n) => n + 1)}>Réessayer</Button>
+          </ErrorState>
+        ) : <div aria-busy="true" className="grid gap-2">{[0, 1, 2].map((i) => <Skeleton className="h-8" key={i} />)}</div>}
+    </DecisionCard>
+  );
+
+  useEffect(() => { // Accueil : la demande lue reste devant quand une plus récente arrive
+    if (stack && currentKey && selected !== currentKey) setSelected(currentKey);
+  }, [stack, currentKey, selected]);
+
+  if (stack) {
+    // Accueil v3 : la demande courante devant, les autres en tranche derrière elle.
+    const pile = current ? [current, ...visible.filter((i) => i !== current)] : [];
+    return (
+      <section aria-busy={items === null || undefined} aria-labelledby="v3-wait-h" className="flex max-w-[720px] min-w-0 flex-col gap-2" data-slot="waiting">
+        <h2 className="m-0! text-section font-semibold text-ink-1" id="v3-wait-h">Vous attendent</h2>
+        {err ? (
+          <ErrorState className="min-h-0" description={err} title="Les demandes ne se lisent pas pour l’instant.">
+            <Button onClick={() => void load()}>Réessayer</Button>
+          </ErrorState>
+        ) : items === null ? <Skeleton className="h-28 rounded-lg" /> : null}
+        {decidedLines}
+        {/* Plus rien en attente : le bouton du haut le dit (« Rien ne vous attend »). */}
+        {pile.length > 0 && <CardStack getKey={(i) => i.key} items={pile} surfaceClassName={DECISION_SURFACE}>{(i) => (i.key === currentKey ? decisionCard : null)}</CardStack>}
+      </section>
+    );
+  }
+
+  if (v3) {
+    const filters = [{ id: "all", label: `Tout ${counts.all}` }, { id: "actions", label: `Actions ${counts.actions}` },
+      { id: "questions", label: `Questions ${counts.questions}` }] as const;
+    // « Pris en charge par vous » en lignes v3 (titre de groupe en minuscules, action « C'est fait »).
+    const takenList = (taken.length > 0 || takenErr) && (
+      <section aria-labelledby="v3-taken-h" className="flex w-full flex-col gap-1 pt-3!">
+        <h2 className="m-0! px-2! text-meta font-medium text-ink-3" id="v3-taken-h">pris en charge par vous</h2>
+        {takenErr && <p className="m-0! px-2! text-meta text-danger" role="alert">{takenErr}</p>}
+        <ul className="m-0! flex list-none flex-col p-0!">
+          {taken.map((t) => (
+            <li className="grid h-11 grid-cols-[minmax(0,1fr)_auto] items-center gap-x-2 px-2! text-left" data-slot="taken-row" key={t.id}>
+              <span className="flex min-w-0 flex-col">
+                <span className="truncate text-ui font-medium text-ink-1">{t.title}</span>
+                <span className="truncate text-meta text-ink-3">{takenLine(t, now)}</span>
+              </span>
+              <Button loading={doing === t.id} onClick={() => void markDone(t.id)} size="sm"><Check aria-hidden="true" />C’est fait</Button>
+            </li>
+          ))}
+        </ul>
+      </section>
+    );
+    return (
+      <div className="grid h-full min-h-0 grid-cols-[360px_minmax(0,1fr)] bg-bg text-ui text-ink-1 max-[900px]:grid-cols-1" data-slot="a-valider">
+        <h1 className="sr-only">À valider</h1>
+        {items !== null && items.length === 0 && !err ? (
+          // SYSTEME v3 §1.6 ; une erreur prime : jamais de fausse absence de demandes.
+          <div className="col-span-full mx-auto flex w-full max-w-[720px] flex-col gap-2 px-6! py-10!">
+            {decidedLines}
+            <EmptyState description="Les demandes des IA arrivent ici, et sur Telegram si vous l’avez activé." title="Rien à valider.">
+              <Button onClick={() => onOpen({ nav: "settings" })}>Régler les notifications</Button>
+            </EmptyState>
+            {takenList}
+          </div>
+        ) : (
+          <>
+            <div aria-busy={items === null || undefined} className={cn("flex min-h-0 flex-col gap-2 overflow-auto border-r border-line p-3!", open && "max-[900px]:hidden")}>
+              <SegmentedControl aria-label="Filtrer les demandes" onChange={pick} options={filters} value={tab} />
+              {err && (
+                <ErrorState className="min-h-0" description={err} title="Les demandes ne se lisent pas pour l’instant.">
+                  <Button onClick={() => void load()}>Réessayer</Button>
+                </ErrorState>
+              )}
+              {missing.length > 0 && <p className="m-0! text-meta text-danger" role="alert">Liste complète, mais détail indisponible pour l’instant : {missing.join(", ")}.</p>}
+              {items === null ? (err ? [] : [0, 1, 2]).map((i) => <Skeleton className="h-11 rounded-md" key={i} />)
+                : visible.length === 0 ? (
+                  <EmptyState className="min-h-0" title={tab === "questions" ? "Aucune question en attente." : "Aucune action en attente."}>
+                    <Button onClick={() => pick("all")}>Tout voir</Button>
+                  </EmptyState>
+                ) : (
+                  <ul aria-label="Demandes à valider" className="m-0! flex list-none flex-col p-0!" id="v2av-list">
+                    {visible.map((it) => {
+                      const st = rowState(it.kind, it.state === "to_renew");
+                      return (
+                        <li key={it.key}>
+                          <button aria-current={it.key === currentKey ? "true" : undefined} data-slot="list-row" type="button"
+                            className="grid h-11 w-full grid-cols-[24px_minmax(0,1fr)_auto] items-center gap-x-2 rounded-md px-2! text-left font-ui! outline-none hover:bg-fill-hover focus-visible:shadow-(--focus) aria-[current=true]:bg-fill-active"
+                            onClick={() => {
+                              if (it.key === currentKey) setTimeout(() => card.current?.focus()); // même demande : la carte reprend le focus
+                              else { stick.current = null; focusCard.current = true; }
+                              setSelected(it.key); setOpen(true);
+                            }}>
+                            <span className="grid place-items-center"><StatusDot status={st.dot} /></span>
+                            <span className="flex min-w-0 flex-col">
+                              <span className="truncate text-ui font-medium text-ink-1">{it.title}</span>
+                              <span className="truncate text-meta text-ink-3">{rowMeta(it)}</span>
+                            </span>
+                            <span className="flex flex-col items-end text-micro text-ink-3">
+                              <span className={cn(st.dot === "paused" && "text-warn")}>{st.label}</span>
+                              <time dateTime={it.at}>{shortAge(it.at, now)}</time>
+                            </span>
+                          </button>
+                        </li>
+                      );
+                    })}
+                  </ul>
+                )}
+              {more > 0 && <p className="m-0! p-2! text-meta text-ink-3">{more} demande{more > 1 ? "s" : ""} plus ancienne{more > 1 ? "s" : ""} non affichée{more > 1 ? "s" : ""}.</p>}
+              {takenList}
+            </div>
+            <section aria-labelledby="v2av-h" className={cn("min-h-0 overflow-auto px-6! py-6! max-[900px]:px-4!", !open && "max-[900px]:hidden")}>
+              <div className="mx-auto flex max-w-[720px] flex-col gap-2">
+                <Button className="self-start min-[901px]:hidden" onClick={() => setOpen(false)} size="sm" variant="quiet"><ChevronLeft aria-hidden="true" />À valider</Button>
+                {decidedLines}
+                {decisionCard}
+                {items === null && !err && <div aria-busy="true" className="grid gap-2"><Skeleton className="h-6 w-2/3" />{[0, 1, 2].map((i) => <Skeleton className="h-8" key={i} />)}</div>}
+              </div>
+            </section>
+          </>
+        )}
+      </div>
+    );
+  }
 
   return (
     <div className="v2av" data-open={open}>
@@ -741,7 +997,7 @@ export function AValiderV2({ onOpen }: AValiderV2Props): React.ReactElement {
                 {visible.map((it) => (
                   <li key={it.key}>
                     <button type="button" className="v2av-row" aria-current={current !== null && it.key === current.key ? "true" : undefined}
-                      onClick={() => { if (it.key !== currentKey) stick.current = null; setSelected(it.key); setOpen(true); }}>
+                      onClick={() => { if (it.key !== currentKey) stick.current = null; focusCard.current = true; setSelected(it.key); setOpen(true); }}>
                       <b>{it.title}</b>
                       <span className="v2av-row__sum">{it.summary}</span>
                       <span className="v2av-row__foot">

@@ -82,6 +82,48 @@ Budget : eval cost-stop $10, Spheron $0.88/h, H24 ≥60M tokens/mois 30j.
 
 ## 7. JOURNAL
 
+### 2026-10-15 soir — Interface v3 : primitives, partie C (vague 1.2c du plan v3)
+Quoi : toasts (`lib/toasts.ts` + `ui/toaster.tsx` : en bas à droite information et réussite 4 s avec « Annuler », en haut au centre erreur et action requise jusqu'à fermeture, trois visibles + « +N », posés au-dessus de la zone de saisie que l'écran publie en `--v3-saisie-h`) ; Skeleton (après 150 ms, pulsation 1,2 s), EmptyState, ErrorState (cause, reprises, détails repliés). Échantillons sur `/?echantillons` (avec une zone de saisie témoin), E2E `ui_v3_primitives_c` au bureau et au téléphone. Rien n'est monté dans l'application avant la coquille 1.3.
+Pourquoi : chaque état a son écran (règle 11) et les retours immédiats du §1.5, avec une seule primitive par besoin.
+### 2026-10-15 nuit — Interface v3 : À valider (vague 1.7 du plan v3)
+Quoi : sous `.v3`, liste de lignes de 44 px (pastille, titre, méta, état, âge), filtres Tout / Actions / Questions en contrôle segmenté, `J`/`K` et `↑`/`↓` d'une demande à l'autre (la carte de décision prend le focus : `Entrée` décide), détail ≤ 720 px avec la carte de 1.6, « à renouveler » distinct de « prête à approuver » (champ `state` de `/api/day`, #271 ; plan à renouveler : bouton « Renouveler »), squelette au chargement, état vide « Rien à valider. » avec « Régler les notifications ». v3 éteinte : rien ne change.
+Pourquoi : SYSTEME v3 §1.3, §1.6, §1.7, §5.10.
+
+### 2026-10-15 nuit — Interface v3 : carte de décision unique (vague 1.6 du plan v3)
+Quoi : `ui/decision-card.tsx` (titre métier, détail, réponses `1` `2` `3`, `Refuser`, `Approuver ↵`, ligne repliée « Approuvé à 16 h 20 ») et `ui/card-stack.tsx` (pile reprise de Hermes Desktop, MIT, d923a5eb, sans le glissé) ; sous `.v3` : À valider (même logique de décision, rendue dans la carte ; les routes renvoient en plus la route d’arrêt quand « Annuler » est possible), Accueil « Vous attendent » (le même composant en pile), question du fil. « Annuler » 5 s seulement si la réponse d'accord dit `cancellable: true` (contrat #286) ; il appelle la route d'arrêt existante. v3 éteinte : rien ne change.
+Pourquoi : SYSTEME v3 §1.2 « Valider = 1 clic ou Entrée, sur place », §5.12.
+
+### 2026-10-15 soir — Interface v3 : primitives, partie B (vague 1.2b du plan v3)
+Quoi : `src/web/components/ui/` — DropdownMenu et Popover (une apparence commune, `menu.ts`), infobulle `Tip` (200 ms, au focus clavier seulement, branchée dans IconButton), Dialog, `confirm()` (`lib/confirm.ts`, zustand) et son hôte unique ConfirmHost (focus sur l'action, Entrée confirme, Échap annule, attente puis « fait », échec affiché dialogue ouvert). Toasts reportés en 1.2c pour tenir 600 lignes. Échantillons sur `/?echantillons`, E2E `ui_v3_primitives_b`. Rien n'est encore monté dans l'application (coquille 1.3).
+Pourquoi : une primitive par surcouche avant de refaire les écrans (règles 3 et 12, §5.14-5.19).
+
+### 2026-10-15 soir — Interface v3 : primitives, partie A (vague 1.2a du plan v3)
+Quoi : `src/web/components/ui/` — Button (5 variantes, 28/32/40 px, chargement à largeur constante), IconButton (`aria-label` obligatoire, point d'accroche de l'infobulle 1.2b), champs Input/Textarea (forme commune, erreur sous le champ), SegmentedControl (groupe radio, flèches), Badge, StatusDot (5 états), Kbd ; `src/web/lib/cn.ts` ; page interne `/?echantillons` (clair/sombre) mesurée par `ui_v3_primitives.e2e`. Code repris de Hermes Desktop (MIT, d923a5eb) et adapté ; bloc ajouté à THIRD_PARTY_NOTICES.md. Dépendances : radix-ui, class-variance-authority, tailwind-merge, clsx. Laissés pour tenir 600 lignes : Skeleton, EmptyState, ErrorState.
+Pourquoi : une primitive par besoin (règle 12) avant de refaire les écrans. Constat : `* { padding: 0 }` et `button { font: inherit }` de `styles.css` sont hors couche et écrasent les utilitaires Tailwind ; les primitives forcent padding et police (`!`), à régler à la source plus tard.
+
+### 2026-10-15 soir — Interface v3 : jetons (vague 1.1 du plan v3)
+Quoi : `src/web/styles/tokens.css` (couleurs clair/sombre, `--on-accent`, typographie, rayons, ombres, mouvement, échelle z, exposés à Tailwind par `@theme`) ; réglage `ui.v3.enabled` (essentiel, suppose `ui.v2.enabled`, réversible) qui pose `v3` et `data-theme` sur `<html>` pour que les surcouches en portail lisent les mêmes jetons ; anciens noms v2 redirigés vers les jetons v3. Tests de contraste WCAG des encres depuis le fichier de jetons.
+Pourquoi : fondation de la v3 (« une encre, quatre rayons, deux ombres ») sans rien changer quand le réglage est éteint.
+
+### 2026-10-15 soir — Interface v2 : défauts ponctuels (vague 0.5 du plan v3)
+Quoi : ⌘K depuis l'Accueil ouvre vraiment la discussion choisie (elle était sélectionnée, l'écran restait sur l'Accueil) ; plus de lueur indigo sur les interrupteurs allumés des Réglages (règle de l'ancien thème qui fuyait). « Sans IA identifiée » qui passe à la ligne après chaque mot : correctif dans Le bureau, laissé à la session 7 (Bureau 3).
+Pourquoi : écarts relevés par l'étude Hermes (ECARTS_BOBY, captures 15 et 30).
+
+### 2026-10-15 soir — Discuter v2 : erreurs visibles (vague 0.4 du plan v3)
+Quoi : une réponse en erreur devient une carte distincte (« Claude n'a pas pu répondre », la cause en une phrase, le détail technique replié) avec « Relancer » et « Demander à une autre IA » (sans l'IA qui a échoué) ; une réponse interrompue par vous reste une réponse. Messages serveur traduits : pause automatique d'une IA (« nouvel essai possible dans 30 s » au lieu de « cooldown auto… retry »), échec de tour (sans « Error: »), limite de débit (« Trop de demandes d'affilée »).
+Pourquoi : une erreur ressemblait à une réponse (P0 de l'étude LibreChat, capture B23). Empilée sur 0.3.
+Critique design : carte sur les jetons (`--danger-tint`, bord `--border-strong`, cause 13 px, titre 13 px / 500, marges sur la base 4) ; pause dite en clair (« Claude est en pause : limite de demandes atteinte », « jusqu'à 16 h 53 »), le code brut seulement en « Détail technique » ; échec de tour : « Le tour n'a pas pu aboutir », la cause technique dans l'événement (`detail`) et le journal d'activité, plus dans l'alerte.
+
+### 2026-10-15 soir — Discuter v2 : Relancer et Corriger la demande (vague 0.3 du plan v3)
+Quoi : `POST /api/conversations/:id/fork` accepte `before: true` (copie jusqu'au message exclu ; booléen exigé). Barre d'actions : « Relancer » (variante coupée avant la demande, même demande renvoyée), « Relancer avec… » (une autre IA seule, ou le débat de l'équipe choisie), « Corriger la demande » (variante + texte pré-rempli, rien d'envoyé). Une relance qui demanderait une confirmation de coût attend dans la zone de saisie.
+Pourquoi : impossible auparavant (la bifurcation copiait le message visé inclus). Empilée sur 0.2.
+Critique design : le menu « Relancer avec… » se ferme quand le focus le quitte et Échap le ferme où qu'il soit pressé ; menu vide focalisable (« Aucune IA disponible. ») ; chaque choix dit son coût estimé (« Claude seul · environ 0,01 $ ») ; chevron 28 × 28 avec infobulle et état ouvert ; focus clavier des entrées en `--row-active`. Plantage après Échap vu en capture : `reloadConnectors` posait `undefined` quand `/api/connectors` répondait sans liste (429 de la limite de requêtes du labo) ; il lève désormais sans toucher l'état (préexistant, couvert par l'E2E clavier).
+
+### 2026-10-15 soir — Discuter v2 : barre d'actions des messages (vague 0.2 du plan v3)
+Quoi : sous chaque réponse, une barre « Copier » (le Markdown de la réponse) et « Repartir d'ici » ; une seule barre sous la synthèse du conseil (« Repartir d'ici » y apparaissait six fois, sous la demande, la note et chaque avis) ; révélée au survol et au focus, toujours visible sur le dernier tour et au tactile (44 px) ; hauteur réservée pendant l'écriture.
+Pourquoi : aucune action sur une réponse (P0 de l'étude LibreChat). Empilée sur la PR 0.1.
+Critique design : une réponse arrêtée ou en échec garde Copier et Repartir d'ici (seule l'écriture réserve la place) ; « Copie impossible » si le presse-papiers refuse ; taille 28 px en variante `.v2-quiet--sm` (icônes 16 px) ; courbe du jeton ; au conseil, la barre suit la ligne de verdict.
+
 ### 2026-10-15 — Bureau v3, PR 4 : moteur de la scène (calques, cache, cadence)
 Quoi : fond immobile pré-rendu, dessins mis en cache, boucle unique à 30 images/s en marche, 12 pour la micro-vie, 0 au repos, onglet caché, en pause ou en mouvement réduit ; échelle entière à DPR ≥ 2, suivie même boucle arrêtée. Rendu identique octet pour octet à DPR 1 (22 images du canvas). Appels de dessin par image ≈ 4 230 → 36 sur le labo.
 Pourquoi : plan Bureau v3 §9 ligne 4 et §10 ; prérequis des PR personnages, marche, décor et lumière. Branche `feat/bureau-v3-moteur-20261015`.
@@ -5704,3 +5746,27 @@ Bibi répond oui aux 11 questions de la spec 020 « IA embarquée » (llama.cpp 
 - Branche `feat/v3-proprietaire-missions-20261015`. Avant : `engine_runs` n'avait pas de propriétaire ; toute lecture ou action sur une mission était ouverte à tout appelant. Pourquoi : prérequis pour vendre boby à plusieurs utilisateurs (plan v3, question 13).
 - Colonne `engine_runs.user_id` (`NOT NULL DEFAULT 'bibi'`, migration idempotente) renseignée à la création par l'identité `x-boby-user` (comme `agentic_runs`/`workflows`) ; anciennes missions attribuées à l'auteur de leur confirmation de plan s'il y en a une (ancien filtre d'À valider), sinon à « bibi » (ni conversation ni projet n'ont de propriétaire).
 - Filtre : listes `GET /api/engine/runs` (conversation, `scope=active`), lecture, `approve-plan`, `stop`, `retry-workspace`, `recover-plan-new-project`, `run_id` de `workspace-stash`, À valider / fiche de `/api/day`, dernière mission et coût des missions de `/api/projects/lifecycle/:id`. Mission d'autrui : 404 (fiche comprise, qui répondait 403). Restent hors filtre : diffusion WebSocket (sessions sans identité), runs agentiques enfants créés au nom de « bibi ».
+
+## Session 16-octobre : coquille v3, partie A (vague 1.3a, PR #312)
+
+- Branche `feat/ui-v3-coquille-20261015`. Sous `ui.v3.enabled` : cinq espaces sans sous-listes (onglets en tête des espaces à plusieurs écrans), liste des discussions sur tous les écrans avec recherche filtrante (⌘⇧F), bascule Simple / Expert (réglage `ui.expert.enabled`, terminal masqué sans être démonté en Simple). Pourquoi : SYSTEME v3 §1.1 et §4 ; spec 030.
+
+## Session 16-octobre : coquille v3, partie B (vague 1.3b, PR #313)
+
+- Branche `feat/ui-v3-coquille-b-20261015`. Arrêt d'urgence dans le menu du pied, la palette et ⌘⇧. (confirm()), bandeau seulement quand il est actif ; barres de 48 et 24 px ; panneau système en Expert. Pourquoi : SYSTEME v3 §1.1 (l'arrêt quitte la barre du haut).
+
+## Session 16-octobre : le conseil en langage clair (vague 1.5, PR #314)
+
+- Branche `feat/ui-v3-conseil-20261015`. La lecture du 1er tour d'un débat et les tours se disent en clair (plus de « Consensus du council — UNANIME »), synthèse en Newsreader et avis en Hanken sous .v3, fondu au-dessus du composer, coût seul en mode Simple. Pourquoi : LibreChat 7 + Hermes 14 du plan v3.
+
+## Session 16-octobre : composer unique et création au premier envoi (vague 1.4a, PR #315)
+
+- Branche `feat/ui-v3-composer-20261015`. Nouvelle demande sans création, discussion créée au premier envoi et titrée par la demande, même composer à l'Accueil et dans le fil, brouillon gardé ; garde-fous contre les créations concurrentes et les envois dans une discussion qui n'est plus à l'écran. Pourquoi : Hermes 13 + LibreChat 10 du plan v3 (« rien n'est créé avant le premier envoi »).
+
+## Session 16-octobre : historique vivant (vague 1.4c, PR #316)
+
+- Branche `feat/ui-v3-historique-20261015`. « En cours · N » et « Terminées, non lues · N » en tête de la liste des discussions (partition reprise de LibreChat running.ts, MIT) ; correctif préexistant : le fil ouvert ne reçoit plus les messages d'une autre discussion. Pourquoi : LibreChat 12 du plan v3.
+
+## Session 16-octobre : sélecteur d'IA et équipes (vague 1.4b, PR #317)
+
+- Branche `feat/ui-v3-equipes-20261015`. Récapitulatif « mode · IA · coût » du composer, sélecteur d'IA à recherche (⌘⇧M), équipes enregistrées dans le navigateur appliquées en deux gestes. Pourquoi : SYSTEME v3 §1.2 (changer d'équipe en deux gestes), §5.15.

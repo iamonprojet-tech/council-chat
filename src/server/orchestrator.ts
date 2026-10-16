@@ -11,7 +11,7 @@ import {
   updateMessage,
   type Message,
 } from "./db.ts";
-import { deriveConversationTitle } from "./conversation_title.ts";
+import { VARIANT_SUFFIX, deriveConversationTitle } from "./conversation_title.ts";
 import { log } from "./logger.ts";
 import type { Emit, SendCommand } from "./protocol.ts";
 import { canCall, getBreakerState, recordFailure, recordSuccess, releaseProbeInFlight } from "./health/circuit_breaker.ts";
@@ -26,7 +26,7 @@ import {
   markConnectorInferenceSuccess,
   setCooldown,
 } from "./connectors/registry.ts";
-import { explainConnectorError } from "./connectors/user_messages.ts";
+import { explainConnectorError, pauseDetectedNote, pausedUntilNote } from "./connectors/user_messages.ts";
 import {
   CooldownError,
   type AskRequest,
@@ -215,7 +215,7 @@ async function runConnector(
   // Connecteur Tier 2 déjà en cooldown : on n'essaie même pas.
   const cd = getCooldown(c.id);
   if (cd > 0) {
-    const note = `⚠️ ${c.displayName} en cooldown jusqu'à ${new Date(cd).toLocaleTimeString("fr-FR")}.`;
+    const note = `⚠️ ${pausedUntilNote(c.displayName, cd)}`;
     updateMessage(msg.id, { content: note, status: "cooldown" });
     emit({ type: "message.chunk", messageId: msg.id, delta: note });
     emit({ type: "message.done", messageId: msg.id, status: "cooldown" });
@@ -228,7 +228,7 @@ async function runConnector(
   if (!canCall(c.id)) {
     const breakerState = getBreakerState(c.id);
     const sec = Math.ceil(breakerState.cooldownRemainingMs / 1000);
-    const note = `⏸️ ${c.displayName} en cooldown auto (${breakerState.consecutiveFailures} échecs consécutifs, retry dans ${sec}s)`;
+    const note = `⏸️ ${c.displayName} est en pause après ${breakerState.consecutiveFailures} échecs consécutifs : nouvel essai possible dans ${sec} s.`;
     updateMessage(msg.id, {
       content: note,
       status: "error",
@@ -273,7 +273,8 @@ async function runConnector(
       messageId: msg.id,
       delta: content.trim().length > 0 ? `\n\n${marker}` : marker,
     });
-    emit({ type: "message.done", messageId: msg.id, status: "error", thinking: thinking || null });
+    // `meta` : l'interface distingue tout de suite une réponse interrompue d'un échec.
+    emit({ type: "message.done", messageId: msg.id, status: "error", thinking: thinking || null, meta });
     releaseProbeInFlight(c.id);
     log("orchestrator", { connector: c.id, round, status: "user_aborted", chars: content.length });
     return {
@@ -481,9 +482,7 @@ async function runConnector(
     if (err instanceof CooldownError) {
       markConnectorInferenceFailure(c, err);
       setCooldown(err.connectorId, err.cooldownUntil);
-      const note =
-        `⚠️ ${c.displayName} : ${err.reason} détecté. Connecteur basculé en ` +
-        `cooldown — aucune nouvelle tentative automatique.`;
+      const note = `⚠️ ${pauseDetectedNote(c.displayName, err.reason)}`;
       updateMessage(msg.id, { content: note, status: "cooldown" });
       emit({ type: "message.chunk", messageId: msg.id, delta: note });
       emit({ type: "message.done", messageId: msg.id, status: "cooldown" });
@@ -512,7 +511,8 @@ async function runConnector(
     const emsg = `⚠️ ${err instanceof ConnectorAdmissionError ? `Erreur ${c.displayName} : ${raw}` : explainConnectorError(c, err)}`;
     updateMessage(msg.id, { content: emsg, status: "error" });
     emit({ type: "message.chunk", messageId: msg.id, delta: emsg });
-    emit({ type: "message.done", messageId: msg.id, status: "error" });
+    // `content` : un flux partiel déjà diffusé est remplacé, comme en base.
+    emit({ type: "message.done", messageId: msg.id, status: "error", content: emsg });
     log("error", { connector: c.id, error: `⚠️ Erreur ${c.displayName} : ${raw}` });
     return { ...msg, content: emsg, status: "error" };
   }
@@ -606,6 +606,9 @@ export async function runTurn(input: SendCommand, emit: Emit, signal?: AbortSign
   return runWithSkillInvocations(input.text, () => runTurnInner(input, emit, signal));
 }
 
+/** Plafond total de prises de parole d'une discussion : 3 par défaut, entre 1 et 10. */
+const discussionCap = (maxRounds: number | undefined): number => Math.max(1, Math.min(maxRounds ?? 3, 10));
+
 async function runTurnInner(input: SendCommand, emit: Emit, signal?: AbortSignal): Promise<void> {
   const { conversationId, mode, text } = input;
   try {
@@ -678,6 +681,10 @@ async function runTurnInner(input: SendCommand, emit: Emit, signal?: AbortSignal
       participant_ids: normalizeParticipantIds(input.participantIds),
     };
     if (input.judgeId) userMeta.judge_id = input.judgeId;
+    // Relancer rejoue le tour tel qu'il a été demandé, même si le mode a changé depuis.
+    userMeta.mode = mode;
+    // Le plafond effectif, même quand la commande l'omet (reprise, ancien client) : la relance rejoue le même tour.
+    if (mode === "discussion") userMeta.max_rounds = discussionCap(input.maxRounds);
     const userMsg = insertMessage({
       conversation_id: conversationId,
       role: "user",
@@ -693,7 +700,7 @@ async function runTurnInner(input: SendCommand, emit: Emit, signal?: AbortSignal
     // Titre dérivé du premier message : sans ça, toutes les conversations
     // héritaient du gabarit `Conseil HH:MM — <projet>` et étaient
     // indiscernables dans la sidebar (audit UI 2026-08-10, P1 #10).
-    if (isFirstUserTurn) {
+    if (isFirstUserTurn && !conv.title.endsWith(VARIANT_SUFFIX)) {
       const derived = deriveConversationTitle(text);
       if (derived && derived !== conv.title) {
         updateConversation(conversationId, { title: derived });
@@ -918,7 +925,8 @@ async function runTurnInner(input: SendCommand, emit: Emit, signal?: AbortSignal
   } catch (err) {
     if (!signal?.aborted) {
       log("error", { scope: "runTurn", error: String(err) });
-      emit({ type: "error", message: `Échec du tour : ${String(err)}` });
+      // La phrase reste en clair ; la cause technique va au journal d'activité, pas dans l'alerte.
+      emit({ type: "error", message: "Le tour n'a pas pu aboutir. Réessayez dans un instant.", detail: err instanceof Error ? err.message : String(err) });
     }
     emit({ type: "turn.complete", conversationId });
   }
@@ -1122,7 +1130,7 @@ export async function runDiscussion(
     .map((p) => `@${p.id} (${p.displayName})`)
     .join(", ");
 
-  const max = Math.max(1, Math.min(maxRounds ?? 3, 10));
+  const max = discussionCap(maxRounds);
   const maxTotalMessages = max;
   let messagesSpoken = 0;
   let consecutivePasses = 0;

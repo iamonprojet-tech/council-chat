@@ -26,6 +26,8 @@ interface Props {
   onExecuteCommand: (cmd: string, args?: string) => Promise<void> | void;
   onToggleRightPanel: () => void;
   onToggleSettings: () => void;
+  /** Interface v3 : « Tout arrêter » (arrêt d'urgence, avec confirmation). */
+  onHaltAll?: () => void;
 }
 
 type ItemKind = "conversation" | "project" | "mode" | "command";
@@ -104,6 +106,7 @@ export function CommandPalette(props: Props): ReactElement | null {
     onSwitchMode,
     onExecuteCommand,
     onToggleSettings,
+    onHaltAll,
   } = props;
 
   const [query, setQuery] = useState("");
@@ -210,6 +213,11 @@ export function CommandPalette(props: Props): ReactElement | null {
         },
       }));
 
+    // Pas attendu : la palette se ferme, la confirmation reste ouverte au-dessus de l'écran.
+    if (onHaltAll && matches(query, "Tout arrêter")) {
+      cmdItems.push({ id: "cmd:halt", kind: "command", icon: "■", label: "Tout arrêter", hint: "⌘⇧. · avec confirmation", run: () => { onHaltAll(); } });
+    }
+
     const out: Section[] = [];
     if (convoItems.length > 0) out.push({ title: "Conversations", items: convoItems });
     if (projItems.length > 0) out.push({ title: "Projets", items: projItems });
@@ -226,6 +234,7 @@ export function CommandPalette(props: Props): ReactElement | null {
     onSwitchMode,
     onExecuteCommand,
     onToggleSettings,
+    onHaltAll,
   ]);
 
   // Liste plate des items pour navigation clavier.

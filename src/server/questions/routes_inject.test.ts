@@ -183,7 +183,7 @@ describe("POST /api/questions/:id/answer avec ask_human.auto_resume", () => {
       const posted = listMessages(conv.id).filter((m) => m.meta.question_id === id);
       assert.equal(posted.length, 1, "un seul message par question, posé par le tour");
       assert.equal(posted[0]!.role, "user");
-      assert.deepEqual(posted[0]!.meta, { question_id: id, participant_ids: ["mock"], judge_id: "mock" },
+      assert.deepEqual(posted[0]!.meta, { question_id: id, participant_ids: ["mock"], judge_id: "mock", mode: "agentique" },
         "le tour relancé enregistre à son tour ses participants");
       assert.equal(auditCount("question.resume_fallback", id), 0);
     } finally {

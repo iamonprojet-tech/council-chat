@@ -21,6 +21,7 @@ import {
   type SkillMenuSkill,
 } from "../lib/skills_menu.ts";
 import { AppDialog } from "./AppDialog.tsx";
+import { draftStoreKey, loadDraft, saveDraft } from "../lib/draft_store.ts";
 import { ComposerV2, type ComposerV2Variant } from "./claude/ComposerV2.tsx";
 
 export interface ComposerSendBinding {
@@ -41,8 +42,11 @@ interface Props {
   onSelectAllStrict: () => void;
   /** Preset de salon partagé Claude · Codex · Kimi. */
   onSelectCoreCouncil: () => void;
+  /** v3 : appliquer une équipe enregistrée (sélecteur d'IA). */
+  onSetTeam?: (ids: string[]) => void;
   onJudge: (id: string) => void;
-  onSend: (text: string, binding?: ComposerSendBinding) => void;
+  /** Une promesse (v3, nouvelle demande) : le texte ne s'efface qu'une fois la discussion créée, et rien ne part en double. */
+  onSend: (text: string, binding?: ComposerSendBinding) => void | Promise<boolean>;
   onMaxRounds: (n: number) => void;
   onStop: () => void;
   onSetContext?: (path: string) => Promise<void>;
@@ -65,6 +69,13 @@ interface Props {
   projectTargetName?: string | null;
   projectTargetId?: string | null;
   conversationId?: string | null;
+  /**
+   * v3 : brouillon gardé au rechargement, par discussion (`null` : nouvelle
+   * demande pas encore envoyée). Absent : rien n'est gardé.
+   */
+  draftKey?: string | null;
+  /** Envoi suspendu (v3 : une nouvelle demande part encore) ; la saisie reste libre. */
+  holdSend?: boolean;
   /** Interface v2 : zone de saisie de la maquette, réglages dans « Réglages avancés ». */
   v2?: ComposerV2Variant;
   /** Interface v2 : le mode de session se choisit dans les réglages avancés. */
@@ -167,6 +178,24 @@ export function Composer(props: Props): React.ReactElement {
     return () => cancelAnimationFrame(raf);
   }, [focusSignal]);
 
+  // Brouillon relu à l'ouverture de la discussion, écrit à chaque frappe, effacé à l'envoi.
+  // Le texte est écrit sous la clé de la discussion à laquelle il appartient (`textKey`) :
+  // changer de discussion relit d'abord son brouillon, sans y recopier l'ancien.
+  const keep = props.draftKey !== undefined;
+  const storeKey = draftStoreKey(props.draftKey ?? null);
+  const textKey = useRef<string | null>(null);
+  const textNow = useRef(text);
+  textNow.current = text;
+  useEffect(() => {
+    if (!keep) return;
+    textKey.current = storeKey;
+    const stored = loadDraft(storeKey);
+    setText(stored);
+  }, [keep, storeKey]);
+  useEffect(() => {
+    if (textKey.current) saveDraft(textKey.current, text);
+  }, [text]);
+
   const { draft, onDraftUsed } = props;
   useEffect(() => {
     if (!draft || !onDraftUsed) return;
@@ -265,7 +294,22 @@ export function Composer(props: Props): React.ReactElement {
     }
   };
 
+  // Envoi qui crée la discussion (promesse) : bloqué jusqu'à la réponse ; en échec, la demande reste
+  // dans la zone ; réussi, elle n'est effacée que si vous ne l'avez pas modifiée entre-temps.
+  const [creating, setCreating] = useState(false);
+  const deliver = (t: string, binding?: ComposerSendBinding): void => {
+    // Le texte tel qu'il était dans la zone (avant `trim`) : effacé seulement s'il n'a pas changé depuis.
+    const raw = textNow.current;
+    const sent = props.onSend(t, binding);
+    if (!(sent instanceof Promise)) {
+      setText("");
+      return;
+    }
+    setCreating(true);
+    void sent.then((ok) => { if (ok) setText((cur) => (cur === raw ? "" : cur)); }, () => undefined).finally(() => setCreating(false));
+  };
   const send = (): void => {
+    if (creating || props.holdSend) return;
     // Spec 004 (finding Codex P2) : pas d'envoi pendant la dictée, sinon la fin
     // de phrase arriverait dans le brouillon suivant. Entrée arrête l'écoute ;
     // Bibi relit le texte complet puis envoie.
@@ -317,8 +361,7 @@ export function Composer(props: Props): React.ReactElement {
       return;
     }
 
-    props.onSend(t);
-    setText("");
+    deliver(t);
   };
 
   const handleKeyDown = (e: React.KeyboardEvent<HTMLTextAreaElement>) => {
@@ -506,7 +549,10 @@ export function Composer(props: Props): React.ReactElement {
       ref={textareaRef}
       className="composer__input"
       aria-label="Message au conseil"
-      placeholder={props.v2 === "start"
+      // v3 (brouillon tenu, `draftKey`) : la demande en langue métier ; l'indice « / » est à droite, à part.
+      placeholder={props.draftKey !== undefined && props.v2 === "start"
+        ? "Décrivez le résultat voulu"
+        : props.v2 === "start"
         ? "Décrivez le résultat voulu (/ commandes, @ une IA, $ une skill)"
         : props.v2 === "reply"
           ? "Répondre ou préciser la demande"
@@ -516,7 +562,7 @@ export function Composer(props: Props): React.ReactElement {
       onKeyDown={handleKeyDown}
     />
   );
-  const sendDisabled = listening || busy || !text.trim() || (selected.length === 0 && !text.trim().startsWith("/"));
+  const sendDisabled = listening || busy || creating || props.holdSend === true || !text.trim() || (selected.length === 0 && !text.trim().startsWith("/"));
   const stopButton = busy && (
     <button
       className="btn btn--danger"
@@ -551,8 +597,7 @@ export function Composer(props: Props): React.ReactElement {
       onConfirm={() => {
         const pending = pendingCostSend;
         if (!pending) return;
-        props.onSend(pending.text, pending.binding);
-        setText("");
+        deliver(pending.text, pending.binding);
         setPendingCostSend(null);
       }}
     />
@@ -573,6 +618,8 @@ export function Composer(props: Props): React.ReactElement {
         stopping={stopping}
         onStop={() => { setStopping(true); props.onStop(); }}
         sendDisabled={sendDisabled}
+        sending={creating || props.holdSend === true}
+        hint={props.draftKey !== undefined && props.v2 === "start" && !text ? "/ pour les commandes" : null}
         onSend={send}
         dictation={dictationSupported ? { listening, onToggle: toggleDictation } : null}
         onAttach={props.onSetContext && props.conversationId ? props.onSetContext : null}
@@ -587,6 +634,7 @@ export function Composer(props: Props): React.ReactElement {
         onToggle={props.onToggle}
         onSelectAll={props.onSelectAll}
         onSelectCoreCouncil={props.onSelectCoreCouncil}
+        onSetTeam={props.onSetTeam}
       />
     );
   }

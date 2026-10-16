@@ -24,6 +24,8 @@ import {
 } from "../lib/dashboard.ts";
 import { canStop, loadTaskDetail, type TaskDetail } from "../lib/dashboard_detail.ts";
 import { previewAsk, type AskSettings } from "../lib/home_ask.ts";
+import { AValiderV2 } from "./claude/AValiderV2.tsx";
+import { useV3 } from "./claude/useV3.ts";
 
 export type HomeEvent = Extract<ServerEvent, { type: "engine.phase" } | { type: "quota.update" }>;
 
@@ -158,6 +160,9 @@ export interface HomeDashboardProps {
 
 export function HomeDashboard(props: HomeDashboardProps): React.ReactElement {
   const { data, pending, reload } = useDashboard(props.event);
+  const v3 = useV3();
+  const waited = useRef(false); // monté dès qu'une demande attend, gardé ensuite (ligne « Approuvé · Annuler »)
+  if ((data?.to_validate ?? 0) > 0) waited.current = true;
   const [selected, setSelected] = useState<DashTask | null>(null);
   const returnFocus = useRef<HTMLElement | null>(null);
   const select = (task: DashTask): void => {
@@ -190,6 +195,7 @@ export function HomeDashboard(props: HomeDashboardProps): React.ReactElement {
         ) : (
           <>
             <div className="v2h__main">
+              {v3 && waited.current && <AValiderV2 onOpen={props.onOpenDay} stack /> /* v3 : on décide sur place (§1.2), dans la colonne principale */}
               <TasksSection tasks={data.tasks} onSelect={select} onOpen={open} />
               {pending ? <p className="v2h-muted" role="status">Lecture des projets et de la nuit…</p> : (
                 <>

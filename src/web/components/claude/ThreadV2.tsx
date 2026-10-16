@@ -2,24 +2,38 @@
 // la demande à droite dans une bulle ; en mode conseil, la synthèse du juge en
 // tête, la lecture de consensus, puis l'avis de chaque IA en onglets ; sinon
 // les réponses à la suite. Chaque message garde sa bulle actuelle (Markdown,
-// pensées, bannières, « Repartir d'ici »), seule la mise en page change.
+// pensées, bannières), seule la mise en page change ; les actions (Copier,
+// Repartir d'ici) sont dans une barre sous chaque réponse, une seule par
+// réponse du conseil.
 
-import { Fragment, memo, useCallback, useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent } from "react";
+import { Fragment, memo, useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent } from "react";
 import { useVirtualizer } from "@tanstack/react-virtual";
-import { CheckCheck, Split, CircleHelp } from "lucide-react";
-import type { Message } from "../../lib/types.ts";
+import { AlertTriangle, Check, CheckCheck, ChevronDown, Copy, GitBranch, Pencil, RotateCcw, Split, CircleHelp } from "lucide-react";
+import type { Message, Mode } from "../../lib/types.ts";
 import { consensusCardFromMessage, type ConsensusCard } from "../../lib/consensus_card.ts";
-import { councilView, consensusView, groupTurns, judgeName, messageTime, progressText, roundBreak, type CouncilView, type RoundProgress, type Turn } from "../../lib/discuter_v2.ts";
+import { consensusView, councilNote, councilRound, councilView, errorCause, failedReply, groupTurns, judgeName, messageTime, progressText, recordedCast, relaunchCost, roundBreak, type CouncilView, type RoundProgress, type Turn } from "../../lib/discuter_v2.ts";
 import { useUIStore } from "../../store/uiStore.ts";
 import { AIAvatar } from "../PixelAvatar.tsx";
 import { QuestionBanner } from "../QuestionBanner.tsx";
-import { ROUND_LABELS, SafeMessageBubble } from "../ChatThread.tsx";
+import { SafeMessageBubble } from "../ChatThread.tsx";
 import { Elapsed } from "./Elapsed.tsx";
 import { ScrollToEnd } from "./ScrollToEnd.tsx";
 
-type Fork = ((messageId: string) => void) | undefined;
+/** Choix de « Relancer avec… » : une autre IA, ou le débat de l'équipe. */
+export interface RelaunchChoice {
+  label: string;
+  over: { mode: Mode; participantIds: string[] };
+}
 
-const roundLabel = (round: number): string => ROUND_LABELS[round] ?? `Round ${round}`;
+/** Actions des barres, stables d'un rendu à l'autre (les tours sont mémoïsés). */
+interface Acts {
+  fork?: (messageId: string) => void;
+  relaunch?: (ask: Message, edit: boolean, over?: RelaunchChoice["over"]) => void;
+  choices: () => RelaunchChoice[];
+  /** Coût estimé de la relance de `ask` avec ce choix. */
+  cost: (ask: Message, over: RelaunchChoice["over"]) => string | null;
+}
+
 
 /** Même seuil que ChatThread : au-delà, seuls les tours visibles sont montés. */
 const VIRT_THRESHOLD = 50;
@@ -29,22 +43,33 @@ export interface ThreadV2Props {
   /** Jamais vide : l'état vide a son propre écran. */
   messages: Message[];
   onFork?: (messageId: string) => void;
+  /** Relancer (`edit` faux) ou corriger (`edit` vrai) la demande d'un tour. */
+  onRelaunch?: (userMessageId: string, text: string, edit: boolean, over?: RelaunchChoice["over"]) => void;
+  relaunchWith?: RelaunchChoice[];
   /** Un tour tourne : ligne d'avancement sous la réponse en cours. */
   busy?: boolean;
   /** Dernier `round.start` du débat en cours, `null` hors débat. */
   progress?: RoundProgress | null;
 }
 
-export function ThreadV2({ messages, onFork, busy, progress }: ThreadV2Props): React.ReactElement {
+export function ThreadV2({ messages, onFork, onRelaunch, relaunchWith, busy, progress }: ThreadV2Props): React.ReactElement {
   const showThinking = useUIStore((s) => s.showThinking);
   const ref = useRef<HTMLDivElement>(null);
   const end = useRef<HTMLDivElement>(null);
-  // Référence stable, comme dans ChatThread : le parent recrée `onFork` à
+  // Références stables, comme dans ChatThread : le parent recrée ses rappels à
   // chaque chunk, ce qui cassait la mémoïsation de toutes les bulles.
-  const forkRef = useRef(onFork);
-  forkRef.current = onFork;
-  const stableFork = useCallback((id: string) => (forkRef.current as (messageId: string) => void)(id), []);
-  const fork = onFork ? stableFork : undefined;
+  const latest = useRef({ onFork, onRelaunch, relaunchWith, messages });
+  latest.current = { onFork, onRelaunch, relaunchWith, messages };
+  const canFork = onFork !== undefined;
+  const canRelaunch = onRelaunch !== undefined;
+  // Les choix changent (une IA en échec écartée, puis rétablie) : les tours se redessinent.
+  const choiceKey = (relaunchWith ?? []).map((c) => c.label).join("|");
+  const acts = useMemo<Acts>(() => ({
+    fork: canFork ? (id) => latest.current.onFork!(id) : undefined,
+    relaunch: canRelaunch ? (ask, edit, over) => latest.current.onRelaunch!(ask.id, ask.content, edit, over) : undefined,
+    choices: () => latest.current.relaunchWith ?? [],
+    cost: (ask, over) => relaunchCost(latest.current.messages, ask, over),
+  }), [canFork, canRelaunch, choiceKey]);
   const last = messages[messages.length - 1];
   const turns = groupTurns(messages);
   const lastTurn = turns[turns.length - 1].key;
@@ -108,12 +133,12 @@ export function ThreadV2({ messages, onFork, busy, progress }: ThreadV2Props): R
               className="v2-thread__item"
               style={{ transform: `translateY(${v.start - margin}px)`, paddingTop: v.index > 0 ? TURN_GAP : 0 }}
             >
-              <MemoTurn turn={turns[v.index]} showThinking={showThinking} onFork={fork} />
+              <MemoTurn turn={turns[v.index]} last={v.index === turns.length - 1} showThinking={showThinking} acts={acts} />
             </div>
           ))}
         </div>
       ) : (
-        turns.map((turn) => <MemoTurn key={turn.key} turn={turn} showThinking={showThinking} onFork={fork} />)
+        turns.map((turn, i) => <MemoTurn key={turn.key} turn={turn} last={i === turns.length - 1} showThinking={showThinking} acts={acts} />)
       )}
       {busy && (
         // Seul le texte s'annonce ; le décompte, chaque seconde, se tait.
@@ -131,30 +156,30 @@ export function ThreadV2({ messages, onFork, busy, progress }: ThreadV2Props): R
 
 interface TurnProps {
   turn: Turn;
+  /** Dernier tour : ses actions restent visibles sans survol. */
+  last: boolean;
   showThinking: boolean;
-  onFork: Fork;
+  acts: Acts;
 }
 
-function TurnV2({ turn, showThinking, onFork }: TurnProps): React.ReactElement {
+function TurnV2({ turn, last, showThinking, acts }: TurnProps): React.ReactElement {
   const council = councilView(turn.replies);
   return (
-    <div className="v2-turn">
+    <div className="v2-turn" data-last={last || undefined}>
       {turn.user && (
         <div className="v2-umsg" data-author="user">
           <div className="v2-umsg__bubble">{turn.user.content}</div>
-          <p className="v2-umsg__meta">
-            Vous, {messageTime(turn.user.created_at)}
-            {onFork && turn.user.status === "done" && <ForkButton id={turn.user.id} onFork={onFork} />}
-          </p>
+          <p className="v2-umsg__meta">Vous, {messageTime(turn.user.created_at)}</p>
         </div>
       )}
       {council ? (
-        <CouncilAnswer view={council} showThinking={showThinking} onFork={onFork} />
+        <CouncilAnswer view={council} ask={turn.user} showThinking={showThinking} acts={acts} />
       ) : (
         turn.replies.map((m, i) => (
           <Fragment key={m.id}>
-            {roundBreak(turn.replies, i) && <div className="round-sep">{roundLabel(m.round)}</div>}
-            <Reply m={m} showThinking={showThinking} onFork={onFork} />
+            {roundBreak(turn.replies, i) && <div className="round-sep">{councilRound(m.round)}</div>}
+            {failedReply(m) ? <ErrorCard m={m} ask={turn.user} acts={acts} /> : <Reply m={m} showThinking={showThinking} />}
+            {m.role !== "system" && !failedReply(m) && <MessageActions m={m} ask={turn.user} acts={acts} />}
           </Fragment>
         ))
       )}
@@ -165,33 +190,193 @@ function TurnV2({ turn, showThinking, onFork }: TurnProps): React.ReactElement {
 /** Un tour ne se redessine que si l'un de ses messages a changé (le streaming
  * ne touche que le dernier). */
 const MemoTurn = memo(TurnV2, (a, b) =>
-  a.showThinking === b.showThinking && a.onFork === b.onFork && a.turn.user === b.turn.user &&
+  a.last === b.last && a.showThinking === b.showThinking && a.acts === b.acts && a.turn.user === b.turn.user &&
   a.turn.replies.length === b.turn.replies.length && a.turn.replies.every((m, i) => m === b.turn.replies[i]));
 
-interface ForkButtonProps {
-  id: string;
-  onFork: (messageId: string) => void;
+interface MessageActionsProps {
+  /** Le message copié, et le point de départ de « Repartir d'ici ». */
+  m: Message;
+  /** La demande du tour : ce que Relancer renvoie et Corriger pré-remplit. */
+  ask: Message | null;
+  acts: Acts;
 }
 
-function ForkButton({ id, onFork }: ForkButtonProps): React.ReactElement {
+/**
+ * Barre d'actions d'une réponse : révélée au survol et au focus, toujours
+ * visible sur la dernière réponse et au tactile (v2.css). Pendant l'écriture,
+ * sa hauteur est déjà réservée : le fil ne saute pas quand elle apparaît.
+ * Idée reprise de LibreChat (client/src/components/Chat/Messages/styles.ts).
+ */
+function MessageActions({ m, ask, acts }: MessageActionsProps): React.ReactElement {
+  // Retour de la copie, affiché deux secondes : réussie, ou refusée par le navigateur.
+  const [copied, setCopied] = useState<"Copié" | "Copie impossible" | null>(null);
+  const [menu, setMenu] = useState(false);
+  useEffect(() => {
+    if (!copied) return;
+    const t = setTimeout(() => setCopied(null), 2000);
+    return () => clearTimeout(t);
+  }, [copied]);
+  // Seule l'écriture réserve la place ; une réponse arrêtée ou en échec garde ses actions.
+  if (m.status === "pending" || m.status === "streaming") return <div className="v2-actions" aria-hidden="true" />;
+  const copy = (): void => {
+    // `clipboard` manque hors contexte sécurisé : l'appel lève avant toute promesse.
+    Promise.resolve().then(() => navigator.clipboard.writeText(m.content))
+      .then(() => setCopied("Copié"), () => setCopied("Copie impossible"));
+  };
   return (
-    <button type="button" className="v2-link" onClick={() => onFork(id)} title="Nouvelle conversation reprenant le fil jusqu'à ce message">
-      Repartir d’ici
-    </button>
+    <div className="v2-actions" role="group" aria-label={`Actions sur la réponse de ${m.author_name}`}>
+      {m.content.trim() && (
+        <button type="button" className="v2-quiet v2-quiet--sm" onClick={copy}>
+          {copied === "Copié" ? <Check aria-hidden="true" /> : <Copy aria-hidden="true" />}
+          <span>{copied ?? "Copier"}</span>
+        </button>
+      )}
+      {/* Une sortie locale (/search) n'est pas en base : ni relance ni reprise. */}
+      {acts.relaunch && ask && !m.meta?.local && (
+        <>
+          <button type="button" className="v2-quiet v2-quiet--sm" onClick={() => acts.relaunch!(ask, false)}>
+            <RotateCcw aria-hidden="true" /><span>Relancer</span>
+          </button>
+          <span className="v2-actions__more">
+            <button type="button" className="v2-quiet v2-quiet--sm v2-tip" data-tip="Relancer avec…" aria-haspopup="menu" aria-expanded={menu} aria-label="Relancer avec…" onClick={() => setMenu((v) => !v)}>
+              <ChevronDown aria-hidden="true" />
+            </button>
+            {menu && <RelaunchMenu choices={acts.choices()} cost={(over) => acts.cost(ask, over)} onPick={(over) => { setMenu(false); acts.relaunch!(ask, false, over); }} onClose={() => setMenu(false)} />}
+          </span>
+          <button type="button" className="v2-quiet v2-quiet--sm" onClick={() => acts.relaunch!(ask, true)}>
+            <Pencil aria-hidden="true" /><span>Corriger la demande</span>
+          </button>
+        </>
+      )}
+      {acts.fork && !m.meta?.local && (
+        <button type="button" className="v2-quiet v2-quiet--sm" onClick={() => acts.fork!(m.id)}>
+          <GitBranch aria-hidden="true" /><span>Repartir d’ici</span>
+        </button>
+      )}
+    </div>
+  );
+}
+
+interface RelaunchMenuProps {
+  choices: RelaunchChoice[];
+  /** Coût estimé d'une relance avec ce choix. */
+  cost: (over: RelaunchChoice["over"]) => string | null;
+  /** Texte du menu sans choix. */
+  empty?: string;
+  onPick: (over: RelaunchChoice["over"]) => void;
+  onClose: () => void;
+}
+
+/**
+ * Menu « Relancer avec… » : flèches pour se déplacer ; Échap (où qu'il soit
+ * pressé), un clic dehors ou le focus qui le quitte le ferment. Chaque choix
+ * dit ce qu'il coûtera avant d'être pris.
+ */
+function RelaunchMenu({ choices, cost, empty = "Aucune IA disponible.", onPick, onClose }: RelaunchMenuProps): React.ReactElement {
+  const box = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    // Menu vide : c'est lui qui prend le focus, pour qu'Échap le ferme.
+    (box.current!.querySelector<HTMLElement>("[role=menuitem]") ?? box.current!).focus();
+    const onDown = (e: MouseEvent): void => {
+      if (!box.current!.parentElement!.contains(e.target as Node)) onClose();
+    };
+    // Au niveau du document : tant que le menu est là, la zone de saisie ignore Échap.
+    const onEsc = (e: globalThis.KeyboardEvent): void => {
+      if (e.key !== "Escape") return;
+      onClose();
+      (box.current!.previousElementSibling as HTMLElement).focus();
+    };
+    document.addEventListener("mousedown", onDown);
+    document.addEventListener("keydown", onEsc);
+    return () => {
+      document.removeEventListener("mousedown", onDown);
+      document.removeEventListener("keydown", onEsc);
+    };
+  }, []);
+  const onKey = (e: KeyboardEvent<HTMLDivElement>): void => {
+    const items = [...box.current!.querySelectorAll<HTMLElement>("[role=menuitem]")];
+    const at = items.indexOf(document.activeElement as HTMLElement);
+    if ((e.key === "ArrowDown" || e.key === "ArrowUp") && items.length > 0) {
+      e.preventDefault();
+      items[(at + (e.key === "ArrowDown" ? 1 : items.length - 1)) % items.length].focus();
+    }
+  };
+  // Tab ou un clic ailleurs : le menu se ferme (son bouton, lui, le referme au clic).
+  const onBlur = (e: React.FocusEvent<HTMLDivElement>): void => {
+    if (!box.current!.parentElement!.contains(e.relatedTarget as Node | null)) onClose();
+  };
+  return (
+    <div ref={box} className="v2-menu" role="menu" aria-label="Relancer avec" tabIndex={-1} onKeyDown={onKey} onBlur={onBlur}>
+      {choices.length === 0 && <p className="v2-menu__empty">{empty}</p>}
+      {choices.map((c) => (
+        <button key={c.label} type="button" role="menuitem" className="v2-menu__item" tabIndex={-1} onClick={() => onPick(c.over)}>
+          {c.label} <span className="v2-menu__cost">{cost(c.over)}</span>
+        </button>
+      ))}
+    </div>
+  );
+}
+
+const interrupted = (m: Message): boolean => m.status === "error" && m.meta?.user_aborted === true;
+
+/**
+ * Réponse en erreur : distincte d'une réponse, la cause en une phrase (le
+ * détail technique replié), et deux reprises : Relancer la demande, ou la
+ * demander à une autre IA.
+ */
+function ErrorCard({ m, ask, acts }: MessageActionsProps): React.ReactElement {
+  const [menu, setMenu] = useState(false);
+  const { cause, detail } = errorCause(m.content);
+  // Sans l'IA qui a échoué : ni seule, ni dans le débat (qui n'a de sens qu'à deux au moins).
+  const others = (): RelaunchChoice[] => acts.choices().flatMap((c): RelaunchChoice[] => {
+    const ids = c.over.participantIds.filter((id) => id !== m.author_id);
+    if (ids.length === 0 || (c.over.mode === "debate" && ids.length < 2)) return [];
+    return [c.over.mode === "debate" ? { label: `Le débat (${ids.length} IA)`, over: { mode: "debate", participantIds: ids } } : c];
+  });
+  // Une IA en échec est écartée tant qu'un test ne l'a pas rétablie : Relancer, qui rejoue
+  // l'équipe de la demande, serait refusé si l'une d'elles n'est plus choisissable.
+  const ready = new Set(acts.choices().flatMap((c) => (c.over.mode === "direct" ? c.over.participantIds : [])));
+  const cast = recordedCast(ask ?? undefined, (id) => ready.has(id));
+  const retry = cast ? cast.unavailable.length === 0 : ready.has(m.author_id);
+  return (
+    <section className="v2-error" aria-label={`Erreur de ${m.author_name}`}>
+      <p className="v2-error__head"><AlertTriangle aria-hidden="true" />{m.author_name} n’a pas pu répondre</p>
+      <p className="v2-error__cause">{cause}</p>
+      {detail && (
+        <details className="v2-error__detail">
+          <summary>Détail technique</summary>
+          <code>{detail}</code>
+        </details>
+      )}
+      {acts.relaunch && ask && (
+        <div className="v2-error__acts">
+          {retry && (
+            <button type="button" className="v2-btn" onClick={() => acts.relaunch!(ask, false)}>
+              <RotateCcw aria-hidden="true" /> Relancer
+            </button>
+          )}
+          <span className="v2-actions__more">
+            <button type="button" className="v2-btn" aria-haspopup="menu" aria-expanded={menu} onClick={() => setMenu((v) => !v)}>
+              Demander à une autre IA
+            </button>
+            {menu && <RelaunchMenu choices={others()} cost={(over) => acts.cost(ask, over)} empty="Aucune autre IA disponible." onPick={(over) => { setMenu(false); acts.relaunch!(ask, false, over); }} onClose={() => setMenu(false)} />}
+          </span>
+        </div>
+      )}
+    </section>
   );
 }
 
 interface ReplyProps {
   m: Message;
   showThinking: boolean;
-  onFork: Fork;
 }
 
 /** Réponse d'une IA, message système, ou verdict de la porte de consensus. */
-function Reply({ m, showThinking, onFork }: ReplyProps): React.ReactElement {
+function Reply({ m, showThinking }: ReplyProps): React.ReactElement {
   const card = consensusCardFromMessage(m);
   if (card) return <ConsensusV2 card={card} />;
-  return <SafeMessageBubble m={m} showThinking={showThinking} onFork={onFork} />;
+  return <SafeMessageBubble m={m} showThinking={showThinking} />;
 }
 
 interface ConsensusV2Props {
@@ -216,11 +401,12 @@ function ConsensusV2({ card }: ConsensusV2Props): React.ReactElement {
 
 interface CouncilProps {
   view: CouncilView;
+  ask: Message | null;
   showThinking: boolean;
-  onFork: Fork;
+  acts: Acts;
 }
 
-function CouncilAnswer({ view, showThinking, onFork }: CouncilProps): React.ReactElement {
+function CouncilAnswer({ view, ask, showThinking, acts }: CouncilProps): React.ReactElement {
   const [picked, setPicked] = useState<string | null>(null);
   const tabs = useRef<Array<HTMLButtonElement | null>>([]);
   const { synthesis, note, opinions } = view;
@@ -244,16 +430,13 @@ function CouncilAnswer({ view, showThinking, onFork }: CouncilProps): React.Reac
             </span>
           </div>
           <div className="v2-answer__lead">
-            <SafeMessageBubble m={synthesis} showThinking={showThinking} onFork={onFork} />
+            {failedReply(synthesis) ? <ErrorCard m={synthesis} ask={ask} acts={acts} /> : <SafeMessageBubble m={synthesis} showThinking={showThinking} />}
           </div>
         </>
       )}
-      {note && (
-        <p className="v2-consensus__note">
-          {note.content}
-          {onFork && note.status === "done" && <ForkButton id={note.id} onFork={onFork} />}
-        </p>
-      )}
+      {note && <p className="v2-consensus__note">{councilNote(note.content)}</p>}
+      {/* La barre ferme la synthèse, après sa ligne de verdict ; une synthèse en échec n'a que sa carte. */}
+      {synthesis && !failedReply(synthesis) && <MessageActions m={synthesis} ask={ask} acts={acts} />}
       {current && (
         <div className="v2-opinions">
           <h3 className="v2-h2">L’avis de chaque IA</h3>
@@ -280,14 +463,22 @@ function CouncilAnswer({ view, showThinking, onFork }: CouncilProps): React.Reac
           <div className="v2-opinion" role="tabpanel" id={`v2-panel-${current.messages[0].id}`} aria-labelledby={`v2-tab-${current.messages[0].id}`}>
             {current.messages.map((m) => (
               <Fragment key={m.id}>
-                {current.messages.length > 1 && <p className="v2-opinion__round">{roundLabel(m.round)}</p>}
-                <SafeMessageBubble m={m} showThinking={showThinking} onFork={onFork} />
+                {current.messages.length > 1 && <p className="v2-opinion__round">{councilRound(m.round)}</p>}
+                {failedReply(m) ? <ErrorCard m={m} ask={ask} acts={acts} /> : <SafeMessageBubble m={m} showThinking={showThinking} />}
               </Fragment>
             ))}
+            {/* Sans synthèse (débat arrêté avant le juge), la barre suit l'avis affiché. */}
+            {!synthesis && !failedReply(current.messages[current.messages.length - 1]) && <MessageActions key={current.messages[current.messages.length - 1].id} m={current.messages[current.messages.length - 1]} ask={ask} acts={acts} />}
           </div>
         </div>
       )}
-      {view.rest.map((m) => <Reply key={m.id} m={m} showThinking={showThinking} onFork={onFork} />)}
+      {view.rest.map((m) => (
+        <Fragment key={m.id}>
+          <Reply m={m} showThinking={showThinking} />
+          {/* Hors tour : rien à relancer, la demande du tour est celle du conseil. */}
+          {m.role !== "system" && <MessageActions m={m} ask={null} acts={acts} />}
+        </Fragment>
+      ))}
     </article>
   );
 }

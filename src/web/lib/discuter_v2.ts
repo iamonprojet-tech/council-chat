@@ -84,6 +84,34 @@ export function roundBreak(replies: Message[], index: number): boolean {
   return index > 0 && replies[index].round > 0 && replies[index].round !== replies[index - 1].round;
 }
 
+/**
+ * Lecture du 1er tour d'un débat, écrite par le serveur (« 🟢 Consensus du
+ * council — Consensus UNANIME (3/3) : pour »), dite en langage clair. La
+ * position est une heuristique de mots : sans position nette, on ne dit pas
+ * « d'accord ».
+ */
+export function councilNote(content: string): string {
+  // Une seule IA, ou aucune, ne fait pas un accord.
+  if (/aucune opinion/u.test(content)) return "Aucune IA n’a répondu au 1er tour.";
+  const unanimous = /UNANIME \((\d+)\/\d+\) : (\S+)/u.exec(content);
+  if (unanimous && unanimous[1] === "1") return "Une seule IA a répondu au 1er tour.";
+  if (unanimous) return unanimous[2] === "autre" ? `Les ${unanimous[1]} IA ont répondu, sans position nette.` : `Les ${unanimous[1]} IA sont d’accord.`;
+  const majority = /MAJORITAIRE \((\d+)\/(\d+)\) : (\S+?)\.?(?:\s|$)/u.exec(content);
+  if (majority) {
+    return majority[3] === "autre" ? "Les IA ont répondu, sans position nette." : `Un point les divise : ${majority[1]} IA sur ${majority[2]} sont d’accord.`;
+  }
+  if (/Pas de consensus/u.test(content)) return "Les IA ne sont pas d’accord.";
+  return content.replace(/^[^\p{L}\p{N}]+/u, "").trim();
+}
+
+/** Tours d'un débat, dits simplement (sans « Round »). */
+export function councilRound(round: number): string {
+  if (round === 1) return "1er tour — chacun répond";
+  if (round === 2) return "2e tour — chacun relit les autres";
+  if (round === 3) return "Synthèse";
+  return `${round}e tour`;
+}
+
 export interface ConsensusView {
   heading: string;
   points: string[];
@@ -116,6 +144,33 @@ export function messageTime(iso: string): string {
   return `à ${d.getHours()} h ${String(d.getMinutes()).padStart(2, "0")}`;
 }
 
+/**
+ * Équipe, juge, mode et plafond enregistrés sur une demande (`meta.participant_ids`,
+ * `judge_id`, `mode`, `max_rounds`), pour que Relancer rejoue le même tour ; `unavailable` liste
+ * les IA qui ne peuvent plus répondre. `null` : aucune équipe enregistrée.
+ */
+export function recordedCast(
+  user: Message | undefined,
+  selectable: (id: string) => boolean,
+): { participantIds: string[]; judgeId: string | undefined; unavailable: string[]; mode: Mode | undefined; maxRounds: number | undefined } | null {
+  const ids = user?.meta?.participant_ids;
+  if (!Array.isArray(ids)) return null;
+  const recorded = ids.filter((id): id is string => typeof id === "string");
+  if (recorded.length === 0) return null;
+  const participantIds = recorded.filter(selectable);
+  const judge = user?.meta?.judge_id;
+  const mode = user?.meta?.mode;
+  const rounds = user?.meta?.max_rounds;
+  return {
+    participantIds,
+    judgeId: typeof judge === "string" && participantIds.includes(judge) ? judge : undefined,
+    unavailable: recorded.filter((id) => !selectable(id)),
+    // Demandes antérieures à l'enregistrement du mode : la relance prend le mode courant.
+    mode: typeof mode === "string" && mode in MODE_LABEL ? mode as Mode : undefined,
+    maxRounds: typeof rounds === "number" ? rounds : undefined,
+  };
+}
+
 /** Libellé du bouton d'aiguillage : le mode, et combien d'IA il fait parler. */
 export function routeLabel(mode: Mode, participants: number): string {
   return `${mode === "boby" ? "boby aiguille" : MODE_LABEL[mode]}, ${participants} IA`;
@@ -131,6 +186,18 @@ export function routeCost(input: TurnEstimateInput): string | null {
   const { usd } = estimateTurnCost(input);
   if (usd < 0.01) return "moins de 0,01 $";
   return `environ ${usd.toLocaleString("fr-FR", { minimumFractionDigits: 2, maximumFractionDigits: 2 })} $`;
+}
+
+/**
+ * Coût estimé de la relance d'une demande avec un autre choix d'IA : la
+ * demande, renvoyée avec l'historique qui la précède (comme à l'envoi).
+ */
+export function relaunchCost(messages: Message[], ask: Message, over: { mode: Mode; participantIds: string[] }): string | null {
+  const before = messages.slice(0, Math.max(0, messages.findIndex((m) => m.id === ask.id)));
+  return routeCost({
+    mode: over.mode, participantIds: over.participantIds, maxRounds: 0,
+    promptChars: ask.content.length, historyChars: before.reduce((n, m) => n + m.content.length, 0),
+  });
 }
 
 /** Avancement d'un débat, lu dans `round.start` ; `total` vaut 0 hors débat. */
@@ -170,4 +237,39 @@ export function spokenElapsed(seconds: number): string {
   }
   const m = Math.floor(seconds / 60) % 60;
   return `${unit(Math.floor(seconds / 3600), "heure")}${m ? ` ${unit(m, "minute")}` : ""}`;
+}
+
+/** Auteurs dont un message en erreur est un compte rendu (journal du moteur Projet, de l'agent), pas une IA à relancer. */
+const REPORTERS = new Set(["engine", "agent"]);
+
+/** Échec réel ou IA en pause ; une réponse interrompue par vous (même statut) reste une réponse. */
+export function failedReply(m: Message): boolean {
+  if (REPORTERS.has(m.author_id)) return false;
+  return (m.status === "error" && m.meta?.user_aborted !== true) || m.status === "cooldown";
+}
+
+/**
+ * Cause d'une réponse en erreur, telle que le serveur l'a écrite
+ * (connectors/user_messages.ts) : sans le pictogramme de tête, et le
+ * « Détail technique » mis à part pour être replié.
+ */
+export function errorCause(content: string): { cause: string; detail: string | null } {
+  const text = content.replace(/^[^\p{L}\p{N}]+/u, "").trim();
+  if (!text) return { cause: "La réponse n’a pas abouti.", detail: null };
+  const at = text.indexOf(" Détail technique : ");
+  if (at < 0) return { cause: text, detail: null };
+  return { cause: text.slice(0, at), detail: text.slice(at + " Détail technique : ".length) };
+}
+
+
+/** Raison d'une mise en pause (événement `cooldown`), en clair ; jamais le code brut. */
+const PAUSE_REASON: Record<string, string> = {
+  captcha: "vérification anti-robot demandée",
+  "login-wall": "reconnexion nécessaire",
+  "rate-limit": "limite de demandes atteinte",
+  blocked: "accès bloqué",
+};
+
+export function pauseAlert(name: string, reason: string): string {
+  return `${name} est en pause : ${PAUSE_REASON[reason] ?? "raison inconnue"}.`;
 }

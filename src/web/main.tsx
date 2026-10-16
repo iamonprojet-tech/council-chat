@@ -1,3 +1,4 @@
+import { lazy, Suspense } from "react";
 import { createRoot } from "react-dom/client";
 import { App } from "./App.tsx";
 import { ErrorBoundary } from "./components/ErrorBoundary.tsx";
@@ -13,10 +14,14 @@ import { setupSwUpdateToast, setupIosInstallHint } from "./lib/pwaUi.ts";
 // Route minimaliste via hash : pas de react-router, on regarde juste
 // `location.hash` au boot. Ajouter d'autres routes ici si besoin.
 // - `#theme-v2` → mockup UI Claude.ai (démo de design, données mockées)
+// - `?echantillons` → primitives v3 dans leurs états (page interne)
 // - défaut    → App principale boby
+const Echantillons = lazy(() => import("./components/ui/Echantillons.tsx"));
 function pickRoot(): React.ReactElement {
   const inner =
-    typeof window !== "undefined" && window.location.hash === "#theme-v2" ? (
+    typeof window !== "undefined" && new URLSearchParams(window.location.search).has("echantillons") ? (
+      <Suspense fallback={null}><Echantillons /></Suspense>
+    ) : typeof window !== "undefined" && window.location.hash === "#theme-v2" ? (
       <BobyClaudeThemeV2 />
     ) : (
       <App />

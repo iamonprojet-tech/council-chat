@@ -119,7 +119,8 @@ SOFTWARE.
 - Auteur : LibreChat
 - Contenu repris (adapté) :
   - `client/src/components/Chat/Messages/ScrollButton.tsx` → `src/web/components/claude/ScrollToEnd.tsx` ;
-  - `client/src/components/Chat/Messages/Elapsed.tsx` → `src/web/components/claude/Elapsed.tsx`.
+  - `client/src/components/Chat/Messages/Elapsed.tsx` → `src/web/components/claude/Elapsed.tsx` ;
+  - `client/src/components/Conversations/running.ts` (partition « en cours » / « terminées, non lues ») → `src/web/lib/live_history.ts`.
 - Modifications : libellés traduits en français ; dépendances LibreChat retirées
   (`librechat-data-provider`, Recoil, Jotai, `react-transition-group`, `@librechat/client`) ; types et
   styles de boby ; seules les fonctions listées sont conservées.
@@ -128,6 +129,56 @@ SOFTWARE.
 MIT License
 
 Copyright (c) 2026 LibreChat
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+```
+
+## NousResearch/hermes-agent (Hermes Desktop)
+
+- Dépôt : https://github.com/NousResearch/hermes-agent
+- Révision : `d923a5eb487a17c0a68801bba9ef0f56c81040a8` (2026-10-15)
+- Auteur : Nous Research
+- Contenu repris (adapté), sous `apps/desktop/src/` :
+  - `lib/utils.ts` → `src/web/lib/cn.ts` ;
+  - `components/ui/button.tsx` → `src/web/components/ui/button.tsx` (Button, IconButton) ;
+  - `components/ui/control.ts`, `input.tsx`, `textarea.tsx` → `src/web/components/ui/` (mêmes noms) ;
+  - `components/ui/segmented-control.tsx`, `badge.tsx`, `kbd.tsx` → `src/web/components/ui/` (mêmes noms) ;
+  - `components/status-dot.tsx` → `src/web/components/ui/status-dot.tsx` ;
+  - `components/ui/menu.ts`, `dropdown-menu.tsx`, `popover.tsx`, `tooltip.tsx`, `dialog.tsx` →
+    `src/web/components/ui/` (mêmes noms ; `Tip` dans `tooltip.tsx`) ;
+  - `components/ui/confirm-dialog.tsx`, `action-status.tsx`, `components/confirm-host.tsx` →
+    `src/web/components/ui/confirm-dialog.tsx` (ConfirmHost) ; `store/confirm.ts` → `src/web/lib/confirm.ts` ;
+  - logique de placement et de durée de `store/notifications.ts` → `src/web/lib/toasts.ts` ;
+  - `components/ui/skeleton.tsx`, `empty-state.tsx`, `error-state.tsx` → `src/web/components/ui/` (mêmes noms) ;
+  - `components/ui/card-stack.tsx` → `src/web/components/ui/card-stack.tsx` (sans le glissé au doigt).
+- Modifications : jetons, tailles et rayons de boby (§5 du système de design v3) ; variantes et tons
+  réduits ; icônes lucide à la place des Codicons ; textes en français ; contrôle segmenté en groupe
+  radio navigable aux flèches ; pastille d'état à cinq états avec anneau « en cours » ; message
+  d'erreur sous les champs ; `cn` qui connaît les tailles de texte de boby ;
+  Kbd sans registre de raccourcis ; zustand à la place de nanostores ; menus sans recherche ni
+  sous-menus ; dialogues sans volets Electron ; toasts à deux places, trois visibles ; squelette
+  qui n'apparaît qu'après 150 ms ; état d'erreur avec actions de reprise et détails repliés.
+
+```
+MIT License
+
+Copyright (c) 2025 Nous Research
 
 Permission is hereby granted, free of charge, to any person obtaining a copy
 of this software and associated documentation files (the "Software"), to deal

@@ -44,3 +44,11 @@ export function deriveConversationTitle(text: string): string | null {
   const base = lastSpace > MAX_LEN / 2 ? cut.slice(0, lastSpace) : cut;
   return `${base.trimEnd()}…`;
 }
+
+/**
+ * Titre d'une variante (« Repartir d'ici », « Relancer », « Corriger ») : il
+ * la distingue de l'original, et le premier message d'une variante vide (la
+ * toute première demande relancée) ne le remplace pas.
+ */
+export const VARIANT_SUFFIX = " — variante";
+export const variantTitle = (title: string): string => `${title}${VARIANT_SUFFIX}`;
