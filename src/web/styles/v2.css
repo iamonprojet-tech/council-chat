@@ -344,6 +344,8 @@
 /* Composer v3 (SYSTEME v3 §5.13) : rayon 12, posé dans la page sans ombre, 48 px au repos, Envoyer en rayon 8. */
 .v3 .bclaude--v2 .v2-composer { border-radius: 12px; }
 .v3 .v3-home-ask .v2-composer { box-shadow: none; }
+/* … mais garde son halo de focus (§5.3), que la règle ci-dessus effaçait. */
+.v3 .v3-home-ask .v2-composer:focus-within { box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 18%, transparent); }
 .v3 .bclaude--v2 .v2-composer--start .composer__input { min-height: 48px; }
 .v3 .bclaude--v2 .v2-send { border-radius: 8px; }
 .v3-hint { margin-left: auto; padding-right: 8px; font: 400 12px/16px var(--sans); color: var(--text-4); }

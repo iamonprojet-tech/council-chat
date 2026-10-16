@@ -103,6 +103,9 @@ describe("interface v3 : composer unique", () => {
       await page.getByRole("navigation", { name: "Espaces" }).getByRole("button", { name: "Accueil" }).click();
       assert.equal(await page.getByRole("textbox", { name: "Nouvelle demande" }).count(), 0, "plus de seconde barre de demande");
       const box = page.locator(".v3-home-ask textarea");
+      // Posé dans la page : sans ombre au repos, avec son halo de focus.
+      await box.focus();
+      assert.notEqual(await page.locator(".v3-home-ask .v2-composer").evaluate((el) => getComputedStyle(el).boxShadow), "none", "halo de focus");
       // Une commande lancée de l'Accueil ne vise pas la discussion restée ouverte derrière.
       let searches = 0;
       page.on("request", (r) => { if (new URL(r.url()).pathname.startsWith("/api/search")) searches += 1; });
