@@ -1,0 +1,94 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import { CHEER_MIN_BUSY_MS, EMPTY_SIGNALS, agentSignals, nextFx, reduceSignals, type Signals } from "./bureau_signals.ts";
+import type { AgentView, Task } from "./bureau_state.ts";
+import type { LiveAction, Verb } from "./bureau_live.ts";
+import type { ServerEvent } from "./types.ts";
+
+const task = (id: string, status = "en cours"): Task => ({ id, surface: id.split(":")[0] as Task["surface"], title: "t", status, target: null, steps: [], detail: null, costUsd: null, cancelId: null, at: null });
+const agent = (over: Partial<AgentView> = {}): AgentView => ({
+  key: "claude", look: "claude", name: "Claude", connectorId: "claude", status: "idle", place: "desk", bubble: "", line: "", tasks: [], resumeAt: null, stale: false, ...over,
+});
+const act = (verb: Verb): LiveAction => ({ verb, source: "tool", run: "r", at: 0 });
+const view = (s: Signals, agents: AgentView[], now: number): Signals => reduceSignals(s, { type: "bureau.view", agents }, now);
+const ev = (s: Signals, e: object, now: number): Signals => reduceSignals(s, e as ServerEvent, now);
+/** Claude a un outil réellement en cours (`PreToolUse` sans `PostToolUse`) sur le run « r ». */
+const TOOL = reduceSignals(EMPTY_SIGNALS, { type: "cli.hook", runId: "r", kind: "chat", agent: "claude", seq: 1, ts: "", event: "PreToolUse", toolName: "Edit" }, 0);
+const sig = (a: AgentView, s: Signals = EMPTY_SIGNALS, x?: LiveAction, now = 0) => agentSignals(a, x, s, { agentic: null, engine: null }, now);
+
+test("écran éteint et aucune frappe sans travail réel ; écran réglé sur la famille d'outil", () => {
+  assert.equal(sig(agent()).screen, null, "au repos : écran éteint");
+  assert.equal(sig(agent({ status: "working", tasks: [task("agentic:r")], stale: true })).screen, null, "sans nouvelles : écran éteint");
+  assert.equal(sig(agent({ status: "working", tasks: [task("agentic:r")] })).screen, "doc", "au travail, outil inconnu : écran allumé, sans frappe");
+  for (const v of ["modifier", "commande", "liste"] as const) assert.equal(sig(agent(), TOOL, act(v)).screen, "frappe", v);
+  for (const v of ["lire", "fichiers", "web", "savoir"] as const) assert.equal(sig(agent(), TOOL, act(v)).screen, "lecture", v);
+  assert.equal(sig(agent(), EMPTY_SIGNALS, { ...act("termine"), source: "state" }).screen, null, "a terminé : écran éteint");
+  assert.equal(sig(agent(), TOOL, act("externe")).screen, "doc", "outil réel de famille inconnue : écran allumé, sans frappe");
+  assert.equal(sig(agent(), EMPTY_SIGNALS, act("refus")).screen, null, "action refusée : rien ne tourne");
+  // Outil fini (`PostToolUse`) : plus de frappe, l'action reste seulement écrite.
+  const done = ev(TOOL, { type: "cli.hook", runId: "r", kind: "chat", agent: "claude", seq: 2, ts: "", event: "PostToolUse" }, 1);
+  assert.equal(sig(agent(), done, act("modifier")).screen, null);
+  assert.equal(sig(agent({ status: "working", tasks: [task("agentic:r")] }), done, act("modifier")).screen, "doc");
+  // Attente ou fin reçue en direct : écran éteint tout de suite, même si la relecture dit encore « au travail ».
+  for (const v of ["feuvert", "question", "termine"] as const) assert.equal(sig(agent({ status: "working", tasks: [task("agentic:r")] }), TOOL, { ...act(v), source: "state" }).screen, null, v);
+});
+
+test("glyphes : attente d'accord, garde-fou, rangement de la mémoire", () => {
+  assert.equal(sig(agent({ status: "waiting" })).glyph, "attente");
+  assert.equal(sig(agent(), EMPTY_SIGNALS, act("feuvert")).glyph, "attente");
+  assert.equal(sig(agent(), EMPTY_SIGNALS, act("memoire")).glyph, "rangement");
+  assert.equal(sig(agent()).glyph, null);
+  const a = agent({ status: "working", tasks: [task("agentic:r1")] });
+  let s = ev(EMPTY_SIGNALS, { type: "run.guard", surface: "agentic", runId: "r1", level: "constrained", reason: null }, 0);
+  assert.equal(sig(a, s).glyph, "freine");
+  assert.equal(sig(a, ev(s, { type: "run.guard", surface: "agentic", runId: "r1", level: "stopped", reason: null }, 0)).glyph, "arret");
+  assert.equal(sig(agent(), s).glyph, null, "garde d'un run qui n'est pas le sien");
+  s = ev(s, { type: "run.guard", surface: "agentic", runId: "r1", level: "healthy", reason: null }, 0);
+  assert.equal(sig(a, s).glyph, null);
+  // Palier relu avec les runs actifs (ouverture, reconnexion) ; un événement plus récent l'emporte.
+  const run = { id: "r1", goal: "", model: "", status: "running", iterations: 0, toolCalls: 0, updatedAt: null, agentIds: [], guard: "constrained" };
+  assert.equal(agentSignals(a, undefined, EMPTY_SIGNALS, { agentic: [run], engine: null }, 0).glyph, "freine");
+  assert.equal(agentSignals(a, undefined, s, { agentic: [run], engine: null }, 0).glyph, null);
+  assert.deepEqual(reduceSignals(s, { type: "bureau.reset" }, 0).guards, {}, "reconnexion : les runs relus font foi");
+  // Run agentique piloté par une mission : sa garde ne vaut que pour les IA de ce run, pas pour les relecteurs.
+  const m = agent({ status: "working", tasks: [task("engine:e1")] });
+  s = ev(EMPTY_SIGNALS, { type: "run.guard", surface: "agentic", runId: "a9", level: "stopped", reason: null }, 0);
+  const runs = { agentic: [{ ...run, id: "a9", guard: undefined, agentIds: ["claude"] }], engine: [{ id: "e1", goal: "", status: "executing", phase: null, agenticRunId: "a9", updatedAt: null, agentIds: ["claude", "kimi"] }] };
+  assert.equal(agentSignals(m, undefined, s, runs, 0).glyph, "arret");
+  assert.equal(agentSignals({ ...m, key: "kimi", connectorId: "kimi" }, undefined, s, runs, 0).glyph, null);
+});
+
+test("acclamation seulement après ≥ 60 s de vrai travail qui passe à « fini » ; sinon étincelle ; jamais sur un échec", () => {
+  const a = agent({ status: "working", tasks: [task("agentic:r1")] });
+  const t0 = 1_000_000;
+  const s = view(EMPTY_SIGNALS, [a], t0);
+  assert.equal(view(s, [a], t0 + 30_000), s, "même travail : rien ne change");
+  const long = ev(view(s, [a], t0 + CHEER_MIN_BUSY_MS), { type: "agentic.run", runId: "r1", status: "done" }, t0 + CHEER_MIN_BUSY_MS);
+  assert.equal(sig(agent(), long, undefined, t0 + CHEER_MIN_BUSY_MS + 100).cheer, t0 + CHEER_MIN_BUSY_MS);
+  assert.equal(sig(agent(), long, undefined, t0 + CHEER_MIN_BUSY_MS + 1_700).cheer, null, "1,6 s puis plus rien");
+  const short = ev(s, { type: "agentic.run", runId: "r1", status: "done" }, t0 + 59_000);
+  assert.equal(sig(agent(), short, undefined, t0 + 59_100).cheer, null);
+  assert.equal(sig(agent(), short, undefined, t0 + 59_100).glyph, "etincelle");
+  assert.equal(nextFx(short, t0 + 59_100), 801);
+  assert.deepEqual(ev(s, { type: "agentic.run", runId: "r1", status: "error" }, t0 + 90_000).fx, {}, "échec : aucune fête");
+  // Pause reçue en direct (relecture en retard) : le compte s'arrête aussitôt.
+  // La relecture encore « en cours » ne relance pas le compte ; la reprise en direct, si.
+  const held = view(ev(s, { type: "agentic.run", runId: "r1", status: "needs_confirm" }, t0 + 40_000), [a], t0 + 41_000);
+  assert.equal(sig(agent(), ev(held, { type: "agentic.run", runId: "r1", status: "done" }, t0 + 100_000), undefined, t0 + 100_100).glyph, null, "en pause : ni fête ni étincelle");
+  const resumed = view(ev(held, { type: "agentic.run", runId: "r1", status: "running" }, t0 + 50_000), [a], t0 + 50_000);
+  assert.equal(sig(agent(), ev(resumed, { type: "agentic.run", runId: "r1", status: "done" }, t0 + 100_000), undefined, t0 + 100_100).glyph, "etincelle");
+  // Une attente d'accord interrompt le travail : le compte repart de la reprise.
+  const paused = view(view(s, [agent({ status: "waiting", tasks: [task("agentic:r1", "attend votre accord")] })], t0 + 40_000), [a], t0 + 50_000);
+  const after = ev(paused, { type: "agentic.run", runId: "r1", status: "done" }, t0 + 100_000);
+  assert.equal(sig(agent(), after, undefined, t0 + 100_100).cheer, null);
+  // Mission et workflow : leur propre fin.
+  // Une IA arrivée en cours de mission (relecteur) compte depuis son arrivée.
+  const late = view(view(EMPTY_SIGNALS, [agent({ tasks: [task("engine:e9")] })], 0), [agent({ tasks: [task("engine:e9")] }), agent({ key: "kimi", tasks: [task("engine:e9")] })], 50_000);
+  assert.deepEqual(ev(late, { type: "engine.run", runId: "e9", status: "done" }, 70_000).fx, { claude: { kind: "cheer", at: 70_000 }, kimi: { kind: "spark", at: 70_000 } });
+  const e = view(EMPTY_SIGNALS, [agent({ tasks: [task("engine:e1")] }), agent({ key: "kimi", tasks: [task("workflow:w1")] })], 0);
+  const done = ev(ev(e, { type: "engine.run", runId: "e1", status: "done" }, 61_000), { type: "workflow.update", workflowId: "w1", status: "done" }, 61_000);
+  assert.deepEqual(Object.keys(done.fx).sort(), ["claude", "kimi"]);
+  // Reconnexion : des événements ont pu être perdus, le travail observé repart de zéro.
+  const back = view(reduceSignals(s, { type: "bureau.reset" }, t0 + 30_000), [a], t0 + 30_000);
+  assert.equal(sig(agent(), ev(back, { type: "agentic.run", runId: "r1", status: "done" }, t0 + 61_000), undefined, t0 + 61_100).cheer, null);
+});

@@ -1094,7 +1094,6 @@ async function runEngineInternal(
         const v = e.blocked_by_safety ? "🛡️ bloqué" : e.ok ? "✓" : `✗ ${(e.error ?? "").slice(0, 80)}`;
         push(`\n  🔧 ${label} ${v}`);
       },
-      onGuard: (g) => opts.emit({ type: "run.guard", surface: "agentic", runId: agRun.id, level: g.level, reason: g.reason }),
     });
     const execOk = result.status === "done";
     opts.emit({ type: "engine.phase", runId: run.id, phase: "execute", status: execOk ? "done" : "error" });
@@ -1172,7 +1171,6 @@ async function runEngineInternal(
                 const v = e.blocked_by_safety ? "🛡️ bloqué" : e.ok ? "✓" : `✗ ${(e.error ?? "").slice(0, 80)}`;
                 push(`\n  🔧 ${label} ${v}`);
               },
-              onGuard: (g) => opts.emit({ type: "run.guard", surface: "agentic", runId: fixRun.id, level: g.level, reason: g.reason }),
             });
             insertAuditEvent("engine.autofix", "engine", { run_id: run.id, attempt: n, fix_status: r.status, agentic_run_id: fixRun.id });
             // Spec 007 — battement AU RETOUR de la tentative (finding Codex #197) : la

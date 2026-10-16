@@ -82,6 +82,10 @@ Budget : eval cost-stop $10, Spheron $0.88/h, H24 ≥60M tokens/mois 30j.
 
 ## 7. JOURNAL
 
+### 2026-10-16 — Bureau v3, PR 9 : signaux au poste (glyphes, halo, écran, acclamation)
+Quoi : écran du poste éteint sans travail réel, frappe sur écriture/commande réelle, lecture sur lecture/recherche ; « ! » qui clignote (0,4 s) pour une attente d'accord, anneau (constrained) ou carré (stopped) du garde-fou (`run.guard`, palier relu avec les runs et désormais diffusé pour les runs autonomes), rangement (`cli.state` compacting), étincelle ; halo qui respire (1,2 s) ; confettis 1,6 s + « livré » seulement après ≥ 60 s de travail vu sans interruption qui passe à `done`. Mouvement réduit : tout figé. Mesures labo : 12 images/s au travail, 0 au repos, ≤ 54 appels de dessin par image. Reprise R7 (`Character.ts` de Munder Difflin MIT / the-office ISC) dans `office_fx.ts` ; logique dans `bureau_signals.ts` (`bureau_actor.ts` arrive avec #309).
+Pourquoi : plan Bureau v3 §9 ligne 9 et décision D4 (aucune activité inventée). Branche `feat/bureau-v3-signaux-20261016`. Garde-fou dit aussi en clair (bulle, « Qui fait quoi », description de la scène), « freiné » ou « arrêté ». Non fait : étincelle d'un run très court fini avant la première relecture (l'événement ne dit pas quelle IA).
+
 ### 2026-10-15 — Bureau v3, PR 4 : moteur de la scène (calques, cache, cadence)
 Quoi : fond immobile pré-rendu, dessins mis en cache, boucle unique à 30 images/s en marche, 12 pour la micro-vie, 0 au repos, onglet caché, en pause ou en mouvement réduit ; échelle entière à DPR ≥ 2, suivie même boucle arrêtée. Rendu identique octet pour octet à DPR 1 (22 images du canvas). Appels de dessin par image ≈ 4 230 → 36 sur le labo.
 Pourquoi : plan Bureau v3 §9 ligne 4 et §10 ; prérequis des PR personnages, marche, décor et lumière. Branche `feat/bureau-v3-moteur-20261015`.

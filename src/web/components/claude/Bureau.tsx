@@ -22,6 +22,7 @@ import {
 import { EMPTY_BUREAU_LIVE, actionIcon, actionText, currentAction, latestAction, movesAction, nextChange, nextStale, parseBureauActions, reduceBureauLive, shownAction, waitingRuns, type BureauLive, type LiveAction } from "../../lib/bureau_live.ts";
 import { HIDDEN_BUBBLE, bubbleBusy, bubbleFloor, bubbleText, bubbleTo, clampRect, resolveBubbleOverlaps, stepBubble, type BubbleContent, type Rect } from "../../lib/bureau_bubbles.ts";
 import { ICONS } from "../../lib/bureau_icons.ts";
+import { EMPTY_SIGNALS, agentSignals, nextFx, reduceSignals, type AgentSignals, type Signals, type SignalEvent } from "../../lib/bureau_signals.ts";
 import type { DayTarget } from "../../lib/my_day.ts";
 import type { ConnectorInfo, ServerEvent } from "../../lib/types.ts";
 import { useDrawerFocus } from "../../lib/useDrawerFocus.ts";
@@ -72,12 +73,14 @@ function useDarkShell(ref: React.RefObject<HTMLElement | null>): boolean {
 const settle = <T,>(p: Promise<unknown>, parse: (r: unknown) => T | null): Promise<T | null> => p.then(parse, () => null);
 
 /** Vraies données : relues à chaque événement qui les touche, en filet toutes les 30 s (quotas : 60 s). */
-function useBureauData(connectorList: ConnectorInfo[]): { view: BureauView; reload: () => void; actions: Map<string, LiveAction>; doingNow: Map<string, LiveAction> } {
+function useBureauData(connectorList: ConnectorInfo[]): { view: BureauView; reload: () => void; actions: Map<string, LiveAction>; doingNow: Map<string, LiveAction>; signals: Map<string, AgentSignals> } {
   const [live, dispatch] = useReducer((s: typeof EMPTY_LIVE, e: Parameters<typeof reduceLive>[1]) => reduceLive(s, e, Date.now()), EMPTY_LIVE);
   // Action en cours de chaque IA : appliquée dès l'événement, sans attendre la scène.
   // `bureau.replay` : action relue de l'instantané du serveur, rejouée à sa date d'origine.
   const [acts, dispatchAct] = useReducer((s: BureauLive, e: Parameters<typeof reduceBureauLive>[1] | { type: "bureau.replay"; event: ServerEvent; at: number }) =>
     (e.type === "bureau.replay" ? reduceBureauLive(s, e.event, e.at) : reduceBureauLive(s, e, Date.now())), EMPTY_BUREAU_LIVE);
+  // Signaux au poste : travail en cours observé, garde-fous, fins réelles (bureau_signals).
+  const [sig, dispatchSig] = useReducer((s: Signals, e: SignalEvent) => reduceSignals(s, e, Date.now()), EMPTY_SIGNALS);
   // Début de la dernière relecture complète : une action plus récente l'emporte sur l'état relu.
   const [polledAt, setPolledAt] = useState(0);
   const [snap, setSnap] = useState<Omit<Sources, "live" | "now" | "connectors">>({ agentic: null, engine: null, workflows: null, day: null, quotas: null });
@@ -103,10 +106,11 @@ function useBureauData(connectorList: ConnectorInfo[]): { view: BureauView; relo
       moved = runs;
       dispatch({ type: "bureau.reset" });
       dispatchAct({ type: "bureau.reset" });
+      dispatchSig({ type: "bureau.reset" });
       // Outils et attentes commencés avant l'ouverture, ou pendant une coupure (instantané du serveur).
       const snapshot = await api.bureau.actions().catch(() => null);
       for (const { event, at } of seq === hydrations ? parseBureauActions(snapshot, Date.now()) : []) {
-        if (!runs.has((event as { runId: string }).runId)) dispatchAct({ type: "bureau.replay", event, at });
+        if (!runs.has((event as { runId: string }).runId)) { dispatchAct({ type: "bureau.replay", event, at }); dispatchSig(event); }
       }
       if (moved === runs) moved = null;
       const ids = recentConversations(await api.listConversations("active").catch(() => null), Date.now());
@@ -127,6 +131,7 @@ function useBureauData(connectorList: ConnectorInfo[]): { view: BureauView; relo
       if (moved && run) moved.add(run);
       dispatch(e);
       dispatchAct(e);
+      dispatchSig(e);
       setNow(Date.now());
     });
     const offReconnect = onServerReconnect(() => void hydrate());
@@ -188,13 +193,14 @@ function useBureauData(connectorList: ConnectorInfo[]): { view: BureauView; relo
   // Bulle en attente de son tour (1,5 s par IA), ou action bientôt périmée : on revient à l'heure.
   useEffect(() => {
     const at = Date.now();
-    const waits = [nextChange(acts, at), nextStale(acts, at)].filter((d): d is number => d !== null);
+    const waits = [nextChange(acts, at), nextStale(acts, at), nextFx(sig, at)].filter((d): d is number => d !== null);
     if (!waits.length) return;
     const wait = Math.min(...waits);
     const t = setTimeout(() => setNow(Date.now()), wait + 10);
     return () => clearTimeout(t);
-  }, [acts, now]);
+  }, [acts, sig, now]);
   const view = useMemo(() => deriveBureau({ ...snap, connectors, live, now }), [snap, connectors, live, now]);
+  useEffect(() => dispatchSig({ type: "bureau.view", agents: view.agents }), [view]);
   // Bulles : au rythme de 1,5 s par IA ; « Qui fait quoi » : l'action réelle, tout de suite.
   const shown = (of: typeof currentAction): Map<string, LiveAction> => new Map(view.agents.flatMap((a) => {
     const act = shownAction(of(acts, a.key, now), { status: a.status, waitingRuns: waitingRuns(a.tasks, snap.engine) }, polledAt);
@@ -202,7 +208,8 @@ function useBureauData(connectorList: ConnectorInfo[]): { view: BureauView; relo
   }));
   const actions = useMemo(() => shown(currentAction), [view, acts, now, polledAt, snap.engine]);
   const doingNow = useMemo(() => shown(latestAction), [view, acts, now, polledAt, snap.engine]);
-  return { view, reload: () => setTick((n) => n + 1), actions, doingNow };
+  const signals = useMemo(() => new Map(view.agents.map((a) => [a.key, agentSignals(a, doingNow.get(a.key), sig, snap, now)])), [view, doingNow, sig, snap, now]);
+  return { view, reload: () => setTick((n) => n + 1), actions, doingNow, signals };
 }
 
 function PixelSvg({ grid, w, h }: { grid: Grid; w: number; h: number }): React.ReactElement {
@@ -230,6 +237,7 @@ function Face({ look, connectorId }: FaceProps): React.ReactElement {
 interface SceneProps {
   view: BureauView;
   actions: Map<string, LiveAction>;
+  signals: Map<string, AgentSignals>;
   avatar: UserAvatar;
   night: boolean;
   season: SceneConfig["season"];
@@ -250,10 +258,17 @@ function sceneLabel(a: AgentView): string {
 }
 
 const WAIT_VERBS = new Set(["feuvert", "question"]);
-// Au repos, une IA est au repos (spec 023 §A.3, ligne 15) : sans tâche suivie ni action, pas de bulle.
-const sceneContent = (a: AgentView, act: LiveAction | undefined): BubbleContent | null =>
-  (act ? { text: actionText(act), icon: actionIcon(act) } : a.status === "idle" ? null : { text: a.bubble, icon: null });
 const sceneWait = (a: AgentView, act: LiveAction | undefined): boolean => (act ? WAIT_VERBS.has(act.verb) : a.status === "waiting");
+/** Garde-fou dit en clair (bulle, liste, description de la scène) : le glyphe seul ne suffit pas. */
+const guardText = (sg: AgentSignals | undefined): string | null => (sg?.glyph === "arret" ? "garde-fou : travail arrêté" : sg?.glyph === "freine" ? "garde-fou : travail freiné" : null);
+/**
+ * Une attente d'accord passe avant tout ; puis « livré », le garde-fou, l'action en cours, l'état relu.
+ * Au repos, une IA est au repos (spec 023 §A.3, ligne 15) : sans tâche suivie ni action, pas de bulle.
+ */
+const sceneContent = (a: AgentView, act: LiveAction | undefined, sg: AgentSignals | undefined): BubbleContent | null =>
+  (!sceneWait(a, act) && sg?.cheer != null ? { text: "livré", icon: "livrer" }
+    : !sceneWait(a, act) && guardText(sg) ? { text: guardText(sg) as string, icon: null }
+      : act ? { text: actionText(act), icon: actionIcon(act) } : a.status === "idle" ? null : { text: a.bubble, icon: null });
 
 /** Bulle d'un personnage : fondu, « … » animé et attente après une action (`live` : action en cours). */
 function SceneBubble({ content, live, wait, instant, bubRef, onLayout }: {
@@ -339,8 +354,10 @@ function OfficeScene(props: SceneProps): React.ReactElement {
       const p = latest.current;
       const t = p.frozen ? null : now;
       const walking = t !== null && [...motions.current.values()].some((m) => isWalking(m, t));
-      const lively = p.season === "noel" || p.view.agents.some((a) => (a.status === "working" && !a.stale) || a.status === "cooldown");
-      const fps = sceneFps(p.frozen, walking, lively);
+      const sigs = [...p.signals.values()];
+      const lively = p.season === "noel" || p.view.agents.some((a) => a.status === "cooldown") || sigs.some((g) => g.screen !== null || g.glyph !== null);
+      // Confettis : 30 images/s, comme une marche.
+      const fps = sceneFps(p.frozen, walking || sigs.some((g) => g.cheer !== null), lively);
       // Fin de marche : l'image d'arrivée est dessinée même si plus rien ne bouge ensuite.
       if (walked && !walking) dirty = true;
       walked = walking;
@@ -386,12 +403,13 @@ function OfficeScene(props: SceneProps): React.ReactElement {
       const look = a.look;
       const m = look ? motions.current.get(look) : undefined;
       if (!look || !m) continue;
-      const working = a.status === "working" && !a.stale;
-      const pose = poseAt(m, working, t);
+      const sg = p.signals.get(a.key);
+      // Frappe seulement pendant une écriture ou une commande réelle.
+      const pose = poseAt(m, sg?.screen === "frappe", t);
       const s = m.spot;
       if (!pose.walking && s.desk !== undefined) {
         occupied.push(s.desk);
-        if (working) screens[s.desk] = "doc";
+        screens[s.desk] = sg?.screen ?? null;
       }
       if (!pose.walking && s.south !== undefined) meetSouth.push(s.south);
       const box = spriteBox(s, pose);
@@ -400,6 +418,7 @@ function OfficeScene(props: SceneProps): React.ReactElement {
         x: pose.x, y: pose.y, pose: pose.pose, frame: pose.frame, h: box.h,
         chairBack: pose.seated && pose.pose === "back", mug: !pose.walking && s.mug === true, hourglass: !pose.walking && s.hourglass === true,
         selected: p.selected === a.key, dim: a.status === "unknown",
+        breathe: !pose.walking && !!sg?.screen, glyph: sg?.glyph ?? undefined, cheer: sg?.cheer != null ? Date.now() - sg.cheer : undefined,
       });
       place(a.key, pose.x, pose.y, box.below, bubbleFloor(s, pose));
     }
@@ -446,7 +465,7 @@ function OfficeScene(props: SceneProps): React.ReactElement {
     cur[part] = el;
     tags.current.set(key, cur);
   };
-  const desc = `Plan du bureau. ${onScene.map(sceneLabel).join(". ")}.`;
+  const desc = `Plan du bureau. ${onScene.map((a) => [sceneLabel(a), guardText(props.signals.get(a.key))].filter(Boolean).join(", ")).join(". ")}.`;
   return (
     <div className="v2-office" data-frozen={props.frozen}>
       <canvas ref={canvas} width={SCENE_W} height={SCENE_H} role="img" aria-label={desc} onClick={onClick} />
@@ -454,8 +473,8 @@ function OfficeScene(props: SceneProps): React.ReactElement {
         {onScene.map((a) => (
           <span key={a.key}>
             <SceneBubble
-              content={sceneContent(a, props.actions.get(a.key))}
-              live={props.actions.has(a.key)}
+              content={sceneContent(a, props.actions.get(a.key), props.signals.get(a.key))}
+              live={props.actions.has(a.key) || props.signals.get(a.key)?.cheer != null || guardText(props.signals.get(a.key)) !== null}
               wait={sceneWait(a, props.actions.get(a.key))}
               instant={props.frozen}
               bubRef={ref(a.key, "bub")}
@@ -536,6 +555,7 @@ function TaskBlock({ task, onOpen, onCancelled }: TaskBlockProps): React.ReactEl
 interface RosterProps {
   view: BureauView;
   actions: Map<string, LiveAction>;
+  signals: Map<string, AgentSignals>;
   selected: string | null;
   onSelect: (key: string) => void;
   onOpen: (t: DayTarget) => void;
@@ -577,6 +597,7 @@ function Roster(props: RosterProps): React.ReactElement {
                 {/* La ligne relue (« Aucune tâche suivie… », pause, attente reprise) ne contredit pas l'action en cours (point de contrôle 1). */}
                 {!superseded(a, props.actions.get(a.key)) && <span className="v2-rrow__line">{a.line}</span>}
                 {props.actions.has(a.key) && <span className="v2-rrow__now">{rosterAction(props.actions.get(a.key) as LiveAction)}</span>}
+                {guardText(props.signals.get(a.key)) && <span className="v2-rrow__now">{(guardText(props.signals.get(a.key)) as string).replace("g", "G")}</span>}
               </span>
             </button>
             {open && a.tasks.map((t) => <TaskBlock key={t.id} task={t} onOpen={props.onOpen} onCancelled={props.onChanged} />)}
@@ -681,7 +702,7 @@ export interface BureauProps {
 
 export default function Bureau({ connectors, onOpen, onInbox }: BureauProps): React.ReactElement {
   const root = useRef<HTMLDivElement>(null);
-  const { view, reload, actions: doing, doingNow } = useBureauData(connectors);
+  const { view, reload, actions: doing, doingNow, signals } = useBureauData(connectors);
   const narrow = useMedia("(max-width: 900px)");
   const reduced = useMedia("(prefers-reduced-motion: reduce)");
   const night = useDarkShell(root);
@@ -735,6 +756,7 @@ export default function Bureau({ connectors, onOpen, onInbox }: BureauProps): Re
           <div className="v2-bureau__scene">
             <OfficeScene
               actions={doing}
+              signals={signals}
               view={view}
               avatar={avatar}
               night={night}
@@ -751,7 +773,7 @@ export default function Bureau({ connectors, onOpen, onInbox }: BureauProps): Re
             </p>
           </div>
         )}
-        <Roster view={view} actions={doingNow} selected={selected} onSelect={pick} onOpen={onOpen} onInbox={onInbox} onChanged={reload} />
+        <Roster view={view} actions={doingNow} signals={signals} selected={selected} onSelect={pick} onOpen={onOpen} onInbox={onInbox} onChanged={reload} />
       </div>
       {mode === "list" && (
         <p className="v2-office-note v2-office-note--list">

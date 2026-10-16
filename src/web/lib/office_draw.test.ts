@@ -168,3 +168,37 @@ test("cadence : 30 images/s en marche, 12 pour la micro-vie, 0 sinon ; échelle 
   assert.equal(sceneFps(true, true, true), 0);
   assert.deepEqual([1, 1.25, 1.99, 2, 2.625, 3].map(pixelScale), [1, 1, 1, 2, 2, 3]);
 });
+
+test("signaux au poste : écran par famille d'outil, halo qui respire, glyphes et confettis par-dessus la lumière ; figés hors du temps", () => {
+  const draw = (over: Partial<SceneConfig>, t: number | null, c = cache(), main = new Fake()): string => frame(main, c, cfg(over), t);
+  // Écran sans outil connu : allumé, immobile (aucune image nouvelle) ; frappe et lecture : animés.
+  for (const [screen, moves] of [["doc", false], ["frappe", true], ["lecture", true]] as const) {
+    const c = cache(), main = new Fake();
+    draw({ screens: [screen, null, null, null, null, null] }, 1000, c, main);
+    assert.equal(draw({ screens: [screen, null, null, null, null, null] }, 1900, c, main) !== "", moves, screen);
+  }
+  assert.ok(draw({ screens: ["frappe", null, null, null, null, null] }, 0) !== draw({ screens: ["lecture", null, null, null, null, null] }, 0));
+  const breathing = { agents: [agent({ breathe: true })] };
+  assert.notEqual(draw(breathing, 0), draw(breathing, 300), "le halo respire");
+  assert.equal(draw(breathing, null), draw({}, null), "figé : le halo immobile");
+  const night = (over: Partial<DrawAgent>, t: number | null): string => draw({ night: true, agents: [agent(over)] }, t);
+  for (const g of ["attente", "freine", "arret", "rangement", "etincelle"] as const) {
+    const out = night({ glyph: g }, null);
+    assert.ok(out.lastIndexOf("rgba(16,14,28,0.7)") < out.lastIndexOf("R"), `${g} par-dessus le voile du soir`);
+    assert.notEqual(out, night({}, null), g);
+  }
+  const cheer = night({ cheer: 400 }, 1000);
+  assert.ok(["#6b7a36", "#4f6d8f"].every((c) => cheer.includes(`${c}|`)), "confettis");
+  assert.equal(night({ cheer: 400 }, null), night({}, null), "figé : aucun confetti");
+});
+
+test("budget : toutes les IA avec signaux, au plus 300 appels de dessin par image", () => {
+  const main = new Fake();
+  const c = cache();
+  const glyphs = ["attente", "freine", "arret", "rangement", "etincelle"] as const;
+  const busy = lab({ screens: ["frappe", null, "lecture", "doc", null, null], agents: lab().agents.map((a, i) => ({ ...a, breathe: true, glyph: glyphs[i % 5], cheer: i < 3 ? 500 : undefined })) });
+  frame(main, c, busy, 1000);
+  const before = main.calls;
+  frame(main, c, busy, 1100);
+  assert.ok(main.calls - before <= 300, `${main.calls - before} appels`);
+});
