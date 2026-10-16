@@ -301,8 +301,15 @@ function sceneLabel(a: AgentView): string {
 const projectsOf = (a: AgentView): string[] => [...new Set(a.tasks.flatMap((t) => t.projects ?? []))];
 /** Nom d'un projet ; inconnu s'il n'est pas (ou plus) dans la liste des projets actifs. */
 const projectName = (names: ReadonlyMap<string, string>, id: string): string => names.get(id) ?? "projet inconnu";
-/** Plaque d'îlot (vue « Tous ») : le premier projet de l'IA, « +n » pour les autres. */
-const plaque = (names: ReadonlyMap<string, string>, ids: string[]): string => `${projectName(names, ids[0])}${ids.length > 1 ? ` +${ids.length - 1}` : ""}`;
+/**
+ * Plaque sous le nom : en vue « Tous », le premier projet de l'IA (« +n » pour les autres) ; sinon « au repos »
+ * pour une IA sans travail ni action (D4 ; sans bulle, point de contrôle 1) ; rien sinon.
+ */
+const plaque = (a: AgentView, names: ReadonlyMap<string, string>, all: boolean, acting: boolean): string | null => {
+  const ids = all ? projectsOf(a) : [];
+  if (ids.length) return `${projectName(names, ids[0])}${ids.length > 1 ? ` +${ids.length - 1}` : ""}`;
+  return a.status === "idle" && !acting ? "au repos" : null;
+};
 
 const subtasksText = (n: number): string => `${n} sous-tâche${n > 1 ? "s" : ""} en cours`;
 /** Bulle d'un stagiaire : verbe fixe de la liste fermée, jamais le texte de la sous-tâche. */
@@ -575,7 +582,7 @@ function OfficeScene(props: SceneProps): React.ReactElement {
               >
                 {a.name}
               </button>
-              {props.project === null && projectsOf(a).length > 0 && <span className="v2-oproj" aria-hidden="true">{plaque(props.projectNames, projectsOf(a))}</span>}
+              {plaque(a, props.projectNames, props.project === null, props.actions.has(a.key)) && <span className="v2-oproj" aria-hidden="true">{plaque(a, props.projectNames, props.project === null, props.actions.has(a.key))}</span>}
             </span>
           </span>
         ))}

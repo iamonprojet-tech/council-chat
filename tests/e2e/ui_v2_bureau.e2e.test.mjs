@@ -76,7 +76,9 @@ describe("interface v2 — Le bureau", () => {
       box.socket.send(JSON.stringify({ type: "message.done", messageId: "m-codex", status: "done" }));
       box.socket.send(JSON.stringify({ type: "turn.complete", conversationId: "conv-debat" }));
       await tag(page, "codex").and(page.locator("[data-status='idle']")).waitFor();
-      assert.equal(await bubble(), "au repos");
+      // Au repos : la bulle « tour 2 » s'efface et rien ne la remplace (point de contrôle 1) ; « au repos » est écrit sous le nom (D4).
+      await page.waitForFunction(() => document.querySelector('.v2-otag[data-agent="codex"]').parentElement.previousElementSibling.hidden, null, { timeout: 2_500 });
+      assert.equal(await page.locator(".v2-otag-at:has([data-agent='codex']) .v2-oproj").textContent(), "au repos");
       assert.match(await row(page, "codex").innerText(), /à son poste[\s\S]*Au repos, prête pour une demande/);
       await page.waitForFunction((pos) => {
         const el = document.querySelector('.v2-otag[data-agent="codex"]');

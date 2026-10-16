@@ -52,7 +52,7 @@
 }
 .bclaude--v2 .v2-otag[aria-pressed="true"] { outline: 2px solid var(--ai); outline-offset: 1px; }
 .v2-otag[data-status="unknown"] { opacity: .75; }
-/* Plaque d'îlot (vue « Tous ») : le projet du travail réel de l'IA, sous son nom. */
+/* Plaque sous le nom : projet du travail réel de l'IA (vue « Tous »), ou « au repos ». */
 .v2-oproj {
   position: absolute; top: calc(100% + .25em); left: 50%; transform: translateX(-50%); pointer-events: none;
   font: 500 max(11px, .92em)/1 var(--sans); color: var(--fg-2); background: var(--surface); border: 1px solid var(--border-strong);

@@ -43,7 +43,7 @@ describe("interface v2 — Le bureau par projet", () => {
       await page.locator(".v2-otag-at:has([data-agent='claude']) .v2-oproj").waitFor();
       assert.deepEqual(await select.locator("option").allTextContents(), ["Tous les projets", "Devis Perrin", "Site vitrine"]);
       // « Tous » : chacun à sa place réelle ; plaque du projet sous Claude seulement.
-      assert.deepEqual(await page.locator(".v2-oproj").allTextContents(), ["Devis Perrin"]);
+      assert.deepEqual((await page.locator(".v2-oproj").allTextContents()).sort(), ["Devis Perrin", "au repos"], "Claude : son projet ; Codex : au repos");
       assert.equal((await statuses(page)).gemini, "waiting");
       assert.match(await page.locator(".v2-focus").first().innerText(), /Projet Devis Perrin/);
       // Changement de projet : aucun aller-retour réseau, la scène et la liste suivent aussitôt.
@@ -53,8 +53,9 @@ describe("interface v2 — Le bureau par projet", () => {
       await page.waitForFunction(() => document.querySelector(".v2-otag[data-agent='gemini']")?.dataset.status === "idle", null, { timeout: 300 });
       assert.deepEqual(asked, []);
       assert.deepEqual(await statuses(page), { claude: "working", codex: "idle", deepseek: "idle", gemini: "idle", kimi: "idle" });
-      assert.equal(await page.locator(".v2-oproj").count(), 0);
-      await page.waitForFunction(() => document.querySelector("span:has(> .v2-otag-at > .v2-otag[data-agent='gemini']) > .v2-obub")?.textContent === "au repos", null, { timeout: 3_000 });
+      // Au repos : sans bulle (point de contrôle 1), « au repos » sous le nom ; aucune plaque de projet dans la vue d'un projet.
+      assert.deepEqual(await page.locator(".v2-oproj").allTextContents(), ["au repos", "au repos", "au repos", "au repos"]);
+      await page.waitForFunction(() => document.querySelector("span:has(> .v2-otag-at > .v2-otag[data-agent='gemini']) > .v2-obub")?.hidden, null, { timeout: 3_000 });
       assert.match(await row(page, "deepseek").innerText(), /à son poste[\s\S]*Au repos dans ce projet/);
       assert.match(await row(page, "gemini").innerText(), /Au repos dans ce projet/);
       // La portée est dite, et l'accord attendu hors de ce projet n'est pas caché.
@@ -64,7 +65,7 @@ describe("interface v2 — Le bureau par projet", () => {
       box.socket.send(JSON.stringify({ type: "agentic.tool", runId: "b-gemini", agentIds: ["gemini"], fnName: "tavily__search", phase: "start", at: new Date().toISOString() }));
       box.socket.send(JSON.stringify({ type: "agentic.tool", runId: "b-claude", agentIds: ["claude"], fnName: "tavily__search", phase: "start", at: new Date().toISOString() }));
       await page.waitForFunction(() => document.querySelector("span:has(> .v2-otag-at > .v2-otag[data-agent='claude']) > .v2-obub")?.textContent.includes("cherche sur le web"), null, { timeout: 3_000 });
-      assert.equal(await bubble(page, "gemini").textContent(), "au repos");
+      assert.equal(await bubble(page, "gemini").isHidden(), true);
       assert.doesNotMatch(await row(page, "gemini").innerText(), /En ce moment/);
       // Choix mémorisé dans ce navigateur.
       await page.reload({ waitUntil: "networkidle" });
@@ -97,9 +98,10 @@ describe("interface v2 — Le bureau par projet", () => {
     try {
       await page.getByRole("button", { name: "Scène" }).click();
       await page.locator(".v2-otag-at:has([data-agent='claude']) .v2-oproj").waitFor({ state: "attached" });
+      assert.equal(await page.locator(".v2-otag-at:has([data-agent='codex']) .v2-oproj").isVisible(), false, "petite scène : plaques masquées");
       assert.equal(await page.getByRole("combobox", { name: "Projet" }).inputValue(), "");
       assert.equal((await statuses(page)).gemini, "waiting");
-      assert.equal(await page.locator(".v2-oproj").isVisible(), false);
+      assert.equal(await page.locator(".v2-otag-at:has([data-agent='claude']) .v2-oproj").isVisible(), false);
       assert.match(await row(page, "claude").innerText(), /à son poste · Devis Perrin/);
       assert.equal(await page.locator(".v2-roster__scope").count(), 0);
       assert.deepEqual(errors, []);
