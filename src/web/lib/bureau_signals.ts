@@ -115,7 +115,8 @@ export function nextFx(s: Signals, now: number): number | null {
 const STOPPED = new Set<Verb>(["feuvert", "question", "termine"]);
 const FAMILY: Partial<Record<Verb, Screen>> = { modifier: "frappe", commande: "frappe", liste: "frappe", lire: "lecture", fichiers: "lecture", web: "lecture", savoir: "lecture" };
 
-export interface AgentSignals { screen: Screen; glyph: Glyph | null; /** Début de l'acclamation (ms), sinon `null`. */ cheer: number | null }
+/** `cheer` : début de l'acclamation (ms) ; `halted` : tâches (et run piloté) arrêtées par le garde-fou, seules retenues après le run. */
+export interface AgentSignals { screen: Screen; glyph: Glyph | null; cheer: number | null; halted: string[] }
 
 /** Signaux d'une IA : `act` = son action réelle en ce moment (« Qui fait quoi ») ; `runs` : runs actifs relus. */
 export function agentSignals(a: AgentView, act: LiveAction | undefined, s: Signals, runs: { agentic: AgenticLite[] | null; engine: EngineLite[] | null }, now: number): AgentSignals {
@@ -123,24 +124,25 @@ export function agentSignals(a: AgentView, act: LiveAction | undefined, s: Signa
   const engine = runs.engine ?? [];
   const level = (id: string): string | undefined => s.guards[id] ?? (id.startsWith("engine:") ? engine.find((r) => `engine:${r.id}` === id) : runs.agentic?.find((r) => `agentic:${r.id}` === id))?.guard;
   // Une mission compte aussi le run agentique qu'elle pilote, pour les seules IA de ce run.
-  const ids = a.tasks.flatMap((t) => {
+  const perTask = a.tasks.map((t) => {
     const piloted = engine.find((r) => `engine:${r.id}` === t.id)?.agenticRunId;
     const mine = runs.agentic?.find((r) => r.id === piloted)?.agentIds.some((id) => (lookFor(id) ?? id) === a.key);
     return piloted && mine ? [t.id, `agentic:${piloted}`] : [t.id];
   });
-  const levels = ids.map(level);
+  const levels = perTask.flat().map(level);
+  const halted = perTask.filter((ids) => ids.some((id) => level(id) === "stopped")).flat();
   // Frappe ou lecture seulement pendant un outil réellement en cours ; outil de famille inconnue : écran
   // allumé, sans frappe. Attente ou fin reçue en direct : écran éteint sans attendre la relecture.
   const toolOn = Object.keys(s.tools).some((k) => k.startsWith(`${a.key}|`));
-  const halted = levels.includes("stopped") || !!s.stopped[a.key];
-  const screen = halted || (act && STOPPED.has(act.verb)) ? null
+  const stopped = halted.length > 0 || !!s.stopped[a.key];
+  const screen = stopped || (act && STOPPED.has(act.verb)) ? null
     : toolOn && act?.source === "tool" && act.verb !== "refus" ? FAMILY[act.verb] ?? "doc" : working ? "doc" : null;
   const fx = s.fx[a.key];
   const live = (kind: "cheer" | "spark"): boolean => fx?.kind === kind && now - fx.at < FX_MS[kind];
   const glyph: Glyph | null = a.status === "waiting" || act?.verb === "feuvert" || act?.verb === "question" ? "attente"
-    : halted ? "arret"
+    : stopped ? "arret"
     : levels.includes("constrained") ? "freine"
     : act?.verb === "memoire" ? "rangement"
     : live("spark") ? "etincelle" : null;
-  return { screen, glyph, cheer: live("cheer") ? fx.at : null };
+  return { screen, glyph, cheer: live("cheer") ? fx.at : null, halted };
 }

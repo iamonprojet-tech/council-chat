@@ -68,8 +68,10 @@ test("glyphes : attente d'accord, garde-fou, rangement de la mémoire", () => {
   // effacé quand l'IA reprend un autre travail.
   const live = view(ev(EMPTY_SIGNALS, { type: "run.guard", surface: "agentic", runId: "r1", level: "stopped", reason: null }, 0), [a], 0);
   assert.deepEqual([sig(a, live).glyph, sig(a, live).screen], ["arret", null]);
-  // Le Bureau retient l'arrêt montré (`bureau.stopped`) avec les tâches de l'IA à ce moment.
+  // Le Bureau retient l'arrêt montré (`bureau.stopped`) avec le seul run arrêté ; un run parallèle n'est pas masqué.
+  assert.deepEqual(sig(agent({ status: "working", tasks: [task("agentic:r1"), task("agentic:r2")] }), live).halted, ["agentic:r1"], "seul le run arrêté est retenu");
   const stop = reduceSignals(live, { type: "bureau.stopped", key: "claude", tasks: ["agentic:r1"] }, 0);
+  assert.equal(sig(agent(), view(stop, [agent({ status: "working", tasks: [task("agentic:r2")] })], 500)).glyph, null);
   const gone = view(stop, [agent()], 1_000);
   assert.equal(sig(agent(), gone).glyph, "arret");
   assert.equal(sig(agent(), view(gone, [agent({ status: "working", tasks: [task("agentic:r2")] })], 2_000)).glyph, null);
