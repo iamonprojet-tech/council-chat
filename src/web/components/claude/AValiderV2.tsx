@@ -169,7 +169,7 @@ async function sendDecision(item: InboxItem, d: Detail, decision: "approved" | "
     if (r.status !== 200) return { done: false, error: errorOf(r), detail: null };
     // Repris puis arrêté sur une nouvelle action : relue, elle se décide à son tour.
     const b = r.body as { status?: unknown } | null;
-    return b && b.status === "needs_confirm" ? { done: false, error: null, detail: await loadDetail(item, []) } : okFrom(r);
+    return b && b.status === "needs_confirm" ? { done: false, error: null, detail: await loadDetail(item, []), undo: okFrom(r).undo } : okFrom(r);
   }
   // Telegram : aucune décision depuis cet écran (aucun bouton ne mène ici).
   return { done: false, error: "Cette demande ne se décide pas ici.", detail: null };
