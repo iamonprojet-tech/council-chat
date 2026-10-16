@@ -322,7 +322,8 @@ export function ClaudeShell(props: ClaudeShellProps): React.ReactElement {
   const maxCost = Math.max(0.01, ...usageCosts);
   const isChat = CHAT_NAVS.has(props.activeNav) && props.legacyPanel === null;
 
-  const rootClass = `bclaude${v2 ? " bclaude--v2" : ""}${dark ? " dark" : ""}${sysOpen ? " bclaude--sys" : ""}${sideOpen ? " bclaude--sideopen" : ""}`;
+  // `bclaude--expert` : ce que le mode Simple range (jetons de la réflexion…) se montre.
+  const rootClass = `bclaude${v2 ? " bclaude--v2" : ""}${expert ? " bclaude--expert" : ""}${dark ? " dark" : ""}${sysOpen ? " bclaude--sys" : ""}${sideOpen ? " bclaude--sideopen" : ""}`;
 
   return (
     <div className={rootClass}>

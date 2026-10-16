@@ -334,3 +334,5 @@
   background: linear-gradient(to bottom, transparent, var(--bg));
 }
 .v3 .bclaude--v2 .v2-main--start .bclaude__dock::before { display: none; }
+/* Mode Simple : pas de jetons dans la réflexion d'une IA (SYSTEME v3 règle 10). */
+.v3 .bclaude--v2:not(.bclaude--expert) .msg__thinking-tokens { display: none; }
