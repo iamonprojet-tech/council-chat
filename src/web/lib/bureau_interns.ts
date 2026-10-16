@@ -17,7 +17,8 @@ const keyOf = (runId: string, toolUseId: string): string => `${runId}\n${toolUse
 /** Applique un événement temps réel (ou relu de l'instantané, à sa date d'origine). */
 export function reduceInterns(s: Interns, e: ServerEvent | { type: "bureau.reset" }, now: number): Interns {
   if (e.type === "bureau.reset") return {};
-  if (e.type === "cli.hook" && e.agent && e.toolUseId) {
+  // Formes non vérifiées par la socket ni par l'instantané : seules des chaînes font une clé.
+  if (e.type === "cli.hook" && typeof e.runId === "string" && typeof e.agent === "string" && e.agent && typeof e.toolUseId === "string" && e.toolUseId) {
     const key = keyOf(e.runId, e.toolUseId);
     if (e.event === "PreToolUse" && e.decision !== "deny" && TASK_TOOLS.has(e.toolName ?? "")) {
       return s[key] ? s : { ...s, [key]: { key, agent: lookFor(e.agent) ?? e.agent, at: now } };
@@ -27,7 +28,7 @@ export function reduceInterns(s: Interns, e: ServerEvent | { type: "bureau.reset
       return rest;
     }
   }
-  if (e.type === "cli.state" && (e.state === "ended" || e.state === "stopped")) {
+  if (e.type === "cli.state" && typeof e.runId === "string" && (e.state === "ended" || e.state === "stopped")) {
     const rest = Object.fromEntries(Object.entries(s).filter(([key]) => !key.startsWith(keyOf(e.runId, ""))));
     return Object.keys(rest).length === Object.keys(s).length ? s : rest;
   }
@@ -36,8 +37,8 @@ export function reduceInterns(s: Interns, e: ServerEvent | { type: "bureau.reset
 
 /** Ce qu'un événement ferme : une sous-tâche (`run\nid`) ou tout un run (`run\n`), sinon `null`. */
 export function internEnds(e: ServerEvent): string | null {
-  if (e.type === "cli.hook" && e.toolUseId && (e.event === "PostToolUse" || e.event === "PostToolUseFailure")) return keyOf(e.runId, e.toolUseId);
-  return e.type === "cli.state" && (e.state === "ended" || e.state === "stopped") ? keyOf(e.runId, "") : null;
+  if (e.type === "cli.hook" && typeof e.runId === "string" && typeof e.toolUseId === "string" && e.toolUseId && (e.event === "PostToolUse" || e.event === "PostToolUseFailure")) return keyOf(e.runId, e.toolUseId);
+  return e.type === "cli.state" && typeof e.runId === "string" && (e.state === "ended" || e.state === "stopped") ? keyOf(e.runId, "") : null;
 }
 
 /** Nombre de sous-tâches ouvertes par IA. */

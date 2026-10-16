@@ -39,7 +39,14 @@ test("deux sous-tâches simultanées, fin désordonnée ; refus, autre outil, IA
   assert.deepEqual(play([
     hook("PreToolUse", "Task", "D", { decision: "deny" }), hook("PreToolUse", "Task", "X", { agent: undefined }),
     hook("PreToolUse", "Task", "", { toolUseId: undefined }), hook("PreToolUse", "Bash", "Y"),
+    // Trame mal formée (forme non vérifiée par la socket ni par l'instantané) : ignorée, sans erreur.
+    hook("PreToolUse", "Task", "", { toolUseId: { toString: null } }), hook("PreToolUse", "Task", "Z", { agent: 7 }),
   ]), {});
+  assert.equal(internEnds(hook("PostToolUse", "Task", "", { toolUseId: { toString: null } })), null);
+  const bad = { type: "cli.state", runId: { toString: null }, state: "ended" } as unknown as ServerEvent;
+  assert.equal(internEnds(bad), null);
+  const one = play([hook("PreToolUse", "Task", "A")]);
+  assert.equal(reduceInterns(one, bad, 0), one);
   // Même sous-tâche annoncée deux fois (instantané puis direct) : un seul stagiaire, à sa première date.
   const twice = play([hook("PreToolUse", "Agent", "A"), hook("PreToolUse", "Agent", "A")]);
   assert.deepEqual(Object.values(twice).map((i) => [i.agent, i.at]), [["claude", 1_000]]);
