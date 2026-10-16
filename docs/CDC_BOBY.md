@@ -5810,4 +5810,9 @@ Cartes activables au clavier, dialogue v3 avec Échap et retour du focus, remise
 ### 17 octobre 2026 — Train lot 1 : non-régressions et courses d’interface
 
 - Les trois tests CI hérités suivent les contrats L01/L35 : refus avant stockage et débat avec deux participants simulés. Les assertions d’isolation et d’absence d’écriture sont conservées et renforcées ; les tests catalogue combinent le dialogue accessible L02 et les services réellement raccordés L01.
-- Le retour A → B → A conserve en mémoire le run de chaque ordre, ses journaux et son arrêt, même sans nouvel événement. Les IDs des fichiers déposés sont transmis explicitement au message malgré une réconciliation tardive. Reproductions rouges et validations consignées dans `lot1/TRAIN.md` ; aucune fusion ni production.
+- Le retour A → B → A conserve en mémoire le run de chaque ordre, ses journaux et son arrêt, même sans nouvel événement. Les IDs des fichiers déposés sont transmis explicitement au message malgré une réconciliation tardive. Reproductions rouges et validations consignées dans le bilan externe `/Users/sami/boby-wip-plan-v3-20261013/audit-codex-20261016/lot1/TRAIN.md` ; aucune fusion ni production.
+
+### 17 octobre 2026 — Train lot 1 : arrêt WebSocket du débat
+
+- Le test d’arrêt utilisait un seul participant et échouait avant tout lancement. Fixture portée à deux participants locaux, assertions existantes conservées et arrêt sans erreur de débat explicitement vérifié. Le garde-fou d’annulation existant est confirmé par une contre-épreuve rouge lorsqu’il est retiré temporairement ; aucun changement produit nécessaire. Test isolé et 17 tests WebSocket/débat verts.
+- Le dossier `lot1/` est retiré du dépôt ; bilan et preuves sont conservés dans le dossier d’audit externe.
