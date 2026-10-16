@@ -92,6 +92,8 @@ describe("interface v3 : sélecteur d'IA", () => {
       });
       const send = await page.locator(".v3-home-ask").getByRole("button", { name: "Envoyer", exact: true }).boundingBox();
       assert.ok(send.x + send.width <= 390, `Envoyer dépasse : ${send.x + send.width} px`);
+      const who = page.locator(".v3-home-ask .v3-recap__who");
+      assert.equal(await who.evaluate((el) => el.scrollWidth <= el.clientWidth + 1), true, `récapitulatif coupé : « ${await who.textContent()} »`);
     } finally {
       await ctx.close();
     }
