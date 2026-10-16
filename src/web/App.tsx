@@ -327,10 +327,13 @@ export function App(): React.ReactElement {
     }
   };
 
+  // Dernière liste des IA reçue : elle reste quand une relecture échoue.
+  const knownConnectors = useRef<ConnectorInfo[]>([]);
   const reloadConnectors = async (): Promise<ConnectorInfo[]> => {
     const r = await api.connectors();
     // Réponse sans liste (limite de requêtes du serveur…) : l'état connu reste, l'écran ne plante pas.
-    if (!Array.isArray(r.connectors)) throw new Error("Liste des IA indisponible.");
+    if (!Array.isArray(r.connectors)) return knownConnectors.current;
+    knownConnectors.current = r.connectors;
     setConnectors(r.connectors);
     setSelected((current) => keepSelectableSelection(current, r.connectors));
     return r.connectors;
