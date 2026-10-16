@@ -6,7 +6,7 @@
 
 import { app, BrowserWindow, globalShortcut, ipcMain, Menu, nativeImage, nativeTheme, Notification, protocol, safeStorage, screen, session, shell, systemPreferences, Tray, type MenuItemConstructorOptions, type WebContents } from "electron";
 import { execFile } from "node:child_process";
-import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { autoLogin, FALLBACK_NOTICE, reasonOf, rotateIfDue, ROTATE_NOTICE, type Who } from "./local-login.ts";
@@ -179,7 +179,7 @@ function openTarget(): void {
   if (target.id !== "local") {
     // Mon boby en ligne : session rouverte avec le jeton gardé chiffré ; sinon il est demandé une fois, dans une fenêtre de l'app.
     void openSession(target.origin, readSavedToken, true).then((reason) => {
-      if (reason !== null && !hasSavedToken()) showTokenWindow(reason === "jeton absent" ? "" : "Le jeton enregistré n'est plus accepté : saisis le jeton actuel.");
+      if (reason !== null && needsToken(reason)) showTokenWindow(reason === "jeton absent" ? "" : "Le jeton enregistré n'est plus accepté : saisis le jeton actuel.");
       open();
     });
     return;
@@ -208,9 +208,12 @@ let lastKeep = 0;
 let keepBlocked = false;
 let tokenWindow: BrowserWindow | null = null;
 let tokenMessage = "";
+/** Origine pour laquelle le jeton est demandé : il ne part jamais ailleurs, même si la cible change entre-temps. */
+let tokenOrigin: string | null = null;
 
 const tokenPath = (): string => join(app.getPath("userData"), TOKEN_FILE);
-const hasSavedToken = (): boolean => memToken !== null || existsSync(tokenPath());
+/** Pas de jeton utilisable (absent, illisible ou refusé) : il faut le redemander ; une panne réseau, non. */
+const needsToken = (reason: string): boolean => reason === "jeton absent" || reason === reasonOf(401);
 
 async function readSavedToken(): Promise<string | null> {
   if (memToken) return memToken;
@@ -315,10 +318,12 @@ async function keepSession(): Promise<void> {
     const who = await authApi(origin).whoami();
     if (!who) return; // injoignable : rien à faire
     if (who.authenticated) return await rotateToken(origin, online);
-    if (online && !hasSavedToken()) return;
+    if (online && !(await readSavedToken())) return;
     const reason = await openSession(origin, online ? readSavedToken : readLocalToken, online);
-    if (reason !== null) keepBlocked = true;
-    else if (mainWindow && !mainWindow.isDestroyed() && target && navigationAllowed(origin, mainWindow.webContents.getURL())) mainWindow.webContents.reload();
+    if (reason !== null) {
+      keepBlocked = true;
+      if (online && needsToken(reason)) showTokenWindow("Le jeton enregistré n'est plus accepté : saisis le jeton actuel.");
+    } else if (mainWindow && !mainWindow.isDestroyed() && target && navigationAllowed(origin, mainWindow.webContents.getURL())) mainWindow.webContents.reload();
   } finally {
     keeping = false;
   }
@@ -326,6 +331,7 @@ async function keepSession(): Promise<void> {
 
 function showTokenWindow(message: string): void {
   tokenMessage = message;
+  tokenOrigin = target?.origin ?? null;
   if (tokenWindow && !tokenWindow.isDestroyed()) return tokenWindow.focus();
   tokenWindow = localWindow("token.html", { width: 520, height: 400, resizable: false, fullscreenable: false, titleBarStyle: "hiddenInset", trafficLightPosition: { x: 16, y: 18 }, title: "Jeton d'accès boby" });
   tokenWindow.on("closed", () => (tokenWindow = null));
@@ -578,6 +584,7 @@ function applyTarget(id: unknown): boolean {
   const next = parseTargetConfig({ target: id });
   if (!next) return false;
   const changed = next.id !== target?.id;
+  if (changed) tokenWindow?.close();
   target = next;
   writeUserFile("target.json", serializeTargetConfig(next));
   if (changed) {
@@ -645,7 +652,7 @@ function wireIpc(): void {
   });
   ipcMain.handle("boby:token-info", (e) => (fromLocalPage(e, "token.html") ? tokenMessage : null));
   ipcMain.handle("boby:token-submit", async (e, raw: unknown) => {
-    if (!fromLocalPage(e, "token.html") || !target) return "Action refusée.";
+    if (!fromLocalPage(e, "token.html") || !target || target.origin !== tokenOrigin) return "Action refusée.";
     const token = typeof raw === "string" ? raw.trim() : "";
     if (token.length < 8 || token.length > 512) return "Ce jeton n'a pas la bonne forme.";
     const status = await authApi(target.origin).login(token);
@@ -786,6 +793,7 @@ function appMenu(): Menu {
         { label: "Nouvelle demande…", accelerator: shortcutOk ? settings.shortcut : undefined, click: toggleQuickEntry },
         { label: "À valider", click: () => void openInbox() },
         { label: "Réglages…", accelerator: "Command+,", click: showSettings },
+        { label: "Saisir le jeton d'accès…", click: () => showTokenWindow("") },
         { type: "separator" },
         { label: "Services", role: "services" },
         { type: "separator" },

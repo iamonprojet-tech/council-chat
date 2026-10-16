@@ -144,13 +144,10 @@ describe("app Mac : connexion automatique à boby sur ce Mac", { concurrency: 1 
     await main.locator(".bclaude__top, .v2-side__top").first().waitFor({ timeout: 90_000 });
     const token = JSON.parse(readFileSync(keychain, "utf8"))["council-chat:auth-token"];
     await app.evaluate(({ session }) => session.defaultSession.clearStorageData({ storages: ["cookies"] }));
-    // Fenêtre de saisie ouverte comme le fait l'app (même page, même préchargement).
+    // Fenêtre de saisie ouverte par le menu de l'app (même page, même préchargement).
     const [win] = await Promise.all([
       app.waitForEvent("window"),
-      app.evaluate(({ BrowserWindow, app: a }) => {
-        const w = new BrowserWindow({ width: 520, height: 400, webPreferences: { contextIsolation: true, sandbox: true, preload: `${a.getAppPath()}/dist/preload.cjs` } });
-        void w.loadURL("boby://app/token.html");
-      }),
+      app.evaluate(({ Menu }) => Menu.getApplicationMenu().items[0].submenu.items.find((i) => i.label === "Saisir le jeton d'accès…").click()),
     ]);
     await win.locator("#t").waitFor();
     await win.locator("#t").fill("pas-le-bon-jeton");
