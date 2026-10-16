@@ -194,7 +194,12 @@ describe("interface v3 : composer unique", () => {
       await page.keyboard.press("ControlOrMeta+Shift+M");
       const picker = page.getByRole("dialog", { name: "Choisir les IA" });
       await picker.waitFor();
-      assert.equal(await picker.getByRole("searchbox").or(picker.getByRole("textbox", { name: "Chercher une IA ou une équipe" })).first().evaluate((el) => el === document.activeElement), true);
+      assert.equal(await picker.getByRole("combobox", { name: "Chercher une IA ou une équipe" }).evaluate((el) => el === document.activeElement), true);
+      // Aux flèches, l'option active est annoncée (aria-activedescendant).
+      const search = picker.getByRole("combobox", { name: "Chercher une IA ou une équipe" });
+      await search.press("ArrowDown");
+      const activeId = await search.getAttribute("aria-activedescendant");
+      assert.ok(activeId && await picker.locator(`#${activeId}`).count() === 1);
       await picker.getByRole("button", { name: "Enregistrer cette équipe" }).click();
       await picker.getByRole("textbox", { name: "Nom de l'équipe" }).fill("Mon équipe devis");
       await picker.getByRole("button", { name: "Enregistrer", exact: true }).click();
@@ -208,6 +213,14 @@ describe("interface v3 : composer unique", () => {
       await page.getByRole("dialog", { name: "Choisir les IA" }).getByRole("option", { name: /Mon équipe devis/ }).click();
       await page.getByRole("dialog", { name: "Choisir les IA" }).waitFor({ state: "detached" });
       assert.match(await recap.textContent(), /^Direct · Claude/);
+
+      // Au téléphone, dans une discussion, la zone de réponse garde sa place.
+      await page.setViewportSize({ width: 390, height: 844 });
+      await page.locator(".bclaude__dock textarea").first().fill("Bonjour");
+      await page.getByRole("button", { name: "Envoyer", exact: true }).click();
+      await page.getByText("Réponse locale du fournisseur simulé.", { exact: true }).waitFor();
+      const area = await page.locator(".bclaude__dock textarea").first().boundingBox();
+      assert.ok(area.width >= 150, `zone de réponse de ${area.width} px`);
     } finally {
       await ctx.close();
     }

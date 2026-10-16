@@ -41,6 +41,8 @@ export function AiPicker(p: AiPickerProps): ReactElement {
   const [naming, setNaming] = useState<string | null>(null);
   const list = useRef<HTMLDivElement>(null);
   useEffect(() => { if (p.open) { setQuery(""); setActive(0); setNaming(null); setTeams(readTeams()); } }, [p.open]);
+  // L'option active reste visible quand on la déplace aux flèches.
+  useEffect(() => { list.current?.querySelector('[data-active]')?.scrollIntoView({ block: "nearest" }); }, [active]);
   const g = useMemo(() => pickerGroups(p.connectors, p.selected, teams, query, (c) => isConnectorSelectable(c)), [p.connectors, p.selected, teams, query]);
   const items: Item[] = [...g.teams.map((team): Item => ({ kind: "team", team })), ...g.available.map((r): Item => ({ kind: "ai", id: r.id }))];
   const choose = (it: Item | undefined): void => {
@@ -66,6 +68,7 @@ export function AiPicker(p: AiPickerProps): ReactElement {
   const row = (it: Item, i: number, body: ReactElement, on: boolean): ReactElement => (
     <button
       key={it.kind === "team" ? `t:${it.team.name}` : it.id}
+      id={`v3-aipick-${i}`}
       type="button"
       role="option"
       aria-selected={on}
@@ -91,6 +94,9 @@ export function AiPicker(p: AiPickerProps): ReactElement {
           placeholder="Chercher une IA ou une équipe"
           aria-label="Chercher une IA ou une équipe"
           aria-controls="v3-aipick-list"
+          role="combobox"
+          aria-expanded="true"
+          aria-activedescendant={items.length > 0 ? `v3-aipick-${active}` : undefined}
           className="mb-1 h-9 w-full border-0 border-b border-line bg-transparent px-2! font-ui! text-ui! text-ink-1 outline-none placeholder:text-ink-3"
         />
         <div ref={list} id="v3-aipick-list" role="listbox" aria-multiselectable="true" aria-label="IA de la prochaine réponse" className="max-h-80 overflow-y-auto">
