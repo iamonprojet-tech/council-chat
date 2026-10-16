@@ -50,3 +50,12 @@ export function cardKey(key: string, target: string, mod: boolean, options: numb
   const index = Number(key) - 1;
   return index < options ? { kind: "option", index } : null;
 }
+
+/** Heures du serveur « 02:42 » → « 2 h 42 » (lexique v3). */
+export const hourText = (s: string): string => s.replace(/\b(\d{1,2}):(\d{2})\b/g, (_, h: string, m: string) => `${Number(h)} h ${m}`);
+
+/** Contexte de la carte, sans machinerie (lexique v3 §1.8) : « Tâche autonome · par Claude, il y a 5 min ». */
+const KIND_V3: Record<InboxKind, string> = {
+  question: "Question", agentic_run: "Tâche autonome", engine_plan: "Améliorer boby", workflow: "Procédure", approval: "Approbation", broker: "Action externe",
+};
+export const cardMeta = (kind: InboxKind, by: string | null, age: string): string => `${KIND_V3[kind]} · ${by ? `par ${by}, ` : ""}${age}`;

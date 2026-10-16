@@ -25,9 +25,13 @@ import { canTakeOver, parseTakeovers, shownConfirmId, TAKE_CONFIRM, takenLine, t
 import { lookFor } from "../../lib/pixel_avatars.ts";
 import { AIAvatar, PixelAvatarsContext } from "../PixelAvatar.tsx";
 import { DAY_CHANGED, TOOLBAR_SLOT } from "./ShellV2.tsx";
-import { decidedLine, stopLine, undoRoute, UNDO_MS } from "../../lib/decision_card.ts";
+import { cardMeta, decidedLine, hourText, stopLine, undoRoute, UNDO_MS } from "../../lib/decision_card.ts";
+import { LOOKS } from "../../lib/pixel_avatars.ts";
 import { Button } from "../ui/button.tsx";
 import { CardStack } from "../ui/card-stack.tsx";
+import { ErrorState } from "../ui/error-state.tsx";
+import { Skeleton } from "../ui/skeleton.tsx";
+import { Textarea } from "../ui/textarea.tsx";
 import { DECISION_SURFACE, DecidedLine, DecisionCard } from "../ui/decision-card.tsx";
 import { useV3 } from "./useV3.ts";
 
@@ -330,11 +334,14 @@ function Preview({ d, draft, editing, onDraft, onEdit, numbered }: PreviewProps)
             ))}
           </div>
         )}
-        <textarea className="v2av-text" aria-label="Votre réponse" placeholder="Écrivez votre réponse" maxLength={ANSWER_MAX_CHARS}
-          value={draft} onChange={(e) => onDraft(e.target.value)} />
+        {numbered ? <Textarea aria-label="Votre réponse" className="w-full" maxLength={ANSWER_MAX_CHARS} onChange={(e) => onDraft(e.target.value)} placeholder="Ou écrivez votre réponse" value={draft} />
+          : <textarea className="v2av-text" aria-label="Votre réponse" placeholder="Écrivez votre réponse" maxLength={ANSWER_MAX_CHARS}
+          value={draft} onChange={(e) => onDraft(e.target.value)} />}
       </div>
     );
   }
+  // v3, mode Simple : ni outil ni niveau de risque (règle 10) ; le fait métier est dans la fiche.
+  if (d.kind === "agentic_run" && numbered && d.pending) return <></>;
   if (d.kind === "agentic_run") {
     return (
       <div className="v2av-preview">
@@ -421,7 +428,8 @@ function Preview({ d, draft, editing, onDraft, onEdit, numbered }: PreviewProps)
             {editing === null ? (
               <div className="v2av-box__body">{e.texte}</div>
             ) : (
-              <textarea className="v2av-text v2av-text--box" aria-label="Texte modifié" value={editing} onChange={(ev) => onEdit(ev.target.value)} />
+              numbered ? <Textarea aria-label="Texte modifié" className="min-h-50 w-full" onChange={(ev) => onEdit(ev.target.value)} value={editing} />
+                : <textarea className="v2av-text v2av-text--box" aria-label="Texte modifié" value={editing} onChange={(ev) => onEdit(ev.target.value)} />
             )}
           </div>
         </>
@@ -467,7 +475,7 @@ interface AValiderV2Props {
 }
 
 /** Décision prise ici, repliée en une ligne (v3) ; `undo` tant que l'arrêt vaut encore « Annuler ». */
-type Decided = { key: string; title: string; line: string; undo: string | null };
+type Decided = { key: string; title: string; line: string; undo: string | null; refused?: boolean; undoing?: boolean };
 
 export function AValiderV2({ onOpen, stack = false }: AValiderV2Props): React.ReactElement {
   const v3 = useV3();
@@ -475,6 +483,8 @@ export function AValiderV2({ onOpen, stack = false }: AValiderV2Props): React.Re
   const card = useRef<HTMLElement>(null);
   // Carte à focaliser au prochain détail chargé (ligne choisie, décision prise) : `Entrée` décide.
   const focusCard = useRef(false);
+  // Décision prise ici : sa ligne repliée est ramenée à l'écran (téléphone, §1.5).
+  const reveal = useRef<string | null>(null);
   const [items, setItems] = useState<InboxItem[] | null>(null);
   const [more, setMore] = useState(0);
   const [total, setTotal] = useState(0);
@@ -642,7 +652,8 @@ export function AValiderV2({ onOpen, stack = false }: AValiderV2Props): React.Re
       // Décidée (ou workflow approuvé puis en pause, encore annulable) : repliée en une ligne.
       if (out.done || out.undo) {
         const key = current.key;
-        setDecided((list) => [{ key, title: current.title, line: decidedLine(detail.kind === "question" ? "answered" : decision, new Date()), undo: out.undo ?? null },
+        reveal.current = key;
+        setDecided((list) => [{ key, title: current.title, line: decidedLine(detail.kind === "question" ? "answered" : decision, new Date()), undo: out.undo ?? null, refused: decision === "denied" },
           ...list.filter((x) => x.key !== key)].slice(0, 3));
         if (out.undo) setTimeout(() => setDecided((list) => list.map((x) => (x.key === key ? { ...x, undo: null } : x))), UNDO_MS);
       }
@@ -728,16 +739,22 @@ export function AValiderV2({ onOpen, stack = false }: AValiderV2Props): React.Re
 
   // « Annuler » = la route d'arrêt existante (contrat #286) ; la ligne dit ce qui s'est passé.
   const undo = async (x: Decided): Promise<void> => {
-    if (!x.undo) return;
-    setDecided((list) => list.map((y) => (y.key === x.key ? { ...y, undo: null } : y)));
+    if (!x.undo || x.undoing) return;
+    // Le bouton reste en place, occupé, jusqu'à la réponse ; le focus revient ensuite à la ligne (§1.3).
+    setDecided((list) => list.map((y) => (y.key === x.key ? { ...y, undoing: true } : y)));
     const r = await postJson(x.undo, {}).catch(() => null);
     const line = stopLine(x.line, r ? r.status : 0, r ? r.body : null, new Date());
-    setDecided((list) => list.map((y) => (y.key === x.key ? { ...y, line } : y)));
+    setDecided((list) => list.map((y) => (y.key === x.key ? { ...y, line, undo: null, undoing: false } : y)));
+    setTimeout(() => document.getElementById(`decided-${x.key}`)?.focus());
     void load();
   };
 
   useEffect(() => {
-    if (v3 && currentKey && detail && focusCard.current) card.current?.focus();
+    if (v3 && currentKey && detail && focusCard.current) card.current?.focus({ preventScroll: true });
+    if (v3 && reveal.current && (detail || !currentKey)) {
+      document.getElementById(`decided-${reveal.current}`)?.scrollIntoView({ block: "nearest" });
+      reveal.current = null;
+    }
     if (!v3 || !currentKey || detail) focusCard.current = false;
   }, [v3, currentKey, detail]);
 
@@ -760,13 +777,17 @@ export function AValiderV2({ onOpen, stack = false }: AValiderV2Props): React.Re
   const canEdit = detail !== null && detail.kind === "broker" && brokerEditable(detail.effect);
   const note = detail ? noteOf(detail) : "";
   const heading = current && current.kind === "question" && detail && detail.kind === "question" && detail.q ? detail.q.question : current?.title;
-  const decidedLines = decided.map((x) => <DecidedLine key={x.key} title={x.title} line={x.line} onUndo={x.undo ? () => void undo(x) : undefined} />);
-  const crumb = current && detail ? crumbOf(current, detail, now) : null; // v3 : sans avatar (taille réglée par la v2)
+  const decidedLines = decided.map((x) => (
+    <DecidedLine id={`decided-${x.key}`} key={x.key} line={x.line} onUndo={x.undo ? () => void undo(x) : undefined} refused={x.refused} title={x.title} undoing={x.undoing} />
+  ));
+  // v3 : contexte en langue métier (Claude, votre équipe d'IA), jamais l'identifiant du modèle.
+  const look = detail && detail.kind === "agentic_run" && detail.run.model ? lookFor(detail.run.model) : null;
+  const by = look ? LOOKS[look].name : detail && detail.kind === "engine_plan" && detail.run.planned_by_council ? "votre équipe d’IA" : null;
   const decisionCard = current && (
     <DecisionCard
       ref={(el) => { if (el) card.current = el; }} // la carte qui part (pile) ne l’efface pas
       titleId="v2av-h"
-      meta={crumb && `${crumb.context} · ${crumb.requested}`}
+      meta={cardMeta(current.kind, by, formatAge(current.at, now))}
       title={heading}
       options={detail && detail.kind === "question" && detail.q ? detail.q.options : undefined}
       chosen={draft}
@@ -776,8 +797,9 @@ export function AValiderV2({ onOpen, stack = false }: AValiderV2Props): React.Re
       busy={busy}
       onPrimary={() => void decide("approved")}
       onDeny={canDeny ? () => void decide("denied") : undefined}
-      note={note}
-      error={actionErr ?? detailErr}
+      note={hourText(note)}
+      error={actionErr}
+      folded={stack}
       extra={<>
         {current.target && <Button variant="quiet" onClick={() => onOpen(current.target as DayTarget)}><ArrowUpRight aria-hidden="true" />Ouvrir</Button>}
         {canTakeOver(current.kind) && <Button variant="quiet" disabled={busy} onClick={() => setConfirmTake(true)}><Hand aria-hidden="true" />Je le fais moi-même</Button>}
@@ -795,7 +817,12 @@ export function AValiderV2({ onOpen, stack = false }: AValiderV2Props): React.Re
         </div>
       ) : undefined}
     >
-      {detail && <><Facts facts={factsOf(detail)} /><Preview d={detail} draft={draft} editing={editing} onDraft={setDraft} onEdit={setEditing} numbered /></>}
+      {detail ? <><Facts facts={factsOf(detail)} /><Preview d={detail} draft={draft} editing={editing} onDraft={setDraft} onEdit={setEditing} numbered /></>
+        : detailErr ? (
+          <ErrorState className="min-h-0 p-2!" description={detailErr} title="Détail illisible pour l’instant.">
+            <Button onClick={() => setReread((n) => n + 1)}>Réessayer</Button>
+          </ErrorState>
+        ) : <div aria-busy="true" className="grid gap-2">{[0, 1, 2].map((i) => <Skeleton className="h-8" key={i} />)}</div>}
     </DecisionCard>
   );
 
@@ -807,17 +834,16 @@ export function AValiderV2({ onOpen, stack = false }: AValiderV2Props): React.Re
     // Accueil v3 : la demande courante devant, les autres en tranche derrière elle.
     const pile = current ? [current, ...visible.filter((i) => i !== current)] : [];
     return (
-      <section aria-labelledby="v3-wait-h" className="col-span-full flex max-w-[720px] min-w-0 flex-col gap-2" data-slot="waiting">
+      <section aria-busy={items === null || undefined} aria-labelledby="v3-wait-h" className="flex max-w-[720px] min-w-0 flex-col gap-2" data-slot="waiting">
         <h2 className="m-0! text-section font-semibold text-ink-1" id="v3-wait-h">Vous attendent</h2>
-        {err && <p className="m-0! text-meta text-danger" role="alert">Impossible de charger les demandes : {err}</p>}
+        {err ? (
+          <ErrorState className="min-h-0" description={err} title="Les demandes ne se lisent pas pour l’instant.">
+            <Button onClick={() => void load()}>Réessayer</Button>
+          </ErrorState>
+        ) : items === null ? <Skeleton className="h-28 rounded-lg" /> : null}
         {decidedLines}
-        {items === null && !err ? <div aria-hidden="true" className="h-28 animate-pulse rounded-lg bg-fill-active motion-reduce:animate-none" />
-          : pile.length === 0 && !err ? (
-            <p className="m-0! flex flex-col gap-0.5 py-2! text-ui text-ink-1">
-              <span className="font-medium">Rien ne vous attend.</span>
-              <span className="text-meta text-ink-3">Les IA travaillent ; vous serez prévenu ici.</span>
-            </p>
-          ) : <CardStack getKey={(i) => i.key} items={pile} surfaceClassName={DECISION_SURFACE}>{(i) => (i.key === currentKey ? decisionCard : null)}</CardStack>}
+        {/* Plus rien en attente : le bouton du haut le dit (« Rien ne vous attend »). */}
+        {pile.length > 0 && <CardStack getKey={(i) => i.key} items={pile} surfaceClassName={DECISION_SURFACE}>{(i) => (i.key === currentKey ? decisionCard : null)}</CardStack>}
       </section>
     );
   }

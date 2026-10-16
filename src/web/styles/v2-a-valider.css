@@ -192,3 +192,27 @@
   .bclaude--v2 .v2av-opt { min-height: 44px; }
   .bclaude--v2 .v2av-link { min-height: 44px; }
 }
+
+/* ── v3 (réglage ui.v3.enabled) : détail dans la carte de décision ─────────
+   Mêmes faits et aperçus, aux jetons v3 : une encre, échelle 12 / 13 / 14,5,
+   filets, ni boîte, ni ombre, ni serif dans un champ (SYSTEME v3 règles 5-7, §3). */
+:root.v3 .bclaude--v2 [data-slot=decision-card] .v2av-facts { display: grid; grid-template-columns: 136px minmax(0, 1fr); border-top: 1px solid var(--line); }
+:root.v3 .bclaude--v2 [data-slot=decision-card] .v2av-fact { display: contents; }
+:root.v3 .bclaude--v2 [data-slot=decision-card] .v2av-facts dt,
+:root.v3 .bclaude--v2 [data-slot=decision-card] .v2av-facts dd { padding: 8px 0; border-bottom: 1px solid var(--line); }
+:root.v3 .bclaude--v2 [data-slot=decision-card] .v2av-facts dt { font: 400 12px/18px var(--sans); color: var(--text-3); }
+:root.v3 .bclaude--v2 [data-slot=decision-card] .v2av-facts dd { font: 400 13px/18px var(--sans); color: var(--text-1); }
+:root.v3 .bclaude--v2 [data-slot=decision-card] .v2av-facts dd small { font-size: 12px; color: var(--text-3); }
+:root.v3 .bclaude--v2 [data-slot=decision-card] .v2av-preview { margin-top: 12px; }
+:root.v3 .bclaude--v2 [data-slot=decision-card] .v2av-sec h3 { font: 500 12px/16px var(--sans); color: var(--text-3); }
+:root.v3 .bclaude--v2 [data-slot=decision-card] .v2av-box { border: 0; border-radius: 0; box-shadow: none; background: none; }
+:root.v3 .bclaude--v2 [data-slot=decision-card] .v2av-box__head { padding: 0 0 8px; font-size: 12px; border-bottom: 0; }
+:root.v3 .bclaude--v2 [data-slot=decision-card] .v2av-box__body,
+:root.v3 .bclaude--v2 [data-slot=decision-card] .v2av-apercu,
+:root.v3 .bclaude--v2 [data-slot=decision-card] .v2av-steps li { padding: 0; font: 400 14.5px/22px var(--sans); color: var(--text-1); }
+:root.v3 .bclaude--v2 [data-slot=decision-card] .v2av-code:not(.v2av-apercu) { padding: 4px 0; font-size: 12px; color: var(--text-2); }
+:root.v3 .bclaude--v2 [data-slot=decision-card] .v2av-alert,
+:root.v3 .bclaude--v2 [data-slot=decision-card] .v2av-alerts li { border-radius: 6px; font-size: 13px; }
+@media (max-width: 900px) {
+  :root.v3 .bclaude--v2 [data-slot=decision-card] .v2av-facts { grid-template-columns: 108px minmax(0, 1fr); }
+}

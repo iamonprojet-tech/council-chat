@@ -190,12 +190,12 @@ export function HomeDashboard(props: HomeDashboardProps): React.ReactElement {
           <AskBar onAsk={props.onAsk} settings={props.askSettings} />
           <WaitButton count={data ? data.to_validate : null} onClick={() => props.onNav("inbox")} />
         </div>
-        {v3 && waited.current && <AValiderV2 onOpen={props.onOpenDay} stack /> /* v3 : on décide sur place (§1.2) ; rien en attente : le bouton le dit */}
         {!data ? (
           <p className="v2h-muted v2h__loading" role="status">Lecture du tableau de bord…</p>
         ) : (
           <>
             <div className="v2h__main">
+              {v3 && waited.current && <AValiderV2 onOpen={props.onOpenDay} stack /> /* v3 : on décide sur place (§1.2), dans la colonne principale */}
               <TasksSection tasks={data.tasks} onSelect={select} onOpen={open} />
               {pending ? <p className="v2h-muted" role="status">Lecture des projets et de la nuit…</p> : (
                 <>

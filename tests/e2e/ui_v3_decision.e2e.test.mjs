@@ -58,15 +58,19 @@ const setFeature = (page, key, value) => page.evaluate(async ([k, v]) => (await 
   method: "POST", credentials: "same-origin", headers: { "content-type": "application/json" }, body: JSON.stringify({ key: k, value: v }),
 })).json(), [key, value]);
 
-async function openV3(space) {
+async function openV3(space, size = {}) {
   const sent = { gone: [], posts: [] };
-  const { ctx, page } = await harness.newPage({ beforeGoto: (p) => mock(p, sent) });
+  const { ctx, page } = await harness.newPage({ ...size, beforeGoto: (p) => mock(p, sent) });
   for (const k of ["ui.v2.enabled", "ui.v3.enabled"]) assert.equal((await setFeature(page, k, true)).ok, true, k);
   await page.reload({ waitUntil: "networkidle" });
   await page.waitForFunction(() => document.documentElement.classList.contains("v3"));
+  if (size.width) await page.getByRole("button", { name: "Ouvrir le menu" }).click();
   await page.getByRole("navigation", { name: "Espaces" }).getByRole("button", { name: space }).click();
   return { ctx, page, sent };
 }
+
+/** Entièrement dans la fenêtre, sans défiler. */
+const inView = (loc) => loc.evaluate((e) => { const r = e.getBoundingClientRect(); return r.top >= 0 && r.bottom <= innerHeight; });
 
 /** « Approuvé à 16 h 20 » : l'heure réelle de la décision, à la minute près. */
 function assertHour(text, verb) {
@@ -96,6 +100,7 @@ describe("interface v3 : carte de décision", () => {
       assert.equal(await second.getByRole("button", { name: "Annuler" }).count(), 0, "effet parti : pas d'Annuler");
       await done.getByRole("button", { name: "Annuler" }).click();
       await done.getByText(/Approuvé puis arrêté à/).waitFor();
+      await page.waitForFunction(() => document.activeElement?.getAttribute("data-slot") === "decided-line"); // le focus revient à la ligne
       assert.deepEqual(sent.posts.map(([p, b]) => [p, b.decision ?? null]), [
         ["/api/agentic/runs/dc-a/approve", "approved"], ["/api/agentic/runs/dc-b/approve", "approved"], ["/api/agentic/runs/dc-a/stop", null]]);
       assert.equal(sent.posts[0][1].action_sha256, "a".repeat(64), "l'accord porte l'empreinte de l'action affichée");
@@ -134,6 +139,20 @@ describe("interface v3 : carte de décision", () => {
       const q = await page.evaluate(async () => (await fetch("/api/questions?status=pending", { credentials: "same-origin" })).json());
       assert.equal(q.questions.some((x) => x.id === "dc-q"), false, "la question n'est plus en attente");
       await page.getByText("Jeudi", { exact: true }).first().waitFor();
+    } finally { await ctx.close(); }
+  });
+
+  it("téléphone 390 px, Accueil : « Approuver » à l'écran sans défiler ; après décision, la ligne repliée aussi", async () => {
+    const { ctx, page } = await openV3("Accueil", { width: 390, height: 844 });
+    try {
+      await card(page).getByRole("heading", { name: RUNS["dc-a"] }).waitFor();
+      const go = card(page).getByRole("button", { name: /^Approuver/ });
+      await go.waitFor();
+      assert.equal(await inView(go), true, "Approuver visible sans défiler");
+      await go.click();
+      const line = page.locator("[data-slot=decided-line]").first();
+      await line.waitFor();
+      assert.equal(await inView(line), true, "ligne repliée visible");
     } finally { await ctx.close(); }
   });
 });
