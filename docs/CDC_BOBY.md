@@ -5747,3 +5747,7 @@ Bibi répond oui aux 11 questions de la spec 020 « IA embarquée » (llama.cpp 
 ## Session 16-octobre : coquille v3, partie B (vague 1.3b, PR #313)
 
 - Branche `feat/ui-v3-coquille-b-20261015`. Arrêt d'urgence dans le menu du pied, la palette et ⌘⇧. (confirm()), bandeau seulement quand il est actif ; barres de 48 et 24 px ; panneau système en Expert. Pourquoi : SYSTEME v3 §1.1 (l'arrêt quitte la barre du haut).
+
+## Session 16-octobre : le conseil en langage clair (vague 1.5, PR #314)
+
+- Branche `feat/ui-v3-conseil-20261015`. La lecture du 1er tour d'un débat et les tours se disent en clair (plus de « Consensus du council — UNANIME »), synthèse en Newsreader et avis en Hanken sous .v3, fondu au-dessus du composer, coût seul en mode Simple. Pourquoi : LibreChat 7 + Hermes 14 du plan v3.
