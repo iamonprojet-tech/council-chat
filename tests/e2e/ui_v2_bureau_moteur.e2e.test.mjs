@@ -92,6 +92,8 @@ describe("interface v2 — Le bureau, moteur", () => {
       await page.waitForTimeout(300);
       box.socket.send(JSON.stringify({ type: "engine.run", runId: "m-livre", status: "done" }));
       assert.ok(await framesDuring(page, 1_500) <= 1, "mouvement réduit : imprimante figée");
+      // Impression finie avant de réactiver le mouvement : la mesure de l'horloge ne compte qu'elle.
+      await page.waitForTimeout(1_200);
       await page.emulateMedia({ reducedMotion: "no-preference" });
       // Horloge murale à l'heure de Paris : une seule image à la nouvelle minute, boucle arrêtée.
       await page.waitForTimeout(Math.max(0, 60_000 - (Date.now() % 60_000) - 1_000));
