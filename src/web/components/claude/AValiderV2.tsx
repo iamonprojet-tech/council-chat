@@ -155,7 +155,7 @@ async function sendDecision(item: InboxItem, d: Detail, decision: "approved" | "
     const b = r.body as { needs_human?: unknown } | null;
     // 202 : accord pris, puis arrêt sur une étape à confirmer. Le workflow reste listé (source
     // GET /api/workflows), relu avec l'étape exacte à confirmer.
-    if (r.status === 202 || (b && b.needs_human)) return { done: false, error: null, detail: await loadDetail(item, []) };
+    if (r.status === 202 || (b && b.needs_human)) return { done: false, error: null, detail: await loadDetail(item, []), undo: okFrom(r).undo };
     // Refus après accord consommé (exécution en échec : workflow « failed ») : le détail relu
     // n'offre plus de bouton, aucun second clic sur une confirmation déjà utilisée.
     return r.status < 300 ? okFrom(r) : { done: false, error: errorOf(r), detail: await loadDetail(item, []).catch(() => null) };
@@ -639,15 +639,14 @@ export function AValiderV2({ onOpen, stack = false }: AValiderV2Props): React.Re
     setActionErr(null);
     try {
       const out = await sendDecision(current, detail, decision, answer);
-      if (out.done) {
-        const verdict = detail.kind === "question" ? "answered" : decision;
+      // Décidée (ou workflow approuvé puis en pause, encore annulable) : repliée en une ligne.
+      if (out.done || out.undo) {
         const key = current.key;
-        setDecided((list) => [{ key, title: current.title, line: decidedLine(verdict, new Date()), undo: out.undo ?? null },
+        setDecided((list) => [{ key, title: current.title, line: decidedLine(detail.kind === "question" ? "answered" : decision, new Date()), undo: out.undo ?? null },
           ...list.filter((x) => x.key !== key)].slice(0, 3));
-        // « Annuler » offert 5 s (SYSTEME v3 §1.2), puis la ligne ne garde que l'heure.
         if (out.undo) setTimeout(() => setDecided((list) => list.map((x) => (x.key === key ? { ...x, undo: null } : x))), UNDO_MS);
-        done(current.key);
       }
+      if (out.done) done(current.key);
       // Workflow arrêté sur une étape : la liste relue le présente comme tel (source durable).
       else if (out.detail && out.detail.kind === "workflow" && out.detail.wf.checkpoint) void load();
       if (!out.done && shown.current === current.key) {
