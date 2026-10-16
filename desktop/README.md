@@ -20,6 +20,13 @@ fenêtre Réglages (⌘,).
 - **À valider** (menu, barre des menus, clic sur une notification) : lien direct `?nav=inbox`.
   Fenêtre fermée et serveur local qui démarre : la demande ou la navigation attend que boby soit
   chargé, au lieu d'être perdue.
+- **Connexion automatique** (boby sur ce Mac, serveur lancé par l'app seulement) : le processus
+  principal lit le jeton d'accès dans le Trousseau (`security find-generic-password -a auth-token -s council-chat`),
+  appelle `POST /api/auth/login` avec la session Electron (cookie `HttpOnly` posé pour `127.0.0.1`
+  seulement) puis charge boby. Le jeton ne passe ni par la page, ni par l'URL, ni par le preload,
+  ni par les journaux. Si cela échoue (jeton absent, refusé, expiré), une notification dit pourquoi
+  et l'écran de connexion de boby reste le repli. Un serveur lancé à la main et « Mon boby en ligne »
+  gardent la connexion habituelle.
 - Scénario de bout en bout : `npm run e2e` (macOS) lance l'app contre un boby de labo jetable
   (`tests/e2e/harness.mjs`, port 8787), jamais myboby.org ni la base de prod.
 - **Réglages** (⌘,) : boby en ligne ou sur ce Mac, espace isolé, raccourci (touche physique avec

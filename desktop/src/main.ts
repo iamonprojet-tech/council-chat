@@ -5,9 +5,11 @@
 // Aucune API n'est exposée à la page boby : elle tourne comme dans un navigateur.
 
 import { app, BrowserWindow, globalShortcut, ipcMain, Menu, nativeImage, nativeTheme, Notification, protocol, screen, session, shell, systemPreferences, Tray, type MenuItemConstructorOptions, type WebContents } from "electron";
+import { execFile } from "node:child_process";
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { readFile } from "node:fs/promises";
 import { join } from "node:path";
+import { autoLogin, FALLBACK_NOTICE } from "./local-login.ts";
 import { isPage, isWaitingPage, PAGE_ORIGIN, pageUrl, resolvePage } from "./pages.ts";
 import { badgeText, freshItems, parseDay, type Inbox } from "./inbox.ts";
 import { navigationAllowed, permissionAllowed, windowOpenDecision } from "./policy.ts";
@@ -172,9 +174,47 @@ function openTarget(): void {
   showStatus(win, "demarrage");
   void ensureLocalServer(serverGaveUp).then((ok) => {
     if (win.isDestroyed() || target?.id !== "local") return;
-    if (ok) void win.loadURL(`${target.origin}/`);
-    else showStatus(win, "injoignable");
+    if (!ok) return showStatus(win, "injoignable");
+    // Serveur lancé par l'app : session ouverte ici, avant le chargement. Un serveur lancé à la main garde l'écran de connexion.
+    const origin = target.origin;
+    void (ownsServer() ? loginLocal(origin) : Promise.resolve()).then(() => {
+      if (!win.isDestroyed() && target?.id === "local") void win.loadURL(`${origin}/`);
+    });
   });
+}
+
+/** Jeton du serveur local dans le Trousseau (service council-chat) ; `null` s'il n'y est pas. Jamais journalisé. */
+function readLocalToken(): Promise<string | null> {
+  return new Promise((resolve) => {
+    // Hors app empaquetée seulement : le coffre-fichier de labo (BOBY_KEYCHAIN_FILE) que le serveur d'essai utilise aussi.
+    const file = !app.isPackaged ? process.env.BOBY_KEYCHAIN_FILE : undefined;
+    if (file) {
+      try {
+        const v = (JSON.parse(readFileSync(file, "utf8")) as Record<string, unknown>)["council-chat:auth-token"];
+        resolve(typeof v === "string" && v ? v : null);
+      } catch {
+        resolve(null);
+      }
+      return;
+    }
+    execFile("/usr/bin/security", ["find-generic-password", "-a", "auth-token", "-s", "council-chat", "-w"], { encoding: "utf8", timeout: 10_000 }, (err, out) => resolve(err ? null : out.trim() || null));
+  });
+}
+
+/** Ouvre la session du serveur local dans la session Electron (cookie posé pour 127.0.0.1 seulement) ; sinon prévient et laisse l'écran de connexion. */
+async function loginLocal(origin: string): Promise<void> {
+  const ses = session.defaultSession;
+  const call = (path: string, init?: RequestInit): Promise<Response | null> =>
+    ses.fetch(`${origin}${path}`, { credentials: "include", signal: AbortSignal.timeout(5000), ...init }).catch(() => null);
+  const r = await autoLogin({
+    readToken: readLocalToken,
+    signedIn: async () => ((await (await call("/api/auth/whoami"))?.json().catch(() => null)) as { authenticated?: boolean } | null)?.authenticated === true,
+    login: async (token) => (await call("/api/auth/login", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ token }) }))?.status ?? 0,
+    sleep: (ms) => new Promise((res) => setTimeout(res, ms)),
+  });
+  if (r.ok) return;
+  console.error(`[boby] connexion automatique impossible : ${r.reason}`);
+  if (Notification.isSupported()) new Notification({ title: FALLBACK_NOTICE.title, body: `${FALLBACK_NOTICE.body} (${r.reason})` }).show();
 }
 
 function showMain(): BrowserWindow | null {
