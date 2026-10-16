@@ -2,7 +2,7 @@
 
 import { strict as assert } from "node:assert";
 import { DatabaseSync } from "node:sqlite";
-import { after, before, describe, it } from "node:test";
+import { after, afterEach, before, describe, it } from "node:test";
 
 import { startHarness } from "./harness.mjs";
 
@@ -82,6 +82,10 @@ function assertHour(text, verb) {
 }
 
 const card = (page) => page.locator("[data-slot=decision-card]:not([inert] *)"); // pas la carte qui part
+
+// Le labo limite à 240 requêtes par minute et par session ; chaque cas recharge l'application :
+// le serveur repart entre deux cas pour que la série tienne, sans rien changer à ce qui est vérifié.
+afterEach(async () => { await harness.restartServer(); });
 
 describe("interface v3 : carte de décision", () => {
   it("À valider : 1 clic approuve, repli « Approuvé à … · Annuler » qui appelle l'arrêt ; Entrée décide la suivante, sans Annuler (effet parti)", async () => {
