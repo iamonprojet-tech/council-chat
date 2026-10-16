@@ -49,14 +49,15 @@ test("demande d'accord : une enveloppe à l'entrée en attente, pas à chaque r�
     [[], [L("claude", YOU, "accord")], [], [], [L("claude", YOU, "accord")], []]);
 });
 
-test("runs, missions, workflows : accord et livraison avec les IA lues, une fois par changement d'état", () => {
+test("runs, missions, workflows : accord à chaque demande émise (même statut = nouvelle confirmation), livraison avec les IA lues", () => {
   const ev = (type: string, id: string, status: string) => (type === "workflow.update" ? { type, workflowId: id, status } : { type, runId: id, status });
   assert.deepEqual(play([
     ev("agentic.run", "a-gem", "needs_confirm"), ev("agentic.run", "a-gem", "needs_confirm"), ev("engine.run", "e1", "awaiting_plan_approval"),
-    ev("workflow.update", "w1", "pending_approval"), ev("workflow.update", "w1", "done"), ev("agentic.run", "a-gem", "done"),
+    ev("workflow.update", "w1", "pending_approval"), ev("workflow.update", "w1", "paused"), ev("workflow.update", "w1", "done"), ev("agentic.run", "a-gem", "done"),
     // Run piloté par une mission : sa fin passe à la relecture, ce n'est pas une livraison. Run inconnu : aucune IA.
-    ev("agentic.run", "a-mission", "done"), ev("agentic.run", "a-x", "needs_confirm"), ev("engine.run", "e1", "done"),
-  ]), [[L("gemini", YOU, "accord")], [], [L("claude", YOU, "accord"), L("codex", YOU, "accord")], [L("kimi", YOU, "accord")], [L("kimi", YOU, "livraison")], [L("gemini", YOU, "livraison")], [], [], []]);
+    ev("agentic.run", "a-mission", "done"), ev("agentic.run", "a-x", "needs_confirm"), ev("engine.run", "e1", "done"), ev("workflow.update", "w1", "running"),
+  ]), [[L("gemini", YOU, "accord")], [L("gemini", YOU, "accord")], [L("claude", YOU, "accord"), L("codex", YOU, "accord")], [L("kimi", YOU, "accord")],
+    [L("kimi", YOU, "accord")], [L("kimi", YOU, "livraison")], [L("gemini", YOU, "livraison")], [], [], [], []]);
   assert.deepEqual(play([ev("agentic.run", "a-gem", "needs_confirm")], { agentic: null, engine: null, workflows: null }).flat(), [], "relecture pas encore faite");
 });
 

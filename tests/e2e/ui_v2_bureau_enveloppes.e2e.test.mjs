@@ -106,6 +106,13 @@ describe("interface v2 — Le bureau, enveloppes", () => {
       send(box, { type: "cli.state", runId: "chat-1", agent: "kimi", state: "waiting_human" });
       await mention.getByText("Kimi → Vous : demande d'accord").waitFor({ timeout: 1_000 });
       assert.equal((await during(page, 1_000)).envelopes, 0, "aucune enveloppe dessinée");
+      // Après une coupure, des phases ont pu passer sans nous : pas de relais depuis les meneurs d'avant.
+      const before = box.socket;
+      await before.close();
+      for (let i = 0; i < 50 && box.socket === before; i += 1) await page.waitForTimeout(100);
+      send(box, phase("review", "started", ["claude"]));
+      await page.waitForTimeout(600);
+      assert.doesNotMatch(await mention.innerText(), /Codex → Claude/);
       assert.deepEqual(errors, []);
     } finally {
       await ctx.close();

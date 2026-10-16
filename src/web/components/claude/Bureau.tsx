@@ -111,6 +111,8 @@ function useBureauData(connectorList: ConnectorInfo[]): { view: BureauView; relo
       const seen = new Set<string>();
       ended = seen;
       setHydrating(true);
+      // Des phases ont pu passer pendant la coupure : aucun relais depuis les meneurs d'avant.
+      linkMemory.current = EMPTY_LINKS;
       dispatch({ type: "bureau.reset" });
       dispatchAct({ type: "bureau.reset" });
       const ids = recentConversations(await api.listConversations("active").catch(() => null), Date.now());

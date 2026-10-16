@@ -10,7 +10,7 @@ import type { ServerEvent } from "./types.ts";
 export const YOU = "vous";
 /** `from` et `to` : identifiants de connecteur, ou `YOU`. */
 export interface Link { from: string; to: string; kind: LinkKind }
-/** `leads` : IA de la dernière phase connue de chaque mission ; `states` : dernier état de chaque run (une répétition n'est pas une nouvelle demande). */
+/** `leads` : IA de la dernière phase connue de chaque mission ; `states` : dernier état de chaque run CLI (répété à chaque hook). */
 export interface LinkMemory { leads: Record<string, string[]>; states: Record<string, string> }
 export const EMPTY_LINKS: LinkMemory = { leads: {}, states: {} };
 /** Dernière relecture : IA de chaque run, mission et workflow. */
@@ -18,7 +18,8 @@ export interface Known { agentic: AgenticLite[] | null; engine: EngineLite[] | n
 
 const LABEL: Record<LinkKind, string> = { relais: "relais de mission", debat: "tour de débat", accord: "demande d'accord", livraison: "livraison" };
 const WAITING = new Set(["waiting_permission", "waiting_human"]);
-const ACCORD: Record<string, string> = { "agentic.run": "needs_confirm", "engine.run": "awaiting_plan_approval", "workflow.update": "pending_approval" };
+/** Statuts d'attente de votre accord (un workflow n'est `paused` que sur une étape à confirmer). */
+const ACCORD: Record<string, string[]> = { "agentic.run": ["needs_confirm"], "engine.run": ["awaiting_plan_approval"], "workflow.update": ["pending_approval", "paused"] };
 const isStr = (x: unknown): x is string => typeof x === "string" && x !== "";
 const pairs = (from: string[], to: string[], kind: LinkKind): Link[] => from.flatMap((f) => to.filter((t) => t !== f).map((t) => ({ from: f, to: t, kind })));
 /** Mémoire bornée : au-delà de 200 entrées, on repart de zéro (pire cas : un lien manqué, jamais inventé). */
@@ -45,15 +46,14 @@ export function reduceLinks(m: LinkMemory, e: ServerEvent, known: Known): { memo
     case "agentic.run":
     case "engine.run":
     case "workflow.update": {
+      // Émis seulement à un changement de statut ou à une nouvelle confirmation : chaque attente est une demande.
       const id = e.type === "workflow.update" ? e.workflowId : e.runId;
-      const key = `${e.type}:${id}`;
-      if (m.states[key] === e.status) return { memory: m, links: [] };
       const rows: Array<{ id: string; agentIds: string[] }> | null = e.type === "agentic.run" ? known.agentic : e.type === "engine.run" ? known.engine : known.workflows;
       const agents = rows?.find((r) => r.id === id)?.agentIds ?? [];
       // Une mission livre par sa phase « deliver » ; le run qu'elle pilote, fini, passe à la vérification.
       const driven = e.type === "agentic.run" && (known.engine ?? []).some((r) => r.agenticRunId === id);
-      const kind: LinkKind | null = ACCORD[e.type] === e.status ? "accord" : e.status === "done" && e.type !== "engine.run" && !driven ? "livraison" : null;
-      return { memory: { ...m, states: put(m.states, key, e.status) }, links: kind ? pairs(agents, [YOU], kind) : [] };
+      const kind: LinkKind | null = ACCORD[e.type].includes(e.status) ? "accord" : e.status === "done" && e.type !== "engine.run" && !driven ? "livraison" : null;
+      return { memory: m, links: kind ? pairs(agents, [YOU], kind) : [] };
     }
     default:
       return { memory: m, links: [] };
