@@ -13,7 +13,7 @@ import { coalesce, liveTopic } from "../../lib/live_refresh.ts";
 import { AIAvatar } from "../PixelAvatar.tsx";
 import { LOOKS, person, portrait, runs, type Grid, type LookKey } from "../../lib/pixel_avatars.ts";
 import { avatarFigure, avatarPortrait, loadAvatar, randomAvatar, saveAvatar, HAIRS, SKINS, STYLES, TOPS, YOU_COLOR, type UserAvatar } from "../../lib/user_avatar.ts";
-import { CHEF_SPOT, SEASON_LABEL, assignSpots, isWalking, moveTo, pct, poseAt, seasonOf, spriteBox, SCENE_H, SCENE_W, type Motion, type Place, type Spot } from "../../lib/office_scene.ts";
+import { CHEF_SPOT, PRINT_MS, SEASON_LABEL, assignSpots, isDelivery, isWalking, moveTo, pct, poseAt, seasonOf, spriteBox, SCENE_H, SCENE_W, type Motion, type Place, type Spot } from "../../lib/office_scene.ts";
 import { drawScene, pixelScale, sceneCache, sceneFps, type DrawAgent, type MakeLayer, type SceneCache, type SceneConfig } from "../../lib/office_draw.ts";
 import {
   EMPTY_LIVE, deriveBureau, liveMessages, missingRuns, parseAgentic, parseAgenticOne, parseConnectors, parseDay, parseEngine, parseQuotas, parseWorkflows, recentConversations, reduceLive,
@@ -212,6 +212,20 @@ function OfficeScene(props: SceneProps): React.ReactElement {
   const cache = useRef<SceneCache | null>(null);
   const latest = useRef(props);
   latest.current = props;
+  // Livraison réelle (run, mission ou workflow terminé) : l'imprimante sort une feuille pendant PRINT_MS.
+  const [printing, setPrinting] = useState(false);
+  const printingRef = useRef(false);
+  printingRef.current = printing;
+  useEffect(() => {
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const off = onServerEvent((e) => {
+      if (!isDelivery(e)) return;
+      setPrinting(true);
+      clearTimeout(timer);
+      timer = setTimeout(() => setPrinting(false), PRINT_MS);
+    });
+    return () => { off(); clearTimeout(timer); };
+  }, []);
   const onScene = props.view.agents.filter((a) => a.look !== null);
 
   // Places : recalculées à chaque nouvel état ; un changement de place lance la marche.
@@ -249,7 +263,7 @@ function OfficeScene(props: SceneProps): React.ReactElement {
       const p = latest.current;
       const t = p.frozen ? null : now;
       const walking = t !== null && [...motions.current.values()].some((m) => isWalking(m, t));
-      const lively = p.season === "noel" || p.view.agents.some((a) => (a.status === "working" && !a.stale) || a.status === "cooldown");
+      const lively = p.season === "noel" || printingRef.current || p.view.agents.some((a) => (a.status === "working" && !a.stale) || a.status === "cooldown");
       const fps = sceneFps(p.frozen, walking, lively);
       // Fin de marche : l'image d'arrivée est dessinée même si plus rien ne bouge ensuite.
       if (walked && !walking) dirty = true;
@@ -324,7 +338,7 @@ function OfficeScene(props: SceneProps): React.ReactElement {
       h: spriteBox(CHEF_SPOT, chef).h, chairBack: false, mug: false, hourglass: false, selected: false, dim: false,
     });
     place("vous", chef.x, chef.y, spriteBox(CHEF_SPOT, chef).below);
-    drawScene(ctx, { night: p.night, season: p.season, screens, occupied, meetSouth, agents }, t, cache.current ??= sceneCache(makeLayer));
+    drawScene(ctx, { night: p.night, season: p.season, screens, occupied, meetSouth, printing: printingRef.current, agents }, t, cache.current ??= sceneCache(makeLayer));
   };
   const draw = useRef(render);
   draw.current = render;

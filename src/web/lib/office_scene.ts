@@ -5,6 +5,8 @@
 // place que si son état change.
 
 import type { Frame, LookKey, Pose } from "./pixel_avatars.ts";
+import type { ServerEvent } from "./types.ts";
+import { places } from "./office_map.ts";
 
 export const SCENE_W = 528;
 export const SCENE_H = 368;
@@ -31,46 +33,24 @@ export interface Spot {
   hourglass?: boolean;
 }
 
-/** Postes de l'open space : coin haut-gauche de chaque bureau. */
-export const DESKS: ReadonlyArray<readonly [number, number]> = [[40, 206], [150, 206], [260, 206], [40, 282], [150, 282], [260, 282]];
+/** Postes de l'open space : coin haut-gauche de chaque bureau (la place est 18 px à droite, 14 px plus bas). */
+export const DESKS: ReadonlyArray<readonly [number, number]> = places("poste").map((s) => [s.x - 18, s.y - 14] as const);
 /** Poste fixe de chaque personnage ; Grok lit à la bibliothèque (six bureaux seulement). */
 const DESK_OF: Record<LookKey, number> = { claude: 0, gemini: 1, codex: 2, kimi: 3, deepseek: 4, locale: 5, grok: 6 };
-const MEET_X = [206, 236, 266, 290];
 
-export const CHEF_SPOT: Spot = { x: 64, y: 62, room: "chef", pose: "front", seated: true, crop: 15, tagBelow: 40 };
+/** Places lues dans la carte du bureau (office_map.json). */
+export const CHEF_SPOT: Spot = places("chef")[0];
 
 export function deskSpot(key: LookKey): Spot {
   const i = DESK_OF[key];
-  if (i >= DESKS.length) return { x: 440, y: 290, room: "library", pose: "front", seated: false };
-  const [dx, dy] = DESKS[i];
-  return { x: dx + 18, y: dy + 14, room: "open", pose: "back", seated: true, desk: i };
+  return i >= DESKS.length ? places("bibliotheque")[0] : places("poste")[i];
 }
 
 /** Places de la salle de réunion : rangée nord face à nous, puis rangée sud de dos. */
-const MEETING: ReadonlyArray<Spot> = [
-  ...MEET_X.map((x): Spot => ({ x, y: 67, room: "meeting", pose: "front", seated: true, crop: 15 })),
-  ...MEET_X.map((x): Spot => ({ x, y: 104, room: "meeting", pose: "back", seated: true, south: x })),
-];
-
-const KITCHEN: ReadonlyArray<Omit<Spot, "room">> = [
-  { x: 412, y: 82, pose: "front", seated: true, crop: 16, tagBelow: 31, mug: true },
-  { x: 384, y: 94, pose: "front", seated: false, mug: true },
-  { x: 452, y: 68, pose: "front", seated: false, mug: true },
-  { x: 470, y: 100, pose: "front", seated: false, mug: true },
-  { x: 396, y: 122, pose: "front", seated: false, mug: true },
-  { x: 500, y: 104, pose: "front", seated: false, mug: true },
-  { x: 430, y: 130, pose: "front", seated: false, mug: true },
-];
+const MEETING: ReadonlyArray<Spot> = places("reunion");
+const KITCHEN: ReadonlyArray<Spot> = places("cuisine");
 /** Devant la porte du bureau du chef, sablier en main. */
-const WAITING: ReadonlyArray<Omit<Spot, "room">> = [
-  { x: 104, y: 158, pose: "front", seated: false, tagBelow: 26, hourglass: true },
-  { x: 128, y: 188, pose: "front", seated: false, hourglass: true },
-  { x: 80, y: 188, pose: "front", seated: false, hourglass: true },
-  { x: 152, y: 188, pose: "front", seated: false, hourglass: true },
-  { x: 56, y: 188, pose: "front", seated: false, hourglass: true },
-  { x: 176, y: 188, pose: "front", seated: false, hourglass: true },
-  { x: 32, y: 188, pose: "front", seated: false, hourglass: true },
-];
+const WAITING: ReadonlyArray<Spot> = places("attente");
 
 export interface Placement {
   key: LookKey;
@@ -79,9 +59,7 @@ export interface Placement {
 
 /** Places d'un lieu partagé (le poste, lui, est propre à chaque IA). */
 function slots(place: Exclude<Place, "desk">): Spot[] {
-  if (place === "meeting") return [...MEETING];
-  if (place === "kitchen") return KITCHEN.map((k) => ({ ...k, room: "kitchen" }));
-  return WAITING.map((k) => ({ ...k, room: "open" }));
+  return [...(place === "meeting" ? MEETING : place === "kitchen" ? KITCHEN : WAITING)];
 }
 
 /**
@@ -203,6 +181,16 @@ export const SEASON_LABEL: Record<Season, string> = { halloween: "Halloween", no
 export function parisClock(d: Date): string {
   const { hour, minute } = parisParts(d);
   return `${hour} h ${String(minute).padStart(2, "0")}`;
+}
+
+// ── Imprimante : elle ne s'anime que sur une livraison réelle ─────────────
+
+/** Durée de l'animation de l'imprimante après une livraison (ms). */
+export const PRINT_MS = 2_400;
+
+/** Une livraison réelle : un run agentique, une mission ou un workflow terminé (statut « done » du serveur). */
+export function isDelivery(e: ServerEvent): boolean {
+  return (e.type === "agentic.run" || e.type === "engine.run" || e.type === "workflow.update") && e.status === "done";
 }
 
 // ── Mouvement : seulement quand la place change ─────────────────────────

@@ -82,6 +82,9 @@ Budget : eval cost-stop $10, Spheron $0.88/h, H24 ≥60M tokens/mois 30j.
 
 ## 7. JOURNAL
 
+### 2026-10-16 — Bureau v3, PR 10 : décor dense v3 (à valider par Bibi)
+Quoi : atlas de tuiles 16 × 16 dessiné par notre code (`office_atlas.ts`, 31 teintes) et carte Tiled du plan actuel (`office_map.json`, `scripts/bureau-decor.ts`) : sols, murs, 55 objets, collision, places et zones lus depuis la carte (coordonnées des places inchangées, test) ; imprimante animée seulement sur une livraison réelle (run, mission ou workflow `done`), figée en mouvement réduit ; horloge à l'heure de Paris. Aucune image tierce. Pourquoi : décision D3 de Bibi (décor : le nôtre), plan Bureau v3 §5 option B et §9 ligne 10. Branche `feat/bureau-v3-decor-20261016`.
+
 ### 2026-10-15 — Bureau v3, PR 4 : moteur de la scène (calques, cache, cadence)
 Quoi : fond immobile pré-rendu, dessins mis en cache, boucle unique à 30 images/s en marche, 12 pour la micro-vie, 0 au repos, onglet caché, en pause ou en mouvement réduit ; échelle entière à DPR ≥ 2, suivie même boucle arrêtée. Rendu identique octet pour octet à DPR 1 (22 images du canvas). Appels de dessin par image ≈ 4 230 → 36 sur le labo.
 Pourquoi : plan Bureau v3 §9 ligne 4 et §10 ; prérequis des PR personnages, marche, décor et lumière. Branche `feat/bureau-v3-moteur-20261015`.

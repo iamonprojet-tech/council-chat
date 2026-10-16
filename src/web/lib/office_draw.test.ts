@@ -51,7 +51,12 @@ class Fake {
     const g = { desc: `G${a.join(",")}`, addColorStop: (o: number, c: string) => { g.desc += `;${o}:${c}`; } };
     return g;
   }
-  drawImage(img: Fake, x: number, y: number): void { this.calls++; this.ops.push(`I${x},${y}|${this.globalAlpha}|${this.globalCompositeOperation}|${this.clips.join("+")}[${img.ops.join(";")}]`); }
+  drawImage(img: Fake, ...a: number[]): void {
+    this.calls++;
+    // Une tuile de l'atlas (forme à 9 arguments) : source et destination suffisent, l'atlas ne change jamais.
+    if (a.length === 8) { this.ops.push(`T${a.join(",")}`); return; }
+    this.ops.push(`I${a[0]},${a[1]}|${this.globalAlpha}|${this.globalCompositeOperation}|${this.clips.join("+")}[${img.ops.join(";")}]`);
+  }
 }
 
 const cache = (): SceneCache => sceneCache((w, h) => { const f = new Fake(w, h); return { ctx: f as unknown as Ctx, image: f as unknown as CanvasImageSource }; });
@@ -68,7 +73,7 @@ const agent = (over: Partial<DrawAgent> = {}): DrawAgent => ({
   chairBack: true, mug: false, hourglass: false, selected: false, dim: false, ...over,
 });
 const cfg = (over: Partial<SceneConfig> = {}): SceneConfig => ({
-  night: false, season: null, screens: ["doc", null, null, null, null, null], occupied: [0], meetSouth: [], agents: [agent()], ...over,
+  night: false, season: null, screens: ["doc", null, null, null, null, null], occupied: [0], meetSouth: [], printing: false, agents: [agent()], ...over,
 });
 /** Le scénario du labo : deux IA au travail, une à votre porte, une en pause café, une en réunion, vous. */
 const lab = (over: Partial<SceneConfig> = {}): SceneConfig => cfg({
@@ -89,10 +94,10 @@ test("jour : pièces, mobilier et personnages, sans voile du soir", () => {
   const main = new Fake();
   const c = cache();
   const out = frame(main, c, cfg(), 1000);
-  assert.ok((out.match(/R-?\d/g) ?? []).length > 1000);
+  assert.ok((out.match(/[RT]-?\d/g) ?? []).length > 1000, "carte du bureau : tuiles et rectangles");
   assert.equal(c.veil, null);
   assert.equal(main.imageSmoothingEnabled, false);
-  assert.ok(out.includes("#c9963e"), "le haut de Claude est dessiné");
+  assert.match(out, /#C9963E/, "le haut de Claude est dessiné");
   assert.equal(main.globalCompositeOperation, "source-over");
 });
 
@@ -144,7 +149,7 @@ test("par image : au plus 300 appels de dessin, fond pré-rendu une seule fois, 
   const c = cache();
   frame(main, c, lab(), 1000);
   const bg = c.bg?.layer.ctx as unknown as Fake;
-  assert.ok(bg.calls > 3000, `fond : ${bg.calls} rectangles`);
+  assert.ok(bg.calls > 1000, `fond : ${bg.calls} tuiles et rectangles`);
   const unknown = lab({ agents: lab().agents.map((a) => ({ ...a, dim: true })) });
   for (const [config, t] of [[lab(), 1300], [unknown, 1350], [lab({ night: true }), 1400], [lab({ season: "noel" }), 2000]] as const) {
     const before = main.calls;
@@ -159,6 +164,27 @@ test("par image : au plus 300 appels de dessin, fond pré-rendu une seule fois, 
   frame(main, c, lab({ season: "noel" }), 2500);
   assert.ok(main.calls > before, "la guirlande change : nouvelle image");
   assert.equal(bg.calls, bgBefore, "le fond n'est pas redessiné pour une guirlande");
+});
+
+test("imprimante : une feuille seulement après une livraison réelle, figée en mouvement réduit ; horloge à l'heure de Paris", (t) => {
+  const draw = (over: Partial<SceneConfig>, time: number | null): string => frame(new Fake(), cache(), cfg(over), time);
+  const sheet = "R336,241,16,";
+  assert.ok(!draw({}, 1000).includes(sheet), "aucune livraison : imprimante immobile");
+  assert.ok(draw({ printing: true }, 1000).includes(sheet), "livraison : une feuille sort");
+  assert.ok(!draw({ printing: true }, null).includes(sheet), "mouvement réduit : imprimante figée");
+  const main = new Fake();
+  const c = cache();
+  frame(main, c, cfg({ printing: true }), 1000);
+  assert.notEqual(frame(main, c, cfg({ printing: true }), 1250), "", "la feuille avance");
+  // 14 h 05 puis 14 h 06 à Paris (12 h UTC le 16 octobre) : l'aiguille bouge, rien d'autre à redessiner.
+  t.mock.timers.enable({ apis: ["Date"], now: Date.UTC(2026, 9, 16, 12, 5) });
+  const clock = new Fake();
+  const cc = cache();
+  const first = frame(clock, cc, cfg(), null);
+  assert.equal(frame(clock, cc, cfg(), null), "", "même minute : rien n'est redessiné");
+  t.mock.timers.tick(60_000);
+  const next = frame(clock, cc, cfg(), null);
+  assert.ok(first.includes("I108,10") && next !== "" && next !== first, "nouvelle minute : aiguilles déplacées");
 });
 
 test("cadence : 30 images/s en marche, 12 pour la micro-vie, 0 sinon ; échelle entière à partir de 2", () => {
