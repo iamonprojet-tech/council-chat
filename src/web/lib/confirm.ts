@@ -61,10 +61,11 @@ export async function runConfirm(pending: PendingConfirm): Promise<void> {
   }
 }
 
-/** Répond à la demande ouverte, s'il y en a une. Sans effet pendant l'action. */
+/** Répond à la demande ouverte, s'il y en a une. Sans effet pendant l'action, ni
+ *  pour la fermer pendant les 600 ms de « fait ». */
 export function settleConfirm(confirmed: boolean, expected?: PendingConfirm): void {
   const { request, phase } = confirmStore.getState();
-  if (!request || phase === "running" || (expected && request !== expected)) return;
+  if (!request || phase === "running" || (phase === "done" && !confirmed) || (expected && request !== expected)) return;
   confirmStore.setState({ request: null, phase: null, error: null });
-  request.resolve(confirmed || phase === "done");
+  request.resolve(confirmed);
 }

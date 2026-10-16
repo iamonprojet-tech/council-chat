@@ -37,14 +37,12 @@ const keyboardOnly = (e: FocusEvent<HTMLElement>): void => {
 export interface TipProps {
   /** Ce que fait l'élément, en mots. */
   label: ReactNode;
-  /** Raccourci rappelé dans la bulle (« ⌘K »). */
-  kbd?: string;
   side?: "top" | "right" | "bottom" | "left";
   /** Un seul élément focalisable : le bouton qui porte l'infobulle. */
   children: ReactElement;
 }
 
-export function Tip({ label, kbd, side = "top", children }: TipProps): ReactElement {
+export function Tip({ label, side = "top", children }: TipProps): ReactElement {
   const inDialog = useContext(InDialog);
   const tip = (
     <T.Root>
@@ -61,7 +59,6 @@ export function Tip({ label, kbd, side = "top", children }: TipProps): ReactElem
           )}
         >
           {label}
-          {kbd && <span className="ml-2! text-ink-4">{kbd}</span>}
         </T.Content>
       </T.Portal>
     </T.Root>

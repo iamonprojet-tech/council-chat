@@ -36,6 +36,8 @@ test("confirm avec action : attente, puis « fait » ; fermer pendant l'attente 
   await running;
   assert.equal(confirmStore.getState().phase, "done");
   settleConfirm(false);
+  assert.ok(confirmStore.getState().request, "« fait » reste affiché ses 600 ms, même après Échap");
+  settleConfirm(true);
   assert.equal(await answer, true, "l'action a eu lieu : la réponse est oui");
 
   const failing = confirm({ title: "Envoyer ?", onConfirm: async () => { throw new Error("Réseau coupé"); } });
