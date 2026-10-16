@@ -31,7 +31,10 @@ test("décor de saison : 6 citrouilles, 4 lanternes, 2 sapins, rien sur un mur, 
     ...[...SEASON_PLAN.pumpkins, ...SEASON_PLAN.lanterns].map(([c, r]): Box => [c * TILE, r * TILE, TILE, TILE]),
     ...SEASON_PLAN.trees.map(([c, r]): Box => [c * TILE, r * TILE, 2 * TILE, 2 * TILE]),
   ];
+  // Ouvertures des murs (portes) : aucune case d'une ouverture, même hors du trajet suivi.
+  const doors: Box[] = [[96, 160, 32, 32], [240, 160, 32, 32], [400, 160, 32, 32]];
   for (const it of items) {
+    assert.ok(!doors.some((d) => hit(d, it)), `porte sous ${it}`);
     assert.ok(!SOLIDS.some((s) => hit(s, it)), `mur ou meuble sous ${it}`);
     assert.ok(!FURNITURE.some((f) => !f.name.startsWith("tapis") && hit([f.x, f.y, f.w, f.h], it)), `objet sous ${it}`);
     assert.ok(!spots.some((s) => hit([s.x, s.y, 16, 26], it)), `place sous ${it}`);

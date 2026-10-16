@@ -16,8 +16,8 @@ const hit = (a: Box, b: Box): boolean => a[0] < b[0] + b[2] && b[0] < a[0] + a[2
 const hash = ([c, r]: Cell): number => (Math.imul(c + 1, 73_856_093) ^ Math.imul(r + 1, 19_349_663)) >>> 0;
 
 const SPOTS: Spot[] = ["chef", "poste", "bibliotheque", "reunion", "cuisine", "attente"].flatMap(places);
-/** Ce qu'aucun décor ne doit couvrir : murs et meubles (sauf les tapis), chaque place et chaque passage entre deux places. */
-const BLOCKED: Box[] = [
+/** Ce qu'aucun décor ne doit couvrir : murs et meubles (sauf les tapis), chaque place et chaque passage entre deux places (sans doublon). */
+const BLOCKED: Box[] = [...new Map([
   ...SOLIDS,
   ...FURNITURE.filter((f) => !f.name.startsWith("tapis")).map((f): Box => [f.x, f.y, f.w, f.h]),
   ...SPOTS.map((s): Box => [s.x - 6, s.y - 6, 28, 40]),
@@ -28,20 +28,31 @@ const BLOCKED: Box[] = [
       return [Math.min(x0, x1), Math.min(y0, y1), Math.abs(x1 - x0) + 16, Math.abs(y1 - y0) + 24];
     });
   })),
-];
+].map((x) => [x.join(), x] as const)).values()];
 
-/** Une case de sol est libre : aucune tuile de mur ni de cloison, rien de bloquant dessus. */
+const WALLS = new Set(TILE_LAYERS.slice(1).flatMap((l) => l.map((t) => `${t.x / TILE},${t.y / TILE}`)));
+const FLOOR = new Set(TILE_LAYERS[0].map((t) => `${t.x / TILE},${t.y / TILE}`));
+const wall = (c: number, r: number): boolean => WALLS.has(`${c},${r}`);
+/** Dans l'ouverture d'un mur (porte) : un mur à deux cases au plus de chaque côté, à gauche et à droite ou en haut et en bas. */
+const doorway = (c: number, r: number): boolean =>
+  ([-1, -2].some((d) => wall(c + d, r)) && [1, 2].some((d) => wall(c + d, r))) || ([-1, -2].some((d) => wall(c, r + d)) && [1, 2].some((d) => wall(c, r + d)));
+
+/** Une case de sol est libre : aucune tuile de mur ni de cloison, pas dans une porte, rien de bloquant dessus. */
 function free([c, r]: Cell): boolean {
   if (c < 0 || r < 0 || c >= COLS) return false;
-  if (TILE_LAYERS.slice(1).some((l) => l.some((t) => t.x === c * TILE && t.y === r * TILE))) return false;
-  if (!TILE_LAYERS[0].some((t) => t.x === c * TILE && t.y === r * TILE)) return false;
+  if (wall(c, r) || doorway(c, r)) return false;
+  if (!FLOOR.has(`${c},${r}`)) return false;
   return !BLOCKED.some((b) => hit(b, [c * TILE, r * TILE, TILE, TILE]));
 }
 
 /** Cases en haut à gauche d'un bloc libre de `w` × `h` cases. */
 export function freeBlocks(w: number, h: number): Cell[] {
   const ok = new Map<string, boolean>();
-  const at = (c: number, r: number): boolean => ok.get(`${c},${r}`) ?? (ok.set(`${c},${r}`, free([c, r])), free([c, r]));
+  const at = (c: number, r: number): boolean => {
+    let v = ok.get(`${c},${r}`);
+    if (v === undefined) ok.set(`${c},${r}`, (v = free([c, r])));
+    return v;
+  };
   const out: Cell[] = [];
   const rows = Math.ceil(TILE_LAYERS[0].length / COLS);
   for (let r = 0; r < rows; r++) for (let c = 0; c < COLS; c++) {

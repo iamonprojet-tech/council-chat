@@ -101,7 +101,6 @@ test("jour : pièces, mobilier et personnages, ni voile, ni lueur, ni dégradé"
   const out = frame(main, c, cfg(), 1000);
   assert.ok((out.match(/[RT]-?\d/g) ?? []).length > 1000, "carte du bureau : tuiles et rectangles");
   assert.equal(c.veil, null);
-  assert.equal(c.glow, null);
   assert.ok(!out.includes("G") && !out.includes("#ffe2ad"), "lampes éteintes, aucun dégradé");
   assert.ok(!out.includes("|soft-light|") && !out.includes("|lighter|"));
   assert.equal(main.imageSmoothingEnabled, false);
@@ -110,14 +109,15 @@ test("jour : pièces, mobilier et personnages, ni voile, ni lueur, ni dégradé"
 });
 
 test("nuit, aube, crépuscule : voile propre au moment, percé et éclairé d'anneaux quantifiés, sans dégradé", (t) => {
-  for (const [iso, veil] of [[NIGHT, "rgba(16,14,28,0.7)"], [DAWN, "rgba(120,70,90,0.18)"], [DUSK, "rgba(60,30,70,0.38)"]] as const) {
+  for (const [iso, veil] of [[NIGHT, "rgba(16,14,28,0.6)"], [DAWN, "rgba(120,70,90,0.18)"], [DUSK, "rgba(60,30,70,0.38)"]] as const) {
     at(t, iso);
     const c = cache();
     const out = frame(new Fake(), c, cfg(), null);
     const v = (c.veil?.layer.ctx as unknown as Fake).ops.join("\n");
     assert.ok(out.includes(veil), `voile recopié (${iso})`);
-    assert.ok((v.match(/rgba\(0,0,0,0\.25\)\|1\|destination-out/g) ?? []).length >= 6 * 10, "trouées en 6 anneaux par source");
+    assert.ok((v.match(/rgba\(0,0,0,0\.16\)\|1\|destination-out/g) ?? []).length >= 6 * 10, "trouées en 6 anneaux par source");
     assert.ok(!out.includes("G"), "aucun dégradé : chaque anneau a une seule opacité");
+    assert.ok(!out.includes("|lighter|"), "aucune addition de lumière : un sol éclairé n'est jamais plus clair que le jour");
     assert.ok(out.includes("#ffe2ad"), "suspensions allumées");
     t.mock.timers.reset();
   }
@@ -141,7 +141,7 @@ test("calque lumière : refait au changement de moment seulement, pas à chaque 
 
 test("lanternes d'Halloween : allumées hors du jour, leur lueur scintille ; figées sans animation ; éteintes le jour, sans image", (t) => {
   at(t, HALLOWEEN_NIGHT);
-  const glow = (out: string): string[] => out.split("\n").filter((o) => o.includes("rgba(255,150,60,0.1)"));
+  const glow = (out: string): string[] => out.split("\n").filter((o) => o.includes("rgba(255,150,60,0.08)"));
   const seen = new Set<string>();
   for (let ms = 0; ms < 3_000; ms += 83) seen.add(glow(frame(new Fake(), cache(), cfg({ season: "halloween" }), ms)).join());
   assert.ok(seen.size > 1, "l'intensité change avec le temps");

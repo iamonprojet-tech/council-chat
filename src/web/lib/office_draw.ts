@@ -28,13 +28,12 @@ export interface SceneCache {
   mk: MakeLayer;
   bg: { key: string; layer: Layer } | null;
   veil: { key: string; layer: Layer } | null;
-  glow: { key: string; layer: Layer } | null;
   stamps: Map<string, CanvasImageSource>;
   /** Empreinte de la dernière image : une image identique n'est pas redessinée. */
   last: string;
 }
 
-export const sceneCache = (mk: MakeLayer): SceneCache => ({ mk, bg: null, veil: null, glow: null, stamps: new Map(), last: "" });
+export const sceneCache = (mk: MakeLayer): SceneCache => ({ mk, bg: null, veil: null, stamps: new Map(), last: "" });
 
 /** Images par seconde : 30 en marche, 12 pour la micro-vie (frappe, vapeur, guirlande, lanternes), 0 sinon ou scène figée. */
 export function sceneFps(frozen: boolean, walking: boolean, lively: boolean): number {
@@ -91,7 +90,7 @@ const LAMPS: ReadonlyArray<readonly [number, number]> = [[100, 128], [252, 100],
 const rects = (ctx: Ctx): R => (x, y, w, h, c) => { ctx.fillStyle = c; ctx.fillRect(Math.round(x), Math.round(y), Math.round(w), Math.round(h)); };
 
 /** Calque plein cadre (fond, voile), redessiné seulement quand `key` change. */
-function keyed(cache: SceneCache, slot: "bg" | "veil" | "glow", key: string, draw: (ctx: Ctx) => void): CanvasImageSource {
+function keyed(cache: SceneCache, slot: "bg" | "veil", key: string, draw: (ctx: Ctx) => void): CanvasImageSource {
   const c = cache[slot] ?? (cache[slot] = { key: "", layer: cache.mk(W, H) });
   if (c.key !== key) {
     c.key = key;
@@ -194,9 +193,9 @@ function drawStatic(ctx: Ctx, cfg: SceneConfig, cache: SceneCache, lit: DayPhase
 
 /** Ciel des fenêtres selon le moment du jour. */
 const SKY: Record<DayPhase, string> = { aube: "#e8b9a0", jour: C.glass, crepuscule: "#8a5a74", nuit: "#28324f" };
-/** Voile de chaque moment (rien le jour) et force des trouées de lumière (aube : lampes encore allumées). */
-const VEIL: Record<Exclude<DayPhase, "jour">, string> = { aube: "rgba(120,70,90,0.18)", crepuscule: "rgba(60,30,70,0.38)", nuit: "rgba(16,14,28,0.7)" };
-const LANTERN_GLOW = "rgba(255,150,60,0.1)";
+/** Voile de chaque moment (rien le jour). */
+const VEIL: Record<Exclude<DayPhase, "jour">, string> = { aube: "rgba(120,70,90,0.18)", crepuscule: "rgba(60,30,70,0.38)", nuit: "rgba(16,14,28,0.6)" };
+const LANTERN_GLOW = "rgba(255,150,60,0.08)";
 
 /** Disque en pixels pleins (une rangée de rectangles par ligne), à ajouter au chemin en cours. */
 function disc(d: Ctx, x0: number, y0: number, r: number): void {
@@ -217,8 +216,8 @@ function sources(cfg: SceneConfig, lit: DayPhase): Array<readonly [number, numbe
 }
 
 /**
- * Calque lumière, par-dessus les personnages : rien le jour ; sinon un voile percé d'anneaux et des lueurs chaudes
- * en anneaux, mis en cache (refaits seulement au changement de tranche de 15 min, de saison ou d'écrans allumés).
+ * Calque lumière, par-dessus les personnages : rien le jour ; sinon un voile percé d'anneaux (jamais entièrement :
+ * un sol éclairé reste plus sombre que le jour) teinté de lueurs chaudes en anneaux, mis en cache (refaits seulement au changement de tranche de 15 min, de saison ou d'écrans allumés).
  * Seules les lanternes changent d'une image à l'autre : leur intensité suit `lanterns` (niveaux quantifiés).
  */
 function light(ctx: Ctx, cfg: SceneConfig, cache: SceneCache, lit: DayPhase, lanterns: number[]): void {
@@ -229,19 +228,14 @@ function light(ctx: Ctx, cfg: SceneConfig, cache: SceneCache, lit: DayPhase, lan
     d.clearRect(0, 0, W, H);
     d.fillStyle = VEIL[lit]; d.fillRect(0, 0, W, H);
     d.globalCompositeOperation = "destination-out";
-    d.fillStyle = "rgba(0,0,0,0.25)";
+    d.fillStyle = "rgba(0,0,0,0.16)";
     for (const [x, y, r] of sources(cfg, lit)) rings(d, x, y, r, 6);
     d.globalCompositeOperation = "source-over";
-  }), 0, 0);
-  ctx.globalCompositeOperation = "lighter";
-  ctx.drawImage(keyed(cache, "glow", key, (d) => {
-    d.clearRect(0, 0, W, H);
     d.fillStyle = "rgba(255,190,120,0.03)";
-    for (const [lx, ly] of LAMPS) rings(d, lx, ly + 18, 60, 6);
+    for (const [lx, ly] of LAMPS) rings(d, lx, ly + 18, 54, 6);
   }), 0, 0);
   ctx.fillStyle = LANTERN_GLOW;
   lanterns.forEach((level, k) => { const [x, y] = px(SEASON_PLAN.lanterns[k]); rings(ctx, x + 8, y + 10, 10 + level * 3, level + 1); });
-  ctx.globalCompositeOperation = "source-over";
   ctx.drawImage(stamp(cache, "lamps", W, H, (R) => { for (const [lx, ly] of LAMPS) lamp(R, lx, ly); }), 0, 0);
 }
 
