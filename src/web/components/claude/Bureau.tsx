@@ -13,7 +13,7 @@ import { coalesce, liveTopic } from "../../lib/live_refresh.ts";
 import { AIAvatar } from "../PixelAvatar.tsx";
 import { LOOKS, person, portrait, runs, type Grid, type LookKey } from "../../lib/pixel_avatars.ts";
 import { avatarFigure, avatarPortrait, loadAvatar, randomAvatar, saveAvatar, HAIRS, SKINS, STYLES, TOPS, YOU_COLOR, type UserAvatar } from "../../lib/user_avatar.ts";
-import { CHEF_SPOT, SEASON_LABEL, assignSpots, pct, seasonOf, spriteBox, SCENE_H, SCENE_W, type Place, type Spot } from "../../lib/office_scene.ts";
+import { CHEF_SPOT, GRID, NOEL_GRID, SEASON_LABEL, assignSpots, pct, seasonOf, spriteBox, SCENE_H, SCENE_W, type Place, type Spot } from "../../lib/office_scene.ts";
 import { isWalking, moveTo, poseAt, type Motion } from "../../lib/bureau_actor.ts";
 import { drawScene, pixelScale, sceneCache, sceneFps, type DrawAgent, type MakeLayer, type SceneCache, type SceneConfig } from "../../lib/office_draw.ts";
 import {
@@ -338,7 +338,7 @@ function OfficeScene(props: SceneProps): React.ReactElement {
     });
     for (const { key, place } of list) {
       const spot = spots.get(key) as Spot;
-      next.set(key, moveTo(motions.current.get(key), spot, t, animate, idle));
+      next.set(key, moveTo(motions.current.get(key), spot, t, animate, idle, latest.current.season === "noel" ? NOEL_GRID : GRID));
       places.set(key, { place, spot });
     }
     motions.current = next;

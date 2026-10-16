@@ -117,7 +117,7 @@ export const CELL = 8;
 /**
  * Ce qui bloque la marche, relevé sur le dessin (office_draw.ts) : murs (portes ouvertes), bureaux et
  * leurs écrans, tables, plan de travail, frigo, étagères, fauteuil, lampadaire, fontaine, imprimante,
- * banc, plantes, sapins de Noël. Chaises et tapis restent praticables. [x, y, largeur, hauteur].
+ * banc, plantes. Chaises et tapis restent praticables. [x, y, largeur, hauteur].
  */
 export const OBSTACLES: ReadonlyArray<readonly [number, number, number, number]> = [
   [0, 0, SCENE_W, 32], [0, 0, 6, SCENE_H], [SCENE_W - 6, 0, 6, SCENE_H], [0, SCENE_H - 8, SCENE_W, 8],
@@ -130,22 +130,22 @@ export const OBSTACLES: ReadonlyArray<readonly [number, number, number, number]>
   [350, 186, 14, 30], [330, 232, 28, 18], [160, 344, 48, 16],
   [400, 164, 52, 57], [454, 164, 52, 57], [486, 296, 24, 24], [464, 272, 14, 36], [420, 300, 18, 12],
   ...[[14, 36], [122, 128], [158, 36], [334, 138], [504, 138], [12, 188], [352, 338], [12, 338], [504, 340]].map(([x, y]) => [x + 1, y - 2, 12, 21] as const),
-  [212, 312, 18, 35], [486, 214, 18, 35],
 ];
+/** Sapins de Noël : dessinés, donc bloquants, seulement avec le décor de Noël. */
+export const NOEL_TREES: ReadonlyArray<readonly [number, number, number, number]> = [[212, 312, 18, 35], [486, 214, 18, 35]];
 
 const COLS = SCENE_W / CELL;
 const ROWS = SCENE_H / CELL;
-const OPEN = Array.from({ length: COLS * ROWS }, (_, i) => {
-  const x = (i % COLS) * CELL, y = Math.floor(i / COLS) * CELL;
-  return !OBSTACLES.some(([ox, oy, ow, oh]) => x < ox + ow && ox < x + CELL && y < oy + oh && oy < y + CELL);
-});
-
-/** Grille du bureau : une case est praticable si rien de ce qui bloque ne la touche. */
-export const GRID = {
-  width: COLS,
-  height: ROWS,
-  isWalkable: (x: number, y: number): boolean => x >= 0 && y >= 0 && x < COLS && y < ROWS && OPEN[y * COLS + x],
-};
+/** Grille : une case est praticable si rien de ce qui bloque ne la touche. */
+function grid(obstacles: ReadonlyArray<readonly [number, number, number, number]>) {
+  const open = Array.from({ length: COLS * ROWS }, (_, i) => {
+    const x = (i % COLS) * CELL, y = Math.floor(i / COLS) * CELL;
+    return !obstacles.some(([ox, oy, ow, oh]) => x < ox + ow && ox < x + CELL && y < oy + oh && oy < y + CELL);
+  });
+  return { width: COLS, height: ROWS, isWalkable: (x: number, y: number): boolean => x >= 0 && y >= 0 && x < COLS && y < ROWS && open[y * COLS + x] };
+}
+export const GRID = grid(OBSTACLES);
+export const NOEL_GRID = grid([...OBSTACLES, ...NOEL_TREES]);
 
 export interface Pose2D {
   x: number;

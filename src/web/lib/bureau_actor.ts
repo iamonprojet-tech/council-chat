@@ -76,8 +76,9 @@ export function isWalking(m: Motion, now: number): boolean {
  * Nouvelle place : trajet par la grille depuis la chaise de l'ancienne place (ou depuis le point
  * atteint, si l'IA marchait encore), en contournant les cases des collègues immobiles (`avoid`) s'il
  * existe un tel chemin ; placement immédiat sans animation (mouvement réduit, pause) ou sans chemin.
+ * `grid` : la grille du décor dessiné (`NOEL_GRID` avec les sapins de Noël).
  */
-export function moveTo(m: Motion | undefined, spot: Spot, now: number, animate: boolean, avoid: ReadonlyArray<Spot> = []): Motion {
+export function moveTo(m: Motion | undefined, spot: Spot, now: number, animate: boolean, avoid: ReadonlyArray<Spot> = [], grid = GRID): Motion {
   if (!m) return { spot, path: null, start: now, ms: 0 };
   // Même place : rien ne change, sauf une marche en cours quand l'animation s'arrête (pause) : elle finit.
   if (m.spot.x === spot.x && m.spot.y === spot.y) return animate || !m.path ? m : { ...m, path: null };
@@ -103,8 +104,8 @@ export function moveTo(m: Motion | undefined, spot: Spot, now: number, animate: 
       if (Math.abs(ax - o.x) < 16 && Math.abs(ay - o.y) < 24) taken.add(cy * GRID.width + cx);
     }
   }
-  const around = taken.size ? { ...GRID, isWalkable: (x: number, y: number) => GRID.isWalkable(x, y) && !taken.has(y * GRID.width + x) } : GRID;
-  const cells = findPath(around, { x: cell[0], y: cell[1] }, { x: gx, y: gy }) ?? findPath(GRID, { x: cell[0], y: cell[1] }, { x: gx, y: gy });
+  const around = taken.size ? { ...grid, isWalkable: (x: number, y: number) => grid.isWalkable(x, y) && !taken.has(y * GRID.width + x) } : grid;
+  const cells = findPath(around, { x: cell[0], y: cell[1] }, { x: gx, y: gy }) ?? findPath(grid, { x: cell[0], y: cell[1] }, { x: gx, y: gy });
   if (!cells) return placed;
   const path = [...from, anchor(cell), ...cells.map((c) => anchor([c.x, c.y]))];
   const len = pathLength(path);

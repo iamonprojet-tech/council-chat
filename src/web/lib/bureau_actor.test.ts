@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { WALK_MAX_MS, WALK_PX_PER_S, isWalking, moveTo, pathLength, poseAt, seatCell, type Motion } from "./bureau_actor.ts";
-import { CELL, OBSTACLES, SCENE_H, SCENE_W, assignSpots, deskSpot, spriteBox, still, type Place, type Spot } from "./office_scene.ts";
+import { CELL, GRID, NOEL_GRID, NOEL_TREES, OBSTACLES, SCENE_H, SCENE_W, assignSpots, deskSpot, spriteBox, still, type Place, type Spot } from "./office_scene.ts";
 import type { LookKey } from "./pixel_avatars.ts";
 
 const KEYS: LookKey[] = ["claude", "codex", "gemini", "deepseek", "kimi", "grok", "locale"];
@@ -12,25 +12,33 @@ const PLACES: Spot[] = [
 ];
 
 /** Les pieds (8 × 8 sous le centre bas du dessin 16 × 24) touchent-ils un mur ou un meuble ? */
-function blocked(x: number, y: number): boolean {
+function blocked(x: number, y: number, noel = false): boolean {
   const fx = x + 8 - CELL / 2, fy = y + 24 - CELL;
   if (fx < 0 || fy < 0 || fx + CELL > SCENE_W || fy + CELL > SCENE_H) return true;
-  return OBSTACLES.some(([ox, oy, ow, oh]) => fx < ox + ow && ox < fx + CELL && fy < oy + oh && oy < fy + CELL);
+  return [...OBSTACLES, ...(noel ? NOEL_TREES : [])].some(([ox, oy, ow, oh]) => fx < ox + ow && ox < fx + CELL && fy < oy + oh && oy < fy + CELL);
 }
 
-const walk = (from: Spot, to: Spot): Motion => moveTo(moveTo(undefined, from, 0, true), to, 0, true);
+const walk = (from: Spot, to: Spot, grid = GRID): Motion => moveTo(moveTo(undefined, from, 0, true), to, 0, true, [], grid);
 
-test("aucun chemin ne traverse un meuble ni un mur : toutes les paires de places", () => {
+test("les sapins ne bloquent la marche qu'à Noël, quand ils sont dessinés", () => {
+  for (const [x, y, w, h] of NOEL_TREES) {
+    const cx = Math.floor((x + w / 2) / CELL), cy = Math.floor((y + h / 2) / CELL);
+    assert.equal(GRID.isWalkable(cx, cy), true, "hors Noël : praticable");
+    assert.equal(NOEL_GRID.isWalkable(cx, cy), false, "à Noël : bloquant");
+  }
+});
+
+for (const noel of [false, true]) test(`aucun chemin ne traverse un meuble ni un mur : toutes les paires de places${noel ? " (Noël)" : ""}`, () => {
   assert.equal(PLACES.length, 28);
   for (const a of PLACES) for (const b of PLACES) {
     if (a === b || (a.x === b.x && a.y === b.y)) continue;
-    const m = walk(a, b);
+    const m = walk(a, b, noel ? NOEL_GRID : GRID);
     assert.ok(m.path && m.path.length >= 2, `chemin de ${a.x},${a.y} à ${b.x},${b.y}`);
     // D'une case libre à une case voisine libre : les pieds ne quittent jamais l'union des deux cases.
     const path = m.path;
     for (let i = 0; i < path.length; i++) {
       const [x, y]: readonly [number, number] = path[i];
-      assert.ok(!blocked(x, y), `${a.x},${a.y} → ${b.x},${b.y} traverse un meuble en ${x},${y}`);
+      assert.ok(!blocked(x, y, noel), `${a.x},${a.y} → ${b.x},${b.y} traverse un meuble en ${x},${y}`);
       if (i > 0) assert.equal(Math.abs(x - path[i - 1][0]) + Math.abs(y - path[i - 1][1]), CELL, "de case en case, sans diagonale");
     }
   }
