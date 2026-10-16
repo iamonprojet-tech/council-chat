@@ -61,15 +61,15 @@ const KITCHEN: ReadonlyArray<Omit<Spot, "room">> = [
   { x: 500, y: 104, pose: "front", seated: false, mug: true },
   { x: 430, y: 130, pose: "front", seated: false, mug: true },
 ];
-/** Devant la porte du bureau du chef, sablier en main. */
+/** Devant la porte du bureau du chef, sablier en main, entre le mur et les écrans (pas sur les bureaux). */
 const WAITING: ReadonlyArray<Omit<Spot, "room">> = [
   { x: 104, y: 158, pose: "front", seated: false, tagBelow: 26, hourglass: true },
-  { x: 128, y: 188, pose: "front", seated: false, hourglass: true },
-  { x: 80, y: 188, pose: "front", seated: false, hourglass: true },
-  { x: 152, y: 188, pose: "front", seated: false, hourglass: true },
-  { x: 56, y: 188, pose: "front", seated: false, hourglass: true },
-  { x: 176, y: 188, pose: "front", seated: false, hourglass: true },
-  { x: 32, y: 188, pose: "front", seated: false, hourglass: true },
+  { x: 128, y: 168, pose: "front", seated: false, hourglass: true },
+  { x: 80, y: 168, pose: "front", seated: false, hourglass: true },
+  { x: 152, y: 168, pose: "front", seated: false, hourglass: true },
+  { x: 56, y: 168, pose: "front", seated: false, hourglass: true },
+  { x: 176, y: 168, pose: "front", seated: false, hourglass: true },
+  { x: 32, y: 168, pose: "front", seated: false, hourglass: true },
 ];
 
 export interface Placement {
@@ -109,36 +109,43 @@ export function assignSpots(list: Placement[], prev: Map<LookKey, { place: Place
   return out;
 }
 
-type Pt = readonly [number, number];
-/** Couloir de l'open space, entre les deux rangées de bureaux. */
-const AISLE = 262;
+// ── Grille de marche (plan Bureau v3, PR 6) ─────────────────────────────
 
-/** Du couloir jusqu'à la place, en passant par la porte de la pièce. */
-function entry(s: Spot): Pt[] {
-  switch (s.room) {
-    case "open": return [[s.x, AISLE]];
-    case "chef": return [[112, AISLE], [112, 176], [112, 140], [s.x, 140]];
-    case "meeting": return s.y < 80 ? [[240, AISLE], [240, 176], [240, 140], [182, 140], [182, 56], [s.x, 56]] : [[240, AISLE], [240, 176], [240, 140], [s.x, 140]];
-    case "kitchen": return [[392, AISLE], [388, 196], [416, 178], [416, 140]];
-    case "library": return [[392, AISLE]];
-  }
+/** Côté d'une case de la grille de marche, en px de scène : 66 × 46 cases. */
+export const CELL = 8;
+
+/**
+ * Ce qui bloque la marche, relevé sur le dessin (office_draw.ts) : murs (portes ouvertes), bureaux et
+ * leurs écrans, tables, plan de travail, frigo, étagères, fauteuil, lampadaire, fontaine, imprimante,
+ * banc, plantes. Chaises et tapis restent praticables. [x, y, largeur, hauteur].
+ */
+export const OBSTACLES: ReadonlyArray<readonly [number, number, number, number]> = [
+  [0, 0, SCENE_W, 32], [0, 0, 6, SCENE_H], [SCENE_W - 6, 0, 6, SCENE_H], [0, SCENE_H - 8, SCENE_W, 8],
+  [144, 0, 8, 184], [352, 0, 8, 184], [376, 160, 8, 86], [376, 294, 8, 66],
+  [6, 160, 90, 24], [128, 160, 104, 24], [272, 160, 112, 24], [400, 160, 122, 24],
+  [60, 58, 24, 12], [34, 68, 76, 34], [14, 116, 10, 34],
+  [196, 80, 116, 36],
+  [366, 30, 104, 26], [480, 18, 34, 56], [406, 98, 28, 12],
+  ...DESKS.map(([x, y]) => [x - 1, y - 9, 54, 35] as const),
+  [350, 186, 14, 30], [330, 232, 28, 18], [160, 344, 48, 16],
+  [400, 164, 52, 57], [454, 164, 52, 57], [486, 296, 24, 24], [464, 272, 14, 36], [420, 300, 18, 12],
+  ...[[14, 36], [122, 128], [158, 36], [334, 138], [504, 138], [12, 188], [352, 338], [12, 338], [504, 340]].map(([x, y]) => [x + 1, y - 2, 12, 21] as const),
+];
+/** Sapins de Noël : dessinés, donc bloquants, seulement avec le décor de Noël. */
+export const NOEL_TREES: ReadonlyArray<readonly [number, number, number, number]> = [[212, 312, 18, 35], [486, 214, 18, 35]];
+
+const COLS = SCENE_W / CELL;
+const ROWS = SCENE_H / CELL;
+/** Grille : une case est praticable si rien de ce qui bloque ne la touche. */
+function grid(obstacles: ReadonlyArray<readonly [number, number, number, number]>) {
+  const open = Array.from({ length: COLS * ROWS }, (_, i) => {
+    const x = (i % COLS) * CELL, y = Math.floor(i / COLS) * CELL;
+    return !obstacles.some(([ox, oy, ow, oh]) => x < ox + ow && ox < x + CELL && y < oy + oh && oy < y + CELL);
+  });
+  return { width: COLS, height: ROWS, isWalkable: (x: number, y: number): boolean => x >= 0 && y >= 0 && x < COLS && y < ROWS && open[y * COLS + x] };
 }
-
-/** Trajet d'une place à l'autre : sortie par sa porte, couloir, entrée par l'autre. */
-export function route(from: Spot, to: Spot): Pt[] {
-  if (from.room === to.room && from.room !== "open") return [[from.x, from.y], [to.x, to.y]];
-  const out = entry(from).reverse();
-  return [[from.x, from.y], ...out, ...entry(to), [to.x, to.y]];
-}
-
-/** Durée d'un trajet (ms), quelle que soit la distance : bref et décoratif, l'état est déjà affiché (spec 023 §A.4). */
-export const WALK_MS = 400;
-
-export function routeLength(pts: Pt[]): number {
-  let d = 0;
-  for (let i = 1; i < pts.length; i++) d += Math.hypot(pts[i][0] - pts[i - 1][0], pts[i][1] - pts[i - 1][1]);
-  return d;
-}
+export const GRID = grid(OBSTACLES);
+export const NOEL_GRID = grid([...OBSTACLES, ...NOEL_TREES]);
 
 export interface Pose2D {
   x: number;
@@ -147,22 +154,6 @@ export interface Pose2D {
   frame: Frame;
   seated: boolean;
   walking: boolean;
-}
-
-/** Position sur le trajet après `elapsed` ms ; à l'arrivée, la pose de la place. */
-export function walkAt(pts: Pt[], to: Spot, elapsed: number): Pose2D {
-  let d = (elapsed / WALK_MS) * routeLength(pts);
-  for (let i = 1; i < pts.length; i++) {
-    const [x0, y0] = pts[i - 1], [x1, y1] = pts[i];
-    const seg = Math.hypot(x1 - x0, y1 - y0);
-    if (d <= seg && seg > 0) {
-      const k = d / seg;
-      const pose: Pose = Math.abs(y1 - y0) > Math.abs(x1 - x0) && y1 < y0 ? "back" : "front";
-      return { x: x0 + (x1 - x0) * k, y: y0 + (y1 - y0) * k, pose, frame: Math.floor(elapsed / 170) % 2 ? 2 : 1, seated: false, walking: true };
-    }
-    d -= seg;
-  }
-  return still(to, false, 0);
 }
 
 /** Pose immobile à sa place ; `typing` alterne deux images (au poste, tâche en cours). */
@@ -203,33 +194,6 @@ export const SEASON_LABEL: Record<Season, string> = { halloween: "Halloween", no
 export function parisClock(d: Date): string {
   const { hour, minute } = parisParts(d);
   return `${hour} h ${String(minute).padStart(2, "0")}`;
-}
-
-// ── Mouvement : seulement quand la place change ─────────────────────────
-
-export interface Motion {
-  spot: Spot;
-  path: Pt[] | null;
-  start: number;
-}
-
-/** Nouvelle place : trajet animé depuis l'ancienne, ou saut direct (animations coupées). */
-export function moveTo(m: Motion | undefined, spot: Spot, now: number, animate: boolean): Motion {
-  if (!m) return { spot, path: null, start: now };
-  if (m.spot.x === spot.x && m.spot.y === spot.y) return m;
-  return { spot, path: animate ? route(m.spot, spot) : null, start: now };
-}
-
-/** Encore en chemin à l'instant `now` ? */
-export function isWalking(m: Motion, now: number): boolean {
-  return m.path !== null && now - m.start < WALK_MS;
-}
-
-/** Pose à l'instant `now` (`null` : scène figée, personnage à sa place). */
-export function poseAt(m: Motion, typing: boolean, now: number | null): Pose2D {
-  if (now === null) return still(m.spot, false, 0);
-  if (m.path && isWalking(m, now)) return walkAt(m.path, m.spot, now - m.start);
-  return still(m.spot, typing, now);
 }
 
 /** Position d'une étiquette en pourcentage de la scène. */

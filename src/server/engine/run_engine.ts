@@ -756,6 +756,8 @@ async function runEngineInternal(
       push("🧠 Le council planifie…");
       try {
         const planned = await runEnginePlan({ goal: opts.goal, participants: conns, signal: opts.signal, onProgress: (l) => push(l), onCast: safeAgents });
+        // Bureau v3 : IA dont le plan est transmis à l'exécutant (aucune si le plan est écarté).
+        let planners: string[] = [];
         // ASI01 sur le plan produit (un plan peut contenir des directives cachées).
         const planVerdict = detectAsi01(planned.plan);
         if (planVerdict.level === "high") {
@@ -763,10 +765,11 @@ async function runEngineInternal(
           push("\n_(Plan écarté : contenu signalé par ASI01 — exécution directe sur l'objectif.)_\n");
         } else {
           planText = planned.plan;
-          const who = [planned.chefId, ...planned.auditorIds].join(" + ");
+          planners = [planned.chefId, ...planned.auditorIds];
+          const who = planners.join(" + ");
           push(`\n\n📋 **Plan** (${who}) :\n${planText}\n`);
         }
-        opts.emit({ type: "engine.phase", runId: run.id, phase: "plan", status: "done" });
+        opts.emit({ type: "engine.phase", runId: run.id, phase: "plan", status: "done", agents: planners });
       } catch (err) {
         // Plan non-fatal : fallback exécution directe.
         insertAuditEvent("engine.plan_error", "engine", { run_id: run.id, error: (err instanceof Error ? err.message : String(err)).slice(0, 200) });
@@ -1054,12 +1057,12 @@ async function runEngineInternal(
     }
 
     prepareAgentWorkspace(convId, ws.repoPath, accessMode);
-    opts.emit({ type: "engine.phase", runId: run.id, phase: "execute", status: "started" });
     push(`\n🤖 L'agent (${driver.model}) travaille…\n`);
 
     const agRun = createRun({ user_id: "bibi", conversation_id: convId, goal: opts.goal, model: driver.model, driver_identity: driver.identity });
     safeUpdate({ agentic_run_id: agRun.id });
     safeAgents(agRun.agent_ids);
+    opts.emit({ type: "engine.phase", runId: run.id, phase: "execute", status: "started", agents: agRun.agent_ids });
 
     // P4 — Contexte de Bibi : préférences/constitution (global) + mémoire du
     // projet ciblé. L'agent agit "à la boby" (connaît tes patterns), pas en agent
@@ -1341,7 +1344,6 @@ async function runEngineInternal(
             (!isEngineReviewEnabled() ? "désactivée par réglage" : "aucun participant council") + ".)_");
         }
         if (isEngineReviewEnabled() && conns.length > 0 && !stopped()) {
-          opts.emit({ type: "engine.phase", runId: run.id, phase: "review", status: "started" });
           push("\n🔬 Revue croisée du council…");
           try {
             // 2.3 — revue DÉCORRÉLÉE : on garantit ≥1 reviewer d'une lignée
@@ -1359,6 +1361,7 @@ async function runEngineInternal(
               });
               push(`\n   ⚠️ Revue non décorrélée (aucune lignée disjointe dispo) — verdict à prendre avec recul.`);
             }
+            opts.emit({ type: "engine.phase", runId: run.id, phase: "review", status: "started", agents: reviewers });
             safeAgents(reviewers);
             const review = await reviewPatchWithCouncil({ patch, projectId: ws.projectId, agents: reviewers, signal: opts.signal });
             if (stopped()) {
@@ -1381,7 +1384,7 @@ async function runEngineInternal(
         if (stopped()) {
           push("\n\n⏹️ Interrompu : le patch reste à revoir, il n'est pas annoncé comme livrable.");
         } else {
-          opts.emit({ type: "engine.phase", runId: run.id, phase: "deliver", status: "started" });
+          opts.emit({ type: "engine.phase", runId: run.id, phase: "deliver", status: "started", agents: agRun.agent_ids });
           push(
             `\n\n✅ **Livrable prêt** — patch \`${patch.id.slice(0, 8)}\` dans le projet \`${ws.slug}\`. ` +
               `Tu restes seul à décider : approuve puis applique ` +

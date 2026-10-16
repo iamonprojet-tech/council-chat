@@ -9,11 +9,12 @@
 import { runs, type Frame, type Grid, type Pose } from "./pixel_avatars.ts";
 import { DESKS, SCENE_H as H, SCENE_W as W, type Season } from "./office_scene.ts";
 import { confetti, drawGlyph, halo, type Glyph } from "./office_fx.ts";
+import { ENVELOPE_H, ENVELOPE_W, drawEnvelope, envelopePixels, type EnvelopeFrame } from "./bureau_envelope.ts";
 
 /** Ce que le dessin utilise du contexte 2D (un faux suffit aux tests). */
 export type Ctx = Pick<CanvasRenderingContext2D,
   "fillStyle" | "globalAlpha" | "globalCompositeOperation" | "imageSmoothingEnabled" | "fillRect" | "beginPath" | "moveTo" | "lineTo" |
-  "closePath" | "fill" | "rect" | "clip" | "save" | "restore" | "createRadialGradient" | "drawImage" | "clearRect">;
+  "closePath" | "fill" | "rect" | "clip" | "save" | "restore" | "createRadialGradient" | "drawImage" | "clearRect" | "translate" | "rotate">;
 
 /** Canvas hors écran : son contexte et l'image à recopier. */
 export interface Layer { ctx: Ctx; image: CanvasImageSource }
@@ -95,6 +96,8 @@ export interface SceneConfig {
   agents: DrawAgent[];
   /** Stagiaires (sous-tâches ouvertes, PR 12) : coin haut-gauche et couleur de leur IA. */
   interns?: Array<{ x: number; y: number; color: string }>;
+  /** Enveloppes en vol (liens réels), par-dessus tout. */
+  envelopes?: EnvelopeFrame[];
 }
 
 type R = (x: number, y: number, w: number, h: number, c: string) => void;
@@ -163,6 +166,7 @@ export function drawScene(ctx: Ctx, cfg: SceneConfig, t: number | null, cache: S
     }
     ctx.globalAlpha = 1;
   }
+  for (const f of cfg.envelopes ?? []) drawEnvelope(ctx, f, stamp(cache, `env-${f.kind}`, ENVELOPE_W, ENVELOPE_H, (r) => envelopePixels(r, f.kind)));
 }
 
 /** Tout ce qui ne bouge pas : sols, murs, mobilier, décor de saison. */
@@ -194,7 +198,7 @@ function drawStatic(ctx: Ctx, cfg: SceneConfig): void {
   R(6, 4, 516, 28, C.wallFace); R(6, 28, 516, 4, C.base); R(6, 4, 516, 2, C.wallFaceS);
   const vwall = (x: number, y0: number, y1: number): void => { R(x, y0, 8, y1 - y0, C.wallTop); R(x, y0, 1, y1 - y0, C.wallFaceS); R(x + 7, y0, 1, y1 - y0, C.wallFaceS); };
   vwall(144, 4, 172); vwall(352, 4, 172);
-  const doors: Array<[number, number]> = [[96, 128], [232, 272], [400, 432]];
+  const doors: Array<[number, number]> = [[96, 128], [232, 272], [384, 400]];
   let wx = 6;
   for (const [a, b] of [...doors, [W - 6, W - 6]]) {
     if (a > wx) { R(wx, 160, a - wx, 6, C.wallTop); R(wx, 166, a - wx, 14, C.wallFace); R(wx, 178, a - wx, 6, C.base); R(wx, 166, a - wx, 1, C.wallFaceS); }
@@ -281,7 +285,7 @@ function drawStatic(ctx: Ctx, cfg: SceneConfig): void {
       while (bx < sx + 46) { const bw = 3 + ((bx * 7 + r * 5) % 3); const bh = 8 - ((bx + r) % 3); R(bx, 177 + r * 12 - bh, bw, bh, C.book[(bx + r * 3) % 8]); bx += bw + 1; }
     }
   };
-  shelf(394); shelf(454);
+  shelf(400); shelf(454);
   R(486, 296, 24, 24, "#7a3c24"); R(488, 300, 20, 18, "#b5512f"); R(488, 296, 20, 5, "#9f4528");
   R(470, 278, 2, 30, "#5d4a3e"); R(464, 272, 14, 8, "#e6c07a");
   R(420, 300, 18, 12, C.deskO); R(421, 301, 16, 9, C.desk); R(424, 302, 6, 4, "#fbf7ef");
@@ -432,11 +436,7 @@ function drawAgent(ctx: Ctx, R: R, cache: SceneCache, a: DrawAgent, t: number | 
   for (let j = -rr; j <= rr; j++) { const w = Math.round(Math.sqrt(rr * rr - j * j)); ctx.rect(cx - w, cy + j, w * 2, 1); }
   ctx.fill();
   ctx.globalAlpha = 1;
-  if (a.selected) {
-    ctx.drawImage(stamp(cache, `ring${a.color}`, 29, 29, (r) => {
-      for (let k = 0; k < 360; k += 6) { const rad = (k * Math.PI) / 180; r(14 + Math.round(Math.cos(rad) * 14), 14 + Math.round(Math.sin(rad) * 14), 1, 1, a.color); }
-    }), cx - 14, cy - 14);
-  }
+  // L'anneau de sélection, qui respire, est dans le DOM (`.v2-oring`) : aucune image de plus sur la toile.
   if (a.dim) {
     // silhouette estompée : un remplissage par couleur (les plages ne se chevauchent pas)
     const byColor = new Map<string, Array<{ x: number; y: number; w: number }>>();

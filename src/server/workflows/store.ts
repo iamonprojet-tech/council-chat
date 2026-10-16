@@ -202,7 +202,7 @@ export function createWorkflow(input: CreateWorkflowInput): WorkflowRow {
       null,
     );
   }
-  workflowChanged(id, null, input.initial_status ?? "planned");
+  workflowChanged(id, null, input.initial_status ?? "planned", mergeAgentIds([], input.agent_ids ?? []));
   // Spec 003 — proposition (chat ou daemon autonomie) qui attend Bibi.
   if ((input.initial_status ?? "planned") === "pending_approval") {
     pushTrigger({ title: "Proposition à approuver", body: input.title, tag: `wf-pending-${id}` });
@@ -313,8 +313,8 @@ export function updateWorkflow(
 }
 
 /** Temps réel : statut diffusé ; proposition ou étape en pause = contenu d'« À valider ». */
-function workflowChanged(id: string, before: string | null, status: string): void {
-  emitLive({ type: "workflow.update", workflowId: id, status });
+function workflowChanged(id: string, before: string | null, status: string, agentIds: string[] = []): void {
+  emitLive({ type: "workflow.update", workflowId: id, status, ...(agentIds.length ? { agentIds } : {}) });
   emitIfToValidate(["pending_approval", "paused"], before, status);
 }
 
