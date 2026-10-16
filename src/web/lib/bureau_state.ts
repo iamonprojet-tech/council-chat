@@ -181,11 +181,21 @@ export function parseProjects(res: unknown): ProjectLite[] | null {
 export const activeProject = (chosen: string | null, projects: ProjectLite[] | null): string | null =>
   (chosen !== null && projects?.some((p) => p.id === chosen) ? chosen : null);
 
-/** Conversation → projet (`GET /api/conversations`), seulement pour celles rattachées à un projet. */
-export function parseConvProjects(res: unknown): Record<string, string> | null {
+/** Conversation → projet (`GET /api/conversations`) ; `null` : conversation connue, sans projet. */
+export type ConvProjects = Record<string, string | null>;
+export function parseConvProjects(res: unknown): ConvProjects | null {
   const rows = list(res, "conversations");
-  return rows ? Object.fromEntries(rows.filter((c) => isStr(c.id) && isStr(c.project_id)).map((c) => [c.id, c.project_id])) : null;
+  return rows ? Object.fromEntries(rows.filter((c) => isStr(c.id)).map((c) => [c.id, isStr(c.project_id) ? c.project_id : null])) : null;
 }
+
+/** Conversation rattachée à un projet en direct (`conversation.project_bound`) ; sinon la même table. */
+export function bindConvProject(map: ConvProjects | null, e: ServerEvent): ConvProjects | null {
+  return map && e.type === "conversation.project_bound" ? { ...map, [e.conversationId]: e.projectId } : map;
+}
+
+/** Réponse dans une conversation absente de la table lue : son projet est à relire. */
+export const unknownConversation = (map: ConvProjects | null, e: ServerEvent): boolean =>
+  map !== null && e.type === "message.created" && !Object.hasOwn(map, e.message.conversation_id);
 
 export interface DayLite { ids: string[]; total: number }
 export function parseDay(res: unknown): DayLite | null {
@@ -332,7 +342,7 @@ export interface Sources {
   /** Projet choisi ; absent ou `null` : tous les projets. */
   project?: string | null;
   /** Conversation → projet, pour les discussions. */
-  convProjects?: Record<string, string> | null;
+  convProjects?: ConvProjects | null;
 }
 
 const PLACE_OF: Record<AgentStatus, Place> = { working: "desk", meeting: "meeting", waiting: "waiting", cooldown: "kitchen", idle: "desk", unknown: "desk" };
@@ -404,7 +414,7 @@ export function deriveBureau(src: Sources): BureauView {
   // Discussions vues sur le WebSocket.
   const meeting = new Map<string, { round: number; at: number; conv: string }>();
   const talking = new Map<string, { at: number; conv: string }>();
-  const convProject = (conv: string): string[] => (src.convProjects?.[conv] ? [src.convProjects[conv]] : []);
+  const convProject = (conv: string): string[] => { const p = src.convProjects?.[conv]; return p ? [p] : []; };
   for (const [conv, c] of Object.entries(live.convs)) {
     if (now - c.at > FORGET_MS || !inScope(convProject(conv))) continue;
     const authors = Object.entries(c.authors);

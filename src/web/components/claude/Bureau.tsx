@@ -16,8 +16,8 @@ import { avatarFigure, avatarPortrait, loadAvatar, randomAvatar, saveAvatar, HAI
 import { CHEF_SPOT, DESKS, SEASON_LABEL, assignSpots, deskSpot, isWalking, moveTo, pct, poseAt, seasonOf, spriteBox, SCENE_H, SCENE_W, type Motion, type Place, type Spot } from "../../lib/office_scene.ts";
 import { drawScene, pixelScale, sceneCache, sceneFps, type DrawAgent, type MakeLayer, type SceneCache, type SceneConfig } from "../../lib/office_draw.ts";
 import {
-  EMPTY_LIVE, activeProject, deriveBureau, liveMessages, missingRuns, parseAgentic, parseAgenticOne, parseConnectors, parseConvProjects, parseDay, parseEngine, parseProjects, parseQuotas, parseWorkflows,
-  recentConversations, reduceLive, type AgentView, type BureauView, type ProjectLite, type Sources, type Task,
+  EMPTY_LIVE, activeProject, bindConvProject, deriveBureau, liveMessages, missingRuns, parseAgentic, parseAgenticOne, parseConnectors, parseConvProjects, parseDay, parseEngine, parseProjects, parseQuotas, parseWorkflows,
+  recentConversations, reduceLive, unknownConversation, type AgentView, type BureauView, type ProjectLite, type Sources, type Task,
 } from "../../lib/bureau_state.ts";
 import { EMPTY_BUREAU_LIVE, actionIcon, actionText, currentAction, latestAction, movesAction, nextChange, nextStale, parseBureauActions, projectMessages, reduceBureauLive, runIn, shownAction, taskRuns, waitingRuns, VERBS, type BureauLive, type LiveAction } from "../../lib/bureau_live.ts";
 import { HIDDEN_BUBBLE, bubbleBusy, bubbleFloor, bubbleText, bubbleTo, clampRect, resolveBubbleOverlaps, stepBubble, type BubbleContent, type Rect } from "../../lib/bureau_bubbles.ts";
@@ -90,6 +90,8 @@ function useBureauData(connectorList: ConnectorInfo[], chosen: string | null): {
   const [polledAt, setPolledAt] = useState(0);
   const [snap, setSnap] = useState<Omit<Sources, "live" | "now" | "connectors" | "project">>({ agentic: null, engine: null, workflows: null, day: null, quotas: null, convProjects: null });
   const [projects, setProjects] = useState<ProjectLite[] | null>(null);
+  const convs = useRef(snap.convProjects ?? null);
+  convs.current = snap.convProjects ?? null;
   // Connecteurs : ceux que l'application tient déjà à jour (événements de pause compris). Les relire
   // ici toutes les 8 s relancerait les sondes de santé des CLI à chaque fois.
   const connectors = useMemo(() => parseConnectors({ connectors: connectorList }), [connectorList]);
@@ -203,10 +205,12 @@ function useBureauData(connectorList: ConnectorInfo[], chosen: string | null): {
     void loadQuotas();
     const t1 = setInterval(refresh, REFRESH_MS);
     const t2 = setInterval(refreshQuotas, QUOTAS_MS);
-    // Run, mission, workflow ou demande à valider changé côté serveur : relu sans attendre.
+    // Run, mission, workflow ou demande à valider changé côté serveur : relu sans attendre. Conversation
+    // rattachée à un projet : appliqué aussitôt ; réponse dans une conversation pas encore lue : relue.
     const offEvent = onServerEvent((e) => {
       const topic = liveTopic(e);
-      if (topic === "tasks" || topic === "to_validate") refresh();
+      if (topic === "tasks" || topic === "to_validate" || unknownConversation(convs.current, e)) refresh();
+      if (e.type === "conversation.project_bound") setSnap((s) => ({ ...s, convProjects: bindConvProject(s.convProjects ?? null, e) }));
     });
     const offReconnect = onServerReconnect(refresh);
     return () => { alive = false; clearInterval(t1); clearInterval(t2); offEvent(); offReconnect(); refresh.stop(); refreshQuotas.stop(); };

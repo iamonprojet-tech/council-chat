@@ -5,7 +5,7 @@
 // suivi au plus d'un objet court déjà filtré par le serveur (D5). Jamais de texte du
 // modèle ni d'argument brut. Un événement sans IA identifiée ne fait parler personne.
 
-import { parseQuota, type EngineLite, type LiveState, type Task } from "./bureau_state.ts";
+import { parseQuota, type ConvProjects, type EngineLite, type LiveState, type Task } from "./bureau_state.ts";
 import { lookFor } from "./pixel_avatars.ts";
 import type { ServerEvent } from "./types.ts";
 
@@ -214,7 +214,7 @@ export const taskRuns = (tasks: Task[], engine: EngineLite[] | null): string[] =
   return run ? [run] : [];
 });
 /** Réponses en cours dans une conversation du projet : leur réflexion appartient au projet. */
-export const projectMessages = (msgConv: LiveState["msgConv"], convProjects: Record<string, string> | null | undefined, project: string): string[] =>
+export const projectMessages = (msgConv: LiveState["msgConv"], convProjects: ConvProjects | null | undefined, project: string): string[] =>
   Object.entries(msgConv).filter(([, r]) => convProjects?.[r.conv] === project).map(([id]) => id);
 /** Le run (ou le run qu'il pilote) fait partie de `runs`. */
 export const runIn = (run: string, parent: string | undefined, runs: string[]): boolean => runs.includes(run) || (parent !== undefined && runs.includes(parent));

@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import {
-  EMPTY_LIVE, FORGET_MS, STALE_MS, activeProject, deriveBureau, liveMessages, missingRuns, parseAgenticOne, recentConversations, parisTime, parseAgentic, parseConnectors, parseConvProjects, parseDay, parseEngine,
+  EMPTY_LIVE, FORGET_MS, STALE_MS, activeProject, bindConvProject, deriveBureau, unknownConversation, liveMessages, missingRuns, parseAgenticOne, recentConversations, parisTime, parseAgentic, parseConnectors, parseConvProjects, parseDay, parseEngine,
   parseProjects, parseQuota, parseQuotas, parseWorkflows, reduceLive, shortTitle, type LiveState, type Sources,
 } from "./bureau_state.ts";
 import type { Message, ServerEvent } from "./types.ts";
@@ -417,7 +417,7 @@ test("réponses : projet d'un run, d'une mission, d'un workflow ; projets et con
   assert.deepEqual(parseWorkflows({ workflows: [{ id: "w", status: "running", project_ids: ["p1", 3, "p2"] }] })?.[0].projectIds, ["p1", "p2"]);
   assert.deepEqual(parseProjects({ projects: [{ id: "p1", name: "Devis" }, { id: "p2" }, null] }), [{ id: "p1", name: "Devis" }]);
   assert.equal(parseProjects({ error: "x" }), null);
-  assert.deepEqual(parseConvProjects({ conversations: [{ id: "c1", project_id: "p1" }, { id: "c2", project_id: null }, { id: 3 }] }), { c1: "p1" });
+  assert.deepEqual(parseConvProjects({ conversations: [{ id: "c1", project_id: "p1" }, { id: "c2", project_id: null }, { id: 3 }] }), { c1: "p1", c2: null });
   assert.equal(parseConvProjects(null), null);
 });
 
@@ -455,4 +455,14 @@ test("au repos : sans travail réel dans le projet, assise à son poste, jamais 
 test("projet mémorisé : appliqué seulement s'il figure dans la liste lue ; liste absente ou en échec → tous", () => {
   const list = [{ id: "p1", name: "Devis" }];
   assert.deepEqual([activeProject("p1", list), activeProject("p1", null), activeProject("p-disparu", list), activeProject(null, list)], ["p1", null, null, null]);
+});
+
+test("conversation rattachée en direct ; réponse dans une conversation pas encore lue → relecture", () => {
+  const bound = { type: "conversation.project_bound", conversationId: "c2", projectId: "p1" } as ServerEvent;
+  assert.deepEqual(bindConvProject({ c1: "p1", c2: null }, bound), { c1: "p1", c2: "p1" });
+  assert.equal(bindConvProject(null, bound), null, "liste pas encore lue : la relecture la donnera");
+  const same = { c1: "p1" };
+  assert.equal(bindConvProject(same, msg("m", "c1", "kimi", 1)), same);
+  assert.deepEqual([unknownConversation({ c1: "p1", c2: null }, msg("m", "c3", "kimi", 1)), unknownConversation({ c1: "p1", c2: null }, msg("m", "c2", "kimi", 1)),
+    unknownConversation(null, msg("m", "c3", "kimi", 1)), unknownConversation({}, bound)], [true, false, false, false]);
 });
