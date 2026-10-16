@@ -517,7 +517,7 @@ export function ClaudeShell(props: ClaudeShellProps): React.ReactElement {
             <span style={{ marginLeft: "auto", color: "var(--fg-subtle)", fontSize: 11 }}>{projOpen ? "▾" : "▸"}</span>
             </>)}
           </button>
-          {v3 && <V3FootMenu halted={shellStatus.halted} onHalt={halt} />}
+          {v3 && <V3FootMenu halted={shellStatus.halted} onHalt={halt} onHaltedKnown={shellStatus.setHalted} />}
           {v2 && <V2SettingsButton alerts={props.alertCount} active={props.activeNav === "settings"} onClick={() => { props.onSelectNav("settings"); setSideOpen(false); }} />}
           {projOpen && (
             <div className="bclaude__proj-menu" role="menu">

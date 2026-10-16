@@ -14,6 +14,7 @@ import { SegmentedControl } from "../ui/segmented-control.tsx";
 import { api } from "../../lib/api.ts";
 import { cn } from "../../lib/cn.ts";
 import { confirm } from "../../lib/confirm.ts";
+import { useUIStore } from "../../store/uiStore.ts";
 import { SPACES, inboxBadge, spaceOf, type SpaceId } from "../../lib/shell_v2.ts";
 import { spaceLabel, spaceTabs, v3Entries } from "../../lib/shell_v3.ts";
 
@@ -169,6 +170,8 @@ export const HALT_ALL = "boby:halt-all";
  * renvoyé par le serveur. Un refus s'écrit dans le dialogue, qui reste ouvert.
  */
 export function haltAll(halt: boolean, onHalted: (halted: boolean) => void): Promise<boolean> {
+  // La palette écoute Entrée et Échap : fermée d'abord, elle ne répond pas à la place du dialogue.
+  useUIStore.getState().setCommandPaletteOpen(false);
   return confirm({
     title: halt ? "Tout arrêter ?" : "Lever l’arrêt d’urgence ?",
     description: halt
@@ -214,9 +217,13 @@ export function V3HaltBanner({ onResume }: { onResume: () => void }): React.Reac
 }
 
 /** Menu du pied : les actions rares, dont « Tout arrêter ». */
-export function V3FootMenu({ halted, onHalt }: { halted: boolean | null; onHalt: (halt: boolean) => void }): React.ReactElement {
+export function V3FootMenu({ halted, onHalt, onHaltedKnown }: { halted: boolean | null; onHalt: (halt: boolean) => void; onHaltedKnown: (halted: boolean) => void }): React.ReactElement {
+  // L'arrêt a pu changer ailleurs (Telegram, autre onglet) : relu à l'ouverture du menu.
+  const reread = (open: boolean): void => {
+    if (open) void api.autonomyStatus().then((r) => { if (typeof r.halted === "boolean") onHaltedKnown(r.halted); }, () => undefined);
+  };
   return (
-    <DropdownMenu>
+    <DropdownMenu onOpenChange={reread}>
       <DropdownMenuTrigger asChild>
         {/* 44 px au téléphone : une commande d'urgence se touche au pouce. */}
         <IconButton aria-label="Plus d’actions" icon={<Ellipsis aria-hidden="true" />} size="sm" className="max-[900px]:size-11" />

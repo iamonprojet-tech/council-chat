@@ -182,6 +182,20 @@ describe("interface v3 : coquille", () => {
       assert.deepEqual([Math.round(more.width), Math.round(more.height)], [44, 44]);
       await page.setViewportSize({ width: 1440, height: 900 });
 
+      // ⌘⇧. palette ouverte : la palette se ferme, Entrée confirme bien l'arrêt puis on le lève.
+      await page.keyboard.press("ControlOrMeta+k");
+      await page.getByRole("dialog", { name: "Palette de commandes" }).waitFor();
+      await page.keyboard.press("ControlOrMeta+Shift+Period");
+      await page.getByRole("dialog", { name: "Palette de commandes" }).waitFor({ state: "detached" });
+      await dialog.waitFor();
+      await page.keyboard.press("Enter");
+      await page.getByText("Arrêt d’urgence actif : aucune tâche autonome ne démarre.").waitFor();
+      // Arrêt levé ailleurs (autre onglet) : le menu relu à l'ouverture propose « Tout arrêter ».
+      await page.evaluate(async () => fetch("/api/autonomy/halt", { method: "POST", credentials: "same-origin", headers: { "content-type": "application/json" }, body: JSON.stringify({ halt: false }) }));
+      await page.getByRole("button", { name: "Plus d’actions" }).click();
+      await page.getByRole("menuitem", { name: /Tout arrêter/ }).waitFor();
+      await page.keyboard.press("Escape");
+
       // Palette : l'entrée existe.
       await page.keyboard.press("ControlOrMeta+k");
       const palette = page.getByRole("dialog", { name: "Palette de commandes" });
