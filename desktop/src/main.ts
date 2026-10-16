@@ -9,7 +9,7 @@ import { execFile } from "node:child_process";
 import { mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { readFile } from "node:fs/promises";
 import { join } from "node:path";
-import { autoLogin, FALLBACK_NOTICE, logoutOrigin, reasonOf, rotateIfDue, ROTATE_NOTICE, singleFlight, submitToken, type Who } from "./local-login.ts";
+import { autoLogin, FALLBACK_NOTICE, isTransient, logoutOrigin, reasonOf, rotateIfDue, ROTATE_NOTICE, singleFlight, submitToken, type Who } from "./local-login.ts";
 import { isPage, isWaitingPage, PAGE_ORIGIN, pageUrl, resolvePage } from "./pages.ts";
 import { badgeText, freshItems, parseDay, type Inbox } from "./inbox.ts";
 import { navigationAllowed, permissionAllowed, windowOpenDecision } from "./policy.ts";
@@ -179,10 +179,12 @@ function openTarget(): void {
   if (target.id !== "local") {
     const origin = target.origin;
     // Mon boby en ligne : session rouverte avec le jeton gardé chiffré ; sinon il est demandé une fois, dans une fenêtre de l'app.
+    const asked = target;
     void openSession(target.origin, () => readSavedToken(origin), true).then(async (reason) => {
+      if (target !== asked) return; // la cible a changé pendant l'attente : ce résultat ne la concerne plus
       if (reason !== null && needsToken(reason)) showTokenWindow(reason === "jeton absent" ? "" : "Le jeton enregistré n'est plus accepté : saisis le jeton actuel.");
       // Session déjà ouverte (mise à jour, connexion dans la page) mais aucun jeton gardé : une saisie, pour que la suite soit automatique.
-      else if (reason === null && !(await readSavedToken(origin))) showTokenWindow("Saisis le jeton une fois : l'app pourra ensuite rouvrir la session seule.");
+      else if (reason === null && !(await readSavedToken(origin)) && target === asked) showTokenWindow("Saisis le jeton une fois : l'app pourra ensuite rouvrir la session seule.");
       open();
     });
     return;
@@ -341,9 +343,10 @@ async function keepSession(): Promise<void> {
     if (loggedOut.has(origin)) return;
     if (online && !(await readSavedToken(origin))) return;
     const reason = await openSession(origin, online ? () => readSavedToken(origin) : readLocalToken, online);
+    if (target?.origin !== origin) return; // cible changée pendant l'attente
     if (reason !== null) {
       // Panne passagère : on réessaie au prochain contrôle ; refus du jeton ou verrouillage : on s'arrête jusqu'à la prochaine ouverture.
-      keepBlocked = reason !== reasonOf(0);
+      keepBlocked = !isTransient(reason);
       if (online && needsToken(reason)) showTokenWindow("Le jeton enregistré n'est plus accepté : saisis le jeton actuel.");
     } else if (mainWindow && !mainWindow.isDestroyed() && target && navigationAllowed(origin, mainWindow.webContents.getURL())) mainWindow.webContents.reload();
   } finally {

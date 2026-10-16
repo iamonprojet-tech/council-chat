@@ -126,3 +126,9 @@ test("une seule rotation en cours par origine", async () => {
   await flight("o1", work);
   assert.equal(runs, 3, "libérée après la fin");
 });
+
+import { isTransient, reasonOf } from "./local-login.ts";
+test("reprises : injoignable et 5xx réessayés, refus et verrouillage non", () => {
+  for (const st of [0, 500, 502, 503]) assert.equal(isTransient(reasonOf(st)), true, String(st));
+  for (const st of [401, 429, 403]) assert.equal(isTransient(reasonOf(st)), false, String(st));
+});

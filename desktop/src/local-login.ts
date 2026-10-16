@@ -110,3 +110,6 @@ export function singleFlight<K>(): (key: K, fn: () => Promise<void>) => Promise<
     return p;
   };
 }
+
+/** Échec passager (serveur injoignable ou en erreur 5xx) : on réessaie au prochain contrôle ; le reste (refus, verrouillage) arrête les reprises. */
+export const isTransient = (reason: string): boolean => reason === reasonOf(0) || /^réponse 5\d\d$/.test(reason);
