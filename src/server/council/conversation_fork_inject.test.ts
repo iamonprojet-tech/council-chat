@@ -137,4 +137,18 @@ describe("POST /api/conversations/:id/fork", () => {
     const copied = listMessages(last.json().conversation.id);
     assert.equal(copied[5].status, "done");
   });
+
+  it("before: true coupe avant le message (relancer, corriger) ; before non booléen → 400", async () => {
+    const src = conversationGarnie();
+    const res = await fork(src.id, { messageId: src.messageIds[2], before: true });
+    assert.equal(res.statusCode, 200);
+    assert.equal(res.json().copied, 2);
+    assert.deepEqual(listMessages(res.json().conversation.id).map((m) => m.content), ["question 0", "réponse 0"]);
+    // Relancer la toute première demande : variante vide, la demande sera renvoyée.
+    const first = await fork(src.id, { messageId: src.messageIds[0], before: true });
+    assert.equal(first.json().copied, 0);
+    assert.equal(listMessages(first.json().conversation.id).length, 0);
+    assert.equal((await fork(src.id, { messageId: src.messageIds[2], before: "oui" })).statusCode, 400);
+    assert.equal((await fork(src.id, { messageId: src.messageIds[2], before: false })).json().copied, 3, "false = comportement d'origine");
+  });
 });

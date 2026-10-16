@@ -153,7 +153,7 @@ export type ServerEvent =
   | { type: "message.chunk"; messageId: string; delta: string }
   | { type: "message.chunk.batch"; messageId: string; delta: string }
   | { type: "message.thinking"; messageId: string; delta: string }
-  | { type: "message.done"; messageId: string; status: MsgStatus; thinking?: string | null }
+  | { type: "message.done"; messageId: string; status: MsgStatus; thinking?: string | null; meta?: Record<string, unknown>; content?: string }
   | { type: "round.start"; round: number; label: string; totalAgents?: number }
   | {
       type: "cooldown";
@@ -162,7 +162,7 @@ export type ServerEvent =
       reason: string;
       until: number;
     }
-  | { type: "error"; message: string; conversationId?: string }
+  | { type: "error"; message: string; conversationId?: string; detail?: string }
   | { type: "conversation.renamed"; conversationId: string; title: string }
   | { type: "conversation.mode_changed"; conversationId: string; mode: Mode }
   | { type: "conversation.project_bound"; conversationId: string; projectId: string }

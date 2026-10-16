@@ -4,7 +4,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 
 import { CliNotFoundError, CliTimeoutError } from "./process.ts";
-import { cliMissingDetail, explainConnectorError } from "./user_messages.ts";
+import { cliMissingDetail, explainConnectorError, pauseDetectedNote, pausedUntilNote } from "./user_messages.ts";
 
 const claude = { id: "claude", displayName: "Claude", kind: "cli" };
 const deepseek = { id: "deepseek_api", displayName: "DeepSeek", kind: "http" };
@@ -61,4 +61,13 @@ test("détail de santé d'un CLI absent", () => {
   const detail = cliMissingDetail("Kimi", "kimi");
   assert.match(detail, /Kimi n'est pas installé sur la machine qui héberge boby/);
   assert.match(detail, /`kimi`/);
+});
+
+test("pause : la raison en clair, le code seulement en détail technique ; l'heure en « 16 h 53 »", () => {
+  const note = pauseDetectedNote("Claude", "login-wall");
+  assert.equal(note, "Claude est en pause : reconnexion nécessaire, sans nouvelle tentative automatique. Détail technique : login-wall");
+  assert.equal(note.indexOf("login-wall"), note.indexOf("Détail technique : ") + "Détail technique : ".length);
+  for (const r of ["captcha", "rate-limit", "blocked"] as const) assert.doesNotMatch(pauseDetectedNote("Kimi", r).split(" Détail technique : ")[0]!, /captcha|rate-limit|blocked/u);
+  assert.equal(pausedUntilNote("Claude", new Date(2026, 9, 15, 16, 53, 7).getTime()), "Claude est en pause jusqu'à 16 h 53.");
+  assert.equal(pausedUntilNote("Claude", new Date(2026, 9, 15, 9, 5).getTime()), "Claude est en pause jusqu'à 9 h 05.");
 });

@@ -1,7 +1,7 @@
 // Spec 019 PR 3 — « Ma journée » : logique pure de l'écran (libellés, âges,
 // budget). Contrat de GET /api/day : src/server/day/routes.ts.
 
-export type DayNav = "chats" | "engine-runs" | "agentic-runs" | "proposals" | "routines" | "telegram" | "inbox";
+export type DayNav = "chats" | "engine-runs" | "agentic-runs" | "proposals" | "routines" | "telegram" | "inbox" | "settings";
 export type DayTarget = { nav: DayNav; conversation_id?: string };
 export type DayBlockId = "to_validate" | "today" | "todo";
 /** S.7 : demande décidable maintenant, ou expirée à renouveler (comptée à part). */
@@ -70,6 +70,7 @@ const TARGET: Record<DayNav, string> = {
   routines: "Ouvrir les routines",
   telegram: "Suivi sur Telegram",
   inbox: "Se décide dans À valider",
+  settings: "Ouvrir les réglages",
 };
 
 const STATE: Record<DayState, string> = { ready: "Prête à approuver", to_renew: "À renouveler" };

@@ -294,7 +294,7 @@ test("un circuit déjà ouvert remplit la carte avant son événement terminal",
   const [message] = dbMod.listMessages(conversation.id);
   assert.equal(message?.status, "error");
   assert.ok(message?.content);
-  assert.ok(events.some((event) => event.type === "message.chunk" && /cooldown auto/iu.test(String(event.delta))));
+  assert.ok(events.some((event) => event.type === "message.chunk" && /en pause après \d+ échecs consécutifs : nouvel essai possible dans \d+ s\./u.test(String(event.delta))));
   assert.ok(events.some((event) => event.type === "message.done" && event.status === "error"));
 });
 
@@ -366,7 +366,7 @@ test("CooldownError rend une carte cooldown et diffuse l'alerte dédiée", async
       undefined, undefined, null, { consensusGate: async () => null },
     );
     const [message] = dbMod.listMessages(conversation.id);
-    assert.match(message?.content ?? "", /rate-limit.*cooldown/iu);
+    assert.match(message?.content ?? "", /en pause : limite de demandes atteinte.* Détail technique : rate-limit$/u);
     assert.ok(events.some((event) => event.type === "message.done" && event.status === "cooldown"));
     assert.ok(events.some((event) => event.type === "cooldown" && event.connectorId === connectorId));
   } finally {

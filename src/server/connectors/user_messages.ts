@@ -3,6 +3,7 @@
 // délai, quota) remplace la sortie brute ; une cause inconnue la garde en
 // « Détail technique ». La cause complète reste dans le journal du serveur.
 import { CliNotFoundError, CliTimeoutError } from "./process.ts";
+import type { CooldownError } from "./types.ts";
 
 /** Refus d'authentification reconnu dans un message d'erreur (CLI ou HTTP 401). */
 export const AUTH_FAILURE_RE = /\b(?:401|unauthori[sz]ed|unauthenticated|not logged in|login required|authentication failed|invalid_grant|session (?:expired|revoked)|credentials? (?:expired|revoked))\b/iu;
@@ -53,4 +54,23 @@ export function explainConnectorError(
   // Cause inconnue : le détail reste visible (contrat du chat, et seul indice
   // pour diagnostiquer), après la consigne.
   return `${name} a renvoyé une erreur. ${RETRY} Détail technique : ${message.slice(0, 200)}`;
+}
+
+
+/** Raison d'une mise en pause, en clair ; le code reste en « Détail technique ». */
+const PAUSE_REASON: Record<CooldownError["reason"], string> = {
+  captcha: "vérification anti-robot demandée",
+  "login-wall": "reconnexion nécessaire",
+  "rate-limit": "limite de demandes atteinte",
+  blocked: "accès bloqué",
+};
+
+export function pauseDetectedNote(name: string, reason: CooldownError["reason"]): string {
+  return `${name} est en pause : ${PAUSE_REASON[reason]}, sans nouvelle tentative automatique. Détail technique : ${reason}`;
+}
+
+/** Heure de fin de pause au format de l'interface (« 16 h 53 »), pas « 16:53:00 ». */
+export function pausedUntilNote(name: string, until: number): string {
+  const d = new Date(until);
+  return `${name} est en pause jusqu'à ${d.getHours()} h ${String(d.getMinutes()).padStart(2, "0")}.`;
 }

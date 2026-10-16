@@ -7,6 +7,11 @@ import { useCallback, useEffect, useState } from "react";
 import { api } from "../lib/api.ts";
 import { errorMessage } from "../lib/api_error.ts";
 import { ANSWER_MAX_CHARS, answerDraftError, askedAgo, type HumanQuestion } from "../lib/ask_human.ts";
+import { decidedLine } from "../lib/decision_card.ts";
+import { CardStack } from "./ui/card-stack.tsx";
+import { DECISION_SURFACE, DecidedLine, DecisionCard } from "./ui/decision-card.tsx";
+import { Textarea } from "./ui/textarea.tsx";
+import { useV3 } from "./claude/useV3.ts";
 
 /** Carte d'une question : présentation pure, rendue aussi côté SSR (laboratoire UI). */
 export function QuestionCard(props: {
@@ -74,6 +79,8 @@ export function QuestionBanner(props: {
   const [drafts, setDrafts] = useState<Record<string, string>>({});
   const [busyId, setBusyId] = useState<string | null>(null);
   const [errors, setErrors] = useState<Record<string, string>>({});
+  const v3 = useV3();
+  const [answered, setAnswered] /* v3 : repliées en « Répondu à 16 h 20 » */ = useState<Array<{ id: string; title: string; line: string }>>([]);
 
   // Un chargement n'est appliqué que s'il est encore le dernier demandé : au
   // changement de fil ou de refreshKey, la réponse tardive du précédent est
@@ -106,6 +113,7 @@ export function QuestionBanner(props: {
         return;
       }
       setQuestions((list) => list.filter((x) => x.id !== q.id));
+      setAnswered((list) => [{ id: q.id, title: q.question, line: decidedLine("answered", new Date()) }, ...list].slice(0, 3));
       setDrafts((d) => { const next = { ...d }; delete next[q.id]; return next; });
       setErrors((e) => { const next = { ...e }; delete next[q.id]; return next; });
     } catch (err) {
@@ -114,6 +122,27 @@ export function QuestionBanner(props: {
       setBusyId(null);
     }
   }, [load]);
+
+  if (v3) {
+    return questions.length === 0 && answered.length === 0 ? null : (
+      <div className="mx-auto! my-3! flex w-full max-w-[720px] flex-col gap-2" data-slot="thread-decisions">
+        {answered.map((a) => <DecidedLine key={a.id} line={a.line} title={a.title} />)}
+        <CardStack getKey={(q) => q.id} items={[...questions].sort((a, b) => a.created_at.localeCompare(b.created_at))} surfaceClassName={DECISION_SURFACE}>
+          {(q) => {
+            const [draft, busy] = [drafts[q.id] ?? "", busyId === q.id];
+            return (
+              <DecisionCard busy={busy} error={errors[q.id] ?? null} meta={`Question · posée ${askedAgo(q.created_at)}`}
+                onOption={(o) => void answer(q, o)} onPrimary={() => void answer(q, draft)} options={q.options}
+                primary="Répondre" primaryDisabled={busy || answerDraftError(draft) !== null} title={q.question}>
+                <Textarea aria-label="Votre réponse" className="w-full" disabled={busy} maxLength={ANSWER_MAX_CHARS}
+                  onChange={(e) => setDrafts((d) => ({ ...d, [q.id]: e.target.value }))} placeholder="Ou écrivez votre réponse" rows={2} value={draft} />
+              </DecisionCard>
+            );
+          }}
+        </CardStack>
+      </div>
+    );
+  }
 
   if (questions.length === 0) return null;
 

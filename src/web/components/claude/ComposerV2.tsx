@@ -13,6 +13,8 @@ import { routeCost, routeLabel } from "../../lib/discuter_v2.ts";
 import type { TurnEstimateInput } from "../../lib/turn_estimate.ts";
 import { AIAvatar } from "../PixelAvatar.tsx";
 import { AppDialog } from "../AppDialog.tsx";
+import { AiPicker } from "./AiPicker.tsx";
+import { recapLabel } from "../../lib/ai_picker.ts";
 
 /** `start` : conversation vide ; `reply` : barre de réponse sous le fil. */
 export type ComposerV2Variant = "start" | "reply";
@@ -32,6 +34,10 @@ export interface ComposerV2Props {
   stopping: boolean;
   onStop: () => void;
   sendDisabled: boolean;
+  /** v3 : une nouvelle demande part (création de la discussion) ; Envoyer montre l'attente. */
+  sending?: boolean;
+  /** v3 : indice discret à droite quand la zone est vide (« / pour les commandes »). */
+  hint?: string | null;
   onSend: () => void;
   /** `null` : navigateur sans dictée, le bouton n'existe pas. */
   dictation: { listening: boolean; onToggle: () => void } | null;
@@ -47,6 +53,8 @@ export interface ComposerV2Props {
   onToggle: (id: string) => void;
   onSelectAll: () => void;
   onSelectCoreCouncil: () => void;
+  /** v3 : récapitulatif « mode · IA · coût » qui ouvre le sélecteur d'IA (⌘⇧M) ; une équipe enregistrée s'applique d'un clic. */
+  onSetTeam?: (ids: string[]) => void;
 }
 
 /** Surcouches qui se ferment sur Échap : il les ferme avant d'arrêter quoi que ce soit. */
@@ -67,8 +75,9 @@ export function ComposerV2(p: ComposerV2Props): React.ReactElement {
     // Recalculé aussi quand la fenêtre change (rotation d'un téléphone).
     const measure = (): void => {
       const r = root.current!.getBoundingClientRect();
+      // Un terminal masqué (mode Simple de la v3) n'occupe aucune place.
       const term = document.querySelector(".cc-terminal");
-      const below = (term ? term.getBoundingClientRect().top : window.innerHeight) - r.bottom - 16;
+      const below = (term && term.getClientRects().length > 0 ? term.getBoundingClientRect().top : window.innerHeight) - r.bottom - 16;
       const above = r.top - 68;
       const up = start ? below < 200 && above > below : !(above < 200 && below > above);
       setPlace({ up, room: Math.min(520, Math.max(0, Math.floor(up ? above : below))) });
@@ -125,6 +134,23 @@ export function ComposerV2(p: ComposerV2Props): React.ReactElement {
   const team = p.connectors.filter((c) => p.selected.includes(c.id));
   const toggle = { "aria-expanded": open, "aria-controls": panelId, onClick: () => setOpen((v) => !v) };
   const dictation = p.dictation;
+  const [picking, setPicking] = useState(false);
+  const recap = recapLabel(p.mode, team.map((c) => c.displayName), cost);
+  // ⌘⇧M : choisir les IA de la prochaine réponse, d'où que l'on soit dans l'écran.
+  const v3 = p.onSetTeam !== undefined;
+  useEffect(() => {
+    if (!v3) return;
+    const onKey = (e: KeyboardEvent): void => {
+      if ((e.metaKey || e.ctrlKey) && e.shiftKey && e.key.toLowerCase() === "m") {
+        // Pas derrière un dialogue (confirmation de coût) : l'équipe confirmée ne change pas en dessous.
+        if (document.querySelector('[role="dialog"][aria-modal="true"]')) return;
+        e.preventDefault();
+        setPicking((v) => !v);
+      }
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [v3]);
 
   return (
     <>
@@ -156,7 +182,25 @@ export function ComposerV2(p: ComposerV2Props): React.ReactElement {
               <span>{dictation.listening ? "Écoute…" : "Dicter"}</span>
             </button>
           )}
-          {start ? (
+          {p.hint && <span className="v3-hint" aria-hidden="true">{p.hint}</span>}
+          {p.onSetTeam ? (
+            <AiPicker
+              open={picking}
+              onOpenChange={setPicking}
+              connectors={p.connectors}
+              selected={p.selected}
+              onToggle={p.onToggle}
+              onSetTeam={p.onSetTeam}
+              onSettings={() => { setPicking(false); setOpen(true); }}
+            >
+              <button type="button" className="v2-route" aria-label={recap} aria-haspopup="dialog" aria-expanded={picking} aria-keyshortcuts="Meta+Shift+M">
+                {/* Le mode et l'équipe peuvent se couper ; le coût, jamais. */}
+                <span aria-hidden="true" className="v3-recap__who">{recapLabel(p.mode, team.map((c) => c.displayName), null)}</span>
+                {cost && <span aria-hidden="true" className="v3-recap__cost">{` · ${cost}`}</span>}
+                <ChevronDown aria-hidden="true" />
+              </button>
+            </AiPicker>
+          ) : start ? (
             <button type="button" className="v2-route" {...toggle}>
               <span>{routeLabel(p.mode, p.selected.length)}{cost && `, ${cost}`}</span>
               <ChevronDown aria-hidden="true" />
@@ -184,8 +228,8 @@ export function ComposerV2(p: ComposerV2Props): React.ReactElement {
               {p.stopping ? <span className="v2-live v2-live--on-accent" aria-hidden="true" /> : <Square aria-hidden="true" />}
             </button>
           ) : (
-            <button type="button" className="v2-send" aria-label="Envoyer" disabled={p.sendDisabled} onClick={p.onSend}>
-              <ArrowUp aria-hidden="true" />
+            <button type="button" className="v2-send" aria-label={p.sending ? "Envoi en cours…" : "Envoyer"} aria-busy={p.sending || undefined} disabled={p.sendDisabled} onClick={p.onSend}>
+              {p.sending ? <span className="v2-live v2-live--on-accent" aria-hidden="true" /> : <ArrowUp aria-hidden="true" />}
             </button>
           )}
         </div>

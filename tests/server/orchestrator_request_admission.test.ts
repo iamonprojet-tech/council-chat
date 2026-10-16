@@ -143,9 +143,40 @@ test("une panne de persistance reste visible, termine le tour et permet la repri
   assert.equal(failed.events.filter(e => e.type === "turn.complete").length, 1);
   const errors = failed.events.filter(e => e.type === "error");
   assert.equal(errors.length, 1);
-  assert.match(errors[0].message, /message storage unavailable/);
+  assert.equal(errors[0].message, "Le tour n'a pas pu aboutir. Réessayez dans un instant.");
+  assert.match(errors[0].detail, /message storage unavailable/);
   const resumed = await turn();
   assert.equal(sent, 1);
   assert.equal(resumed.messages.filter(m => m.role === "assistant" && m.status === "done").length, 1);
   assert.equal(resumed.events.filter(e => e.type === "turn.complete").length, 1);
+});
+
+test("la demande garde le mode du tour, pour que Relancer le rejoue", async () => {
+  const result = await turn();
+  const user = result.messages.find((m) => m.role === "user")!;
+  assert.equal(user.meta.mode, "direct");
+  assert.equal(user.meta.max_rounds, undefined);
+});
+
+test("une discussion sans plafond dans la commande enregistre le plafond appliqué", async () => {
+  const conversation = db.createConversation("Plafond", "discussion", null);
+  await runTurn({ type: "send", conversationId: conversation.id, mode: "discussion", text: "Bonjour", participantIds: [c.id] }, () => {});
+  const user = db.listMessages(conversation.id).find((m) => m.role === "user")!;
+  assert.equal(user.meta.max_rounds, 3);
+});
+
+test("un échec après un flux partiel donne le texte d'erreur final dans message.done", async () => {
+  mock.method(c, "fetchReply", async function* () {
+    yield { delta: "Début de réponse" };
+    await new Promise((r) => setTimeout(r, 80));
+    throw new Error("fixture provider failure");
+  });
+  const result = await turn();
+  const saved = result.messages.find((m) => m.role === "assistant")!;
+  assert.equal(saved.status, "error");
+  const done = result.events.find((e) => e.type === "message.done" && e.messageId === saved.id);
+  assert.ok(done && done.type === "message.done");
+  // Le flux partiel déjà affiché est remplacé par ce que la base garde.
+  assert.equal(done.content, saved.content);
+  assert.equal(saved.content.includes("Début de réponse"), false);
 });

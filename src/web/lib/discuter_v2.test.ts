@@ -2,7 +2,7 @@ import { strict as assert } from "node:assert";
 import { test } from "node:test";
 
 import type { ConsensusCard } from "./consensus_card.ts";
-import { councilView, consensusView, formatElapsed, groupTurns, spokenElapsed, judgeName, messageTime, progressText, roundBreak, routeCost, routeLabel } from "./discuter_v2.ts";
+import { consensusView, councilNote, councilRound, councilView, errorCause, failedReply, formatElapsed, groupTurns, judgeName, messageTime, pauseAlert, progressText, recordedCast, relaunchCost, roundBreak, routeCost, routeLabel, spokenElapsed } from "./discuter_v2.ts";
 import type { Message } from "./types.ts";
 
 let seq = 0;
@@ -150,4 +150,83 @@ test("spokenElapsed : la même durée en toutes lettres, accordée, pour les lec
   assert.equal(spokenElapsed(65), "1 minute 5 secondes");
   assert.equal(spokenElapsed(125), "2 minutes 5 secondes");
   assert.equal(spokenElapsed(3600 + 120), "1 heure 2 minutes");
+});
+
+test("recordedCast : rejoue l'équipe et le juge enregistrés, refuse une IA devenue indisponible", () => {
+  const up = (id: string): boolean => id !== "gemini";
+  assert.equal(recordedCast(msg({ role: "user", meta: {} }), up), null);
+  assert.equal(recordedCast(msg({ role: "user", meta: { participant_ids: [] } }), up), null);
+  assert.deepEqual(recordedCast(msg({ role: "user", meta: { participant_ids: ["claude", "codex"], judge_id: "codex" } }), up),
+    { participantIds: ["claude", "codex"], judgeId: "codex", unavailable: [], mode: undefined, maxRounds: undefined });
+  // Un juge hors de l'équipe n'est pas repris : l'envoi prend la première IA.
+  assert.deepEqual(recordedCast(msg({ role: "user", meta: { participant_ids: ["claude"], judge_id: "codex" } }), up),
+    { participantIds: ["claude"], judgeId: undefined, unavailable: [], mode: undefined, maxRounds: undefined });
+  assert.deepEqual(recordedCast(msg({ role: "user", meta: { participant_ids: ["claude", "gemini", 3] } }), up),
+    { participantIds: ["claude"], judgeId: undefined, unavailable: ["gemini"], mode: undefined, maxRounds: undefined });
+  // Le mode et le plafond d'une discussion enregistrés sont repris ; un mode inconnu est ignoré.
+  const cast = recordedCast(msg({ role: "user", meta: { participant_ids: ["claude"], mode: "discussion", max_rounds: 6 } }), up);
+  assert.equal(cast?.mode, "discussion");
+  assert.equal(cast?.maxRounds, 6);
+  const odd = recordedCast(msg({ role: "user", meta: { participant_ids: ["claude"], mode: "inconnu", max_rounds: "6" } }), up);
+  assert.equal(odd?.mode, undefined);
+  assert.equal(odd?.maxRounds, undefined);
+});
+
+test("relaunchCost : la demande et l'historique qui la précède seulement, au prix du choix", () => {
+  const u1 = msg({ role: "user", content: "a".repeat(4_000) });
+  const a1 = msg({ content: "b".repeat(4_000) });
+  const u2 = msg({ role: "user", content: "Quel délai ?" });
+  const a2 = msg({ content: "c".repeat(400_000) });
+  const all = [u1, a1, u2, a2];
+  const solo = { mode: "direct" as const, participantIds: ["claude"] };
+  assert.equal(relaunchCost(all, u2, solo), routeCost({ ...solo, maxRounds: 0, promptChars: u2.content.length, historyChars: 8_000 }));
+  // Ce qui suit la demande (a2) ne compte pas : la variante est coupée avant elle.
+  assert.equal(relaunchCost(all, u2, solo), relaunchCost([u1, a1, u2], u2, solo));
+  const debate = { mode: "debate" as const, participantIds: ["claude", "gemini", "codex"] };
+  assert.notEqual(relaunchCost(all, u2, debate), relaunchCost(all, u2, solo));
+  assert.equal(relaunchCost(all, u2, { mode: "direct", participantIds: [] }), null);
+});
+
+test("errorCause : la cause en clair, le détail technique à part, sans pictogramme", () => {
+  assert.deepEqual(errorCause("⚠️ Claude n'a pas répondu à temps. Réessayez."), { cause: "Claude n'a pas répondu à temps. Réessayez.", detail: null });
+  assert.deepEqual(errorCause("⚠️ Codex a renvoyé une erreur. Réessayez. Détail technique : spawn EACCES"),
+    { cause: "Codex a renvoyé une erreur. Réessayez.", detail: "spawn EACCES" });
+  assert.deepEqual(errorCause("⏸️ Kimi est en pause après 3 échecs consécutifs : nouvel essai possible dans 30 s."),
+    { cause: "Kimi est en pause après 3 échecs consécutifs : nouvel essai possible dans 30 s.", detail: null });
+  assert.deepEqual(errorCause(""), { cause: "La réponse n’a pas abouti.", detail: null });
+});
+
+test("failedReply : échec d'une IA ou pause ; ni un arrêt demandé, ni le compte rendu du moteur ou de l'agent", () => {
+  assert.equal(failedReply(msg({ status: "error" })), true);
+  assert.equal(failedReply(msg({ status: "cooldown" })), true);
+  assert.equal(failedReply(msg({ status: "done" })), false);
+  assert.equal(failedReply(msg({ status: "error", meta: { user_aborted: true } })), false);
+  // Le moteur Projet finit aussi un arrêt en `error`, avec son journal : ce n'est pas une IA à relancer.
+  assert.equal(failedReply(msg({ status: "error", author_id: "engine" })), false);
+  assert.equal(failedReply(msg({ status: "error", author_id: "agent" })), false);
+});
+
+test("pauseAlert : la raison de la pause en clair, jamais le code brut", () => {
+  assert.equal(pauseAlert("Claude", "rate-limit"), "Claude est en pause : limite de demandes atteinte.");
+  assert.equal(pauseAlert("Claude", "login-wall"), "Claude est en pause : reconnexion nécessaire.");
+  assert.equal(pauseAlert("Claude", "inédite"), "Claude est en pause : raison inconnue.");
+});
+
+test("councilNote : la lecture du 1er tour en langage clair, sans pastille ni « council »", () => {
+  assert.equal(councilNote("🟢 Consensus du council — Consensus UNANIME (3/3) : pour"), "Les 3 IA sont d’accord.");
+  assert.equal(councilNote("🟢 Consensus du council — Consensus UNANIME (2/2) : autre"), "Les 2 IA ont répondu, sans position nette.");
+  assert.equal(councilNote("🟡 Consensus du council — Consensus MAJORITAIRE (2/3) : contre. Dissensus : gemini"), "Un point les divise : 2 IA sur 3 sont d’accord.");
+  assert.equal(councilNote("🟡 Consensus du council — Consensus MAJORITAIRE (2/3) : autre. Dissensus : kimi"), "Les IA ont répondu, sans position nette.");
+  assert.equal(councilNote("🔴 Consensus du council — Pas de consensus (3 opinions individuelles) : pour(1), contre(1), mitige(1)"), "Les IA ne sont pas d’accord.");
+  assert.equal(councilNote("🟢 Consensus du council — Consensus UNANIME (1/1) : pour"), "Une seule IA a répondu au 1er tour.");
+  assert.equal(councilNote("🔴 Consensus du council — aucune opinion"), "Aucune IA n’a répondu au 1er tour.");
+  // Forme inconnue : le texte du serveur, sans pictogramme ni jargon ajouté.
+  assert.equal(councilNote("🟣 Autre chose"), "Autre chose");
+});
+
+test("councilRound : les tours dits simplement", () => {
+  assert.equal(councilRound(1), "1er tour — chacun répond");
+  assert.equal(councilRound(2), "2e tour — chacun relit les autres");
+  assert.equal(councilRound(3), "Synthèse");
+  assert.equal(councilRound(4), "4e tour");
 });

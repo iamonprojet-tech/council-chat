@@ -239,10 +239,9 @@ function ThinkingBlock({ text, streaming }: { text: string; streaming?: boolean 
         className="msg__thinking-toggle"
         onClick={() => setUserOpen((v) => !v)}
         aria-expanded={open}
-        title="Pensée du modèle (reasoning tokens). Cliquer pour dérouler/replier."
       >
         <span className="msg__thinking-icon"><Brain size={13} aria-hidden="true" /></span>
-        <span>{streaming ? "Réflexion en cours" : "Réflexion"} (~{tokens} tokens)</span>
+        <span>{streaming ? "Réflexion en cours" : "Réflexion"}<span className="msg__thinking-tokens"> (~{tokens} jetons)</span></span>
         <span className="msg__thinking-caret">{open ? "▾" : "▸"}</span>
       </button>
       {open && (

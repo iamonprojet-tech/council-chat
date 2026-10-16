@@ -100,6 +100,10 @@ describe("interface v2 : arrêter une réponse", () => {
         assert.ok(Math.abs(stopBox.x + stopBox.width - (sendBox.x + sendBox.width)) < 80, "à droite de la zone, comme Envoyer");
 
         await page.locator(".v2-progress").getByText("Claude répond").waitFor();
+        // Le pied de la réponse est réservé pendant l'écriture : le fil ne sautera pas.
+        // Au téléphone, la barre aura des cibles de 44 px : c'est cette hauteur qui est réservée.
+        assert.ok((await page.locator(".v2-actions").last().boundingBox()).height >= (name === "téléphone" ? 44 : 28));
+        assert.equal(await page.locator(".v2-actions[role=group]").count(), 0, "aucune action sur une réponse en cours");
         assert.match(await page.locator(".v2-progress .v2-elapsed").textContent(), /\d+ s/);
         assert.equal(await page.locator(".alert--progress").count(), 0, "plus de toast d'avancement");
         // Un toast, posé comme ceux de l'application : hors de la zone de saisie, et pas écrasé au téléphone.
@@ -127,6 +131,10 @@ describe("interface v2 : arrêter une réponse", () => {
         // Arrêter disparu, le focus n'est pas perdu : il revient à la zone de saisie.
         await page.waitForFunction(() => document.activeElement?.matches("textarea.composer__input"));
         assert.equal(await page.locator(".v2-progress").count(), 0);
+        // Réponse arrêtée : ses actions restent (copier le début, repartir d'ici).
+        const bar = page.locator(".v2-actions[role=group]").last();
+        await bar.getByRole("button", { name: "Copier" }).waitFor();
+        await bar.getByRole("button", { name: "Repartir d’ici" }).waitFor();
       } finally {
         await ctx.close();
       }

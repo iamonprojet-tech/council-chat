@@ -1,0 +1,61 @@
+import { strict as assert } from "node:assert";
+import { test } from "node:test";
+
+import { SPACES } from "./shell_v2.ts";
+import { filterByTitle, simpleCost, spaceLabel, spaceTabs, v3Entries, v3Heading, requestTitle } from "./shell_v3.ts";
+
+const travaux = SPACES.find((s) => s.id === "travaux")!;
+
+test("spaceLabel : « Discuter » devient « Discussions », le reste ne change pas", () => {
+  assert.deepEqual(SPACES.map(spaceLabel), ["Accueil", "À valider", "Discussions", "Travaux", "Bibliothèque"]);
+});
+
+test("v3Entries : la machinerie seulement en Expert, sauf l'écran où l'on est", () => {
+  const simple = v3Entries(travaux, false, false, "projects").map((e) => e.nav);
+  assert.deepEqual(simple, ["projects", "bureau", "agentic-runs", "routines"]);
+  assert.equal(v3Entries(travaux, false, false, "projects").find((e) => e.nav === "agentic-runs")?.label, "Tâches autonomes");
+  const expert = v3Entries(travaux, false, true, "projects").map((e) => e.nav);
+  assert.deepEqual(expert, ["projects", "bureau", "engine-runs", "agentic-runs", "workorders", "routines", "editor"]);
+  assert.ok(v3Entries(travaux, false, false, "editor").some((e) => e.nav === "editor"));
+});
+
+test("spaceTabs : des onglets seulement pour un espace à plusieurs écrans", () => {
+  assert.deepEqual(spaceTabs("chats", false, false), []);
+  assert.deepEqual(spaceTabs("settings", false, false), []);
+  assert.deepEqual(spaceTabs("home", false, false).map((e) => e.label), ["Tableau de bord", "Ma journée"]);
+  assert.equal(spaceTabs("marketplace", true, false).some((e) => e.nav === "packs"), true);
+  assert.equal(spaceTabs("marketplace", false, false).some((e) => e.nav === "packs"), false);
+});
+
+test("filterByTitle : sans casse ni accents, tous les mots, vide = tout", () => {
+  const items = [{ title: "Devis Lefèvre" }, { title: "Relance facture F-118" }, { title: "Été : planning" }];
+  assert.deepEqual(filterByTitle(items, ""), items);
+  assert.deepEqual(filterByTitle(items, "  "), items);
+  assert.deepEqual(filterByTitle(items, "lefevre"), [items[0]]);
+  assert.deepEqual(filterByTitle(items, "ETE"), [items[2]]);
+  assert.deepEqual(filterByTitle(items, "relance 118"), [items[1]]);
+  assert.deepEqual(filterByTitle(items, "relance devis"), []);
+});
+
+test("v3Heading : la barre d'outils dit les mêmes noms que la navigation", () => {
+  assert.deepEqual(v3Heading("agentic-runs", { title: "Travaux", sub: "Runs agentiques" }), { title: "Travaux", sub: "Tâches autonomes" });
+  assert.deepEqual(v3Heading("chats", { title: "Discuter", sub: "Direct" }), { title: "Discussions", sub: "Direct" });
+  assert.deepEqual(v3Heading("projects", { title: "Travaux", sub: "Projets" }), { title: "Travaux", sub: "Projets" });
+});
+
+test("simpleCost : rien à zéro, une fraction de centime n'est jamais « 0,00 $ »", () => {
+  assert.equal(simpleCost(0), null);
+  assert.equal(simpleCost(Number.NaN), null);
+  assert.equal(simpleCost(0.004), "moins de 0,01 $");
+  assert.match(simpleCost(0.084) ?? "", /^0,08\s\$$/u);
+});
+
+test("requestTitle : la première ligne de la demande, jamais « Conseil 16:13 »", () => {
+  assert.equal(requestTitle("Relancer M. Lefèvre pour la facture F-118\nMerci"), "Relancer M. Lefèvre pour la facture F-118");
+  assert.equal(requestTitle("/search  prix du chêne"), "prix du chêne");
+  assert.equal(requestTitle("## Devis"), "Devis");
+  assert.equal(requestTitle("   "), "Nouvelle demande");
+  const long = requestTitle("Préparer un devis détaillé pour la cuisine de Madame Garnier avec trois variantes de bois");
+  assert.ok(long.length <= 61 && long.endsWith("…"));
+  assert.equal(long, "Préparer un devis détaillé pour la cuisine de Madame…");
+});

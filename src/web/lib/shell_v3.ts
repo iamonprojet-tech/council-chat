@@ -1,0 +1,75 @@
+// Interface v3 : logique pure de la coquille — espaces sans sous-listes,
+// onglets des espaces à plusieurs écrans, mode Simple / Expert, filtre de la
+// liste des discussions (SYSTEME v3 §1.1, §4).
+
+import type { NavId } from "../components/NavDock.tsx";
+import { SPACES, formatUsd, spaceEntries, type Space, type SpaceEntry } from "./shell_v2.ts";
+
+/** Écrans de machinerie, montrés en mode Expert seulement (§1.1) ; les ordres de travail n'ont pas de nom métier. */
+const EXPERT_ONLY = new Set<NavId>(["editor", "classroom", "engine-runs", "workorders"]);
+
+/** Noms métier du mode Simple (SYSTEME v3 §1.8) pour les écrans qui portaient un nom technique. */
+const PLAIN: Partial<Record<NavId, string>> = {
+  "agentic-runs": "Tâches autonomes",
+  "engine-runs": "Améliorer boby",
+  connectors: "Services connectés",
+  memory: "Ce que boby a appris",
+};
+
+/** Libellé v3 d'un espace (« Discuter » devient « Discussions »). */
+export function spaceLabel(space: Space): string {
+  return space.id === "discuter" ? "Discussions" : space.label;
+}
+
+/** Écrans d'un espace visibles dans ce mode ; l'écran où l'on est reste toujours atteignable. */
+export function v3Entries(space: Space, showPacks: boolean, expert: boolean, here: NavId): SpaceEntry[] {
+  return spaceEntries(space, showPacks)
+    .filter((e) => expert || !EXPERT_ONLY.has(e.nav) || e.nav === here)
+    .map((e) => (PLAIN[e.nav] ? { ...e, label: PLAIN[e.nav] as string } : e));
+}
+
+/** Titre et sous-titre de la barre d'outils aux noms de la v3 (« Discussions », noms métier en Simple). */
+export function v3Heading(nav: NavId, h: { title: string; sub: string }): { title: string; sub: string } {
+  const title = h.title === "Discuter" ? "Discussions" : h.title;
+  return { title, sub: PLAIN[nav] ?? h.sub };
+}
+
+/** Onglets à montrer en tête d'écran : seulement si l'espace en a plusieurs. */
+export function spaceTabs(here: NavId, showPacks: boolean, expert: boolean): SpaceEntry[] {
+  const space = SPACES.find((s) => s.entries.some((e) => e.nav === here));
+  if (!space) return [];
+  const entries = v3Entries(space, showPacks, expert, here);
+  return entries.length > 1 ? entries : [];
+}
+
+/** Recherche filtrante de la liste : sans casse ni accents, tous les mots. */
+export function filterByTitle<T extends { title: string }>(items: T[], query: string): T[] {
+  const fold = (s: string): string => s.normalize("NFD").replace(/\p{M}/gu, "").toLowerCase();
+  const words = fold(query).split(/\s+/).filter(Boolean);
+  if (words.length === 0) return items;
+  return items.filter((it) => {
+    const title = fold(it.title);
+    return words.every((w) => title.includes(w));
+  });
+}
+
+/** Coût de la discussion en mode Simple : rien à zéro, jamais « 0,00 $ » pour une fraction de centime. */
+export function simpleCost(usd: number): string | null {
+  if (!(usd > 0)) return null;
+  return usd < 0.01 ? "moins de 0,01 $" : formatUsd(usd);
+}
+
+/**
+ * Titre d'une discussion créée au premier envoi : la première ligne de la
+ * demande (sans commande `/…`), 60 caractères au plus, coupée au mot ; même
+ * règle que le serveur (conversation_title.ts), qui le confirme au premier tour.
+ */
+export function requestTitle(text: string): string {
+  const line = text.trim().replace(/^\/[a-z-]+\s*/i, "").split("\n").map((l) => l.trim()).find(Boolean);
+  const cleaned = (line ?? "").replace(/^[#>\-*\s]+/, "").replace(/\s+/g, " ").trim();
+  if (!cleaned) return "Nouvelle demande";
+  if (cleaned.length <= 60) return cleaned;
+  const cut = cleaned.slice(0, 60);
+  const space = cut.lastIndexOf(" ");
+  return `${(space > 30 ? cut.slice(0, space) : cut).trimEnd()}…`;
+}
