@@ -27,7 +27,10 @@ const setFeature = (page, key, value) => page.evaluate(async ([k, v]) => (await 
 const reply = (page) => page.getByText("Réponse locale du fournisseur simulé.", { exact: true });
 
 async function openV3(page) {
-  for (const [k, v] of [["ui.v2.enabled", true], ["ui.v3.enabled", true]]) assert.equal((await setFeature(page, k, v)).ok, true, k);
+  for (const [k, v] of [["ui.v2.enabled", true], ["ui.v3.enabled", true]]) {
+    const r = await setFeature(page, k, v);
+    assert.equal(r.ok, true, `${k} : ${JSON.stringify(r)}`);
+  }
   await page.reload({ waitUntil: "networkidle" });
   await page.waitForFunction(() => document.documentElement.classList.contains("v3"));
 }
@@ -156,13 +159,13 @@ describe("interface v3 : composer unique", () => {
       await writer.page.getByText("Génération simulée en cours.", { exact: true }).waitFor();
 
       await side.getByText("En cours · 1").waitFor();
-      const row = side.locator(".bclaude__conv", { hasText: "Chantier Garnier" });
-      await side.getByRole("button", { name: /^en cours\s*Chantier Garnier/ }).waitFor();
-      assert.equal(await row.locator('[data-slot="status-dot"]').count(), 1);
+      // Le premier message titre la discussion (règle du serveur) : « Chantier Garnier » devient « E2E_STOP_PROBE chantier ».
+      const row = side.locator(".bclaude__conv", { hasText: "E2E_STOP_PROBE chantier" });
+      await row.locator('[data-slot="status-dot"][aria-label="en cours"]').waitFor();
 
       await writer.page.getByRole("button", { name: "Arrêter", exact: true }).click();
       await side.getByText("Terminées, non lues · 1").waitFor();
-      await side.getByRole("button", { name: /^fini, non lu\s*Chantier Garnier/ }).waitFor();
+      await row.locator('[data-slot="status-dot"][aria-label="fini, non lu"]').waitFor();
       assert.equal(await side.getByText(/^En cours/).count(), 0);
 
       await row.click();
