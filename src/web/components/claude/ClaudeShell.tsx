@@ -33,9 +33,22 @@ import { formatEstimatedUsd } from "../../lib/pricing.ts";
 import { systemHealth } from "../../lib/system_health.ts";
 
 
-/** v3 : titre complet en infobulle quand la ligne le coupe (≈ 28 caractères dans 240 px), jamais de `title` natif. */
+/**
+ * v3 : titre complet en infobulle seulement quand la ligne le coupe (mesuré au survol et au focus,
+ * avant le délai de la bulle), jamais de `title` natif.
+ */
 function TitleTip({ on, title, children }: { on: boolean; title: string; children: React.ReactElement }): React.ReactElement {
-  return on && title.length > 28 ? <Tip label={title} side="right">{children}</Tip> : children;
+  const [cut, setCut] = useState(false);
+  if (!on) return children;
+  const measure = (e: React.SyntheticEvent<HTMLElement>): void => {
+    const t = e.currentTarget.querySelector<HTMLElement>(".bclaude__conv-title");
+    setCut(t !== null && t.scrollWidth > t.clientWidth);
+  };
+  return (
+    <span className="contents" onPointerEnter={measure} onFocusCapture={measure}>
+      <Tip label={title} side="right" disabled={!cut}>{children}</Tip>
+    </span>
+  );
 }
 
 type LucideIcon = ComponentType<LucideProps>;
@@ -480,7 +493,7 @@ export function ClaudeShell(props: ClaudeShellProps): React.ReactElement {
             ref={projBtn}
             className="bclaude__proj"
             onClick={() => setProjOpen((v) => !v)}
-            title="Changer de projet"
+            title={v3 ? undefined : "Changer de projet"}
             aria-label={v2 ? projectLine(props.currentProject).label : undefined}
             aria-haspopup="menu"
             aria-expanded={projOpen}
@@ -508,7 +521,7 @@ export function ClaudeShell(props: ClaudeShellProps): React.ReactElement {
                   className={`bclaude__proj-mi ${props.currentProject?.id === p.id ? "bclaude__proj-mi--active" : ""}`}
                   role="menuitem"
                   onClick={() => { props.onSwitchProject(p); setProjOpen(false); }}
-                  title={p.root_path ?? ""}
+                  title={v3 ? undefined : p.root_path ?? ""}
                 >
                   <span className="bclaude__proj-dot" style={{ background: p.color }} />
                   <span className="bclaude__proj-name">{p.name}</span>

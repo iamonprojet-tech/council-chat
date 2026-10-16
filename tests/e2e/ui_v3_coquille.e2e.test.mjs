@@ -41,6 +41,7 @@ describe("interface v3 : coquille", () => {
     try {
       await createConversation(page, "Devis Lefèvre");
       const broken = await createConversation(page, "Relance facture F-118");
+      await createConversation(page, "Fournisseur de chêne pour la cuisine Garnier");
       await openV3(page, false);
       const nav = page.getByRole("navigation", { name: "Espaces" });
       assert.deepEqual(await nav.getByRole("button").allInnerTexts(), ["Accueil", "À valider", "Discussions", "Travaux", "Bibliothèque"]);
@@ -53,6 +54,13 @@ describe("interface v3 : coquille", () => {
       await side.getByText("Devis Lefèvre").waitFor();
       await side.getByText("Relance facture F-118").waitFor();
 
+      // Titre coupé : infobulle avec le titre entier ; titre qui tient : aucune bulle ; jamais de `title` natif.
+      await side.getByText("Fournisseur de chêne pour la cuisine Garnier").hover();
+      await page.getByRole("tooltip", { name: "Fournisseur de chêne pour la cuisine Garnier" }).waitFor();
+      await side.getByText("Devis Lefèvre").hover();
+      await page.waitForTimeout(500);
+      assert.equal(await page.getByRole("tooltip").count(), 0, "un titre entier n'a pas de bulle");
+      assert.equal(await side.locator("[title]").count(), 0);
       await page.keyboard.press("ControlOrMeta+Shift+F");
       const filter = page.getByRole("searchbox", { name: /Filtrer les discussions/ });
       assert.equal(await filter.evaluate((el) => el === document.activeElement), true, "⌘⇧F place le curseur dans le filtre");

@@ -40,12 +40,14 @@ export interface TipProps {
   side?: "top" | "right" | "bottom" | "left";
   /** Un seul élément focalisable : le bouton qui porte l'infobulle. */
   children: ReactElement;
+  /** Vrai : la bulle ne s'ouvre pas (ex. titre qui tient en entier, rien à montrer de plus). */
+  disabled?: boolean;
 }
 
-export function Tip({ label, side = "top", children }: TipProps): ReactElement {
+export function Tip({ label, side = "top", children, disabled = false }: TipProps): ReactElement {
   const inDialog = useContext(InDialog);
   const tip = (
-    <T.Root>
+    <T.Root open={disabled ? false : undefined}>
       <T.Trigger asChild onFocus={keyboardOnly}>{children}</T.Trigger>
       <T.Portal>
         <T.Content
