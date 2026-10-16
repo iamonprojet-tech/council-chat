@@ -142,6 +142,18 @@ describe("interface v2 : réponses en erreur", () => {
       await page.locator(".v2-side").getByRole("button", { name: "Discuter", exact: true }).click();
       await card.getByRole("button", { name: "Demander à une autre IA" }).waitFor();
       assert.equal(await card.getByRole("button", { name: "Relancer" }).count(), 0);
+      // Même chose quand l'IA en échec est rétablie mais qu'une autre IA de l'équipe enregistrée ne l'est pas.
+      const db = new DatabaseSync(harness.dbPath, { timeout: 5_000 });
+      try {
+        db.prepare("UPDATE messages SET meta=? WHERE id=?").run(JSON.stringify({ participant_ids: ["claude", "codex"] }), "er-6-u");
+      } finally {
+        db.close();
+      }
+      await page.unroute("**/api/connectors");
+      await page.reload({ waitUntil: "networkidle" });
+      await page.locator(".v2-side").getByRole("button", { name: "Discuter", exact: true }).click();
+      await card.getByRole("button", { name: "Demander à une autre IA" }).waitFor();
+      assert.equal(await card.getByRole("button", { name: "Relancer" }).count(), 0, "codex n'est pas prête dans le labo");
     } finally {
       await ctx.close();
     }

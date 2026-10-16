@@ -11,7 +11,7 @@ import { useVirtualizer } from "@tanstack/react-virtual";
 import { AlertTriangle, Check, CheckCheck, ChevronDown, Copy, GitBranch, Pencil, RotateCcw, Split, CircleHelp } from "lucide-react";
 import type { Message, Mode } from "../../lib/types.ts";
 import { consensusCardFromMessage, type ConsensusCard } from "../../lib/consensus_card.ts";
-import { councilView, consensusView, errorCause, failedReply, groupTurns, judgeName, messageTime, progressText, relaunchCost, roundBreak, type CouncilView, type RoundProgress, type Turn } from "../../lib/discuter_v2.ts";
+import { councilView, consensusView, errorCause, failedReply, groupTurns, judgeName, messageTime, progressText, recordedCast, relaunchCost, roundBreak, type CouncilView, type RoundProgress, type Turn } from "../../lib/discuter_v2.ts";
 import { useUIStore } from "../../store/uiStore.ts";
 import { AIAvatar } from "../PixelAvatar.tsx";
 import { QuestionBanner } from "../QuestionBanner.tsx";
@@ -334,8 +334,11 @@ function ErrorCard({ m, ask, acts }: MessageActionsProps): React.ReactElement {
     if (ids.length === 0 || (c.over.mode === "debate" && ids.length < 2)) return [];
     return [c.over.mode === "debate" ? { label: `Le débat (${ids.length} IA)`, over: { mode: "debate", participantIds: ids } } : c];
   });
-  // Une IA en échec est écartée tant qu'un test ne l'a pas rétablie : Relancer serait refusé.
-  const retry = acts.choices().some((c) => c.over.mode === "direct" && c.over.participantIds[0] === m.author_id);
+  // Une IA en échec est écartée tant qu'un test ne l'a pas rétablie : Relancer, qui rejoue
+  // l'équipe de la demande, serait refusé si l'une d'elles n'est plus choisissable.
+  const ready = new Set(acts.choices().flatMap((c) => (c.over.mode === "direct" ? c.over.participantIds : [])));
+  const cast = recordedCast(ask ?? undefined, (id) => ready.has(id));
+  const retry = cast ? cast.unavailable.length === 0 : ready.has(m.author_id);
   return (
     <section className="v2-error" aria-label={`Erreur de ${m.author_name}`}>
       <p className="v2-error__head"><AlertTriangle aria-hidden="true" />{m.author_name} n’a pas pu répondre</p>
