@@ -671,7 +671,7 @@ export function AValiderV2({ onOpen, stack = false }: AValiderV2Props): React.Re
       else if (v3 && out.detail && out.detail.kind === "engine_plan") void load(); // plan réémis : la ligne n'est plus « à renouveler »
       if (!out.done && shown.current === current.key) {
         stick.current = current;
-        setActionErr(v3 && renewing && out.detail?.kind === "engine_plan" ? null : out.error); // réémission : attendue, pas une erreur
+        setActionErr(v3 && decision === "approved" && renewing && out.detail?.kind === "engine_plan" ? null : out.error); // réémission : attendue, pas une erreur
         if (out.detail) setLoaded({ key: current.key, d: out.detail });
       }
     } catch (e) {
