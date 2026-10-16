@@ -233,7 +233,8 @@ export async function generateWorkOrder(
     ...parsed,
     project_path: projectPath,
     executor,
-    isolation: opts.isolation === "host" ? "host" : "sandbox",
+    // Une discussion qui reprend une pièce jointe ne s'exécute jamais hors bac à sable.
+    isolation: opts.isolation === "host" && !confined ? "host" : "sandbox",
     requires_human_approval: true,
   };
 
