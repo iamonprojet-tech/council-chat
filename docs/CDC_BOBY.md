@@ -5822,3 +5822,19 @@ Bibi répond oui aux 11 questions de la spec 020 « IA embarquée » (llama.cpp 
 ## Session 16-octobre : sélecteur d'IA et équipes (vague 1.4b, PR #317)
 
 - Branche `feat/ui-v3-equipes-20261015`. Récapitulatif « mode · IA · coût » du composer, sélecteur d'IA à recherche (⌘⇧M), équipes enregistrées dans le navigateur appliquées en deux gestes. Pourquoi : SYSTEME v3 §1.2 (changer d'équipe en deux gestes), §5.15.
+
+
+## Session 17-octobre : Bureau v3, attente et imprimante (PR #333)
+
+- Places devant la porte espacées dans la carte du décor : figures et plaques séparées avec deux et trois IA, contrôlées à 1440 et 390 px. Les 30 places conservent leurs 870 trajets praticables.
+- Imprimante filtrée par le même rattachement projet que les liens ; mémoire des runs avant leur retrait des listes actives. La vue Tous conserve les livraisons, sans imprimer la fin des runs pilotés. Tests unitaires et scénario navigateur ajoutés.
+- Revue finale : confirmations de workflows rattachées à leur projet lorsqu’elles figurent dans À valider ; géométrie commune au dessin et aux obstacles des bulles ; changement de projet annulant les enveloppes et la feuille déjà en cours. Régressions reproduites puis corrigées.
+- Compteurs de validation : les questions conservent leur conversation ; demandes sans projet connu séparées des demandes extérieures. `GET /api/workflows` fournit `awaiting_confirmation` (booléen, confirmation en attente non expirée du propriétaire) pour rester indépendant du plafond de 20 éléments de À valider. Animation liée au `toolUseId` exact ; à expiration d’une attente, la bulle reprend une action encore valide. Historique des livraisons plafonné sans évincer les runs actifs.
+- Liens et imprimante partagent la mémoire des runs retirés ; les bulles sont recalculées au redimensionnement même en scène figée. Tests navigateur rouges avant correction, verts après.
+- Les arrêts du garde-fou sont mémorisés depuis la vue complète même lorsqu’un autre projet est affiché ; les bulles changent de portée sans conserver le texte précédent. Les auto-corrections conservent leur conversation de mission pour ne pas annoncer une livraison avant vérification. Régressions unitaires et navigateur ajoutées.
+- Provenance des enfants de mission : projet résolu depuis leur mission avec contrôle du propriétaire ; identifiant de mission dans les transitions agentiques pour exclure une livraison prématurée même avant la première relecture. Tests serveur isolés et test web du run encore inconnu.
+- Les effets de fête et la bulle « livré » excluent également la fin des enfants de mission, sans empêcher le nettoyage de leur état.
+
+- Relais du plan : seuls les auditeurs ayant renvoyé une critique non vide sont transmis comme contributeurs ; les participants sollicités restent annoncés avant leurs appels. Test du vrai planificateur et du réducteur de liens, avec échec, réponse vide et contribution valide ; cinq tests passent.
+
+- Reconnexion : une pause fournisseur reçue pendant la relecture conserve sa date et empêche le rejeu d’outils antérieurs. Les âges de l’instantané sont ancrés au départ de la requête ; une nouvelle action directe reste acceptée. Régression cooldown/quota rouge puis verte et scénario navigateur avec réponse retardée.

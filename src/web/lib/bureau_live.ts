@@ -27,7 +27,7 @@ export const VERBS = {
 export type Verb = keyof typeof VERBS;
 type Source = "tool" | "state" | "thinking";
 /** `run` : run (ou réponse) qui l'a émise ; `parent` : run agentique piloté ; `at` : dernière confirmation (ms). */
-export interface LiveAction { verb: Verb; object?: string; source: Source; run: string; parent?: string; at: number }
+export interface LiveAction { verb: Verb; object?: string; source: Source; run: string; parent?: string; toolUseId?: string; at: number }
 
 /** Une bulle par IA au plus toutes les 1,5 s ; la plus récente attend son tour. */
 export const BUBBLE_GAP_MS = 1_500;
@@ -37,8 +37,8 @@ export const ACTION_STALE_MS = 120_000;
 /** `active` : action en cours de chaque run (ou réponse) ; `shown`/`pending` : bulle affichée et suivante. */
 interface Slot { active: Record<string, LiveAction>; shown: LiveAction | null; shownAt: number; pending?: LiveAction | null }
 /** `authors` : réponse en cours → IA qui l'écrit (pour `message.thinking`). */
-export interface BureauLive { agents: Record<string, Slot>; authors: Record<string, string> }
-export const EMPTY_BUREAU_LIVE: BureauLive = { agents: {}, authors: {} };
+export interface BureauLive { agents: Record<string, Slot>; authors: Record<string, string>; pausedAt: Record<string, number> }
+export const EMPTY_BUREAU_LIVE: BureauLive = { agents: {}, authors: {}, pausedAt: {} };
 
 /** Défense en profondeur : l'objet doit déjà avoir la forme que le serveur garantit. */
 const SAFE_OBJECT = /^[A-Za-z0-9._-]{1,32}$/;
@@ -92,7 +92,8 @@ function update(s: BureauLive, key: string, f: (active: Record<string, LiveActio
   return { ...s, agents: { ...s.agents, [key]: next } };
 }
 
-const set = (s: BureauLive, key: string, a: LiveAction, now: number): BureauLive => update(s, key, (act) => ({ ...act, [a.run]: a }), now);
+const set = (s: BureauLive, key: string, a: LiveAction, now: number): BureauLive =>
+  now <= (s.pausedAt[key] ?? -Infinity) ? s : update(s, key, (act) => ({ ...act, [a.run]: a }), now);
 /** Fin d'une action du run `run` venue de l'une des `sources` (une fin d'outil n'efface pas une attente). */
 const end = (s: BureauLive, key: string, run: string, sources: Source[], now: number): BureauLive => {
   const a = s.agents[key]?.active[run];
@@ -112,7 +113,7 @@ export function reduceBureauLive(s: BureauLive, e: ServerEvent | { type: "bureau
     case "cli.hook":
       if (!e.agent) return s;
       if (e.decision === "deny") return set(s, keyOf(e.agent), { ...act("refus", "tool", e.runId, now), ...parentOf(e) }, now);
-      return e.event === "PreToolUse" ? set(s, keyOf(e.agent), { ...act(cliVerb(e.toolName), "tool", e.runId, now, e.object), ...(e.parentRunId ? { parent: e.parentRunId } : {}) }, now) : s;
+      return e.event === "PreToolUse" ? set(s, keyOf(e.agent), { ...act(cliVerb(e.toolName), "tool", e.runId, now, e.object), ...(typeof e.toolUseId === "string" ? { toolUseId: e.toolUseId } : {}), ...(e.parentRunId ? { parent: e.parentRunId } : {}) }, now) : s;
     case "agentic.tool":
       // Trame mal formée (forme non vérifiée par `connectWs`) : ignorée.
       if (!Array.isArray(e.agentIds) || !e.agentIds.every((id) => typeof id === "string") || typeof e.fnName !== "string") return s;
@@ -128,7 +129,9 @@ export function reduceBureauLive(s: BureauLive, e: ServerEvent | { type: "bureau
     case "quota.update": {
       // Pause en direct (limite du fournisseur) : plus rien n'est « en cours », tout de suite.
       const id = e.type === "cooldown" ? e.connectorId : parseQuota(e.provider)?.full ? (parseQuota(e.provider) as { id: string }).id : null;
-      return id && s.agents[keyOf(id)] ? update(s, keyOf(id), () => ({}), now, true) : s;
+      if (!id) return s;
+      const key = keyOf(id);
+      return { ...update(s, key, () => ({}), now, true), pausedAt: { ...s.pausedAt, [key]: now } };
     }
     case "message.created": {
       const m = e.message;
@@ -174,8 +177,10 @@ export function movesAction(e: ServerEvent): string | null {
 
 /** Action affichée maintenant pour l'IA `key` (personnage, sinon id du connecteur), ou `null`. */
 export function currentAction(s: BureauLive, key: string, now: number): LiveAction | null {
-  const a = s.agents[key] && settle(s.agents[key], now).shown;
-  return a && now - a.at <= ACTION_STALE_MS ? a : null;
+  const slot = s.agents[key] && settle(s.agents[key], now);
+  if (!slot) return null;
+  const a = slot.shown;
+  return a && now - a.at <= ACTION_STALE_MS ? a : now - slot.shownAt >= BUBBLE_GAP_MS ? pick(slot.active, now) : null;
 }
 
 /** Action réelle de l'IA `key` en ce moment, sans le rythme des bulles (« Qui fait quoi »), parmi celles que `keep` retient, ou `null`. */

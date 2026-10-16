@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { CHEER_MIN_BUSY_MS, EMPTY_SIGNALS, agentSignals, animated, nextFx, reduceSignals, type Signals } from "./bureau_signals.ts";
 import type { AgentView, Task } from "./bureau_state.ts";
-import type { LiveAction, Verb } from "./bureau_live.ts";
+import { EMPTY_BUREAU_LIVE, currentAction, reduceBureauLive, type LiveAction, type Verb } from "./bureau_live.ts";
 import type { ServerEvent } from "./types.ts";
 
 const task = (id: string, status = "en cours"): Task => ({ id, surface: id.split(":")[0] as Task["surface"], title: "t", status, target: null, steps: [], detail: null, costUsd: null, cancelId: null, at: null });
@@ -34,8 +34,8 @@ test("écran éteint et aucune frappe sans travail réel ; écran réglé sur la
   // Outils parallèles d'une même CLI : la fin du premier ne coupe pas la frappe du second.
   const hook = (event: string, toolUseId: string) => ({ type: "cli.hook", runId: "p", kind: "chat", agent: "claude", seq: 1, ts: "", event, toolUseId });
   const two = ev(ev(EMPTY_SIGNALS, hook("PreToolUse", "t1"), 0), hook("PreToolUse", "t2"), 0);
-  assert.equal(sig(agent(), ev(two, hook("PostToolUse", "t1"), 1), act("modifier", "p")).screen, "frappe");
-  assert.equal(sig(agent(), ev(ev(two, hook("PostToolUse", "t1"), 1), hook("PostToolUse", "t2"), 2), act("modifier", "p")).screen, null);
+  assert.equal(sig(agent(), ev(two, hook("PostToolUse", "t1"), 1), { ...act("modifier", "p"), toolUseId: "t2" }).screen, "frappe");
+  assert.equal(sig(agent(), ev(ev(two, hook("PostToolUse", "t1"), 1), hook("PostToolUse", "t2"), 2), { ...act("modifier", "p"), toolUseId: "t2" }).screen, null);
   // Trame mal formée (identifiants non textuels) : ignorée, sans erreur.
   const bad = { type: "agentic.tool", runId: "x", agentIds: [null], fnName: "f", phase: "start", at: "" };
   assert.equal(ev(EMPTY_SIGNALS, bad, 0), EMPTY_SIGNALS);
@@ -144,7 +144,7 @@ test("écran : un outil ouvert dans un autre run de l'IA n'anime pas l'action mo
   let s = ev(EMPTY_SIGNALS, open("A", "PreToolUse"), 0);
   s = ev(s, open("A", "PostToolUse"), 1);
   s = ev(s, open("B", "PreToolUse"), 2);
-  const fromA: LiveAction = { verb: "lire", source: "tool", run: "A", at: 0 };
+  const fromA: LiveAction = { verb: "lire", source: "tool", run: "A", toolUseId: "t", at: 0 };
   assert.equal(sig(agent(), s, fromA).screen, null, "A est finie : écran éteint");
   assert.equal(sig(agent(), s, { ...fromA, run: "B", verb: "commande" }).screen, "frappe", "l'action du run B, elle, tape");
 });
@@ -162,4 +162,28 @@ test("fin de travail : l'effet (étincelle, acclamation) garde le projet de sa t
   t = ev(t, { type: "agentic.run", runId: "r1", status: "done" }, 1_000);
   assert.equal(agentSignals(agent(), undefined, t, { agentic: null, engine: null }, 1_001, "A").glyph, "etincelle");
   assert.equal(agentSignals(agent(), undefined, t, { agentic: null, engine: null }, 1_001, "B").glyph, null);
+});
+
+test("outils parallèles du même run : une commande finie ne tape pas pour une lecture encore ouverte", () => {
+  let live = EMPTY_BUREAU_LIVE, signals = EMPTY_SIGNALS;
+  const events = [
+    { event: "PreToolUse", toolName: "Read", toolUseId: "A" },
+    { event: "PreToolUse", toolName: "Bash", toolUseId: "B" },
+    { event: "PostToolUse", toolName: "Bash", toolUseId: "B" },
+  ] as const;
+  events.forEach((e, i) => {
+    const event = { ...e, type: "cli.hook", runId: "r", kind: "chat", agent: "claude", seq: i, ts: "" } as const;
+    live = reduceBureauLive(live, event, i * 2000);
+    signals = reduceSignals(signals, event, i * 2000);
+  });
+  assert.ok(signals.tools["claude|r|A"]);
+  assert.equal(sig(agent(), signals, currentAction(live, "claude", 4000) ?? undefined).screen, null);
+});
+
+test("un enfant de mission terminé ne fête pas une livraison avant vérification", () => {
+  const s = view(EMPTY_SIGNALS, [agent({ status: "working", tasks: [task("agentic:fix")] })], 0);
+  const ended = ev(s, { type: "agentic.run", runId: "fix", status: "done", missionId: "mission" }, 61_000);
+  assert.deepEqual(ended.fx, {});
+  assert.deepEqual(ended.busy, {});
+  assert.equal(ended.held["agentic:fix"], true);
 });

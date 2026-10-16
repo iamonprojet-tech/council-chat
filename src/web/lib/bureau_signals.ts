@@ -84,7 +84,7 @@ export function reduceSignals(s: Signals, e: SignalEvent, now: number): Signals 
   // Pause, échec ou arrêt reçus en direct : le compte s'arrête tout de suite, sans fête.
   if (status !== "done") return { ...s, busy, held: { ...s.held, [id]: true } };
   // Fini : tenu hors du compte jusqu'à ce que la relecture ne montre plus la tâche (pas de seconde fête).
-  if (!b) return { ...s, held: { ...s.held, [id]: true } };
+  if (!b || (e.type === "agentic.run" && typeof e.missionId === "string" && e.missionId)) return { ...s, busy, held: { ...s.held, [id]: true } };
   const fx = Object.fromEntries(Object.entries(b).map(([k, since]) => [k, { kind: now - since >= CHEER_MIN_BUSY_MS ? "cheer" as const : "spark" as const, at: now, projects: s.taskProjects[id] ?? [] }]));
   return { ...s, busy, held: { ...s.held, [id]: true }, fx: { ...s.fx, ...fx } };
 }
@@ -143,8 +143,8 @@ export function agentSignals(a: AgentView, act: LiveAction | undefined, s: Signa
   const halted = perTask.filter((ids) => ids.some((id) => level(id) === "stopped")).flat();
   // Frappe ou lecture seulement pendant un outil réellement en cours ; outil de famille inconnue : écran
   // allumé, sans frappe. Attente ou fin reçue en direct : écran éteint sans attendre la relecture.
-  // Un outil ouvert dans un autre run de la même IA n'allume pas l'écran de l'action montrée.
-  const toolOn = act !== undefined && Object.keys(s.tools).some((k) => k.startsWith(`${a.key}|${act.run}|`));
+  // Seul l’outil exact de l’action montrée anime l’écran, même si son run a d’autres outils ouverts.
+  const toolOn = act !== undefined && !!s.tools[`${a.key}|${act.run}|${act.toolUseId ?? ""}`];
   // Un arrêt retenu après la fin du run ne se montre que dans le projet où il a eu lieu (et dans la vue globale).
   const stopped = halted.length > 0 || (!!s.stopped[a.key] && (project === null || !!s.stopProjects[a.key]?.includes(project)));
   const screen = stopped || (act && STOPPED.has(act.verb)) ? null

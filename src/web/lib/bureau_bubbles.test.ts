@@ -3,7 +3,7 @@ import { test } from "node:test";
 import type { LiveAction } from "./bureau_live.ts";
 import type { AgentSignals } from "./bureau_signals.ts";
 import type { AgentView } from "./bureau_state.ts";
-import { DESKS, deskSpot, still } from "./office_scene.ts";
+import { DESKS, assignSpots, deskSpot, still } from "./office_scene.ts";
 import { FADE_IN_S, FADE_OUT_S, HIDDEN_BUBBLE, LINGER_S, THINKING, bubbleBusy, bubbleFloor, bubbleText, bubbleTo, clampRect, placeBubbles, sceneContent, stepBubble, type Bubble, type BubbleContent, type Rect } from "./bureau_bubbles.ts";
 
 const A = { text: "lit rapport.pdf", icon: "lire" as const };
@@ -157,5 +157,13 @@ test("au poste, la bulle se pose au-dessus de l'écran ; ailleurs, au-dessus de 
     assert.equal(bubbleFloor(s, still(s, true, 0)), DESKS[s.desk as number][1] - 9);
   }
   const walking = { x: 100, y: 150, pose: "front", frame: 1, seated: false, walking: true } as const;
-  assert.equal(bubbleFloor(deskSpot("claude"), walking), 150);
+  assert.equal(bubbleFloor(deskSpot("claude"), walking), 141);
+});
+
+test("porte : la bulle reste au-dessus du sprite dessiné 9 unités plus haut", () => {
+  const s = assignSpots([{ key: "claude", place: "waiting" }]).get("claude")!;
+  const p = still(s, false, 0);
+  const [bubble] = placeBubbles([{ x: p.x + 8, floor: bubbleFloor(s, p), w: 80, h: 12 }], 528, 368, []);
+  assert.ok(bubble);
+  assert.ok(bubble.y + bubble.h < p.y - 9, "ne couvre jamais le sommet réel de la tête");
 });

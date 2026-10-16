@@ -8,10 +8,10 @@
 // accessoires sont mis en cache ; chaque image ne redessine que ce qui vit.
 
 import { runs, type Frame, type Grid, type Pose } from "./pixel_avatars.ts";
-import { SPRITE_W, isSeated } from "./pixel_composer.ts";
+import { isSeated } from "./pixel_composer.ts";
 import { ATLAS_COLS, ATLAS_ROWS, P, paintAtlas } from "./office_atlas.ts";
 import { ATLAS_COLUMNS, FURNITURE, TILE, TILE_LAYERS, type TileDraw } from "./office_map.ts";
-import { DESKS, parisParts, SCENE_H as H, SCENE_W as W, type Season } from "./office_scene.ts";
+import { DESKS, parisParts, spriteBounds, SCENE_H as H, SCENE_W as W, type Season } from "./office_scene.ts";
 import { confetti, drawGlyph, halo, type Glyph } from "./office_fx.ts";
 import { ENVELOPE_H, ENVELOPE_W, drawEnvelope, envelopePixels, type EnvelopeFrame } from "./bureau_envelope.ts";
 
@@ -366,7 +366,8 @@ function drawAgent(ctx: Ctx, R: R, cache: SceneCache, a: DrawAgent, t: number | 
   // L'anneau de sélection, qui respire, est dans le DOM (`.v2-oring`) : aucune image de plus sur la toile.
   // Silhouette estompée (état inconnu) : le même dessin, recopié à 45 %.
   ctx.globalAlpha = a.dim ? 0.45 : 1;
-  ctx.drawImage(stamp(cache, `${a.id}|${a.pose}|${a.frame}|${a.h}`, SPRITE_W, a.h + 9, (r) => figure(r, a, g)), x - 1, y - 9);
+  const bounds = spriteBounds(a, a.h);
+  ctx.drawImage(stamp(cache, `${a.id}|${a.pose}|${a.frame}|${a.h}`, bounds.w, bounds.h, (r) => figure(r, a, g)), bounds.x, bounds.y);
   ctx.globalAlpha = 1;
   if (a.chairBack) ctx.drawImage(stamp(cache, "chair", 16, 30, (r) => chairBack(r, 0, 13)), x, y);
   if (a.mug) {

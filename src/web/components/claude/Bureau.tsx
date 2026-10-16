@@ -14,7 +14,7 @@ import { AIAvatar } from "../PixelAvatar.tsx";
 import { LOOKS, runs, type Grid, type LookKey } from "../../lib/pixel_avatars.ts";
 import { PORTRAIT_H, SPRITE_H, SPRITE_W, portrait, sprite } from "../../lib/pixel_composer.ts";
 import { avatarFigure, avatarPortrait, loadAvatar, randomAvatar, saveAvatar, HAIRS, SKINS, STYLES, TOPS, YOU_COLOR, type UserAvatar } from "../../lib/user_avatar.ts";
-import { CHEF_SPOT, DESKS, GRID, NOEL_GRID, SEASON_LABEL, PRINT_MS, assignSpots, deskSpot, isDelivery, pct, seasonOf, spriteBox, SCENE_H, SCENE_W, type Place, type Spot } from "../../lib/office_scene.ts";
+import { CHEF_SPOT, DESKS, GRID, NOEL_GRID, SEASON_LABEL, PRINT_MS, assignSpots, deskSpot, prints as prints_, pct, seasonOf, spriteBounds, spriteBox, SCENE_H, SCENE_W, type Place, type Spot } from "../../lib/office_scene.ts";
 import { isWalking, moveTo, poseAt, type Motion } from "../../lib/bureau_actor.ts";
 import { drawScene, pixelScale, sceneCache, sceneFps, type DrawAgent, type MakeLayer, type SceneCache, type SceneConfig } from "../../lib/office_draw.ts";
 import {
@@ -26,7 +26,7 @@ import { HIDDEN_BUBBLE, bubbleBusy, bubbleFloor, bubbleText, bubbleTo, clampRect
 import { ICONS } from "../../lib/bureau_icons.ts";
 import { internEnds, reduceInterns, seatInterns, subtasks, type Interns } from "../../lib/bureau_interns.ts";
 import { EMPTY_SIGNALS, agentSignals, animated, nextFx, reduceSignals, type AgentSignals, type Signals, type SignalEvent } from "../../lib/bureau_signals.ts";
-import { EMPTY_LINKS, YOU, linkKey, linkScope, linkVisible, mentions, reduceLinks, type Link, type LinkScope } from "../../lib/bureau_links.ts";
+import { EMPTY_LINKS, YOU, linkKey, linkScope, linkVisible, mentions, reduceLinks, rememberKnown, type Known, type Link, type LinkScope } from "../../lib/bureau_links.ts";
 import { envelopeAt, launch, type Envelope } from "../../lib/bureau_envelope.ts";
 import { parseSpent, tipRows } from "../../lib/bureau_tip.ts";
 import type { DayTarget } from "../../lib/my_day.ts";
@@ -86,7 +86,7 @@ const settle = <T,>(p: Promise<unknown>, parse: (r: unknown) => T | null): Promi
 /** Vraies données : relues à chaque événement qui les touche, en filet toutes les 30 s (quotas : 60 s). */
 /** `chosen` : projet choisi (`null` : tous) ; appliqué une fois la liste des projets lue, s'il y figure. */
 function useBureauData(connectorList: ConnectorInfo[], chosen: string | null): {
-  view: BureauView; reload: () => void; actions: Map<string, LiveAction>; doingNow: Map<string, LiveAction>; interns: Interns; signals: Map<string, AgentSignals>; spent: Map<string, number> | null; settled: boolean; links: LinkBatch[]; driven: ReadonlySet<string>; projects: ProjectLite[] | null; project: string | null;
+  view: BureauView; reload: () => void; actions: Map<string, LiveAction>; doingNow: Map<string, LiveAction>; interns: Interns; signals: Map<string, AgentSignals>; spent: Map<string, number> | null; settled: boolean; links: LinkBatch[]; prints: (e: ServerEvent) => boolean; projects: ProjectLite[] | null; project: string | null;
 } {
   const [live, dispatch] = useReducer((s: typeof EMPTY_LIVE, e: Parameters<typeof reduceLive>[1]) => reduceLive(s, e, Date.now()), EMPTY_LIVE);
   // Action en cours de chaque IA : appliquée dès l'événement, sans attendre la scène.
@@ -116,8 +116,8 @@ function useBureauData(connectorList: ConnectorInfo[], chosen: string | null): {
   const [loaded, setLoaded] = useState(false);
   const [hydrating, setHydrating] = useState(true);
   // Liens réels (enveloppes) : IA des runs lues dans la dernière relecture ; les 8 derniers événements gardés.
-  const known = useRef(snap);
-  known.current = snap;
+  const known = useRef<Known>(snap);
+  known.current = rememberKnown(known.current, snap);
   const linkMemory = useRef(EMPTY_LINKS);
   const [links, setLinks] = useState<LinkBatch[]>([]);
   useEffect(() => {
@@ -147,11 +147,12 @@ function useBureauData(connectorList: ConnectorInfo[], chosen: string | null): {
       dispatchIntern({ type: "bureau.reset" });
       dispatchSig({ type: "bureau.reset" });
       // Outils et attentes commencés avant l'ouverture, ou pendant une coupure (instantané du serveur).
+      const requestedAt = Date.now();
       const snapshot = await api.bureau.actions().catch(() => null);
-      for (const { event, at } of seq === hydrations ? parseBureauActions(snapshot, Date.now()) : []) {
+      for (const { event, at } of seq === hydrations ? parseBureauActions(snapshot, requestedAt) : []) {
         if (!runs.has((event as { runId: string }).runId)) { dispatchAct({ type: "bureau.replay", event, at }); dispatchSig(event); }
       }
-      const tasks = seq === hydrations ? parseBureauActions({ events: (snapshot as { tasks?: unknown } | null)?.tasks }, Date.now()) : [];
+      const tasks = seq === hydrations ? parseBureauActions({ events: (snapshot as { tasks?: unknown } | null)?.tasks }, requestedAt) : [];
       for (const { event, at } of tasks) {
         const { runId, toolUseId } = event as { runId: string; toolUseId?: string };
         if (!ends.has(`${runId}\n`) && !ends.has(`${runId}\n${toolUseId}`)) dispatchIntern({ type: "bureau.replay", event, at });
@@ -266,7 +267,8 @@ function useBureauData(connectorList: ConnectorInfo[], chosen: string | null): {
   const project = activeProject(chosen, projects);
   // Filtre sur les données déjà lues : changer de projet ne relit rien.
   const view = useMemo(() => deriveBureau({ ...snap, connectors, live, now, project }), [snap, connectors, live, now, project]);
-  useEffect(() => dispatchSig({ type: "bureau.view", agents: view.agents }), [view]);
+  const allView = useMemo(() => deriveBureau({ ...snap, connectors, live, now, project: null }), [snap, connectors, live, now]);
+  useEffect(() => dispatchSig({ type: "bureau.view", agents: allView.agents }), [allView]);
   // Vue d'un projet : seule une action née d'un run de ce projet (ou du run qu'il pilote), ou d'une réponse
   // dans une de ses conversations, s'y montre.
   const runsOf = useMemo(() => {
@@ -289,12 +291,13 @@ function useBureauData(connectorList: ConnectorInfo[], chosen: string | null): {
   const signals = useMemo(() => new Map(view.agents.map((a) => [a.key, agentSignals(a, doingNow.get(a.key), sig, snap, now, project)])), [view, doingNow, sig, snap, now, project]);
   // Arrêt par le garde-fou montré : retenu au-delà de la fin du run (la relecture ne le montre plus).
   useEffect(() => {
-    for (const a of view.agents) { const h = signals.get(a.key)?.halted ?? []; if (h.length && !sig.stopped[a.key]) dispatchSig({ type: "bureau.stopped", key: a.key, tasks: h, projects: [...new Set(a.tasks.filter((t) => h.includes(t.id)).flatMap((t) => t.projects ?? []))] }); }
-  }, [signals]);
-  const driven = useMemo(() => new Set((snap.engine ?? []).flatMap((r) => (r.agenticRunId ? [r.agenticRunId] : []))), [snap.engine]);
+    for (const a of allView.agents) { const h = agentSignals(a, undefined, sig, snap, now).halted; if (h.length && !sig.stopped[a.key]) dispatchSig({ type: "bureau.stopped", key: a.key, tasks: h, projects: [...new Set(a.tasks.filter((t) => h.includes(t.id)).flatMap((t) => t.projects ?? []))] }); }
+  }, [allView, sig, snap, now]);
+  // Projet d'un run connu AVANT son retrait des listes actives (sa fin arrive quand il n'y est plus).
+  const prints = (e: ServerEvent): boolean => prints_(e, known.current, project);
   // Dans un projet, seuls les liens de ses runs ; les autres gardent leur numéro (rien ne vole en retard au retour) mais sans lien.
-  const shownLinks = useMemo(() => links.map((b) => (linkVisible(b.scope, snap, project) ? b : { ...b, links: [] })), [links, snap, project]);
-  return { view, reload: () => setTick((n) => n + 1), actions, doingNow, interns: shownInterns, signals, spent, settled: loaded && !hydrating, links: shownLinks, driven, projects, project };
+  const shownLinks = useMemo(() => links.map((b) => (linkVisible(b.scope, known.current, project) ? b : { ...b, links: [] })), [links, snap, project]);
+  return { view, reload: () => setTick((n) => n + 1), actions, doingNow, interns: shownInterns, signals, spent, settled: loaded && !hydrating, links: shownLinks, prints, projects, project };
 }
 
 function PixelSvg({ grid, w, h }: { grid: Grid; w: number; h: number }): React.ReactElement {
@@ -335,8 +338,8 @@ interface SceneProps {
   selected: string | null;
   /** Liens réels reçus : une enveloppe par lien, sauf scène figée. */
   links: LinkBatch[];
-  /** Runs agentiques que pilote une mission : leur fin n'est pas une livraison. */
-  driven: ReadonlySet<string>;
+  /** Cette fin de run, de mission ou de workflow fait-elle imprimer (livraison réelle du projet affiché) ? */
+  prints: (e: ServerEvent) => boolean;
   onSelect: (key: string) => void;
   onChef: () => void;
   /** Projet choisi (`null` : tous) ; noms des projets connus. */
@@ -434,7 +437,7 @@ function OfficeScene(props: SceneProps): React.ReactElement {
   useEffect(() => {
     let timer: ReturnType<typeof setTimeout> | undefined;
     const off = onServerEvent((e) => {
-      if (!isDelivery(e, latest.current.driven)) return;
+      if (!latest.current.prints(e)) return;
       setPrinting(performance.now());
       clearTimeout(timer);
       timer = setTimeout(() => setPrinting(null), PRINT_MS);
@@ -475,6 +478,12 @@ function OfficeScene(props: SceneProps): React.ReactElement {
   useEffect(() => {
     const jump = shownProject.current !== latest.current.project;
     shownProject.current = latest.current.project;
+    if (jump) {
+      flying.current = [];
+      flown.current = latest.current.links.at(-1)?.seq ?? flown.current;
+      printingRef.current = null;
+      setPrinting(null);
+    }
     const animate = !latest.current.frozen && latest.current.settled && wasSettled.current && !jump;
     wasSettled.current = latest.current.settled;
     const list = onScene.map((a) => ({ key: a.look as LookKey, place: a.place }));
@@ -563,13 +572,15 @@ function OfficeScene(props: SceneProps): React.ReactElement {
       dpr.addEventListener("change", onDpr);
     };
     watchDpr();
+    const resize = new ResizeObserver(() => kick.current());
+    resize.observe(cv);
     document.addEventListener("visibilitychange", onVisible);
     // Horloge murale : une image à chaque nouvelle minute, même boucle arrêtée.
     let minute: ReturnType<typeof setTimeout> | undefined;
     const nextMinute = (): void => { minute = setTimeout(() => { kick.current(); nextMinute(); }, 60_000 - (Date.now() % 60_000) + 50); };
     nextMinute();
     kick.current();
-    return () => { cancelAnimationFrame(raf); clearTimeout(minute); kick.current = () => {}; document.removeEventListener("visibilitychange", onVisible); dpr?.removeEventListener("change", onDpr); };
+    return () => { resize.disconnect(); cancelAnimationFrame(raf); clearTimeout(minute); kick.current = () => {}; document.removeEventListener("visibilitychange", onVisible); dpr?.removeEventListener("change", onDpr); };
   }, []);
 
   const render = (ctx: CanvasRenderingContext2D, p: SceneProps, t: number | null): void => {
@@ -647,7 +658,7 @@ function OfficeScene(props: SceneProps): React.ReactElement {
       const b = box.getBoundingClientRect(), r = plate.getBoundingClientRect(), k = SCENE_W / Math.max(1, b.width);
       plates.push({ x: (r.left - b.left) * k, y: (r.top - b.top) * k, w: r.width * k, h: r.height * k });
     }
-    for (const [key, at] of anchors.current) if (tags.current.get(key)?.tag) plates.push({ x: at.x - 8, y: at.y + 1, w: 16, h: 22 });
+    for (const [key, at] of anchors.current) if (tags.current.get(key)?.tag) plates.push(spriteBounds({ x: at.x - 8, y: at.y + 1 }, 24));
     const moreEl = more.current, moreBox = moreEl?.offsetParent as HTMLElement | null | undefined;
     if (moreEl && moreBox) {
       const k = SCENE_W / Math.max(1, moreBox.offsetWidth), w = moreEl.offsetWidth * k, h = moreEl.offsetHeight * k;
@@ -744,7 +755,7 @@ function OfficeScene(props: SceneProps): React.ReactElement {
         <span ref={ring} className="v2-oring" hidden={!chosen} style={{ "--ai": chosen ? LOOKS[chosen.look as LookKey].color : undefined } as CSSProperties} />
         {onScene.map((a) => (
           <span key={a.key}>
-            <SceneBubble
+            <SceneBubble key={props.project ?? ""}
               content={sceneContent(a, props.actions.get(a.key), props.signals.get(a.key), waiters > 1)}
               live={props.actions.has(a.key) || props.signals.get(a.key)?.cheer != null || guardText(props.signals.get(a.key)) !== null}
               wait={sceneWait(a, props.actions.get(a.key))}
@@ -872,7 +883,7 @@ function Roster(props: RosterProps): React.ReactElement {
   const waiting = view.agents.filter((a) => a.status === "waiting").length;
   const label = props.projectLabel;
   // « Rien en cours » seulement si c'est établi : travaux lus, aucune tâche, toutes les IA connues au repos.
-  const nothing = view.tasksKnown && view.unattributed.length === 0 && view.agents.length > 0 && view.agents.every((a) => a.status === "idle" && a.tasks.length === 0);
+  const nothing = view.waitingHere === 0 && view.tasksKnown && view.unattributed.length === 0 && view.agents.length > 0 && view.agents.every((a) => a.status === "idle" && a.tasks.length === 0);
   const elsewhere = view.waitingElsewhere;
   return (
     <aside className="v2-roster" aria-labelledby="v2-roster-h">
@@ -885,7 +896,7 @@ function Roster(props: RosterProps): React.ReactElement {
           <b>{nothing ? `Rien en cours dans ${label}.` : `Vue du projet ${label} :`}</b>{" "}
           {nothing ? "Les IA connectées y sont au repos." : "seules les IA qui y travaillent sont à l'œuvre."}{" "}
           {view.waitingHere === 0 ? "Personne ne vous y attend" : `${view.waitingHere} demande${view.waitingHere > 1 ? "s attendent" : " attend"} votre accord ici`}
-          {elsewhere > 0 && ` ; ${elsewhere} demande${elsewhere > 1 ? "s attendent" : " attend"} votre accord hors de ce projet`}.{" "}
+          {elsewhere > 0 && ` ; ${elsewhere} demande${elsewhere > 1 ? "s attendent" : " attend"} votre accord hors de ce projet`}{view.waitingUnknown > 0 && ` ; ${view.waitingUnknown} demande${view.waitingUnknown > 1 ? "s" : ""} sans projet connu`}.{" "}
           <button type="button" className="v2-link" onClick={props.onAllProjects}>Voir tous les projets</button>
         </p>
       )}
@@ -1015,7 +1026,7 @@ export interface BureauProps {
 export default function Bureau({ connectors, onOpen, onInbox }: BureauProps): React.ReactElement {
   const root = useRef<HTMLDivElement>(null);
   const [chosenProject, setChosenProject] = useState(() => readPref(PROJECT_KEY) || null);
-  const { view, reload, actions: doing, doingNow, interns, signals, spent, settled, links, driven, projects, project } = useBureauData(connectors, chosenProject);
+  const { view, reload, actions: doing, doingNow, interns, signals, spent, settled, links, prints, projects, project } = useBureauData(connectors, chosenProject);
   const projectNames = useMemo(() => new Map((projects ?? []).map((p) => [p.id, p.name])), [projects]);
   const pickProject = (id: string): void => { setChosenProject(id || null); writePref(PROJECT_KEY, id); };
   const tips = new Map(view.agents.map((a) => [a.key, tipRows({ ...a, place: PLACE_LABEL[a.place] }, doingNow.get(a.key) ?? null, spent?.get(a.connectorId))]));
@@ -1100,7 +1111,7 @@ export default function Bureau({ connectors, onOpen, onInbox }: BureauProps): Re
               settled={settled}
               selected={selected}
               links={links}
-              driven={driven}
+              prints={prints}
               onSelect={pick}
               onChef={() => setEditing(true)}
               project={project}

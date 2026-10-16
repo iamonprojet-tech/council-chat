@@ -78,13 +78,16 @@ describe("interface v2 — Le bureau par projet", () => {
       assert.match(await row(page, "gemini").innerText(), /Au repos dans ce projet/);
       // La portée est dite, et l'accord attendu hors de ce projet n'est pas caché.
       assert.equal(await page.locator(".v2-roster__head span").count(), 0);
-      assert.match(await page.locator(".v2-roster__scope").innerText(), /^Vue du projet Devis Perrin : seules les IA qui y travaillent sont à l'œuvre\. Personne ne vous y attend ; 1 demande attend votre accord hors de ce projet\.\s+Voir tous les projets$/);
+      assert.match(await page.locator(".v2-roster__scope").innerText(), /^Vue du projet Devis Perrin : seules les IA qui y travaillent sont à l'œuvre\. Personne ne vous y attend ; 1 demande sans projet connu\.\s+Voir tous les projets$/);
       // Action réelle d'un autre travail : Gemini reste au repos ; celle du run du projet s'affiche chez Claude.
       box.socket.send(JSON.stringify({ type: "agentic.tool", runId: "b-gemini", agentIds: ["gemini"], fnName: "tavily__search", phase: "start", at: new Date().toISOString() }));
       box.socket.send(JSON.stringify({ type: "agentic.tool", runId: "b-claude", agentIds: ["claude"], fnName: "tavily__search", phase: "start", at: new Date().toISOString() }));
       await page.waitForFunction(() => document.querySelector("span:has(> .v2-otag-at > .v2-otag[data-agent='claude']) > .v2-obub")?.textContent.includes("cherche sur le web"), null, { timeout: 3_000 });
       assert.equal(await bubble(page, "gemini").isHidden(), true);
       assert.doesNotMatch(await row(page, "gemini").innerText(), /En ce moment/);
+      await select.selectOption("p-site");
+      assert.equal(await bubble(page, "claude").isHidden(), true, "une bulle du projet précédent disparaît immédiatement");
+      await select.selectOption("p-devis");
       // Choix mémorisé dans ce navigateur.
       await page.reload({ waitUntil: "networkidle" });
       await goBureau(page, 1440);
@@ -132,6 +135,82 @@ describe("interface v2 — Le bureau par projet", () => {
       await ctx.close();
     }
   });
+  it("imprimante : ignore les fins hors projet, garde le projet après retrait et imprime en vue Tous", async () => {
+    let removed = false;
+    const { ctx, page, errors, box } = await openBureau({ before: async (p) => {
+      await withProjects(p);
+      await p.route(/\/api\/agentic\/runs\?status=running/, async (r) => {
+        const body = await (await r.fetch()).json();
+        return json(r, { ...body, runs: removed ? [] : body.runs.map((x) => ({ ...x, project_id: "p-devis" })) });
+      });
+      await p.addInitScript(() => {
+        window.__prints = 0;
+        window.__envelopes = 0;
+        const draw = CanvasRenderingContext2D.prototype.drawImage;
+        CanvasRenderingContext2D.prototype.drawImage = function (...args) {
+          if (this.canvas.isConnected && args[0].width === 14 && args[0].height === 10) window.__envelopes++;
+          return draw.apply(this, args);
+        };
+        const original = CanvasRenderingContext2D.prototype.fillRect;
+        CanvasRenderingContext2D.prototype.fillRect = function (x, y, w, h) {
+          if (this.canvas.isConnected && x === 336 && y === 241 && w === 16) window.__prints++;
+          return original.call(this, x, y, w, h);
+        };
+      });
+    } });
+    try {
+      const select = page.getByRole("combobox", { name: "Projet" });
+      await page.locator(".v2-otag[data-agent='claude'][data-status='working']").waitFor();
+      await select.selectOption("p-site");
+      removed = true;
+      const done = () => box.socket.send(JSON.stringify({ type: "agentic.run", runId: "b-claude", status: "done" }));
+      done();
+      await page.waitForTimeout(900);
+      assert.equal(await page.evaluate(() => window.__prints), 0, "autre projet : aucune feuille");
+      await select.selectOption("p-devis");
+      await page.locator(".v2-otag[data-agent='claude'][data-status='idle']").waitFor();
+      done();
+      await page.waitForFunction(() => window.__prints > 0);
+      await select.selectOption("p-site");
+      await page.waitForTimeout(100);
+      const printed = await page.evaluate(() => window.__prints);
+      await page.waitForTimeout(400);
+      assert.equal(await page.evaluate(() => window.__prints), printed, "changer de projet arrête la feuille en cours");
+      await select.selectOption("");
+      await page.evaluate(() => { window.__prints = 0; });
+      done();
+      await page.waitForFunction(() => window.__prints > 0);
+      box.socket.send(JSON.stringify({ type: "round.start", round: 2, links: [{ from: "claude", to: "gemini" }] }));
+      await page.waitForFunction(() => window.__envelopes > 0);
+      await select.selectOption("p-site");
+      await page.waitForTimeout(100);
+      const envelopes = await page.evaluate(() => window.__envelopes);
+      await page.waitForTimeout(400);
+      assert.equal(await page.evaluate(() => window.__envelopes), envelopes, "changer de projet arrête les enveloppes en vol");
+      await select.selectOption("p-devis");
+      await page.emulateMedia({ reducedMotion: "reduce" });
+      done();
+      await page.locator(".v2-office-link span").filter({ hasText: "Claude vous livre son travail" }).waitFor({ timeout: 1_500 });
+      // Un arrêt hors du projet affiché reste connu après retrait des listes actives.
+      removed = false;
+      box.socket.send(JSON.stringify({ type: "agentic.run", runId: "b-claude", status: "running" }));
+      await page.locator(".v2-otag[data-agent='claude'][data-status='working']").waitFor();
+      await select.selectOption("p-site");
+      box.socket.send(JSON.stringify({ type: "run.guard", surface: "agentic", runId: "b-claude", level: "stopped", reason: null }));
+      await page.waitForTimeout(200);
+      removed = true;
+      const reread = page.waitForResponse(r => r.url().includes("/api/agentic/runs?status=running"));
+      box.socket.send(JSON.stringify({ type: "agentic.run", runId: "b-claude", status: "cancelled" }));
+      await reread;
+      await page.waitForTimeout(100);
+      await select.selectOption("p-devis");
+      await page.waitForFunction(() => document.querySelector("span:has(> .v2-otag-at > .v2-otag[data-agent='claude']) > .v2-obub")?.textContent.includes("arrêt"), null, { timeout: 1500 });
+      assert.deepEqual(errors, []);
+    } finally {
+      await ctx.close();
+    }
+  });
+
   it("liens : la livraison d'un run du projet A ne se montre ni dans le projet B (mention en mouvement réduit), ni après changement de projet", async () => {
     const { ctx, page, errors, box } = await openBureau({ before: withProjects });
     try {

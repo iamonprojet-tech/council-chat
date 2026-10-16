@@ -470,11 +470,11 @@ test("conversation rattachée en direct ; réponse dans une conversation pas enc
 test("vue d'un projet : les IA qui vous attendent hors de ce projet restent comptées", () => {
   const src = parts({ agentic: [run("r1", "claude", "p1"), { ...run("r2", "gemini", "p2"), status: "needs_confirm" }, { ...run("r5", "kimi"), status: "needs_confirm" }], day: { ids: [], total: 2 } });
   assert.equal(deriveBureau(src).waitingElsewhere, 0);
-  assert.equal(deriveBureau({ ...src, project: "p1" }).waitingElsewhere, 2);
-  assert.equal(deriveBureau({ ...src, project: "p2" }).waitingElsewhere, 1);
+  assert.equal(deriveBureau({ ...src, project: "p1" }).waitingElsewhere, 1);
+  assert.equal(deriveBureau({ ...src, project: "p2" }).waitingElsewhere, 0);
   // Travail sans IA présente (déconnectée) qui attend, et demandes à valider sans IA : comptés aussi.
   const off = parts({ agentic: [{ ...run("r6", "grok_api", "p2"), status: "needs_confirm" }, { ...run("r7", "", "p1"), status: "needs_confirm" }], day: { ids: [], total: 4 } });
-  assert.equal(deriveBureau({ ...off, project: "p1" }).waitingElsewhere, 1 + 2, "run de Grok absente + 2 demandes sans IA");
+  assert.equal(deriveBureau({ ...off, project: "p1" }).waitingElsewhere, 1, "seul le run de Grok est attribué hors projet");
   // La même IA attend dans le projet et ailleurs : l'attente d'ailleurs reste comptée.
   const both = parts({ agentic: [{ ...run("r8", "gemini", "p1"), status: "needs_confirm" }, { ...run("r9", "gemini", "p2"), status: "needs_confirm" }], day: { ids: [], total: 2 } });
   assert.equal(deriveBureau({ ...both, project: "p1" }).waitingElsewhere, 1);
@@ -491,7 +491,7 @@ test("vue d'un projet : accords du projet comptés avec ou sans IA ; accords non
   const src = parts({ agentic: [{ ...run("r1", "claude", "p1"), status: "needs_confirm" }, { ...run("r3", "", "p1"), status: "needs_confirm" }], engine: [], workflows: [], day: { ids: [], total: 3 } });
   const p1 = deriveBureau({ ...src, project: "p1" });
   assert.equal(p1.waitingHere, 2, "run de Claude + run sans IA du projet");
-  assert.equal(p1.waitingElsewhere, 1, "une demande sans IA ni projet connu");
+  assert.equal(p1.waitingUnknown, 1, "une demande sans IA ni projet connu");
   assert.equal(deriveBureau({ ...src, workflows: null, project: "p1" }).waitingElsewhere, 0, "travaux pas tous lus : rien d'affirmé hors projet");
 });
 
@@ -500,4 +500,33 @@ test("rattachements reçus en direct : gardés face à une relecture plus ancien
   assert.deepEqual(mergeConvProjects({ c3: "p2" }, { c1: null }, { c1: "p1" }), { c3: "p2", c1: "p1" });
   assert.deepEqual(mergeConvProjects({ c3: "p2" }, null, {}), { c3: "p2" });
   assert.equal(mergeConvProjects(null, null, { c1: "p1" }), null, "pas encore lue : la table reste inconnue");
+});
+
+test("workflow en pause avec confirmation vivante : attente dans son projet, jamais ailleurs ni comptée deux fois", () => {
+  for (const agentIds of [[], ["claude"], ["claude", "gemini"]]) {
+    const src = base({ workflows: [{ id: "w", title: "Confirmer", status: "paused", steps: [], current: 0, agentIds, projectIds: ["A"], awaitingConfirmation: true }], day: { ids: Array.from({ length: 20 }, (_, i) => `question:${i}`), total: 21 } });
+    const a = deriveBureau({ ...src, project: "A" });
+    assert.deepEqual([a.waitingHere, a.waitingElsewhere, a.waitingUnknown], [1, 0, 20]);
+    const b = deriveBureau({ ...src, project: "B" });
+    assert.deepEqual([b.waitingHere, b.waitingElsewhere, b.waitingUnknown], [0, 1, 20]);
+    assert.equal(deriveBureau(src).pendingOther, 20);
+    assert.equal(deriveBureau({ ...src, workflows: src.workflows!.map(w => ({ ...w, awaitingConfirmation: false })), day: { ids: [], total: 0 } }).waitingHere, 0, "pause sans confirmation connue : pas d'accord inventé");
+  }
+});
+
+test("confirmation de workflow : seul le booléen du serveur est accepté", () => {
+  for (const value of [true, false, "true", 1, null]) {
+    const [workflow] = parseWorkflows({ workflows: [{ id: "w", status: "paused", awaiting_confirmation: value }] })!;
+    assert.equal(workflow.awaitingConfirmation, typeof value === "boolean" ? value : undefined);
+  }
+});
+
+test("question : projet de sa conversation conservé ; demande non attribuable distincte d'une demande extérieure", () => {
+  const day = parseDay({ ok: true, to_validate: { total: 3, items: [
+    { id: "question:a", target: { conversation_id: "ca" } },
+    { id: "question:b", target: { conversation_id: "cb" } },
+    { id: "question:x", target: { conversation_id: 42 } },
+  ] } });
+  const v = deriveBureau(base({ day, convProjects: { ca: "A", cb: "B" }, project: "A" }));
+  assert.deepEqual([v.waitingHere, v.waitingElsewhere, v.waitingUnknown], [1, 1, 1]);
 });

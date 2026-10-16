@@ -5,7 +5,8 @@
 // place que si son état change.
 
 import type { Frame, LookKey, Pose } from "./pixel_avatars.ts";
-import { READ, TYPE, WALK } from "./pixel_composer.ts";
+import { READ, SPRITE_W, TYPE, WALK } from "./pixel_composer.ts";
+import { drivenRuns, linkScope, linkVisible, type Known } from "./bureau_links.ts";
 import type { ServerEvent } from "./types.ts";
 import { SOLIDS, places } from "./office_map.ts";
 
@@ -127,6 +128,10 @@ export function still(s: Spot, typing: boolean, t: number): Pose2D {
   return { x: s.x, y: s.y, pose: s.pose, frame, seated: s.seated, walking: false };
 }
 
+/** Rectangle effectivement recopié sur la toile : même géométrie pour le dessin et ses obstacles. */
+export const spriteBounds = (p: { x: number; y: number }, h: number): { x: number; y: number; w: number; h: number } =>
+  ({ x: Math.round(p.x) - 1, y: Math.round(p.y) - 9, w: SPRITE_W, h: h + 9 });
+
 /** Hauteur dessinée et position de l'étiquette sous le personnage. */
 export function spriteBox(s: Spot, p: Pose2D): { h: number; below: number } {
   const h = !p.walking && s.crop ? s.crop : p.seated && p.frame >= 3 ? 18 : 24;
@@ -172,9 +177,13 @@ export const PRINT_MS = 2_400;
  * c'est la mission qui livre.
  */
 export function isDelivery(e: ServerEvent, driven: ReadonlySet<string> = new Set()): boolean {
-  if (e.type === "agentic.run") return e.status === "done" && !driven.has(e.runId);
+  if (e.type === "agentic.run") return e.status === "done" && !(typeof e.missionId === "string" && e.missionId) && !driven.has(e.runId);
   return (e.type === "engine.run" || e.type === "workflow.update") && e.status === "done";
 }
+
+/** L'imprimante sort une feuille : livraison réelle, et dans un projet seulement si elle vient de ce projet (vue « Tous » : toujours). */
+export const prints = (e: ServerEvent, known: Known, project: string | null): boolean =>
+  isDelivery(e, drivenRuns(known)) && linkVisible(linkScope(e), known, project);
 
 /** Position d'une étiquette en pourcentage de la scène. */
 export function pct(x: number, y: number): { left: string; top: string } {

@@ -1,6 +1,8 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { EMPTY_LINKS, YOU, linkKey, linkScope, linkVisible, mentions, reduceLinks, type Known, type Link } from "./bureau_links.ts";
+import { EMPTY_LINKS, YOU, linkKey, linkScope, linkVisible, mentions, rememberKnown, reduceLinks, type Known, type Link } from "./bureau_links.ts";
+import { parseAgentic } from "./bureau_state.ts";
+import { prints } from "./office_scene.ts";
 import type { ServerEvent } from "./types.ts";
 
 const KNOWN: Known = {
@@ -108,4 +110,36 @@ test("liens et projets : un lien suit le projet de son run ; projet inconnu = vu
     assert.equal(linkVisible(scopes[k], known, "A"), false, `${k} : projet inconnu absent d'un projet`);
   }
   assert.equal(linkVisible(scopes.agentic, { agentic: null, engine: null, workflows: null }, "A"), false, "relecture pas faite : pas de projet connu");
+});
+
+test("relectures cumulées : un run retiré des listes actives reste connu, une liste non lue ne vide rien", () => {
+  const run = (id: string, projectId: string) => ({ ...(KNOWN.agentic as NonNullable<Known["agentic"]>)[0], id, projectId });
+  const first = rememberKnown({ agentic: null, engine: null, workflows: null }, { agentic: [run("a", "A"), run("b", "B")], engine: null, workflows: null });
+  const next = rememberKnown(first, { agentic: [run("b", "B2")], engine: [], workflows: null });
+  assert.deepEqual(next.agentic?.map((r) => [r.id, r.projectId]), [["a", "A"], ["b", "B2"]]);
+  assert.deepEqual(next.engine, []);
+  assert.equal(next.workflows, null);
+  assert.equal(rememberKnown(next, { agentic: null, engine: null, workflows: null }).agentic?.length, 2);
+});
+
+test("mémoire des livraisons : la limite d'historique ne chasse aucun run encore actif", () => {
+  const row = KNOWN.agentic![0];
+  const active = Array.from({ length: 201 }, (_, i) => ({ ...row, id: `r${i}` }));
+  const now = { agentic: active, engine: [], workflows: [] };
+  const known = rememberKnown({ agentic: [], engine: [], workflows: [] }, now);
+  assert.equal(known.agentic?.length, 201);
+  const next = rememberKnown(known, { ...now, agentic: [active[0], { ...row, id: "new" }] });
+  assert.ok(next.agentic?.some(r => r.id === "r0"));
+});
+
+ test("une auto-correction de mission ne livre pas avant sa vérification", () => {
+  const known = { ...KNOWN, agentic: parseAgentic({ runs: [{ id: "fix", status: "running", conversation_id: "engine:e1", agent_ids: ["codex"] }] }) };
+  const e = { type: "agentic.run", runId: "fix", status: "done" } as const;
+  assert.deepEqual(reduceLinks(EMPTY_LINKS, e, known).links, []);
+  assert.equal(prints(e, known, null), false);
+ });
+
+test("la fin d'un enfant encore inconnu ne déclenche pas l'imprimante", () => {
+  const e = { type: "agentic.run", runId: "quick-fix", status: "done", missionId: "e1" } as const;
+  assert.equal(prints(e, KNOWN, null), false);
 });

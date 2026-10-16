@@ -216,3 +216,19 @@ describe("S.1 — confirmations antérieures et relais conversation", () => {
     }
   });
 });
+
+describe("GET /api/workflows — confirmation vivante pour le Bureau", () => {
+  it("indépendante du plafond À valider, fausse après expiration ou décision et pour une autre personne", async () => {
+    const id = "wf-bureau-confirm";
+    const confirmId = await paused(id);
+    await withApp(async (app) => {
+      const rows = async (user = "bibi") => (await app.inject({ method: "GET", url: "/api/workflows?limit=500", headers: { "x-boby-user": user } })).json().workflows;
+      assert.equal((await rows()).find((w: { id: string }) => w.id === id).awaiting_confirmation, true);
+      assert.equal((await rows("autre")).some((w: { id: string }) => w.id === id), false);
+      expire(confirmId);
+      assert.equal((await rows()).find((w: { id: string }) => w.id === id).awaiting_confirmation, false);
+      db.prepare("UPDATE tools_pending_confirm SET expires_at=?, status='approved' WHERE id=?").run("2099-01-01T00:00:00.000Z", confirmId);
+      assert.equal((await rows()).find((w: { id: string }) => w.id === id).awaiting_confirmation, false);
+    });
+  });
+});

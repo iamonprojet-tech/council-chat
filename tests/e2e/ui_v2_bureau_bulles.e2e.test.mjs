@@ -108,6 +108,13 @@ describe("interface v2 — Le bureau, bulles d'action", () => {
       const pause = await row(page, "deepseek").innerText();
       assert.match(pause, /En ce moment : lit tarifs\.csv/);
       assert.doesNotMatch(pause, /Limite atteinte/, pause);
+      await page.emulateMedia({ reducedMotion: "reduce" });
+      await page.waitForTimeout(100);
+      const positions = () => page.locator(".v2-obub").evaluateAll(els => els.map(el => `${el.style.left},${el.style.top}`).join(";"));
+      const before = await positions();
+      await page.setViewportSize({ width: 1600, height: 900 });
+      await page.waitForFunction(previous => [...document.querySelectorAll(".v2-obub")].map(el => `${el.style.left},${el.style.top}`).join(";") !== previous, before, { timeout: 700 });
+      assert.equal(await overlapCount(page), 0, "redimensionnement en mouvement réduit : placement recalculé");
       assert.deepEqual(errors, []);
     } finally {
       await ctx.close();
@@ -118,7 +125,11 @@ describe("interface v2 — Le bureau, bulles d'action", () => {
     // Outil commencé avant l'ouverture du Bureau, puis un autre pendant une coupure : aucun événement direct.
     const hook = (toolName, object) => ({ type: "cli.hook", runId: "chat-avant", kind: "chat", agent: "claude", seq: 1, ts: new Date().toISOString(), event: "PreToolUse", decision: "allow", toolName, object });
     let events = [{ event: hook("Read", "devis-perrin.pdf"), ageMs: 5_000 }];
-    const { ctx, page, errors, box } = await openBureau({ before: (p) => p.route(/\/api\/bureau\/actions$/, (r) => json(r, { events })) });
+    let delay = false, release;
+    const { ctx, page, errors, box } = await openBureau({ before: (p) => p.route(/\/api\/bureau\/actions$/, async (r) => {
+      if (delay) await new Promise(resolve => { release = resolve; });
+      return json(r, { events });
+    }) });
     try {
       await bubbleIs(page, "claude", "lit devis-perrin.pdf");
       events = [{ event: hook("Edit", "devis-perrin.md"), ageMs: 1_000 }];
@@ -128,6 +139,17 @@ describe("interface v2 — Le bureau, bulles d'action", () => {
       while (box.socket === first) await new Promise((resolve) => setTimeout(resolve, 100));
       await bubbleIs(page, "claude", "modifie devis-perrin.md");
       assert.ok((await row(page, "claude").innerText()).includes("En ce moment : modifie devis-perrin.md"));
+      delay = true;
+      events = [{ event: hook("Edit", "ancien.md"), ageMs: 0 }];
+      const second = box.socket;
+      await second.close();
+      while (box.socket === second || !release) await new Promise(resolve => setTimeout(resolve, 100));
+      box.socket.send(JSON.stringify({ type: "cooldown", connectorId: "claude", connectorName: "Claude", reason: "quota", until: Date.now() + 60_000 }));
+      await page.waitForTimeout(150);
+      release();
+      await page.waitForTimeout(2000);
+      assert.doesNotMatch(await row(page, "claude").innerText(), /En ce moment : modifie/);
+
       assert.deepEqual(errors, []);
     } finally {
       await ctx.close();

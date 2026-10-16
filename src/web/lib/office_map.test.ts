@@ -33,7 +33,7 @@ test("la carte garde exactement les places, postes et pièces d'avant (marche, b
   ]);
   assert.deepEqual(at("waiting"), [
     { x: 104, y: 158, room: "open", pose: "front", seated: false, tagBelow: 26, hourglass: true },
-    ...[128, 80, 152, 56, 176, 32].map((x) => ({ x, y: 168, room: "open", pose: "front", seated: false, hourglass: true })),
+    ...[184, 28, 264, 336, 144, 224].map((x) => ({ x, y: 168, room: "open", pose: "front", seated: false, hourglass: true })),
   ]);
   // Chaque place a les pieds dans sa pièce.
   for (const s of [CHEF_SPOT, ...KEYS.map(deskSpot), ...at("meeting"), ...at("kitchen"), ...at("waiting")]) {

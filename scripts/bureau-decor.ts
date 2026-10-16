@@ -123,7 +123,8 @@ const places = [
   place("cuisine", 412, 82, { room: "kitchen", pose: "front", seated: true, crop: 16, tagBelow: 31, mug: true }),
   ...[[384, 94], [452, 68], [470, 100], [396, 122], [500, 104], [430, 130]].map(([x, y]) => place("cuisine", x, y, { room: "kitchen", pose: "front", seated: false, mug: true })),
   place("attente", 104, 158, { room: "open", pose: "front", seated: false, tagBelow: 26, hourglass: true }),
-  ...[128, 80, 152, 56, 176, 32].map((x) => place("attente", x, 168, { room: "open", pose: "front", seated: false, hourglass: true })),
+  // Les premières places séparent les figures et les plaques à 390 px ; les deux dernières restent intercalées.
+  ...[184, 28, 264, 336, 144, 224].map((x) => place("attente", x, 168, { room: "open", pose: "front", seated: false, hourglass: true })),
 ];
 const zones = ([["chef", [6, 32, 138, 128]], ["meeting", [152, 32, 200, 128]], ["kitchen", [360, 32, 162, 128]], ["open", [6, 160, 370, 200]], ["library", [384, 184, 138, 176]]] as const)
   .map(([n, r]) => rectObj(n, r));

@@ -72,6 +72,8 @@ export interface BureauView {
   pendingTotal: number;
   /** Vue d'un projet : demandes de votre accord hors de ce projet (travaux et demandes sans IA ; 0 dans « Tous »). */
   waitingElsewhere: number;
+  /** Demandes dont le projet reste inconnu, jamais annoncées comme extérieures. */
+  waitingUnknown: number;
   /** Vue d'un projet : demandes de votre accord dans ce projet, avec ou sans IA. */
   waitingHere: number;
   /** Runs, missions et workflows lus au moins une fois : sans eux, « rien en cours » n'est pas établi. */
@@ -122,12 +124,13 @@ export type Cost = ReturnType<typeof measuredCost>;
 /** Champs de coût d'une tâche du bureau. */
 const taskCost = (c: Cost | undefined): Pick<Task, "costUsd" | "costEstimated"> => (c ? { costUsd: c.usd, costEstimated: c.estimated } : { costUsd: null });
 
-export interface AgenticLite { id: string; goal: string; model: string; status: string; iterations: number; toolCalls: number; updatedAt: number | null; cost?: Cost; agentIds: string[]; projectId?: string; guard?: string }
+export interface AgenticLite { id: string; conversationId?: string; goal: string; model: string; status: string; iterations: number; toolCalls: number; updatedAt: number | null; cost?: Cost; agentIds: string[]; projectId?: string; guard?: string }
 export function parseAgentic(res: unknown): AgenticLite[] | null {
   const rows = list(res, "runs");
   if (!rows) return null;
   return rows.filter((r) => isStr(r.id) && isStr(r.status)).map((r) => ({
     id: r.id as string, goal: isStr(r.goal) ? r.goal : "", model: isStr(r.model) ? r.model : "", status: r.status as string,
+    ...(isStr(r.conversation_id) ? { conversationId: r.conversation_id } : {}),
     iterations: isNum(r.iterations) ? r.iterations : 0, toolCalls: isNum(r.tool_calls) ? r.tool_calls : 0, updatedAt: time(r.updated_at),
     cost: measuredCost(r.cost_usd, r.cost_kind),
     agentIds: agentIds(r.agent_ids), ...projectOf(r.project_id),
@@ -161,7 +164,7 @@ export function parseEngine(res: unknown): EngineLite[] | null {
   }));
 }
 
-export interface WorkflowLite { id: string; title: string; status: string; steps: string[]; current: number; cost?: Cost; agentIds: string[]; projectIds?: string[] }
+export interface WorkflowLite { id: string; title: string; status: string; steps: string[]; current: number; cost?: Cost; agentIds: string[]; projectIds?: string[]; awaitingConfirmation?: boolean }
 export function parseWorkflows(res: unknown): WorkflowLite[] | null {
   const rows = list(res, "workflows");
   if (!rows) return null;
@@ -175,6 +178,7 @@ export function parseWorkflows(res: unknown): WorkflowLite[] | null {
     cost: measuredCost(w.cost_usd, w.cost_kind),
     agentIds: agentIds(w.agent_ids),
     ...(Array.isArray(w.project_ids) ? { projectIds: agentIds(w.project_ids) } : {}),
+    ...(typeof w.awaiting_confirmation === "boolean" ? { awaitingConfirmation: w.awaiting_confirmation } : {}),
   }));
 }
 
@@ -210,13 +214,17 @@ export function bindConvProject(map: ConvProjects | null, e: ServerEvent): ConvP
 export const unknownConversation = (map: ConvProjects | null, e: ServerEvent): boolean =>
   map !== null && e.type === "message.created" && !Object.hasOwn(map, e.message.conversation_id);
 
-export interface DayLite { ids: string[]; total: number }
+export interface DayLite { ids: string[]; total: number; conversations?: Record<string, string> }
 export function parseDay(res: unknown): DayLite | null {
   const o = obj(res);
   const tv = o && o.ok === true ? obj(o.to_validate) : null;
   const items = tv ? list(tv, "items") : null;
   if (!tv || !items || !isNum(tv.total)) return null;
-  return { ids: items.map((i) => i.id).filter(isStr), total: tv.total };
+  const conversations = Object.fromEntries(items.flatMap(i => {
+    const target = obj(i.target);
+    return isStr(i.id) && isStr(target?.conversation_id) ? [[i.id, target.conversation_id]] : [];
+  }));
+  return { ids: items.map((i) => i.id).filter(isStr), total: tv.total, ...(Object.keys(conversations).length ? { conversations } : {}) };
 }
 
 export interface QuotaLite { id: string; full: boolean; resetsAt: number | null }
@@ -414,14 +422,15 @@ export function deriveBureau(src: Sources): BureauView {
   // Workflows : l'IA qui les a proposés, si connue (les étapes sont des outils).
   for (const w of src.workflows ?? []) {
     if (!ACTIVE_WORKFLOW.has(w.status)) continue;
+    const waiting = w.status === "pending_approval" || (w.status === "paused" && w.awaitingConfirmation === true);
     add(w.agentIds, {
       id: `workflow:${w.id}`, surface: "workflow", title: w.title || "Workflow",
-      status: w.status === "running" ? "en cours" : w.status === "paused" ? "en pause" : "attend votre accord",
-      // Seules les propositions en attente ont un écran (Propositions).
-      target: w.status === "pending_approval" ? { nav: "proposals" } : null,
+      status: waiting ? "attend votre accord" : w.status === "paused" ? "en pause" : "en cours",
+      // Une étape suspendue avec confirmation vivante se valide dans la boîte de réception.
+      target: w.status === "pending_approval" ? { nav: "proposals" } : waiting ? { nav: "inbox" } : null,
       steps: w.steps.map((label, i) => ({ label, state: i < w.current ? "done" : i === w.current ? "now" : "todo" })),
       detail: null, ...taskCost(w.cost), cancelId: w.status === "paused" ? w.id : null, at: null, projects: w.projectIds ?? [],
-    }, w.status === "pending_approval" ? w.agentIds : []);
+    }, waiting ? w.agentIds : []);
   }
 
   // Discussions vues sur le WebSocket.
@@ -529,15 +538,22 @@ export function deriveBureau(src: Sources): BureauView {
   const pendingTotal = src.day ? src.day.total : 0;
   // Les demandes à valider ne disent pas leur projet : comptées seulement dans « Tous ».
   const pendingOther = project === null ? Math.max(0, pendingTotal - shownWaiting) : 0;
-  // Une attente hors du projet choisi ne disparaît pas : IA qui attendent, travail sans IA présente, demandes sans IA.
-  let waitingElsewhere = 0;
+  let waitingHere = shownWaiting, waitingElsewhere = 0, waitingUnknown = 0;
   if (project !== null) {
     const all = deriveBureau({ ...src, project: null });
-    const outside = [...all.agents.flatMap((a) => a.tasks), ...all.unattributed].filter((t) => t.status === "attend votre accord" && !(t.projects ?? []).includes(project));
-    // Demandes sans IA : leur projet n'est établi qu'une fois tous les travaux lus.
-    waitingElsewhere = new Set(outside.map((t) => t.id)).size + (sourcesOk && src.workflows !== null ? all.pendingOther : 0);
+    const waits = [...new Map([...all.agents.flatMap(a => a.tasks), ...all.unattributed]
+      .filter(t => t.status === "attend votre accord").map(t => [t.id, t])).values()];
+    waitingElsewhere = waits.filter(t => t.projects?.length && !t.projects.includes(project)).length;
+    waitingUnknown = waits.filter(t => !t.projects?.length).length;
+    // Les runs et workflows sont déjà comptés ; les autres demandes suivent leur conversation connue.
+    if (sourcesOk && src.workflows !== null) {
+      const extra = Object.entries(src.day?.conversations ?? {}).filter(([id]) => !/^(agentic_run|engine_plan|workflow):/.test(id))
+        .flatMap(([, conv]) => src.convProjects?.[conv] ? [src.convProjects[conv]] : []);
+      waitingHere += extra.filter(p => p === project).length;
+      waitingElsewhere += extra.filter(p => p !== project).length;
+      waitingUnknown += Math.max(0, all.pendingOther - extra.length);
+    }
   }
-  const waitingHere = new Set([...agents.flatMap((a) => a.tasks), ...unattributed].filter((t) => t.status === "attend votre accord").map((t) => t.id)).size;
-  return { known: src.connectors !== null, agents, offline: offline.filter((o) => !seen.has(o.id)), unattributed, pendingOther, pendingTotal, waitingElsewhere, waitingHere,
+  return { known: src.connectors !== null, agents, offline: offline.filter((o) => !seen.has(o.id)), unattributed, pendingOther, pendingTotal, waitingElsewhere, waitingHere, waitingUnknown,
     tasksKnown: sourcesOk && src.workflows !== null && (project === null || (src.convProjects ?? null) !== null) };
 }

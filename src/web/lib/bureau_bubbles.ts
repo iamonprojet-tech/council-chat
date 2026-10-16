@@ -9,7 +9,7 @@
 import { actionIcon, actionText, type BubbleIcon, type LiveAction } from "./bureau_live.ts";
 import type { AgentSignals } from "./bureau_signals.ts";
 import type { AgentView } from "./bureau_state.ts";
-import { DESKS, type Pose2D, type Spot } from "./office_scene.ts";
+import { DESKS, spriteBounds, type Pose2D, type Spot } from "./office_scene.ts";
 
 export const FADE_IN_S = 0.15;
 export const FADE_OUT_S = 0.3;
@@ -84,7 +84,7 @@ export interface Rect { x: number; y: number; w: number; h: number }
  * Ordonnée sous laquelle la bulle ne descend pas : le haut de l'écran du poste où l'IA est assise
  * (moniteur dessiné 9 px au-dessus du bureau, `desk` dans office_draw.ts), sinon le haut de sa tête.
  */
-export const bubbleFloor = (s: Spot, p: Pose2D): number => (!p.walking && s.desk !== undefined ? DESKS[s.desk][1] - 9 : p.y);
+export const bubbleFloor = (s: Spot, p: Pose2D): number => (!p.walking && s.desk !== undefined ? DESKS[s.desk][1] - 9 : spriteBounds(p, 24).y);
 
 /** Bornage dans la scène, façon info-bulle : la bulle glisse vers l'intérieur. */
 export const clampRect = (r: Rect, boundsW: number, boundsH: number): Rect => ({

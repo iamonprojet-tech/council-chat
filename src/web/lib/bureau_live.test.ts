@@ -179,3 +179,23 @@ test("vue d'un projet : attente et refus d'un run piloté gardent le run parent 
   assert.deepEqual(projectMessages(msgConv, { c1: "p1", c2: "p2" }, "p1"), ["m1"]);
   assert.deepEqual(projectMessages(msgConv, null, "p1"), []);
 });
+
+test("une attente expirée rend la bulle à l'action encore valide d'un autre run", () => {
+  const s = play([[T, state("waiting_human")], [T + 100_000, hook("Bash", { runId: "other" })]]);
+  assert.equal(currentAction(s, "claude", T + 100_000)?.verb, "question");
+  assert.equal(currentAction(s, "claude", T + ACTION_STALE_MS + 1)?.verb, "commande");
+  assert.equal(currentAction(s, "claude", T + 100_000 + ACTION_STALE_MS + 1), null);
+});
+
+test("une pause reçue pendant la relecture prime sur les outils antérieurs", () => {
+  for (const pause of [
+    { type: "cooldown", connectorId: "claude", connectorName: "Claude", reason: "quota", until: T + 60_000 },
+    { type: "quota.update", provider: { id: "claude", windows: [{ used_pct: 100 }] } },
+  ]) {
+    let s = play([[T + 100, pause]]);
+    for (const { event, at } of parseBureauActions({ events: [{ event: hook("Edit"), ageMs: 0 }] }, T)) s = reduceBureauLive(s, event, at);
+    assert.equal(currentAction(s, "claude", T + 200), null);
+    s = play([[T + 300, hook("Read")]], s);
+    assert.equal(latestAction(s, "claude", T + 300)?.verb, "lire");
+  }
+});

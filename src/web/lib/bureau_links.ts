@@ -27,6 +27,12 @@ const pairs = (from: string[], to: string[], kind: LinkKind): Link[] => from.fla
 /** Mémoire bornée : au-delà de 200 entrées, on repart de zéro (pire cas : un lien manqué, jamais inventé). */
 const put = <T,>(m: Record<string, T>, key: string, v: T): Record<string, T> => ({ ...(Object.keys(m).length >= 200 ? {} : m), [key]: v });
 
+/** Tous les enfants d'une mission, y compris ses auto-corrections, partagent sa conversation dédiée. */
+export function drivenRuns(known: Known): Set<string> {
+  return new Set([...(known.engine ?? []).flatMap(r => r.agenticRunId ? [r.agenticRunId] : []),
+    ...(known.agentic ?? []).filter(r => r.conversationId?.startsWith("engine:")).map(r => r.id)]);
+}
+
 /** Applique un événement ; renvoie les liens qu'il porte (souvent aucun). */
 export function reduceLinks(m: LinkMemory, e: ServerEvent, known: Known): { memory: LinkMemory; links: Link[] } {
   switch (e.type) {
@@ -54,13 +60,20 @@ export function reduceLinks(m: LinkMemory, e: ServerEvent, known: Known): { memo
       const told = e.type === "workflow.update" && Array.isArray(e.agentIds) ? e.agentIds.filter(isStr) : null;
       const agents = told ?? (e.type === "workflow.update" ? m.leads[`wf:${id}`] : undefined) ?? rows?.find((r) => r.id === id)?.agentIds ?? [];
       // Une mission livre par sa phase « deliver » ; le run qu'elle pilote, fini, passe à la vérification.
-      const driven = e.type === "agentic.run" && (known.engine ?? []).some((r) => r.agenticRunId === id);
+      const driven = e.type === "agentic.run" && (isStr(e.missionId) || drivenRuns(known).has(id));
       const kind: LinkKind | null = ACCORD[e.type].includes(e.status) ? "accord" : e.status === "done" && e.type !== "engine.run" && !driven ? "livraison" : null;
       return { memory: told ? { ...m, leads: put(m.leads, `wf:${id}`, told) } : m, links: kind ? pairs(agents, [YOU], kind) : [] };
     }
     default:
       return { memory: m, links: [] };
   }
+}
+
+/** Relectures cumulées : un run fini quitte les listes actives, mais son projet reste connu pour juger sa fin (200 entrées historiques par liste, en plus des runs encore actifs). */
+export function rememberKnown(prev: Known, now: Known): Known {
+  const merge = <T extends { id: string }>(a: T[] | null, b: T[] | null): T[] | null =>
+    b === null ? a : [...(a ?? []).filter(r => !b.some(current => current.id === r.id)).slice(-200), ...b];
+  return { agentic: merge(prev.agentic, now.agentic), engine: merge(prev.engine, now.engine), workflows: merge(prev.workflows, now.workflows) };
 }
 
 /** Clé de personnage d'un identifiant de connecteur (`claude_api` → `claude`), comme les actions et les tâches ; `YOU` reste `YOU`. */

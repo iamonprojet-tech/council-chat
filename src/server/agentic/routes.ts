@@ -47,6 +47,7 @@ import { normalizeApprovalDecision } from "../approval_decision.ts";
 import { bindRunToolResults } from "./tool_result_store.ts";
 import { abortActiveRun, isRunActive } from "./active_runs.ts";
 import { getConversation, insertAuditEvent } from "../db.ts";
+import { getEngineRun } from "../engine/store.ts";
 import { waitAtMost, type StopReport } from "../stop_report.ts";
 import { decisionEffectState } from "../effect_log.ts";
 
@@ -93,11 +94,12 @@ function pendingAction(confirm_id: string | null): Record<string, unknown> {
 /** Vue allégée pour le listing (sans messages/pending, potentiellement lourds). */
 function toSummary(r: AgenticRunRow): Record<string, unknown> {
   const approval = getLatestApprovalReceipt(r.id);
+  const mission = r.conversation_id.startsWith("engine:") ? getEngineRun(r.conversation_id.slice(7)) : null;
   return {
     id: r.id,
     conversation_id: r.conversation_id,
-    // Projet de la conversation du run (le Bureau par projet) ; null hors projet.
-    project_id: getConversation(r.conversation_id)?.project_id ?? null,
+    // Les enfants utilisent une conversation technique, sans ligne dans conversations.
+    project_id: mission ? (mission.user_id === r.user_id ? mission.project_id : null) : getConversation(r.conversation_id)?.project_id ?? null,
     goal: r.goal,
     model: r.model,
     agent_ids: r.agent_ids,
