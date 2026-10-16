@@ -72,6 +72,8 @@ export interface BureauView {
   pendingTotal: number;
   /** Vue d'un projet : demandes de votre accord hors de ce projet (travaux et demandes sans IA ; 0 dans « Tous »). */
   waitingElsewhere: number;
+  /** Vue d'un projet : demandes de votre accord dans ce projet, avec ou sans IA. */
+  waitingHere: number;
   /** Runs, missions et workflows lus au moins une fois : sans eux, « rien en cours » n'est pas établi. */
   tasksKnown: boolean;
 }
@@ -190,6 +192,11 @@ export type ConvProjects = Record<string, string | null>;
 export function parseConvProjects(res: unknown): ConvProjects | null {
   const rows = list(res, "conversations");
   return rows ? Object.fromEntries(rows.filter((c) => isStr(c.id)).map((c) => [c.id, isStr(c.project_id) ? c.project_id : null])) : null;
+}
+
+/** Table relue fusionnée : rattachements déjà connus, puis la relecture, puis ceux reçus en direct (jamais écrasés par une relecture plus ancienne). */
+export function mergeConvProjects(prev: ConvProjects | null, fresh: ConvProjects | null, bound: ConvProjects): ConvProjects | null {
+  return fresh ? { ...prev, ...fresh, ...bound } : prev;
 }
 
 /** Conversation rattachée à un projet en direct (`conversation.project_bound`) ; sinon la même table. */
@@ -525,8 +532,10 @@ export function deriveBureau(src: Sources): BureauView {
   if (project !== null) {
     const all = deriveBureau({ ...src, project: null });
     const outside = [...all.agents.flatMap((a) => a.tasks), ...all.unattributed].filter((t) => t.status === "attend votre accord" && !(t.projects ?? []).includes(project));
-    waitingElsewhere = new Set(outside.map((t) => t.id)).size + all.pendingOther;
+    // Demandes sans IA : leur projet n'est établi qu'une fois tous les travaux lus.
+    waitingElsewhere = new Set(outside.map((t) => t.id)).size + (sourcesOk && src.workflows !== null ? all.pendingOther : 0);
   }
-  return { known: src.connectors !== null, agents, offline: offline.filter((o) => !seen.has(o.id)), unattributed, pendingOther, pendingTotal, waitingElsewhere,
+  const waitingHere = new Set([...agents.flatMap((a) => a.tasks), ...unattributed].filter((t) => t.status === "attend votre accord").map((t) => t.id)).size;
+  return { known: src.connectors !== null, agents, offline: offline.filter((o) => !seen.has(o.id)), unattributed, pendingOther, pendingTotal, waitingElsewhere, waitingHere,
     tasksKnown: sourcesOk && src.workflows !== null && (project === null || (src.convProjects ?? null) !== null) };
 }

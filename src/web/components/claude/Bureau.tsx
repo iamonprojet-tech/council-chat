@@ -16,7 +16,7 @@ import { avatarFigure, avatarPortrait, loadAvatar, randomAvatar, saveAvatar, HAI
 import { CHEF_SPOT, DESKS, SEASON_LABEL, assignSpots, deskSpot, isWalking, moveTo, pct, poseAt, seasonOf, spriteBox, SCENE_H, SCENE_W, type Motion, type Place, type Spot } from "../../lib/office_scene.ts";
 import { drawScene, pixelScale, sceneCache, sceneFps, type DrawAgent, type MakeLayer, type SceneCache, type SceneConfig } from "../../lib/office_draw.ts";
 import {
-  EMPTY_LIVE, activeProject, bindConvProject, deriveBureau, liveMessages, missingRuns, parseAgentic, parseAgenticOne, parseConnectors, parseConvProjects, parseDay, parseEngine, parseProjects, parseQuotas, parseWorkflows,
+  EMPTY_LIVE, activeProject, bindConvProject, deriveBureau, mergeConvProjects, liveMessages, missingRuns, parseAgentic, parseAgenticOne, parseConnectors, parseConvProjects, parseDay, parseEngine, parseProjects, parseQuotas, parseWorkflows,
   recentConversations, reduceLive, unknownConversation, type AgentView, type BureauView, type ProjectLite, type Sources, type Task,
 } from "../../lib/bureau_state.ts";
 import { EMPTY_BUREAU_LIVE, actionIcon, actionText, currentAction, latestAction, movesAction, nextChange, nextStale, parseBureauActions, projectMessages, reduceBureauLive, runIn, shownAction, taskRuns, waitingRuns, VERBS, type BureauLive, type LiveAction } from "../../lib/bureau_live.ts";
@@ -91,6 +91,8 @@ function useBureauData(connectorList: ConnectorInfo[], chosen: string | null): {
   const [snap, setSnap] = useState<Omit<Sources, "live" | "now" | "connectors" | "project">>({ agentic: null, engine: null, workflows: null, day: null, quotas: null, convProjects: null });
   const [projects, setProjects] = useState<ProjectLite[] | null>(null);
   const convs = useRef(snap.convProjects ?? null);
+  // Rattachements reçus en direct (`conversation.project_bound`).
+  const bound = useRef<Record<string, string>>({});
   convs.current = snap.convProjects ?? null;
   // Connecteurs : ceux que l'application tient déjà à jour (événements de pause compris). Les relire
   // ici toutes les 8 s relancerait les sondes de santé des CLI à chaque fois.
@@ -183,7 +185,7 @@ function useBureauData(connectorList: ConnectorInfo[], chosen: string | null): {
       setSnap((s) => ({
         ...s, agentic: runs ?? s.agentic, engine: engine ?? s.engine,
         // Rattachements gardés : une conversation archivée pendant une réponse reste dans son projet.
-        workflows: workflows ?? s.workflows, day: day ?? s.day, convProjects: convProjects ? { ...s.convProjects, ...convProjects } : s.convProjects,
+        workflows: workflows ?? s.workflows, day: day ?? s.day, convProjects: mergeConvProjects(s.convProjects ?? null, convProjects, bound.current),
       }));
       if (projectList) setProjects(projectList);
       if (runs && engine && workflows && day) setPolledAt(asked);
@@ -211,7 +213,8 @@ function useBureauData(connectorList: ConnectorInfo[], chosen: string | null): {
     const offEvent = onServerEvent((e) => {
       const topic = liveTopic(e);
       if (topic === "tasks" || topic === "to_validate" || unknownConversation(convs.current, e)) refresh();
-      if (e.type === "conversation.project_bound") setSnap((s) => ({ ...s, convProjects: bindConvProject(s.convProjects ?? null, e) }));
+      // Gardé aussi pour les relectures à venir (une réponse partie avant l'événement ne l'efface pas).
+      if (e.type === "conversation.project_bound") { bound.current[e.conversationId] = e.projectId; setSnap((s) => ({ ...s, convProjects: bindConvProject(s.convProjects ?? null, e) })); }
     });
     const offReconnect = onServerReconnect(refresh);
     return () => { alive = false; clearInterval(t1); clearInterval(t2); offEvent(); offReconnect(); refresh.stop(); refreshQuotas.stop(); };
@@ -702,7 +705,7 @@ function Roster(props: RosterProps): React.ReactElement {
         <p className="v2-roster__note v2-roster__scope">
           <b>{nothing ? `Rien en cours dans ${label}.` : `Vue du projet ${label} :`}</b>{" "}
           {nothing ? "Les IA connectées y sont au repos." : "seules les IA qui y travaillent sont à l'œuvre."}{" "}
-          {waiting === 0 ? "Personne ne vous y attend" : `${waiting} vous y attend${waiting > 1 ? "ent" : ""}`}
+          {view.waitingHere === 0 ? "Personne ne vous y attend" : `${view.waitingHere} demande${view.waitingHere > 1 ? "s attendent" : " attend"} votre accord ici`}
           {elsewhere > 0 && ` ; ${elsewhere} demande${elsewhere > 1 ? "s attendent" : " attend"} votre accord hors de ce projet`}.{" "}
           <button type="button" className="v2-link" onClick={props.onAllProjects}>Voir tous les projets</button>
         </p>

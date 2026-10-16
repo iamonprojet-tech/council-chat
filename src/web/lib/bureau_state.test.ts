@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import {
-  EMPTY_LIVE, FORGET_MS, STALE_MS, activeProject, bindConvProject, deriveBureau, unknownConversation, liveMessages, missingRuns, parseAgenticOne, recentConversations, parisTime, parseAgentic, parseConnectors, parseConvProjects, parseDay, parseEngine,
+  EMPTY_LIVE, FORGET_MS, STALE_MS, activeProject, bindConvProject, deriveBureau, mergeConvProjects, unknownConversation, liveMessages, missingRuns, parseAgenticOne, recentConversations, parisTime, parseAgentic, parseConnectors, parseConvProjects, parseDay, parseEngine,
   parseProjects, parseQuota, parseQuotas, parseWorkflows, reduceLive, shortTitle, type LiveState, type Sources,
 } from "./bureau_state.ts";
 import type { Message, ServerEvent } from "./types.ts";
@@ -485,4 +485,19 @@ test("travaux pas encore lus (ou lecture en échec) : on ne dit pas « rien en c
   for (const k of ["agentic", "engine", "workflows"] as const) assert.equal(deriveBureau(parts({ [k]: null, project: "p1" })).tasksKnown, false, k);
   assert.equal(deriveBureau(parts({ convProjects: null, project: "p1" })).tasksKnown, false, "discussions du projet inconnues");
   assert.equal(deriveBureau(parts({ convProjects: null })).tasksKnown, true, "« Tous » : les discussions ne dépendent pas de leur projet");
+});
+
+test("vue d'un projet : accords du projet comptés avec ou sans IA ; accords non attribuables pas classés « hors projet » tant que les travaux ne sont pas lus", () => {
+  const src = parts({ agentic: [{ ...run("r1", "claude", "p1"), status: "needs_confirm" }, { ...run("r3", "", "p1"), status: "needs_confirm" }], engine: [], workflows: [], day: { ids: [], total: 3 } });
+  const p1 = deriveBureau({ ...src, project: "p1" });
+  assert.equal(p1.waitingHere, 2, "run de Claude + run sans IA du projet");
+  assert.equal(p1.waitingElsewhere, 1, "une demande sans IA ni projet connu");
+  assert.equal(deriveBureau({ ...src, workflows: null, project: "p1" }).waitingElsewhere, 0, "travaux pas tous lus : rien d'affirmé hors projet");
+});
+
+test("rattachements reçus en direct : gardés face à une relecture plus ancienne ou avant la première lecture", () => {
+  assert.deepEqual(mergeConvProjects(null, { c1: null, c2: null }, { c1: "p1" }), { c1: "p1", c2: null });
+  assert.deepEqual(mergeConvProjects({ c3: "p2" }, { c1: null }, { c1: "p1" }), { c3: "p2", c1: "p1" });
+  assert.deepEqual(mergeConvProjects({ c3: "p2" }, null, {}), { c3: "p2" });
+  assert.equal(mergeConvProjects(null, null, { c1: "p1" }), null, "pas encore lue : la table reste inconnue");
 });
