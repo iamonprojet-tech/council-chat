@@ -29,6 +29,14 @@ test("écran éteint et aucune frappe sans travail réel ; écran réglé sur la
   const done = ev(TOOL, { type: "cli.hook", runId: "r", kind: "chat", agent: "claude", seq: 2, ts: "", event: "PostToolUse" }, 1);
   assert.equal(sig(agent(), done, act("modifier")).screen, null);
   assert.equal(sig(agent({ status: "working", tasks: [task("agentic:r")] }), done, act("modifier")).screen, "doc");
+  // Outils parallèles d'une même CLI : la fin du premier ne coupe pas la frappe du second.
+  const hook = (event: string, toolUseId: string) => ({ type: "cli.hook", runId: "p", kind: "chat", agent: "claude", seq: 1, ts: "", event, toolUseId });
+  const two = ev(ev(EMPTY_SIGNALS, hook("PreToolUse", "t1"), 0), hook("PreToolUse", "t2"), 0);
+  assert.equal(sig(agent(), ev(two, hook("PostToolUse", "t1"), 1), act("modifier")).screen, "frappe");
+  assert.equal(sig(agent(), ev(ev(two, hook("PostToolUse", "t1"), 1), hook("PostToolUse", "t2"), 2), act("modifier")).screen, null);
+  // Trame mal formée (identifiants non textuels) : ignorée, sans erreur.
+  const bad = { type: "agentic.tool", runId: "x", agentIds: [null], fnName: "f", phase: "start", at: "" };
+  assert.equal(ev(EMPTY_SIGNALS, bad, 0), EMPTY_SIGNALS);
   // Attente ou fin reçue en direct : écran éteint tout de suite, même si la relecture dit encore « au travail ».
   for (const v of ["feuvert", "question", "termine"] as const) assert.equal(sig(agent({ status: "working", tasks: [task("agentic:r")] }), TOOL, { ...act(v), source: "state" }).screen, null, v);
 });
@@ -67,6 +75,9 @@ test("acclamation seulement après ≥ 60 s de vrai travail qui passe à « fini
   assert.equal(sig(agent(), long, undefined, t0 + CHEER_MIN_BUSY_MS + 100).cheer, t0 + CHEER_MIN_BUSY_MS);
   assert.equal(sig(agent(), long, undefined, t0 + CHEER_MIN_BUSY_MS + 1_700).cheer, null, "1,6 s puis plus rien");
   const short = ev(s, { type: "agentic.run", runId: "r1", status: "done" }, t0 + 59_000);
+  // Fini en direct, relecture encore « en cours » : pas de nouveau compte, pas de seconde fête.
+  const again = ev(view(short, [a], t0 + 59_500), { type: "agentic.run", runId: "r1", status: "done" }, t0 + 200_000);
+  assert.equal(again.fx.claude.at, t0 + 59_000);
   assert.equal(sig(agent(), short, undefined, t0 + 59_100).cheer, null);
   assert.equal(sig(agent(), short, undefined, t0 + 59_100).glyph, "etincelle");
   assert.equal(nextFx(short, t0 + 59_100), 801);

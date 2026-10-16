@@ -23,7 +23,7 @@ export interface Signals {
   guards: Record<string, string>;
   /** Fin réelle d'un travail, par IA : acclamation ou étincelle, et sa date. */
   fx: Record<string, { kind: "cheer" | "spark"; at: number }>;
-  /** Outils réellement en cours (`<IA>|<run>`) : du début de l'outil à sa fin. */
+  /** Outils réellement en cours (`<IA>|<run>|<outil>`) : du début de l'outil à sa fin. */
   tools: Record<string, true>;
   /** Tâches mises en pause en direct : la relecture encore « en cours » ne relance pas leur compte. */
   held: Record<string, true>;
@@ -50,7 +50,10 @@ export function reduceSignals(s: Signals, e: SignalEvent, now: number): Signals 
     }
     return JSON.stringify([busy, held]) === JSON.stringify([s.busy, s.held]) ? s : { ...s, busy, held };
   }
-  if (e.type === "cli.hook" || e.type === "cli.state" || e.type === "agentic.tool") return { ...s, tools: tools(s.tools, e) };
+  if (e.type === "cli.hook" || e.type === "cli.state" || e.type === "agentic.tool") {
+    const next = tools(s.tools, e);
+    return next === s.tools ? s : { ...s, tools: next };
+  }
   if (e.type === "run.guard") return { ...s, guards: { ...s.guards, [`${e.surface}:${e.runId}`]: e.level } };
   const surface = FINISHED[e.type];
   if (!surface) return s;
@@ -63,9 +66,10 @@ export function reduceSignals(s: Signals, e: SignalEvent, now: number): Signals 
   const { [id]: _done, ...busy } = s.busy;
   // Pause, échec ou arrêt reçus en direct : le compte s'arrête tout de suite, sans fête.
   if (status !== "done") return { ...s, busy, held: { ...s.held, [id]: true } };
-  if (!b) return s;
+  // Fini : tenu hors du compte jusqu'à ce que la relecture ne montre plus la tâche (pas de seconde fête).
+  if (!b) return { ...s, held: { ...s.held, [id]: true } };
   const fx = Object.fromEntries(Object.entries(b).map(([k, since]) => [k, { kind: now - since >= CHEER_MIN_BUSY_MS ? "cheer" as const : "spark" as const, at: now }]));
-  return { ...s, busy, fx: { ...s.fx, ...fx } };
+  return { ...s, busy, held: { ...s.held, [id]: true }, fx: { ...s.fx, ...fx } };
 }
 
 /** Outils en cours après un événement de hook ou d'outil agentique. */
@@ -77,13 +81,18 @@ function tools(cur: Signals["tools"], e: Extract<ServerEvent, { type: "cli.hook"
   else if (e.event === "PreToolUse" && e.decision !== "deny") on = true;
   else if (e.decision === "deny" || e.event === "PostToolUse" || e.event === "PostToolUseFailure") on = false;
   else return cur;
-  const ids = e.type === "agentic.tool" ? (Array.isArray(e.agentIds) ? e.agentIds : []) : e.agent ? [e.agent] : [];
+  const ids: unknown[] = e.type === "agentic.tool" ? (Array.isArray(e.agentIds) ? e.agentIds : []) : e.agent ? [e.agent] : [];
+  // Trame mal formée (forme non vérifiée par le WebSocket) : ignorée.
+  if (typeof e.runId !== "string" || !ids.every((id): id is string => typeof id === "string")) return cur;
+  // Outils parallèles d'une CLI : chacun par son identifiant ; la fin du run les ferme tous.
+  const tool = e.type === "cli.hook" && typeof e.toolUseId === "string" ? e.toolUseId : "";
   const next = { ...cur };
-  for (const id of ids) {
-    const k = `${lookFor(id) ?? id}|${e.runId}`;
-    if (on) next[k] = true; else delete next[k];
+  for (const id of ids as string[]) {
+    const run = `${lookFor(id) ?? id}|${e.runId}|`;
+    if (on) next[run + tool] = true;
+    else for (const k of Object.keys(next)) if (e.type === "cli.state" ? k.startsWith(run) : k === run + tool) delete next[k];
   }
-  return next;
+  return ids.length ? next : cur;
 }
 
 /** Délai (ms) avant la fin de la prochaine fête en cours, ou `null`. */
