@@ -83,6 +83,9 @@ describe("interface v2 — Le bureau, enveloppes", () => {
       for (let i = 0; i < 2; i++) send(box, { type: "cli.state", runId: "chat-1", agent: "kimi", state: "waiting_permission" });
       await row(page, "kimi").getByText("attend votre feu vert").waitFor({ timeout: 1_000 });
       assert.equal((await during(page, 2_000)).envelopes, 1, "accord : une seule");
+      send(box, debate); // pause en plein vol : la mention remplace l'enveloppe
+      await page.getByRole("button", { name: "Mettre en pause les animations" }).click();
+      await page.locator(".v2-office-link").getByText("Claude transmet sa réponse à Codex").waitFor({ timeout: 1_000 });
       assert.deepEqual(errors, []);
     } finally {
       await ctx.close();

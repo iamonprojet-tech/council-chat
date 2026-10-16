@@ -13,8 +13,7 @@ process.env.BOBY_AUDIT_JSONL_PATH = join(temp, "audit.jsonl");
 
 const { createConversation } = await import("../../src/server/db.ts");
 const { runBoss, runDebate } = await import("../../src/server/orchestrator.ts");
-type Connector = import("../../src/server/connectors/types.ts").Connector;
-type ServerEvent = import("../../src/server/protocol.ts").ServerEvent;
+type Connector = import("../../src/server/connectors/types.ts").Connector; type ServerEvent = import("../../src/server/protocol.ts").ServerEvent;
 
 const fake = (id: string, fails = false): Connector => ({
   id, displayName: id, tier: 1, kind: "cli",
@@ -23,10 +22,8 @@ const fake = (id: string, fails = false): Connector => ({
   async *fetchReply() { if (fails) throw new Error("hors service"); yield { delta: `${id} répond.` }; },
   healthCheck: async () => ({ ok: true, detail: "test" }),
 });
-const links = (events: ServerEvent[], round: number): string[] => {
-  const e = events.find((x) => x.type === "round.start" && x.round === round);
-  return e && e.type === "round.start" && e.links ? e.links.map((l) => `${l.from}>${l.to}`).sort() : [];
-};
+const links = (events: ServerEvent[], round: number): string[] =>
+  events.flatMap((e) => (e.type === "round.start" && e.round === round ? e.links ?? [] : [])).map((l) => `${l.from}>${l.to}`).sort();
 const play = async (run: typeof runDebate, participants: Connector[], judgeId?: string): Promise<ServerEvent[]> => {
   const events: ServerEvent[] = [];
   const cmd = { type: "send", conversationId: createConversation("liens", "debate").id, mode: "debate", text: "Faut-il garder le cache ?", participantIds: participants.map((p) => p.id), judgeId } as const;

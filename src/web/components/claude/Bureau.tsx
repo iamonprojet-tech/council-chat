@@ -39,7 +39,7 @@ const EVENTS_KEY = "boby.bureau.events";
 const VIEW_KEY = "boby.bureau.view";
 
 /** Liens réels d'un même événement (`seq` croissant) : enveloppes, ou mention en mouvement réduit. */
-interface LinkBatch { seq: number; links: Link[] }
+interface LinkBatch { seq: number; at: number; links: Link[] }
 const MENTION_MS = 8_000;
 
 const PLACE_LABEL: Record<Place, string> = { desk: "à son poste", meeting: "salle de réunion", waiting: "à votre porte", kitchen: "cuisine" };
@@ -133,7 +133,7 @@ function useBureauData(connectorList: ConnectorInfo[]): { view: BureauView; relo
       dispatchAct(e);
       const r = reduceLinks(linkMemory.current, e, known.current);
       linkMemory.current = r.memory;
-      if (r.links.length) setLinks((l) => [...l.slice(-7), { seq: (l.at(-1)?.seq ?? 0) + 1, links: r.links }]);
+      if (r.links.length) setLinks((l) => [...l.slice(-7), { seq: (l.at(-1)?.seq ?? 0) + 1, at: Date.now(), links: r.links }]);
       setNow(Date.now());
     });
     const offReconnect = onServerReconnect(() => void hydrate());
@@ -832,16 +832,17 @@ export default function Bureau({ connectors, onOpen, onInbox }: BureauProps): Re
 
   const season = seasonOf(new Date());
   const frozen = paused || reduced;
-  // Scène figée : pas de vol, une mention courte du dernier lien réel à la place.
+  // Scène figée (même en plein vol) : pas de vol, une mention courte du dernier lien réel encore récent.
   const [mention, setMention] = useState<string[]>([]);
   const lastLinks = links.at(-1);
   useEffect(() => {
-    if (!lastLinks || !frozen) { setMention([]); return; }
+    const left = lastLinks ? lastLinks.at + MENTION_MS - Date.now() : 0;
+    if (!lastLinks || !frozen || left <= 0) { setMention([]); return; }
     const name = (id: string): string | null => (id === YOU ? "Vous" : view.agents.find((a) => a.connectorId === id)?.name ?? null);
     setMention(mentions(lastLinks.links, name).slice(0, 3));
-    const t = setTimeout(() => setMention([]), MENTION_MS);
+    const t = setTimeout(() => setMention([]), left);
     return () => clearTimeout(t);
-  }, [lastLinks?.seq]);
+  }, [lastLinks?.seq, frozen]);
   // Tant que vous n'avez rien choisi, le détail ouvert est celui de la première IA au travail.
   const busy = view.agents.find((a) => a.status === "working") ?? view.agents.find((a) => a.tasks.length > 0);
   const selected = chosen ? chosen.key : busy ? busy.key : null;
