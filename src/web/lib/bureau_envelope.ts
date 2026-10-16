@@ -11,20 +11,12 @@ export type LinkKind = "relais" | "debat" | "accord" | "livraison";
 
 /** Couleurs de la toile seulement : relais ciel, débat ocre, accord corail, livraison verte. */
 export const ENVELOPE_COLOR: Record<LinkKind, string> = { relais: "#a9d0de", debat: "#d9b266", accord: "#e08476", livraison: "#86b795" };
-const OUTLINE = "#4a3d35";
-const RING = "#f6e7b8";
-
-const ARC_LIFT = 38;
-const SPEED = 230;
-const MIN_DURATION = 0.8;
-const MAX_DURATION = 2;
-const FADE_IN = 0.14;
-const FADE_OUT = 0.22;
-const BURST = 0.34;
+const OUTLINE = "#4a3d35", RING = "#f6e7b8";
+// Pixels de la scène et secondes.
+const ARC_LIFT = 38, SPEED = 230, MIN_DURATION = 0.8, MAX_DURATION = 2, FADE_IN = 0.14, FADE_OUT = 0.22, BURST = 0.34;
 /** Au-delà, une nouvelle enveloppe ne part pas (le lien reste dans la liste et les panneaux). */
 export const MAX_FLYING = 16;
-export const ENVELOPE_W = 14;
-export const ENVELOPE_H = 10;
+export const ENVELOPE_W = 14, ENVELOPE_H = 10;
 
 /** Enveloppe lancée à `born` (ms) ; positions en pixels de la scène. */
 export interface Envelope { sx: number; sy: number; ex: number; ey: number; duration: number; born: number; kind: LinkKind }
@@ -67,9 +59,7 @@ export function envelopePixels(R: (x: number, y: number, w: number, h: number, c
 export function drawEnvelope(ctx: Ctx, f: EnvelopeFrame, stamp: CanvasImageSource): void {
   ctx.globalAlpha = f.alpha;
   if (f.ring === null) {
-    ctx.save();
-    ctx.translate(f.x, f.y);
-    ctx.rotate(f.rot);
+    ctx.save(); ctx.translate(f.x, f.y); ctx.rotate(f.rot);
     ctx.drawImage(stamp, -ENVELOPE_W / 2, -ENVELOPE_H / 2);
     ctx.restore();
   } else {

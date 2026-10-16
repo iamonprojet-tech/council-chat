@@ -282,7 +282,8 @@ export type ServerEvent =
   | { type: "quota.update"; provider: ProviderQuota }
   /** Temps réel (serveur live.ts) : transitions, identifiants et statut seulement ; le client relit l'API. */
   | { type: "agentic.run"; runId: string; status: string }
-  | { type: "workflow.update"; workflowId: string; status: string }
+  /** `agentIds` (bureau v3) : à la création seulement, avant que la relecture ne le connaisse. */
+  | { type: "workflow.update"; workflowId: string; status: string; agentIds?: string[] }
   | { type: "engine.run"; runId: string; status: string }
   | { type: "routine.run"; routineId: string; runId: string; status: string }
   | { type: "to_validate.changed" };

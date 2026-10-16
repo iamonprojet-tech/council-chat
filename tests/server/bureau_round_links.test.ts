@@ -29,9 +29,8 @@ const links = (events: ServerEvent[], round: number): string[] => {
 };
 const play = async (run: typeof runDebate, participants: Connector[], judgeId?: string): Promise<ServerEvent[]> => {
   const events: ServerEvent[] = [];
-  const conv = createConversation("liens", "debate");
-  const ids = participants.map((p) => p.id);
-  await run({ type: "send", conversationId: conv.id, mode: "debate", text: "Faut-il garder le cache ?", participantIds: ids, judgeId }, participants, [], (e) => events.push(e), undefined, undefined, null);
+  const cmd = { type: "send", conversationId: createConversation("liens", "debate").id, mode: "debate", text: "Faut-il garder le cache ?", participantIds: participants.map((p) => p.id), judgeId } as const;
+  await run(cmd, participants, [], (e) => events.push(e), undefined, undefined, null);
   return events;
 };
 

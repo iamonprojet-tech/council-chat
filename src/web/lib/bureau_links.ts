@@ -46,10 +46,11 @@ export function reduceLinks(m: LinkMemory, e: ServerEvent, known: Known): { memo
     case "agentic.run":
     case "engine.run":
     case "workflow.update": {
-      // Émis seulement à un changement de statut ou à une nouvelle confirmation : chaque attente est une demande.
+      // Émis seulement à un changement de statut, d'étape ou de confirmation : chaque attente est une demande.
       const id = e.type === "workflow.update" ? e.workflowId : e.runId;
       const rows: Array<{ id: string; agentIds: string[] }> | null = e.type === "agentic.run" ? known.agentic : e.type === "engine.run" ? known.engine : known.workflows;
-      const agents = rows?.find((r) => r.id === id)?.agentIds ?? [];
+      const carried = e.type === "workflow.update" && Array.isArray(e.agentIds) ? e.agentIds.filter(isStr) : null;
+      const agents = carried ?? rows?.find((r) => r.id === id)?.agentIds ?? [];
       // Une mission livre par sa phase « deliver » ; le run qu'elle pilote, fini, passe à la vérification.
       const driven = e.type === "agentic.run" && (known.engine ?? []).some((r) => r.agenticRunId === id);
       const kind: LinkKind | null = ACCORD[e.type].includes(e.status) ? "accord" : e.status === "done" && e.type !== "engine.run" && !driven ? "livraison" : null;

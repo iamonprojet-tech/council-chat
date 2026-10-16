@@ -46,15 +46,18 @@ const quiet = async (p) => {
   await p.route(/\/api\/conversations\?scope=active/, (r) => json(r, { conversations: [] }));
 };
 const send = (box, e) => box.socket.send(JSON.stringify(e));
+const idle = (page) => page.locator(".v2-otag[data-agent='codex'][data-status='idle']").waitFor();
 const debate = { type: "round.start", round: 2, label: "Round 2 — critiques croisées", totalAgents: 2, links: [{ from: "claude", to: "codex" }, { from: "codex", to: "claude" }] };
 const phase = (p, status, agents) => ({ type: "engine.phase", runId: "mission-1", phase: p, status, agents });
-const created = (id, author, round) => ({ type: "message.created", message: { id, conversation_id: "conv-x", role: "assistant", author_id: author, author_name: author, tier: 1, round, content: "", status: "streaming", meta: {}, thinking: null, created_at: new Date().toISOString() } });
+const created = (id, author) => ({ type: "message.created", message: { id, conversation_id: "conv-x", role: "assistant", author_id: author, author_name: author, tier: 1, round: 1, content: "", status: "streaming", meta: {}, thinking: null, created_at: new Date().toISOString() } });
+/** Claude puis Codex répondent l'un après l'autre dans une discussion : aucun lien explicite. */
+const twoMessages = (box) => { send(box, created("m1", "claude")); send(box, created("m2", "codex")); };
 
 describe("interface v2 — Le bureau, enveloppes", () => {
   it("une enveloppe par lien réel, aucune sinon ; 30 images/s en vol, 0 au repos, ≤ 300 appels", async () => {
     const { ctx, page, errors, box } = await openBureau({ before: quiet });
     try {
-      await page.locator(".v2-otag[data-agent='codex'][data-status='idle']").waitFor();
+      await idle(page);
       await page.waitForTimeout(1_000);
       assert.equal((await during(page, 1_000)).frames, 0, "au repos : aucune image");
       // Tour de débat : deux liens, deux enveloppes.
@@ -74,13 +77,10 @@ describe("interface v2 — Le bureau, enveloppes", () => {
       send(box, phase("deliver", "started", ["codex"]));
       assert.equal((await during(page, 2_500)).envelopes, 1, "livraison : une vers vous");
       // Deux messages successifs sans lien : aucune enveloppe.
-      send(box, created("m1", "claude", 1));
-      send(box, created("m2", "codex", 1));
+      twoMessages(box);
       assert.equal((await during(page, 2_500)).envelopes, 0, "messages successifs : aucune");
       // Demande d'accord, répétée par le serveur : une seule ; l'état n'attend pas le vol.
-      const ask = { type: "cli.state", runId: "chat-1", agent: "kimi", state: "waiting_permission" };
-      send(box, ask);
-      send(box, ask);
+      for (let i = 0; i < 2; i++) send(box, { type: "cli.state", runId: "chat-1", agent: "kimi", state: "waiting_permission" });
       await row(page, "kimi").getByText("attend votre feu vert").waitFor({ timeout: 1_000 });
       assert.equal((await during(page, 2_000)).envelopes, 1, "accord : une seule");
       assert.deepEqual(errors, []);
@@ -92,9 +92,8 @@ describe("interface v2 — Le bureau, enveloppes", () => {
     const { ctx, page, errors, box } = await openBureau({ before: async (p) => { await quiet(p); await p.emulateMedia({ reducedMotion: "reduce" }); } });
     const mention = page.locator(".v2-office-link");
     try {
-      await page.locator(".v2-otag[data-agent='codex'][data-status='idle']").waitFor();
-      send(box, created("m1", "claude", 1));
-      send(box, created("m2", "codex", 1));
+      await idle(page);
+      twoMessages(box);
       await page.waitForTimeout(600);
       assert.equal(await mention.innerText(), "", "messages successifs : rien à mentionner");
       send(box, debate);

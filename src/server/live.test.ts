@@ -63,6 +63,11 @@ test("run agentique : création, changement de statut, pause et reprise", () => 
   assert.deepEqual(got, [{ type: "agentic.run", runId: p.id, status: "aborted" }, CHANGED]);
 });
 
+test("workflow créé en attente d'accord : ses IA voyagent avec l'événement (bureau, avant toute relecture)", () => {
+  const wf = workflows.createWorkflow({ user_id: "bibi", title: "t", goal: "g", dag: [], initial_status: "pending_approval", agent_ids: ["kimi"] });
+  assert.deepEqual(got[0], { type: "workflow.update", workflowId: wf.id, status: "pending_approval", agentIds: ["kimi"] });
+});
+
 test("workflow : proposition, pause, fin, expiration", () => {
   const dag = [{ index: 0, tool_id: "x.y", args: {}, depends_on: [], description: "d", requires_confirm: false }];
   const wf = workflows.createWorkflow({ user_id: "bibi", title: "t", goal: "g", dag, initial_status: "pending_approval" });

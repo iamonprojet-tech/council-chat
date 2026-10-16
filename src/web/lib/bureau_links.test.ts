@@ -59,6 +59,7 @@ test("runs, missions, workflows : accord à chaque demande émise (même statut 
   ]), [[L("gemini", YOU, "accord")], [L("gemini", YOU, "accord")], [L("claude", YOU, "accord"), L("codex", YOU, "accord")], [L("kimi", YOU, "accord")],
     [L("kimi", YOU, "accord")], [L("kimi", YOU, "livraison")], [L("gemini", YOU, "livraison")], [], [], [], []]);
   assert.deepEqual(play([ev("agentic.run", "a-gem", "needs_confirm")], { agentic: null, engine: null, workflows: null }).flat(), [], "relecture pas encore faite");
+  assert.deepEqual(play([{ ...ev("workflow.update", "w-new", "pending_approval"), agentIds: ["claude"] }]).flat(), [L("claude", YOU, "accord")], "workflow tout neuf : IA portées par l'événement");
 });
 
 test("mention (mouvement réduit) : courte, groupée par expéditeur ; une IA inconnue n'est pas nommée", () => {
