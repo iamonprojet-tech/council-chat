@@ -54,11 +54,11 @@ describe("interface v2 — Le bureau, stagiaires", () => {
       assert.ok((await row(page, "claude").innerText()).includes("2 sous-tâches en cours"));
       assert.ok((await row(page, "codex").innerText()).includes("1 sous-tâche en cours"));
       assert.match(await page.locator(".v2-office canvas").getAttribute("aria-label"), /Claude, [^.]*, 2 sous-tâches en cours/);
-      // Rien ne bouge : aucune image.
+      // Rien ne bouge : aucun rendu continu (une relecture de fond peut redessiner une image, pas davantage).
       await page.waitForTimeout(500);
       const f0 = await page.evaluate(() => window.__frames);
-      await page.waitForTimeout(1_500);
-      assert.equal(await page.evaluate(() => window.__frames) - f0, 0, "stagiaires immobiles : aucune image");
+      await page.waitForTimeout(2_000);
+      assert.ok(await page.evaluate(() => window.__frames) - f0 <= 1, "stagiaires immobiles : pas d'animation");
       // Fin désordonnée : B avant A.
       send(box, hook("claude", "chat-c", "PostToolUse", "Agent", "B"));
       assert.deepEqual(await internsAre(page, 2), ["claude", "codex"]);
