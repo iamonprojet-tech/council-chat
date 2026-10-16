@@ -20,7 +20,7 @@ import {
   type AgentView, type BureauView, type Sources, type Task,
 } from "../../lib/bureau_state.ts";
 import { EMPTY_BUREAU_LIVE, actionIcon, actionText, currentAction, latestAction, nextChange, nextStale, reduceBureauLive, shownAction, waitingRuns, type BureauLive, type LiveAction } from "../../lib/bureau_live.ts";
-import { HIDDEN_BUBBLE, bubbleBusy, bubbleText, bubbleTo, clampRect, resolveBubbleOverlaps, stepBubble, type BubbleContent, type Rect } from "../../lib/bureau_bubbles.ts";
+import { HIDDEN_BUBBLE, bubbleBusy, bubbleFloor, bubbleText, bubbleTo, clampRect, resolveBubbleOverlaps, stepBubble, type BubbleContent, type Rect } from "../../lib/bureau_bubbles.ts";
 import { ICONS } from "../../lib/bureau_icons.ts";
 import type { DayTarget } from "../../lib/my_day.ts";
 import type { ConnectorInfo } from "../../lib/types.ts";
@@ -279,7 +279,8 @@ function OfficeScene(props: SceneProps): React.ReactElement {
   const motions = useRef(new Map<LookKey, Motion>());
   const prevPlaces = useRef(new Map<LookKey, { place: Place; spot: Spot }>());
   const cache = useRef<SceneCache | null>(null);
-  const anchors = useRef(new Map<string, { x: number; y: number }>());
+  // `floor` : bas des bulles, au-dessus de l'écran du poste ou de la tête (point de contrôle 1).
+  const anchors = useRef(new Map<string, { x: number; y: number; floor: number }>());
   const latest = useRef(props);
   latest.current = props;
   const onScene = props.view.agents.filter((a) => a.look !== null);
@@ -356,11 +357,11 @@ function OfficeScene(props: SceneProps): React.ReactElement {
     const occupied: number[] = [];
     const screens: SceneConfig["screens"] = [null, null, null, null, null, null];
     const meetSouth: number[] = [];
-    const place = (key: string, x: number, y: number, below: number): void => {
+    const place = (key: string, x: number, y: number, below: number, floor = y): void => {
       const el = tags.current.get(key);
       if (!el) return;
       if (el.tag) Object.assign(el.tag.style, pct(x + 8, y + below));
-      anchors.current.set(key, { x: x + 8, y: y - 1 });
+      anchors.current.set(key, { x: x + 8, y: y - 1, floor: floor - 1 });
     };
     for (const a of p.view.agents) {
       const look = a.look;
@@ -381,7 +382,7 @@ function OfficeScene(props: SceneProps): React.ReactElement {
         chairBack: pose.seated && pose.pose === "back", mug: !pose.walking && s.mug === true, hourglass: !pose.walking && s.hourglass === true,
         selected: p.selected === a.key, dim: a.status === "unknown",
       });
-      place(a.key, pose.x, pose.y, box.below);
+      place(a.key, pose.x, pose.y, box.below, bubbleFloor(s, pose));
     }
     const chef = poseAt({ spot: CHEF_SPOT, path: null, start: 0 }, false, null);
     agents.push({
@@ -404,7 +405,7 @@ function OfficeScene(props: SceneProps): React.ReactElement {
       if (!el || !box || el.hidden) continue;
       const k = SCENE_W / Math.max(1, box.offsetWidth);
       const w = el.offsetWidth * k, h = el.offsetHeight * k;
-      items.push({ el, r: clampRect({ x: at.x - w / 2, y: at.y - h * 1.33, w, h }, SCENE_W, SCENE_H) });
+      items.push({ el, r: clampRect({ x: at.x - w / 2, y: at.floor - h * 1.33, w, h }, SCENE_W, SCENE_H) });
     }
     const lifts = resolveBubbleOverlaps(items.map((i) => i.r));
     items.forEach(({ el, r }, i) => Object.assign(el.style, pct(r.x, r.y - lifts[i])));

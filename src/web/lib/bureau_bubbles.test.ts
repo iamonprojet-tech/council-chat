@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { FADE_IN_S, FADE_OUT_S, HIDDEN_BUBBLE, LINGER_S, THINKING, bubbleBusy, bubbleText, bubbleTo, clampRect, resolveBubbleOverlaps, stepBubble, type Bubble, type BubbleContent, type Rect } from "./bureau_bubbles.ts";
+import { DESKS, deskSpot, still } from "./office_scene.ts";
+import { FADE_IN_S, FADE_OUT_S, HIDDEN_BUBBLE, LINGER_S, THINKING, bubbleBusy, bubbleFloor, bubbleText, bubbleTo, clampRect, resolveBubbleOverlaps, stepBubble, type Bubble, type BubbleContent, type Rect } from "./bureau_bubbles.ts";
 
 const A = { text: "lit rapport.pdf", icon: "lire" as const };
 const B = { text: "aucune tâche suivie", icon: null };
@@ -71,4 +72,13 @@ test("bornage dans la scène ; anti-chevauchement : la plus basse reste, les aut
   const top = Array.from({ length: 4 }, (_, i) => ({ x: 100 + i * 5, y: 3, w: 50, h: 9 }));
   const lifts = resolveBubbleOverlaps(top);
   assert.deepEqual([overlaps(top, lifts), top.every((r, i) => r.y - lifts[i] >= 1)], [0, true]);
+});
+
+test("au poste, la bulle se pose au-dessus de l'écran ; ailleurs, au-dessus de la tête (point de contrôle 1)", () => {
+  for (const key of ["claude", "kimi"] as const) {
+    const s = deskSpot(key);
+    assert.equal(bubbleFloor(s, still(s, true, 0)), DESKS[s.desk as number][1] - 9);
+  }
+  const walking = { x: 100, y: 150, pose: "front", frame: 1, seated: false, walking: true } as const;
+  assert.equal(bubbleFloor(deskSpot("claude"), walking), 150);
 });
