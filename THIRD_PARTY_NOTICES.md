@@ -165,7 +165,8 @@ SOFTWARE.
   - `components/ui/confirm-dialog.tsx`, `action-status.tsx`, `components/confirm-host.tsx` →
     `src/web/components/ui/confirm-dialog.tsx` (ConfirmHost) ; `store/confirm.ts` → `src/web/lib/confirm.ts` ;
   - logique de placement et de durée de `store/notifications.ts` → `src/web/lib/toasts.ts` ;
-  - `components/ui/skeleton.tsx`, `empty-state.tsx`, `error-state.tsx` → `src/web/components/ui/` (mêmes noms).
+  - `components/ui/skeleton.tsx`, `empty-state.tsx`, `error-state.tsx` → `src/web/components/ui/` (mêmes noms) ;
+  - `components/ui/card-stack.tsx` → `src/web/components/ui/card-stack.tsx` (sans le glissé au doigt).
 - Modifications : jetons, tailles et rayons de boby (§5 du système de design v3) ; variantes et tons
   réduits ; icônes lucide à la place des Codicons ; textes en français ; contrôle segmenté en groupe
   radio navigable aux flèches ; pastille d'état à cinq états avec anneau « en cours » ; message
