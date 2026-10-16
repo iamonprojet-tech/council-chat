@@ -5794,3 +5794,8 @@ La nouvelle demande conserve les fichiers localement jusqu'à Entrée. Une seule
 
 ### 2026-10-17 — Audit L34 : retrouver les pièces jointes du bon message
 Les deux rendus du fil relisent les métadonnées persistées par discussion et affichent nom, type et lien au message propriétaire. La consultation exige le couple discussion/fichier et une session ; les réponses tardives d'un ancien fil restent ignorées. Le téléchargement utilise un flux sans suivi de lien symbolique, forcé en pièce jointe. Parcours laboratoire : deux messages, rechargement, retour, refus d'un identifiant d'une autre discussion ; fournisseur local simulé uniquement.
+## Session 17-octobre : catalogue sans collecte inutile (audit L01)
+
+- Les 17 services sans adaptateur refusent l'installation avant stockage ; le catalogue ne propose plus leur champ de clé. Les transports stdio et les MCP désactivés restent fermés et leur indisponibilité est visible avant le formulaire. Une ancienne clé ne réactive pas ces fiches et reste intacte.
+- Slack, Telegram et Pennylane ouvrent les réglages existants ; GitHub, Tavily et Perplexity indiquent leur administration serveur ; Supabase reste non raccordé. La route d'installation des natifs refuse désormais le faux succès sans action.
+- Vérification sur bases jetables, sans compte fournisseur : tests de refus et de conservation, parcours navigateur et captures avant/après clair/sombre au bureau et au téléphone. Aucun déploiement ni activation fournisseur dans ce lot.

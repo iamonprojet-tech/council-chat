@@ -1874,7 +1874,7 @@ export function App(): React.ReactElement {
       activeNav === "chats" ? null
       : activeNav === "projects" ? <Suspense fallback={<LazyFallback />}><ProjectDashboard onArchiveStateChanged={onProjectArchiveStateChanged} /></Suspense>
       : activeNav === "memory" ? <Suspense fallback={<LazyFallback />}><MemoryPage /></Suspense>
-      : activeNav === "marketplace" ? <Suspense fallback={<LazyFallback />}><ConnectorsMarketplace /></Suspense>
+      : activeNav === "marketplace" ? <Suspense fallback={<LazyFallback />}><ConnectorsMarketplace onOpenConnectors={() => setActiveNav("connectors")} /></Suspense>
       : activeNav === "connectors" ? <Suspense fallback={<LazyFallback />}><ConnectorsAdmin /></Suspense>
       : activeNav === "classroom" ? <Suspense fallback={<LazyFallback />}><ClassroomPanel /></Suspense>
       : activeNav === "editor" ? (
@@ -2248,7 +2248,7 @@ export function App(): React.ReactElement {
           ) : activeNav === "projects" ? (
             <Suspense fallback={<LazyFallback />}><ProjectDashboard onArchiveStateChanged={onProjectArchiveStateChanged} /></Suspense>
           ) : activeNav === "marketplace" ? (
-            <Suspense fallback={<LazyFallback />}><ConnectorsMarketplace /></Suspense>
+            <Suspense fallback={<LazyFallback />}><ConnectorsMarketplace onOpenConnectors={() => setActiveNav("connectors")} /></Suspense>
           ) : activeNav === "connectors" ? (
             <Suspense fallback={<LazyFallback />}><ConnectorsAdmin /></Suspense>
           ) : (
