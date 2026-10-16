@@ -224,6 +224,29 @@ export function registerConversationFileRoutes(app: FastifyInstance): void {
       return { ok: true, files: rows.map(publicFile) };
     });
 
+    scope.get("/api/conversations/:id/files/:fileId", async (req, reply) => {
+      const { id, fileId } = req.params as { id: string; fileId: string };
+      const row = db.prepare("SELECT * FROM conversation_files WHERE conversation_id = ? AND id = ?").get(id, fileId) as FileRow | undefined;
+      if (!row) return fail(reply, 404, "FILE_NOT_FOUND", "Fichier introuvable");
+      let file: Awaited<ReturnType<typeof open>> | undefined;
+      try {
+        file = await open(join(conversationDir(id), row.storage_name), constants.O_RDONLY | constants.O_NOFOLLOW);
+        const stat = await file.stat();
+        if (!stat.isFile() || stat.size !== row.size) {
+          await file.close();
+          return fail(reply, 404, "FILE_NOT_FOUND", "Fichier indisponible");
+        }
+        return reply.type("application/octet-stream")
+          .header("content-disposition", `attachment; filename*=UTF-8''${encodeURIComponent(row.original_name).replace(/['()*]/g, (c) => `%${c.charCodeAt(0).toString(16).toUpperCase()}`)}`)
+          .header("x-content-type-options", "nosniff")
+          .header("cache-control", "private, no-store")
+          .send(file.createReadStream());
+      } catch {
+        await file?.close().catch(() => undefined);
+        return fail(reply, 404, "FILE_NOT_FOUND", "Fichier indisponible");
+      }
+    });
+
     // Retrait d'une puce avant l'envoi : seul un fichier encore en attente se retire.
     scope.delete("/api/conversations/:id/files/:fileId", async (req, reply) => {
       const { id, fileId } = req.params as { id: string; fileId: string };

@@ -5781,3 +5781,6 @@ Bibi répond oui aux 11 questions de la spec 020 « IA embarquée » (llama.cpp 
 
 ### 2026-10-17 — Audit L33 : document dès la première demande
 La nouvelle demande conserve les fichiers localement jusqu'à Entrée. Une seule discussion est alors créée ; les fichiers sont déposés via l'API existante avant le premier message. Création ou dépôt refusé : texte et fichiers restants restent disponibles, les dépôts réussis ne sont pas répétés. Vérification sur serveur de laboratoire neuf, fournisseur local simulé qui extrait le montant reçu dans le prompt ; aucune connexion ni dépense fournisseur réel.
+
+### 2026-10-17 — Audit L34 : retrouver les pièces jointes du bon message
+Les deux rendus du fil relisent les métadonnées persistées par discussion et affichent nom, type et lien au message propriétaire. La consultation exige le couple discussion/fichier et une session ; les réponses tardives d'un ancien fil restent ignorées. Le téléchargement utilise un flux sans suivi de lien symbolique, forcé en pièce jointe. Parcours laboratoire : deux messages, rechargement, retour, refus d'un identifiant d'une autre discussion ; fournisseur local simulé uniquement.
