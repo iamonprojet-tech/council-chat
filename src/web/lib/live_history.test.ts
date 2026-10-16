@@ -42,3 +42,14 @@ test("groupByStatus : en cours puis non lues en tête, comptées ; le reste dans
     ["Aujourd’hui", ["b"]],
   ]);
 });
+
+test("trackTurns : une mission du moteur Projet finit avec son message, sans fin de tour", () => {
+  const engine: ServerEvent = { ...created("p", "assistant", "streaming") } as ServerEvent;
+  if (engine.type === "message.created") engine.message.author_id = "engine";
+  let h = trackTurns(EMPTY_HISTORY, engine, null);
+  assert.deepEqual([...h.running], ["p"]);
+  h = trackTurns(h, { type: "message.done", messageId: "m-p-assistant", status: "done" }, null);
+  assert.equal(h.running.size, 0);
+  assert.deepEqual([...h.unseen], ["p"]);
+  assert.equal(trackTurns(h, { type: "message.done", messageId: "autre", status: "done" }, null), h);
+});

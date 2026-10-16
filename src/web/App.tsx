@@ -793,8 +793,10 @@ export function App(): React.ReactElement {
     // « Vue » seulement si le fil est à l'écran ; une discussion encore inconnue de la liste la fait relire.
     setLiveHistory((h) => trackTurns(h, e, activeNavRef.current === "chats" ? conversationIdRef.current : null));
     if (uiV3 && e.type === "message.created" && !conversations.some((c) => c.id === e.message.conversation_id) && !listedFor.current.has(e.message.conversation_id)) {
-      listedFor.current.add(e.message.conversation_id);
-      void reloadConversations();
+      // Relecture en vol notée ; finie (même en échec), un prochain message de cette discussion peut la relancer.
+      const unknown = e.message.conversation_id;
+      listedFor.current.add(unknown);
+      void reloadConversations().finally(() => listedFor.current.delete(unknown));
     }
     if (e.type === "message.created") {
       // Seuls les messages de la discussion affichée entrent dans le fil : le serveur diffuse ceux de toutes.
