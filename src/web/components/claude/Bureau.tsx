@@ -182,7 +182,8 @@ function useBureauData(connectorList: ConnectorInfo[], chosen: string | null): {
       // Une lecture qui échoue garde la dernière valeur connue de sa source.
       setSnap((s) => ({
         ...s, agentic: runs ?? s.agentic, engine: engine ?? s.engine,
-        workflows: workflows ?? s.workflows, day: day ?? s.day, convProjects: convProjects ?? s.convProjects,
+        // Rattachements gardés : une conversation archivée pendant une réponse reste dans son projet.
+        workflows: workflows ?? s.workflows, day: day ?? s.day, convProjects: convProjects ? { ...s.convProjects, ...convProjects } : s.convProjects,
       }));
       if (projectList) setProjects(projectList);
       if (runs && engine && workflows && day) setPolledAt(asked);
@@ -691,7 +692,7 @@ function Roster(props: RosterProps): React.ReactElement {
           <b>{nothing ? `Rien en cours dans ${label}.` : `Vue du projet ${label}.`}</b>{" "}
           {nothing ? "Toutes les IA y sont au repos." : "Les IA sans travail de ce projet y sont au repos."}{" "}
           {waiting === 0 ? "Personne ne vous y attend" : `${waiting} vous y attend${waiting > 1 ? "ent" : ""}`}
-          {elsewhere > 0 && ` ; ${elsewhere} IA vous attend${elsewhere > 1 ? "ent" : ""} hors de ce projet`}.{" "}
+          {elsewhere > 0 && ` ; ${elsewhere} vous attend${elsewhere > 1 ? "ent" : ""} hors de ce projet`}.{" "}
           <button type="button" className="v2-link" onClick={props.onAllProjects}>Voir tous les projets</button>
         </p>
       )}
@@ -710,7 +711,8 @@ function Roster(props: RosterProps): React.ReactElement {
               <span className="v2-rrow__av"><Face look={a.look} connectorId={a.connectorId} /></span>
               <span className="v2-rrow__txt">
                 <b>{a.name}<span>{PLACE_LABEL[a.place]}{props.projectNames && projectsOf(a).length > 0 && ` · ${projectsOf(a).map((id) => projectName(props.projectNames as ReadonlyMap<string, string>, id)).join(", ")}`}</span></b>
-                <span className="v2-rrow__line">{a.line}</span>
+                {/* La ligne relue (« Aucune tâche suivie… », pause, attente reprise) ne contredit pas l'action en cours (point de contrôle 1). */}
+                {!superseded(a, props.actions.get(a.key)) && <span className="v2-rrow__line">{a.line}</span>}
                 {props.actions.has(a.key) && <span className="v2-rrow__now">{rosterAction(props.actions.get(a.key) as LiveAction)}</span>}
                 {props.subtasks.has(a.key) && <span className="v2-rrow__now">{subtasksText(props.subtasks.get(a.key) as number)}</span>}
               </span>
