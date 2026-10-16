@@ -15,8 +15,7 @@ const play = (events: unknown[], known = KNOWN): Link[][] => {
   return events.map((e) => { const r = reduceLinks(memory, e as ServerEvent, known); memory = r.memory; return r.links; });
 };
 const msg = (id: string, author: string, round: number) => ({ type: "message.created", message: { id, conversation_id: "c", role: "assistant", author_id: author, author_name: author, tier: 1, round, content: "", status: "streaming", meta: {}, thinking: null, created_at: "" } });
-const phase = (p: string, status: string, agents?: string[]) => ({ type: "engine.phase", runId: "e1", phase: p, status, ...(agents ? { agents } : {}) });
-const L = (from: string, to: string, kind: Link["kind"]): Link => ({ from, to, kind });
+const phase = (p: string, status: string, agents?: string[]) => ({ type: "engine.phase", runId: "e1", phase: p, status, ...(agents ? { agents } : {}) }), L = (from: string, to: string, kind: Link["kind"]): Link => ({ from, to, kind });
 
 test("deux messages successifs sans lien explicite : aucune enveloppe", () => {
   assert.deepEqual(play([msg("m1", "claude", 1), msg("m2", "codex", 1), msg("m3", "kimi", 2), { type: "message.done", messageId: "m1", status: "done" }]).flat(), []);
@@ -60,6 +59,7 @@ test("runs, missions, workflows : accord à chaque demande émise (même statut 
     [L("kimi", YOU, "accord")], [L("kimi", YOU, "livraison")], [L("gemini", YOU, "livraison")], [], [], [], []]);
   assert.deepEqual(play([ev("agentic.run", "a-gem", "needs_confirm")], { agentic: null, engine: null, workflows: null }).flat(), [], "relecture pas encore faite");
   assert.deepEqual(play([{ ...ev("workflow.update", "w-new", "pending_approval"), agentIds: ["claude"] }]).flat(), [L("claude", YOU, "accord")], "workflow tout neuf : IA portées par l'événement");
+  assert.deepEqual(play([{ ...ev("workflow.update", "w-vite", "planned"), agentIds: ["kimi"] }, ev("workflow.update", "w-vite", "done")]).flat(), [L("kimi", YOU, "livraison")], "fini avant toute relecture");
 });
 
 test("mention (mouvement réduit) : courte, groupée par expéditeur ; une IA inconnue n'est pas nommée", () => {
