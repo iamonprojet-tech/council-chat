@@ -19,8 +19,9 @@ import {
   resolveRoute,
   streamOpenAICompatible,
 } from "./openrouter_base.ts";
+import { storedApiKey } from "./stored_keys.ts";
 
-const DIRECT_KEY = process.env.DEEPSEEK_API_KEY || "";
+const directKey = (): string => process.env.DEEPSEEK_API_KEY || storedApiKey("deepseek_api");
 const DIRECT_BASE = "https://api.deepseek.com/v1";
 export const DEFAULT_DEEPSEEK_DIRECT_MODEL = "deepseek-v4-pro";
 const DIRECT_MODEL = DEFAULT_DEEPSEEK_DIRECT_MODEL;
@@ -76,7 +77,7 @@ export class DeepSeekApiConnector implements Connector {
     };
 
     const route = resolveRoute({
-      directKey: DIRECT_KEY,
+      directKey: directKey(),
       directBaseUrl: DIRECT_BASE,
       directModel: DIRECT_MODEL,
       openRouterModel: OR_MODEL,
@@ -106,7 +107,7 @@ export class DeepSeekApiConnector implements Connector {
   }
 
   async healthCheck(): Promise<HealthStatus> {
-    if (DIRECT_KEY) {
+    if (directKey()) {
       return { ok: true, detail: "DeepSeek API (clé directe) prête." };
     }
     if (openRouterKey()) {
@@ -115,7 +116,7 @@ export class DeepSeekApiConnector implements Connector {
     return {
       ok: false,
       detail: "DeepSeek: ni DEEPSEEK_API_KEY ni OPENROUTER_API_KEY (mock).",
-      reason: "DeepSeek n'est pas connecté : aucune clé API sur le serveur. Ajoutez DEEPSEEK_API_KEY (ou OPENROUTER_API_KEY) côté serveur, puis cliquez sur « Tester ».",
+      reason: "DeepSeek n'est pas connecté : aucune clé API. Collez-en une dans Réglages, « Ajouter une IA » (ou définissez DEEPSEEK_API_KEY côté serveur), puis cliquez sur « Tester ».",
     };
   }
 }

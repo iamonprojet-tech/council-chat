@@ -15,6 +15,7 @@ import { Input } from "../ui/input.tsx";
 import { Popover, PopoverContent, PopoverTrigger } from "../ui/popover.tsx";
 import { cn } from "../../lib/cn.ts";
 import { ModelChoices } from "./ModelChoices.tsx";
+import { useUIStore } from "../../store/uiStore.ts";
 
 const TEAMS_KEY = "boby.teams";
 const readTeams = (): Team[] => { try { return parseTeams(localStorage.getItem(TEAMS_KEY)); } catch { return []; } };
@@ -129,6 +130,7 @@ export function AiPicker(p: AiPickerProps): ReactElement {
           {naming === null ? (
             <>
               <Button variant="quiet" size="sm" disabled={p.selected.length === 0} onClick={() => setNaming("")}>Enregistrer cette équipe</Button>
+              <Button variant="quiet" size="sm" onClick={() => { p.onOpenChange(false); useUIStore.getState().setAddAiOpen(true); }}>Ajouter une IA</Button>
               <Button variant="quiet" size="sm" className="ml-auto" onClick={p.onSettings}>Mode et réglages</Button>
             </>
           ) : (

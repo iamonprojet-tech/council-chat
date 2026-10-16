@@ -6,6 +6,9 @@ import { AILogo } from "../../components/AILogo.tsx";
 import { errorMessage } from "../../lib/api_error.ts";
 import { CONNECTOR_PROVIDER } from "../../lib/connector_providers.ts";
 import { connectorStatus } from "../../lib/connector_status.ts";
+import { AddAiDialog } from "../../components/AddAiDialog.tsx";
+import { Button } from "../../components/ui/button.tsx";
+import { useUIStore } from "../../store/uiStore.ts";
 
 const modelLabelOf = (options: { id: string; label: string }[], id: string): string => options.find((o) => o.id === id)?.label ?? id;
 
@@ -25,6 +28,8 @@ export function Council(props: Props): React.ReactElement {
   const [testingAll, setTestingAll] = useState(false);
   const [testSummary, setTestSummary] = useState<string | null>(null);
   const [testing, setTesting] = useState<string | null>(null);
+  const addAiOpen = useUIStore((s) => s.addAiOpen);
+  const setAddAiOpen = useUIStore((s) => s.setAddAiOpen);
 
   // Connecteurs réellement rendus (filtrés sur les providers connus).
   const members = props.connectors.filter((c) => PROVIDER[c.id] !== undefined);
@@ -67,6 +72,8 @@ export function Council(props: Props): React.ReactElement {
             Configurez et testez en temps réel l'ensemble du pool de modèles disponibles.
           </p>
         </div>
+        <div className="flex items-center gap-2">
+        <Button variant="primary" size="sm" onClick={() => setAddAiOpen(true)}>Ajouter une IA</Button>
         <button
           onClick={handleTestAll}
           disabled={testingAll}
@@ -80,7 +87,9 @@ export function Council(props: Props): React.ReactElement {
           )}
           Tester tous les connecteurs
         </button>
+        </div>
       </div>
+      <AddAiDialog open={addAiOpen} onOpenChange={setAddAiOpen} connectors={props.connectors} onTestOne={props.onTestOne} />
       {testSummary && <div className="note" role="status" aria-live="polite">Résultat du test : {testSummary}</div>}
 
       <div className="grid grid-cols-1 md:grid-cols-2 gap-4">

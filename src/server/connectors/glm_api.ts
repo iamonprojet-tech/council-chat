@@ -17,8 +17,9 @@ import {
   resolveRoute,
   streamOpenAICompatible,
 } from "./openrouter_base.ts";
+import { storedApiKey } from "./stored_keys.ts";
 
-const DIRECT_KEY = process.env.GLM_API_KEY || process.env.ZAI_API_KEY || "";
+const directKey = (): string => process.env.GLM_API_KEY || process.env.ZAI_API_KEY || storedApiKey("glm_api");
 const DIRECT_BASE = "https://api.z.ai/api/paas/v4";
 export const DEFAULT_GLM_DIRECT_MODEL = "glm-5.1";
 const DIRECT_MODEL = DEFAULT_GLM_DIRECT_MODEL;
@@ -74,7 +75,7 @@ export class GlmApiConnector implements Connector {
     };
 
     const route = resolveRoute({
-      directKey: DIRECT_KEY,
+      directKey: directKey(),
       directBaseUrl: DIRECT_BASE,
       directModel: DIRECT_MODEL,
       openRouterModel: OR_MODEL,
@@ -104,7 +105,7 @@ export class GlmApiConnector implements Connector {
   }
 
   async healthCheck(): Promise<HealthStatus> {
-    if (DIRECT_KEY) {
+    if (directKey()) {
       return { ok: true, detail: "GLM API (Z.ai clé directe) prêt." };
     }
     if (openRouterKey()) {
@@ -113,7 +114,7 @@ export class GlmApiConnector implements Connector {
     return {
       ok: false,
       detail: "GLM: ni GLM_API_KEY ni OPENROUTER_API_KEY (mock).",
-      reason: "GLM n'est pas connecté : aucune clé API sur le serveur. Ajoutez GLM_API_KEY (ou OPENROUTER_API_KEY) côté serveur, puis cliquez sur « Tester ».",
+      reason: "GLM n'est pas connecté : aucune clé API. Collez-en une dans Réglages, « Ajouter une IA » (ou définissez GLM_API_KEY côté serveur), puis cliquez sur « Tester ».",
     };
   }
 }
