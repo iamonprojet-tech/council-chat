@@ -36,8 +36,7 @@ export function stopLine(line: string, status: number, body: unknown, at: Date):
   return `${line} · arrêt refusé${typeof b?.error === "string" ? ` : ${b.error}` : ""}`;
 }
 
-/** Durée pendant laquelle « Annuler » reste offert (SYSTEME v3 §1.2). */
-export const UNDO_MS = 5_000;
+export const UNDO_MS = 5_000; // « Annuler » offert 5 s (SYSTEME v3 §1.2)
 
 export type CardKey = { kind: "primary" } | { kind: "option"; index: number } | null;
 /** `Entrée` : action principale, hors bouton, lien et champ (où il faut `⌘`/`Ctrl`) ; `1` `2` `3` : réponse proposée, hors saisie. */
