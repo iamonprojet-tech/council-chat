@@ -110,6 +110,7 @@ export function ThreadV2({ connectors = [], messages, onFork, onRelaunch, relaun
     });
     box.addEventListener("scroll", onScroll);
     grow.observe(ref.current!);
+    grow.observe(box); // Le composer grandit pendant la saisie et réduit la fenêtre du fil.
     return () => {
       box.removeEventListener("scroll", onScroll);
       grow.disconnect();

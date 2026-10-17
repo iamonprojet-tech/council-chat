@@ -1,0 +1,85 @@
+import { strict as assert } from "node:assert";
+import { DatabaseSync } from "node:sqlite";
+import { after, before, it } from "node:test";
+import { startHarness } from "./harness.mjs";
+
+let harness;
+before(async () => {
+  harness = await startHarness({ port: 8997, fixtureConnector: true });
+  const db = new DatabaseSync(harness.dbPath);
+  try {
+    for (const width of [1440, 390]) for (const count of [12, 80]) {
+      const cid = `saisie-${count}-${width}`;
+      db.prepare("INSERT INTO conversations(id,title,mode,created_at,updated_at) VALUES(?,?,?,?,?)")
+        .run(cid, `Devis atelier ${count} ${width}`, "direct", new Date().toISOString(), new Date().toISOString());
+      const insert = db.prepare("INSERT INTO messages(id,conversation_id,role,author_id,author_name,tier,round,content,status,meta,created_at) VALUES(?,?,?,?,?,?,?,?,?,?,?)");
+      for (let i = 0; i < count; i++) {
+        insert.run(`${cid}-${i}`, cid, i % 2 ? "assistant" : "user", i % 2 ? "claude" : "user", i % 2 ? "Claude" : "Vous", 1, 0,
+          i % 2 ? `Réponse ${i}.\n\n${"Préparation du chantier et détail des fournitures.\n\n".repeat(8)}` : `Demande ${i}`, "done", "{}", new Date(Date.now() - (count - i) * 1000).toISOString());
+      }
+    }
+  } finally { db.close(); }
+}, { timeout: 120_000 });
+after(async () => { if (harness) await harness.close(); });
+
+for (const width of [1440, 390]) for (const count of [12, 80]) {
+  it(`saisie : position conservée, ${count} messages, ${width}px`, async () => {
+    const { ctx, page } = await harness.newPage({ width, height: 900 });
+    try {
+      await page.evaluate(async () => {
+        for (const key of ["ui.v2.enabled", "ui.v3.enabled"]) await fetch("/api/settings/features", {
+          method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ key, value: true }),
+        });
+      });
+      await page.reload({ waitUntil: "networkidle" });
+      const menu = page.getByRole("button", { name: "Ouvrir le menu" });
+      if (width === 390) await menu.click();
+      await page.locator(".bclaude__side").getByText(`Devis atelier ${count} ${width}`, { exact: true }).click();
+      const box = page.locator(".bclaude__scroll");
+      const input = page.locator(".bclaude__dock textarea").first();
+      await page.locator(".v2-thread").waitFor();
+      await input.focus();
+      for (const position of ["bas", "lecture", "streaming-bas", "streaming-lecture"]) {
+        await input.fill("");
+        if (position.startsWith("streaming")) {
+          await input.fill(`E2E_SCROLL_PROBE devis ${position}`);
+          await page.getByRole("button", { name: "Envoyer", exact: true }).click();
+          await page.getByText(`E2E_SCROLL_PROBE devis ${position}`, { exact: true }).waitFor();
+          await page.locator(".v2-turn").last().getByText("Avancement du devis 0.", { exact: true }).waitFor();
+          await input.focus();
+        }
+        await page.waitForTimeout(300); // Laisser finir le redimensionnement du brouillon vidé.
+        await box.evaluate((el, p) => { el.scrollTop = p.endsWith("bas") ? el.scrollHeight : Math.max(200, el.scrollHeight - el.clientHeight - 600); }, position);
+        await page.waitForTimeout(500);
+        const initial = await box.evaluate(el => el.scrollTop);
+        if (!position.endsWith("bas")) assert.ok(await box.evaluate(el => el.scrollHeight - el.clientHeight - el.scrollTop > 160), `${position} : lecture hors de la zone de suivi automatique`);
+        assert.ok(initial > 200, "historique effectivement défilé");
+        for (const char of "Merci de modifier le prix du devis et l’adresse du chantier. ".repeat(2)) {
+          const before = await input.inputValue();
+          await page.keyboard.type(char);
+          await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+          assert.equal(await input.inputValue(), before + char);
+          // Le virtualiseur mesure les chunks après le rendu ; attendre son recalage, borné à 500 ms.
+          if (position.endsWith("bas")) await page.waitForFunction(() => {
+            const el = document.querySelector(".bclaude__scroll");
+            return el && el.scrollHeight - el.clientHeight - el.scrollTop < 3;
+          }, null, { timeout: 500 });
+          else {
+            const current = await box.evaluate(el => el.scrollTop);
+            assert.ok(Math.abs(current - initial) < 3,
+              `${position}, caractère ${JSON.stringify(char)} : avant=${initial}, après=${current}`);
+          }
+        }
+        if (position.startsWith("streaming")) {
+          assert.ok(await page.getByRole("button", { name: "Arrêter", exact: true }).isVisible(), "réponse encore en streaming après la saisie");
+          await page.getByRole("button", { name: "Arrêter", exact: true }).click();
+          await page.getByRole("button", { name: "Envoyer", exact: true }).waitFor();
+        }
+      }
+    } catch (error) {
+      process.stderr.write(`${String(error)}\n`);
+      if (process.env.BOBY_SCROLL_EVIDENCE) await page.screenshot({ path: `${process.env.BOBY_SCROLL_EVIDENCE}/defilement-${count}-${width}.png` });
+      throw error;
+    } finally { await ctx.close(); }
+  });
+}
