@@ -32,7 +32,8 @@ import { parseSpent, tipRows } from "../../lib/bureau_tip.ts";
 import type { DayTarget } from "../../lib/my_day.ts";
 import type { ConnectorInfo, ServerEvent } from "../../lib/types.ts";
 import { useDrawerFocus } from "../../lib/useDrawerFocus.ts";
-import { formatUsd } from "../../lib/shell_v2.ts";
+import { Money } from "../Money.tsx";
+import { useMoney } from "../../lib/useMoney.tsx";
 
 const REFRESH_MS = 30_000;
 const BUREAU_GAP_MS = 8_000;
@@ -814,6 +815,7 @@ interface TaskBlockProps {
 }
 
 function TaskBlock({ task, projectNames, onOpen, onCancelled }: TaskBlockProps): React.ReactElement {
+  const money = useMoney();
   const [confirm, setConfirm] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const stop = async (): Promise<void> => {
@@ -837,7 +839,7 @@ function TaskBlock({ task, projectNames, onOpen, onCancelled }: TaskBlockProps):
         <span>{task.status.charAt(0).toUpperCase() + task.status.slice(1)}</span>
         {projectNames && task.projects?.length ? <span>{task.projects.length > 1 ? "Projets" : "Projet"} {task.projects.map((id) => projectName(projectNames, id)).join(", ")}</span> : null}
         {task.detail && <span>{task.detail}</span>}
-        {task.costUsd !== null && <span>Coût de la tâche <b className="num">{formatUsd(task.costUsd)}</b>{task.costEstimated && " (estimé)"}</span>}
+        {task.costUsd !== null && <span>Coût de la tâche <b className="num"><Money amount={task.costUsd} /></b>{task.costEstimated && !money.show(task.costUsd).estimate && " (estimé)"}</span>}
       </div>
       <div className="v2-focus__btns">
         {task.target && <button type="button" className="v2-btn" onClick={() => onOpen(task.target as DayTarget)}><ExternalLink aria-hidden="true" />Ouvrir le travail</button>}

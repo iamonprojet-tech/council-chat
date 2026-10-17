@@ -33,7 +33,6 @@ import type { RoundProgress } from "../../lib/discuter_v2.ts";
 import { Composer, type ComposerSendBinding } from "../Composer.tsx";
 import { isConnectorSelectable, selectableConnectorIds } from "../../lib/connector_selection.ts";
 import { Money } from "../Money.tsx";
-import { formatEstimatedUsd } from "../../lib/pricing.ts";
 import { systemHealth } from "../../lib/system_health.ts";
 
 
@@ -670,7 +669,7 @@ export function ClaudeShell(props: ClaudeShellProps): React.ReactElement {
             </div>
             <div className="bclaude__stat">
               <div className="bclaude__stat-k">session</div>
-              <div className="bclaude__stat-v">{formatEstimatedUsd(props.sessionCost)}</div>
+              <div className="bclaude__stat-v"><Money amount={props.sessionCost} estimated /></div>
             </div>
             <AutonomyHaltButton />
             <button className="bclaude__icon-btn" onClick={() => setSysOpen((v) => !v)} title="Panneau système" aria-label={sysOpen ? "Masquer le panneau système" : "Afficher le panneau système"} aria-pressed={sysOpen}>
@@ -801,7 +800,7 @@ export function ClaudeShell(props: ClaudeShellProps): React.ReactElement {
               <span className="serif" style={{ fontSize: 15 }} title={props.usageError ?? undefined}>
                 {props.historicalCosts === null
                   ? props.usageError ? "Indisponible" : "Chargement…"
-                  : formatEstimatedUsd(usageCosts.reduce((a, b) => a + b, 0))}
+                  : <Money amount={usageCosts.reduce((a, b) => a + b, 0)} estimated />}
               </span>
             </div>
             <div className="bclaude__bars">
@@ -819,7 +818,7 @@ export function ClaudeShell(props: ClaudeShellProps): React.ReactElement {
               onClick={props.onSetBudget}
               aria-label="Modifier le budget quotidien"
             >
-              <span>Budget quotidien</span>
+              <span>Budget quotidien (USD)</span>
               <strong>${props.dailyBudget.toFixed(2)}</strong>
             </button>
           </div>
