@@ -97,3 +97,31 @@ test("L08 : planning lisible, aperçu obligatoire, livraison explicite et arrêt
     assert.equal(await page.evaluate(() => document.documentElement.scrollWidth > innerWidth), false);
   } finally { await ctx.close(); }
 });
+test("L08 : une coupure réseau de l'aperçu reste visible et permet de réessayer", async t => {
+  for (const resume of [false, true]) await t.test(resume ? "reprise" : "création", async () => {
+    const { ctx, page } = await harness.newPage();
+    try {
+      const errors = [];
+      page.on("pageerror", error => errors.push(error.message));
+      if (resume) await page.evaluate(async () => fetch("/api/routines", {
+        method: "POST", headers: { "content-type": "application/json" },
+        body: JSON.stringify({ name: "Reprise réseau", cron: "0 8 * * 1", enabled: false,
+          action: { kind: "notify", text: "Test" }, deliver: { telegram: false, push: false } }),
+      }));
+      await page.getByRole("button", { name: "Travaux", exact: true }).click();
+      await page.getByRole("button", { name: "Routines", exact: true }).click();
+      const panel = page.getByLabel("Routines planifiées");
+      const row = panel.locator(".wf-banner").filter({ has: page.getByText("Reprise réseau", { exact: true }) });
+      const action = resume ? row.getByRole("button", { name: "Reprendre", exact: true }) : panel.getByRole("button", { name: "Aperçu", exact: true });
+      await page.route("**/api/routines/preview", route => route.abort("failed"));
+      await action.click();
+      await panel.getByText("Aperçu indisponible : vérifiez la connexion.", { exact: true }).waitFor({ timeout: 2000 });
+      assert.equal(await panel.getByRole("button", { name: "Créer", exact: true }).isDisabled(), true);
+      assert.equal(await panel.getByRole("button", { name: "Confirmer la reprise", exact: true }).count(), 0);
+      assert.deepEqual(errors, []);
+      await page.unroute("**/api/routines/preview");
+      await action.click();
+      await panel.getByText(resume ? /Reprise — Europe\/Paris/ : /Prochains passages — Europe\/Paris/).waitFor();
+    } finally { await ctx.close(); }
+  });
+});

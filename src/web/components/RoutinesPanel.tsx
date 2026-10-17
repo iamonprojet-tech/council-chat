@@ -89,18 +89,24 @@ export function RoutinesPanel({ onClose }: { onClose: () => void }): React.React
       }
       setErr(null);
       setPreview({ cron, next: r.next });
+    } catch {
+      if (request === previewRequest.current) setErr("Aperçu indisponible : vérifiez la connexion.");
     } finally { if (request === previewRequest.current) setPreviewBusy(false); }
   }, [cron]);
 
   const previewResume = async (r: Routine) => {
     setResumePreview(null);
-    const result = await api.routines.preview(r.cron, r.tz);
-    if (!result.ok || result.next.length === 0) {
-      setErr(result.ok ? "Aucune date prévue." : result.error);
-      return;
+    try {
+      const result = await api.routines.preview(r.cron, r.tz);
+      if (!result.ok || result.next.length === 0) {
+        setErr(result.ok ? "Aucune date prévue." : result.error);
+        return;
+      }
+      setErr(null);
+      setResumePreview({ id: r.id, next: result.next });
+    } catch {
+      setErr("Aperçu indisponible : vérifiez la connexion.");
     }
-    setErr(null);
-    setResumePreview({ id: r.id, next: result.next });
   };
 
   const create = useCallback(async () => {
