@@ -294,6 +294,7 @@ describe("lot2d isolé", () => {
     });
     try {
       await page.getByRole("button", { name: "Réglages", exact: true }).first().click();
+      await page.getByRole("navigation", { name: "Sections des réglages" }).getByRole("button", { name: "Avancé", exact: true }).click();
       const serverBox = page.locator("input[type=checkbox]").first();
       await serverBox.waitFor({ timeout: 10_000 });
       await serverBox.click();

@@ -9,7 +9,8 @@ it('clean editor logout clears authentication without an unsaved-changes dialog'
  try{
   await page.getByRole('button',{name:'Réglages',exact:true}).click();
   const response=page.waitForResponse(r=>r.request().method()==='POST'&&r.url().endsWith('/api/auth/logout'));
-  await page.getByRole('button',{name:'Se déconnecter',exact:true}).click();
+  await page.getByRole("navigation", { name: "Sections des réglages" }).getByRole("button", { name: "Compte", exact: true }).click();
+      await page.getByRole('button',{name:'Se déconnecter',exact:true}).click();
   assert.equal((await response).status(),200);
   assert.equal(await page.getByRole('dialog',{name:'Quitter avec une saisie non enregistrée ?',exact:true}).count(),0);
   assert.equal((await page.request.get(harness.baseUrl+'/api/projects')).status(),401);

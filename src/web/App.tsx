@@ -1934,6 +1934,7 @@ export function App(): React.ReactElement {
       : activeNav === "settings" ? (
           <Suspense fallback={<LazyFallback />}>
             <SettingsPanel
+              onSetBudget={promptBudget}
               asPage
               connectors={connectors} settings={settings} onKill={killSwitch} onRefresh={refresh} onTestOne={testConnector}
               onAddRoot={addRoot} onToggleVerify={toggleVerify} onLogout={handleLogout}
@@ -2329,6 +2330,7 @@ export function App(): React.ReactElement {
           {drawer === "settings" ? (
             <Suspense fallback={<LazyFallback />}>
               <SettingsPanel
+              onSetBudget={promptBudget}
                 connectors={connectors}
                 settings={settings}
                 onKill={killSwitch}

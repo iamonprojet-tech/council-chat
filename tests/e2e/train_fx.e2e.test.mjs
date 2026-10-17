@@ -19,6 +19,7 @@ test("taux : chargement distinct de succès et absence, y compris après changem
     hold = true;
     await page.reload({ waitUntil: "domcontentloaded" });
     await page.getByRole("button", { name: "Réglages", exact: true }).first().click();
+    await page.getByRole("navigation", { name: "Sections des réglages" }).getByRole("button", { name: "Budget", exact: true }).click();
     const note = page.locator("#boby-currency-note");
     await note.filter({ hasText: "Chargement des taux" }).waitFor({ timeout: 5000 });
     assert.doesNotMatch(await note.innerText(), /Aucun taux|Taux disponibles/);

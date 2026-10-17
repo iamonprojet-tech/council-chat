@@ -1,4 +1,4 @@
-import { useRef, useState } from "react";
+import { useCallback, useRef, useState } from "react";
 import { X, Folder, Brain, Trash2 } from "lucide-react";
 import type { Settings } from "../lib/api.ts";
 import { errorMessage } from "../lib/api_error.ts";
@@ -13,6 +13,8 @@ import { FeatureSettings } from "./FeatureSettings.tsx";
 import { useUIStore } from "../store/uiStore.ts";
 import { useMoney } from "../lib/useMoney.tsx";
 import { currencyOptions, fxNote } from "../lib/money.ts";
+import "./SettingsPanel.css";
+const SECTIONS = ["Compte", "IA", "Notifications", "Budget", "Apparence", "Avancé"] as const;
 const CURRENCY_NAMES = new Intl.DisplayNames("fr", { type: "currency" });
 
 interface Props {
@@ -25,19 +27,26 @@ interface Props {
   onRemoveRoot: (path: string) => Promise<void>;
   onToggleVerify: () => void;
   onLogout: () => void;
+  onSetBudget: () => void;
   onClose: () => void;
   conversationId: string | null;
   asPage?: boolean;
 }
 
 export function SettingsPanel(props: Props): React.ReactElement {
+  const [section, setSection] = useState<(typeof SECTIONS)[number]>("IA");
+  const theme = useUIStore((s) => s.theme);
+  const setTheme = useUIStore((s) => s.setTheme);
   const [root, setRoot] = useState("");
   const [rootMutation, setRootMutation] = useState<string | null>(null);
   const [rootFeedback, setRootFeedback] = useState<{ kind: "error" | "success"; text: string } | null>(null);
   const roots = props.settings?.allowedRoots ?? [];
   // Focus trap + Escape (audit A #20).
   const drawerRef = useRef<HTMLDivElement>(null);
-  useDrawerFocus(drawerRef, props.onClose, !props.asPage);
+  const closeRef = useRef(props.onClose);
+  closeRef.current = props.onClose;
+  const close = useCallback(() => closeRef.current(), []);
+  useDrawerFocus(drawerRef, close, true, !props.asPage);
 
   // PR-UX-V2 — préférence d'affichage des thinking tokens.
   const showThinking = useUIStore((s) => s.showThinking);
@@ -48,7 +57,7 @@ export function SettingsPanel(props: Props): React.ReactElement {
 
   return (
     <div
-      className={`drawer${props.asPage ? " drawer--page" : ""}`}
+      className={`drawer settings-panel${props.asPage ? " drawer--page" : ""}`}
       ref={drawerRef}
       role={props.asPage ? "region" : "dialog"}
       aria-modal={props.asPage ? undefined : "true"}
@@ -66,7 +75,22 @@ export function SettingsPanel(props: Props): React.ReactElement {
           <X size={18} aria-hidden="true" />
         </button>
       </div>
+      <div className="settings-layout">
+      <nav className="settings-nav" aria-label="Sections des réglages">
+        {SECTIONS.map((name) => <button key={name} type="button" aria-current={section === name ? "page" : undefined}
+          onClick={() => {
+            setSection(name);
+            requestAnimationFrame(() => drawerRef.current?.querySelector<HTMLElement>("section:not([hidden]) h2")?.focus());
+          }}>{name}</button>)}
+      </nav>
       <div className="drawer__body">
+        <section hidden={section !== "Compte"} aria-labelledby="settings-compte">
+          <h2 id="settings-compte" tabIndex={-1}>Compte</h2>
+          <p className="note">Gérer la session ouverte sur cet appareil.</p>
+          <button className="btn btn--sm" onClick={props.onLogout}>Se déconnecter</button>
+        </section>
+        <section hidden={section !== "IA"} aria-labelledby="settings-ia">
+          <h2 id="settings-ia" tabIndex={-1}>IA</h2>
         <CodexConnectionCard onTestOne={props.onTestOne} />
         <Council
           connectors={props.connectors}
@@ -75,6 +99,59 @@ export function SettingsPanel(props: Props): React.ReactElement {
           onTestOne={props.onTestOne}
         />
 
+        <div className="section-title">Vérification croisée</div>
+        <div className="connector-row">
+          <div className="connector-row__main">
+            <div className="connector-row__name">Vérifier après chaque exécution</div>
+            <div className="connector-row__detail">
+              L'agent opposé (Codex ↔ Claude Code) relit les fichiers réels et
+              rend un verdict PASS/FAIL par critère, dans le fil.
+            </div>
+          </div>
+          <button
+            className={`switch ${props.settings?.autoVerify ? "switch--on" : ""}`}
+            role="switch"
+            aria-label="Vérifier après chaque exécution"
+            aria-checked={props.settings?.autoVerify ?? false}
+            onClick={props.onToggleVerify}
+          />
+        </div>
+
+        </section>
+        <section hidden={section !== "Notifications"} aria-labelledby="settings-notifications">
+          <h2 id="settings-notifications" tabIndex={-1}>Notifications</h2>
+          <PushNotificationsPanel />
+        </section>
+        <section hidden={section !== "Budget"} aria-labelledby="settings-budget">
+          <h2 id="settings-budget" tabIndex={-1}>Budget</h2>
+          <button className="btn btn--sm" onClick={props.onSetBudget}>Modifier le budget quotidien</button>
+        <div className="section-title">Devise d'affichage</div>
+        <div className="connector-row" style={{ flexWrap: "wrap" }}>
+          <div className="connector-row__main" style={{ flex: "1 1 260px" }}>
+            <label className="connector-row__name" htmlFor="boby-currency">Afficher les montants en</label>
+            <div className="connector-row__detail" id="boby-currency-note">
+              {fx === undefined ? "Chargement des taux… Les montants restent dans leur devise d’origine." : fx
+                ? `Taux disponibles (${fxNote(fx)}). Le composer, les barres, l’Accueil, l’usage et le Bureau suivent votre choix. Les budgets serveur restent en USD.`
+                : "Aucun taux BCE disponible pour le moment : les montants restent dans la devise du fournisseur."}
+            </div>
+          </div>
+          <select id="boby-currency" aria-describedby="boby-currency-note" style={{ maxWidth: "100%" }} value={currency ?? ""} onChange={(e) => setCurrency(e.target.value || null)}>
+            <option value="">Devise du fournisseur</option>
+            {currencyOptions(fx ?? null, currency).map((c) => <option key={c} value={c}>{`${c} · ${CURRENCY_NAMES.of(c)}`}</option>)}
+          </select>
+        </div>
+
+        </section>
+        <section hidden={section !== "Apparence"} aria-labelledby="settings-apparence">
+          <h2 id="settings-apparence" tabIndex={-1}>Apparence</h2>
+          <div className="field"><label htmlFor="settings-theme">Thème</label>
+            <select id="settings-theme" value={theme} onChange={(event) => setTheme(event.target.value === "dark" ? "dark" : "light")}>
+              <option value="light">Clair</option><option value="dark">Sombre</option>
+            </select>
+          </div>
+        </section>
+        <section hidden={section !== "Avancé"} aria-labelledby="settings-avance">
+          <h2 id="settings-avance" tabIndex={-1}>Avancé</h2>
         {/* Spec 021 — fonctions activables (réglages jusqu'ici en base ou par API). */}
         <div className="section-title">Fonctions</div>
         <FeatureSettings />
@@ -163,27 +240,6 @@ export function SettingsPanel(props: Props): React.ReactElement {
           </div>
         )}
 
-        <div className="section-title">Session</div>
-        <button className="btn btn--sm" onClick={props.onLogout}>
-          Se déconnecter
-        </button>
-
-        <div className="section-title">Vérification croisée</div>
-        <div className="connector-row">
-          <div className="connector-row__main">
-            <div className="connector-row__name">Vérifier après chaque exécution</div>
-            <div className="connector-row__detail">
-              L'agent opposé (Codex ↔ Claude Code) relit les fichiers réels et
-              rend un verdict PASS/FAIL par critère, dans le fil.
-            </div>
-          </div>
-          <button
-            className={`switch ${props.settings?.autoVerify ? "switch--on" : ""}`}
-            title="vérification croisée automatique"
-            onClick={props.onToggleVerify}
-          />
-        </div>
-
         <div
           className="section-title"
           style={{ display: "flex", alignItems: "center", gap: 6 }}
@@ -202,28 +258,15 @@ export function SettingsPanel(props: Props): React.ReactElement {
           </div>
           <button
             className={`switch ${showThinking ? "switch--on" : ""}`}
-            title="afficher les pensées (global)"
+            role="switch"
+            aria-label="Afficher les tokens de réflexion"
+            aria-checked={showThinking}
             onClick={() => setShowThinking(!showThinking)}
           />
         </div>
 
-        <div className="section-title">Devise d'affichage</div>
-        <div className="connector-row" style={{ flexWrap: "wrap" }}>
-          <div className="connector-row__main" style={{ flex: "1 1 260px" }}>
-            <label className="connector-row__name" htmlFor="boby-currency">Afficher les montants en</label>
-            <div className="connector-row__detail" id="boby-currency-note">
-              {fx === undefined ? "Chargement des taux… Les montants restent dans leur devise d’origine." : fx
-                ? `Taux disponibles (${fxNote(fx)}). Le composer, les barres, l’Accueil, l’usage et le Bureau suivent votre choix. Les budgets serveur restent en USD.`
-                : "Aucun taux BCE disponible pour le moment : les montants restent dans la devise du fournisseur."}
-            </div>
-          </div>
-          <select id="boby-currency" aria-describedby="boby-currency-note" style={{ maxWidth: "100%" }} value={currency ?? ""} onChange={(e) => setCurrency(e.target.value || null)}>
-            <option value="">Devise du fournisseur</option>
-            {currencyOptions(fx ?? null, currency).map((c) => <option key={c} value={c}>{`${c} · ${CURRENCY_NAMES.of(c)}`}</option>)}
-          </select>
-        </div>
-
-        <PushNotificationsPanel />
+        </section>
+      </div>
       </div>
     </div>
   );

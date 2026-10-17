@@ -169,6 +169,7 @@ describe("lot2c isolé", () => {
     });
     try {
       await page.getByRole("button", { name: "Réglages", exact: true }).first().click();
+      await page.getByRole("navigation", { name: "Sections des réglages" }).getByRole("button", { name: "Avancé", exact: true }).click();
       await page.locator("input[type=checkbox]").first().waitFor({ timeout: 10_000 });
       await page.locator("input[type=checkbox]").first().click();
       await page.getByRole("alert").waitFor({ timeout: 10_000 });

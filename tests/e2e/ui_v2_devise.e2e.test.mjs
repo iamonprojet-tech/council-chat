@@ -25,7 +25,10 @@ describe("Réglages : devise d'affichage", () => {
     const { ctx, page } = await harness.newPage({
       beforeGoto: (p) => p.route("**/api/fx/rates", (route) => (fx ? route.fulfill({ json: fx }) : route.continue())),
     });
-    const settings = () => page.getByRole("button", { name: "Réglages", exact: true }).first().click();
+    const settings = async () => {
+      await page.getByRole("button", { name: "Réglages", exact: true }).first().click();
+      await page.getByRole("navigation", { name: "Sections des réglages" }).getByRole("button", { name: "Budget", exact: true }).click();
+    };
     const select = page.getByLabel("Afficher les montants en");
     try {
       const reply = await page.evaluate(() => fetch("/api/fx/rates", { credentials: "same-origin" }).then((r) => r.json()));

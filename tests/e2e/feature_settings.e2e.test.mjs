@@ -30,6 +30,7 @@ describe("Réglages — Fonctions", () => {
     const { ctx, page } = await harness.newPage();
     try {
       await page.getByRole("button", { name: "Réglages", exact: true }).click();
+      await page.getByRole("navigation", { name: "Sections des réglages" }).getByRole("button", { name: "Avancé", exact: true }).click();
       const fast = page.getByRole("switch", { name: "Conseil rapide", exact: true });
       await fast.waitFor();
       assert.equal(await fast.getAttribute("aria-checked"), "false");
@@ -68,6 +69,7 @@ describe("Réglages — Fonctions", () => {
       await page.getByRole("button", { name: "Paramètres", exact: true }).click();
       const drawer = page.getByRole("dialog", { name: "Réglages" });
       await drawer.waitFor({ timeout: 20_000 });
+      await drawer.getByRole("navigation", { name: "Sections des réglages" }).getByRole("button", { name: "Avancé", exact: true }).click();
       await drawer.getByRole("switch", { name: "Mode cyber", exact: true }).click();
       const confirm = page.getByRole("dialog", { name: "Allumer « Mode cyber » ?" });
       await confirm.getByRole("button", { name: "Annuler" }).waitFor();

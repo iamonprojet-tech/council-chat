@@ -48,6 +48,7 @@ describe("lot2b isolé", () => {
     const { ctx, page } = await harness.newPage();
     try {
       await page.getByRole("button", { name: "Réglages", exact: true }).first().click();
+      await page.getByRole("navigation", { name: "Sections des réglages" }).getByRole("button", { name: "Avancé", exact: true }).click();
       await page.waitForTimeout(400);
       const body = await page.locator("body").innerText();
       assert.match(body, /SERVEURS MCP|Outils MCP de cette conversation/);

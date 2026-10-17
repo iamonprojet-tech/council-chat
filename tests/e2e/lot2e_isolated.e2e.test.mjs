@@ -175,6 +175,7 @@ describe("lot2e isolé", () => {
     });
     try {
       await page.getByRole("button", { name: "Réglages", exact: true }).first().click();
+      await page.getByRole("navigation", { name: "Sections des réglages" }).getByRole("button", { name: "Avancé", exact: true }).click();
       await page.locator("[data-conversation-id]").waitFor({ timeout: 10_000 });
       const firstTarget = await page.locator("[data-conversation-id]").getAttribute("data-conversation-id");
       assert.equal(firstTarget, "conv-a");
