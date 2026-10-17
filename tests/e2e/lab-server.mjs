@@ -80,10 +80,10 @@ if (process.argv.includes("--fixture-connector")) {
   if (!connector) throw new Error("connecteur de fixture absent");
   setKilled(connector.id, false);
   connector.healthCheck = async () => ({ ok: true, available: true, authenticated: true, detail: "Fournisseur simulé E2E" });
-  connector.sendMessage = async (request) => ({ connectorId: connector.id, internal: request });
+  connector.sendMessage = async (request) => ({ connectorId: connector.id, sentModel: request.prompt.startsWith("E2E_PROVENANCE_PROBE") ? "sonnet" : undefined, internal: request });
   connector.fetchReply = async function* (handle) {
     if (handle.internal.prompt.startsWith("E2E_PROVENANCE_PROBE")) {
-      yield { delta: "Réponse locale avec provenance simulée.", provenance: { sentModel: "sonnet", returnedModel: "claude-sonnet-4-5-20250929", source: "claude-cli", usage: { input_tokens: 10, output_tokens: 4 }, providerEstimatedUsd: 0.002 } };
+      yield { delta: "Réponse locale avec provenance simulée.", provenance: { returnedModel: "claude-sonnet-4-5-20250929", source: "claude-cli", usage: { input_tokens: 10, output_tokens: 4 }, providerEstimatedUsd: 0.002 } };
       return;
     }
     if (handle.internal.prompt.startsWith("E2E_ATTACHMENT_PROBE")) {

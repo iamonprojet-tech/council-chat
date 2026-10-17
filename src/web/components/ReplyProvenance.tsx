@@ -2,7 +2,7 @@ import type { Message } from "../lib/types.ts";
 import { formatEstimatedUsd } from "../lib/pricing.ts";
 
 export function ReplyProvenance({ message }: { message: Message }): React.ReactElement {
-  const raw = message.meta.provenance;
+  const raw = message.meta?.provenance;
   const p = raw && typeof raw === "object" && !Array.isArray(raw) ? raw as Record<string, unknown> : {};
   const model = (v: unknown): string => typeof v === "string" && v.length > 0 && v.length <= 200 ? v : "inconnu";
   const cost = (v: unknown): string => typeof v === "number" && Number.isFinite(v) && v >= 0 ? formatEstimatedUsd(v) : "inconnu";

@@ -54,11 +54,12 @@ test("une erreur après réception du coût conserve sa provenance en base et en
 test("choix utilisateur, modèle transmis et modèle retourné gardent trois valeurs distinctes", async () => {
   registry._resetInferenceHealthForTest();
   const send = mock.method(connector, "sendMessage", async () => ({ connectorId: "claude", sentModel: "provider-alias", internal: null }));
-  const reply = mock.method(connector, "fetchReply", async function* () { yield { delta: "OK", provenance: { returnedModel: "resolved-model" } }; });
+  const reply = mock.method(connector, "fetchReply", async function* () { yield { delta: "OK", provenance: { returnedModel: "resolved-model", chosenModel: "forged", sentModel: "forged", measuredCostUsd: 99 } }; });
   try {
     const conversation = db.createConversation("Trois identités", "direct", null);
     await runTurn({ type: "send", conversationId: conversation.id, mode: "direct", text: "Bonjour", participantIds: ["claude"], models: { claude: "sonnet" } }, () => {});
     const p = db.listMessages(conversation.id).find(m => m.role === "assistant")!.meta.provenance as Record<string, unknown>;
     assert.deepEqual([p.chosenModel, p.sentModel, p.returnedModel], ["sonnet", "provider-alias", "resolved-model"]);
+    assert.equal(p.measuredCostUsd, null);
   } finally { send.mock.restore(); reply.mock.restore(); }
 });

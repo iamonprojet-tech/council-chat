@@ -328,7 +328,11 @@ async function runConnector(
     provenance.sentModel = handle.sentModel ?? null;
     for await (const chunk of c.fetchReply(handle)) {
       if (req.signal?.aborted) break;
-      if (chunk.provenance) Object.assign(provenance, chunk.provenance);
+      if (chunk.provenance) {
+        for (const key of ["returnedModel", "source", "usage", "providerEstimatedUsd"] as const) {
+          if (Object.hasOwn(chunk.provenance, key)) Object.assign(provenance, { [key]: chunk.provenance[key] });
+        }
+      }
       if (chunk.delta) {
         content += chunk.delta;
         chunkBuffer += chunk.delta;
