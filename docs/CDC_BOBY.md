@@ -5880,3 +5880,6 @@ Cartes activables au clavier, dialogue v3 avec Échap et retour du focus, remise
 - Relais du plan : seuls les auditeurs ayant renvoyé une critique non vide sont transmis comme contributeurs ; les participants sollicités restent annoncés avant leurs appels. Test du vrai planificateur et du réducteur de liens, avec échec, réponse vide et contribution valide ; cinq tests passent.
 
 - Reconnexion : une pause fournisseur reçue pendant la relecture conserve sa date et empêche le rejeu d’outils antérieurs. Les âges de l’instantané sont ancrés au départ de la requête ; une nouvelle action directe reste acceptée. Régression cooldown/quota rouge puis verte et scénario navigateur avec réponse retardée.
+
+### 2026-10-17 — Audit L05, provenance des réponses
+Les réponses conservent séparément le modèle choisi, envoyé et retourné, l’usage déclaré et l’estimation du logiciel fournisseur. Les champs absents restent inconnus ; aucun coût SDK n’est présenté comme une facture. Claude transmet ces données même sans pont de hooks. Preuves et réserves : dossier externe `audit-codex-20261016/lot2/L05/`. Aucun déploiement.

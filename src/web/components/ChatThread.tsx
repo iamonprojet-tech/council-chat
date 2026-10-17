@@ -1,3 +1,4 @@
+import { ReplyProvenance } from "./ReplyProvenance.tsx";
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { ReactNode } from "react";
 import ReactMarkdown from "react-markdown";
@@ -308,6 +309,7 @@ function MessageBubbleComponent({
             </span>
           </div>
         )}
+        {!isUser && (m.role === "assistant" || m.role === "judge") && m.status !== "streaming" && <ReplyProvenance message={m} />}
         {/* PR-AGENCY v0.93.0 — bandeau workflow si meta.workflow_id présent */}
         {!isUser && m.meta && typeof (m.meta as { workflow_id?: unknown }).workflow_id === "string" && (
           <WorkflowApprovalBanner meta={m.meta} />
