@@ -184,7 +184,7 @@ export function WorkOrderPanel(props: Props): React.ReactElement {
 
   return (
     <div
-      className={`drawer${props.asPage ? " drawer--page" : ""}`}
+      className={`drawer work-order-panel${props.asPage ? " drawer--page" : ""}`}
       ref={drawerRef}
       role={props.asPage ? "region" : "dialog"}
       aria-modal={props.asPage ? undefined : "true"}

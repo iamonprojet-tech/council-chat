@@ -5897,3 +5897,13 @@ Les réponses conservent séparément le modèle choisi, envoyé et retourné, l
 Le calcul avant envoi reçoit le choix validé ou le défaut serveur. Deux versions précises Claude sont sélectionnables avec leurs tarifs API officiels datés ; les alias et tarifs absents restent inconnus. Le repère API est séparé de l’abonnement et de la facture inconnue. Les modes dont les appels supplémentaires ne sont pas résolus n’inventent aucun total. Preuves et réserves : dossier externe `audit-codex-20261016/lot2/L06/`. Aucun déploiement.
 
 - 17 octobre 2026 — Audit L07 (D14/D15) : « Ajouter Codex » renvoie à la carte de connexion existante avec transfert de focus ; les commandes des autres IA nomment explicitement le serveur, distinct du Mac. Le retrait d’une clé cite l’IA et la conséquence, attend confirmation et garde l’erreur visible en cas de refus. Aucun nouveau pont local ni mode d’authentification.
+
+
+### 2026-10-17 — Petits correctifs : ordres de travail
+
+- Boutons du panneau : icône et texte alignés, couleurs de décision conservées au survol, état désactivé lisible dans les deux thèmes. Régression navigateur sur 1440×900 et 390×844, scénarios de décision 409/500/réseau et lancement disponible après approbation. Captures conservées hors dépôt.
+
+### 2026-10-17 — Petits correctifs : fin des sous-tâches en échec
+
+- Abonnement `PostToolUseFailure` ajouté aux settings CLI hôte/cage et à la liste dérivée des événements acceptés. Test de configuration réelle, shim sur socket, diffusion WebSocket, extinction des stagiaires/signaux et instantané de reconnexion vide avant la fin du run.
+- Contrôles ciblés : TypeScript, 559 tests web et 109 tests serveur hooks/bureau verts ; pré-commit du diff et scans ciblés verts. Gate globale non validée sur ce Mac : `make test` exige `/usr/bin/bwrap`, absent ; pré-commit global signale du formatage et des findings préexistants hors périmètre. Revues Claude/Codex terminées, aucun finding HIGH/CRITICAL. Aucune fusion ni mise en ligne.

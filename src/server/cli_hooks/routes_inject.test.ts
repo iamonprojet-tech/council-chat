@@ -1,6 +1,10 @@
 // Spec 008 — routes /api/cli-hooks/* via app.inject (aucun réseau, base SQLite jetable).
 import { strict as assert } from "node:assert";
-import { mkdtempSync, rmSync } from "node:fs";
+import { spawn } from "node:child_process";
+import { reduceInterns, type Interns } from "../../web/lib/bureau_interns.ts";
+import { EMPTY_SIGNALS, reduceSignals } from "../../web/lib/bureau_signals.ts";
+import type { ServerEvent } from "../../web/lib/types.ts";
+import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, before, test } from "node:test";
@@ -18,8 +22,9 @@ const { readCliHooksSettings } = await import("./config.ts");
 
 let app: Awaited<ReturnType<typeof buildApp>>["app"];
 let cookie: string;
+let broadcast: Awaited<ReturnType<typeof buildApp>>["broadcast"];
 const bridge = new HookBridgeServer({
-  emit: () => {},
+  emit: (event) => broadcast(event),
   runsRoot: join(TMP, "runs"),
   policy: { isHalted: () => false, dailyCostUsd: () => 0, dailyBudgetUsd: () => 0 },
 });
@@ -27,6 +32,7 @@ const bridge = new HookBridgeServer({
 before(async () => {
   const built = await buildApp({ port: 9978 });
   app = built.app;
+  broadcast = built.broadcast;
   await app.ready();
   cookie = `${SESSION_COOKIE}=${createAuthSession(SESSION_TTL).id}`;
   await bridge.start(join(TMP, "b.sock"));
@@ -141,4 +147,60 @@ test("GET /runs/:runId/events : pagination after/limit, limit ≤ 500, 400 sur p
   }
   assert.equal((await get("/api/cli-hooks/runs/inconnu/events")).statusCode, 404);
   h.finish(0);
+});
+
+test("échec Agent/Task : settings réels → shim → pont → WebSocket → bureau et reconnexion", async () => {
+  const client = await app.injectWS("/ws", { headers: { cookie } });
+  let interns: Interns = {};
+  let signals = EMPTY_SIGNALS;
+  const received: ServerEvent[] = [];
+  client.on("message", (data) => {
+    const event = JSON.parse(String(data)) as ServerEvent;
+    received.push(event);
+    interns = reduceInterns(interns, event, Date.now());
+    signals = reduceSignals(signals, event, Date.now());
+  });
+  const h = bridge.registerRun({ runId: "failed-tasks", kind: "chat", agent: "claude", enforce: false });
+  try {
+    const settings = JSON.parse(readFileSync(h.host.settingsPath, "utf8"));
+    const cage = JSON.parse(readFileSync(join(h.cage.mount.shimDir, "settings.cage.json"), "utf8"));
+    assert.equal(cage.hooks.PostToolUseFailure?.[0].matcher, "*", "abonnement dans la cage");
+    const send = async (event: string, tool: string, id: string) => {
+      const entry = settings.hooks[event]?.[0];
+      assert.equal(entry?.matcher, "*", `abonnement réel ${event}`);
+      // Commande produite par boby, jamais un payload externe ; même lancement que le CLI.
+      await new Promise<void>((resolve, reject) => {
+        const child = spawn("/bin/sh", ["-c", entry.hooks[0].command], {
+          env: { PATH: process.env.PATH, ...h.host.env }, stdio: ["pipe", "pipe", "pipe"],
+        });
+        child.on("error", reject);
+        child.on("close", (code) => code === 0 ? resolve() : reject(new Error(`shim : ${code}`)));
+        child.stdin.end(JSON.stringify({ hook_event_name: event, session_id: "failed-session", tool_name: tool,
+          tool_use_id: id, tool_input: {}, ...(event === "PostToolUseFailure" ? { error: "échec de test", is_interrupt: false } : {}) }));
+      });
+      for (let i = 0; i < 100 && !received.some((e) => e.type === "cli.hook" && e.event === event && e.toolUseId === id); i++) {
+        await new Promise((resolve) => setTimeout(resolve, 10));
+      }
+      assert.ok(received.some((e) => e.type === "cli.hook" && e.event === event && e.toolUseId === id), `${event} reçu par WebSocket`);
+    };
+    await send("PreToolUse", "Agent", "A");
+    await send("PreToolUse", "Task", "B");
+    assert.equal(Object.keys(interns).length, 2);
+    assert.equal(Object.keys(signals.tools).length, 2);
+    assert.equal((await get("/api/bureau/actions")).json().tasks.length, 2);
+    await send("PostToolUseFailure", "Agent", "A");
+    assert.deepEqual(Object.keys(interns), ["failed-tasks\nB"]);
+    assert.deepEqual(Object.keys(signals.tools), ["claude|failed-tasks|B"]);
+    await send("PostToolUseFailure", "Task", "B");
+    assert.deepEqual(interns, {});
+    assert.deepEqual(signals.tools, {});
+    assert.equal(bridge.isActive(h.runId), true, "nettoyage avant la fin de session");
+    const snapshot = (await get("/api/bureau/actions")).json();
+    assert.deepEqual(snapshot, { events: [], tasks: [] }, "aucun outil réintroduit à la reconnexion");
+    const stored = (await get(`/api/cli-hooks/runs/${h.runId}/events`)).json();
+    assert.equal(stored.events.filter((e: { event: string }) => e.event === "PostToolUseFailure").length, 2);
+  } finally {
+    h.finish(0);
+    await new Promise<void>((resolve) => { client.once("close", () => resolve()); client.close(); });
+  }
 });
