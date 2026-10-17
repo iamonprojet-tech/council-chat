@@ -91,6 +91,12 @@ if (process.argv.includes("--fixture-connector")) {
       yield { delta: amount ? `Montant lu dans le document : ${amount} euros.` : "Document absent du prompt fournisseur." };
       return;
     }
+    if (handle.internal.prompt.includes("E2E_SCROLL_PROBE")) {
+      for (let i = 0; i < 30; i++) {
+        yield { delta: `Avancement du devis ${i}.\n\n` };
+        await delay(1000, undefined, { signal: handle.internal.signal });
+      }
+    }
     if (handle.internal.prompt.includes("E2E_STOP_PROBE")) {
       yield { delta: "Génération simulée en cours." };
       await delay(10000, undefined, { signal: handle.internal.signal });
