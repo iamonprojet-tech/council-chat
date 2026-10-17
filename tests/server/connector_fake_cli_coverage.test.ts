@@ -50,6 +50,7 @@ async function runScenario(name: string): Promise<void> {
     if (name === "kimi") {
       process.env.KIMI_CLI = executable(join(scratch, "kimi"), [
         "#!/bin/sh",
+        "if [ \"$1\" = --help ]; then printf '%s\\n' '--print --input-format --output-format'; exit 0; fi",
         "cat >/dev/null",
         "printf '%s\\n' '{\"role\":\"assistant\",\"content\":[{\"type\":\"think\",\"text\":\"raison locale\"},{\"type\":\"text\",\"text\":\"kimi local\"}]}'",
         "",

@@ -155,3 +155,10 @@ test("Kimi conserve la réponse assistant malgré le conseil de reprise ajouté 
     JSON.stringify({ role: "meta", type: "session.resume_hint", content: "To resume this session: kimi -r session-test" }),
   ].join("\n")), "BOBY_HEALTH_OK");
 });
+
+test("Kimi Code refuse un argument trop long en octets ; l'ancien CLI conserve stdin", () => {
+  const prompt = "é".repeat(32 * 1024 + 1);
+  assert.throws(() => buildKimiCliArgs("/tmp", "kimi-code/k3", prompt, "code"), /stdin.*--print/);
+  assert.ok(!buildKimiCliArgs("/tmp", "kimi-code/k3", prompt, "legacy").includes(prompt));
+  assert.doesNotThrow(() => buildKimiCliArgs("/tmp", "kimi-code/k3", "é".repeat(32 * 1024), "code"));
+});

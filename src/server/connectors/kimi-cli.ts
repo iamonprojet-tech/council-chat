@@ -77,6 +77,10 @@ export function buildKimiCliEnv(): NodeJS.ProcessEnv {
 }
 
 export function buildKimiCliArgs(workDir = tmpdir(), model = CLI_MODEL, prompt = "", dialect: "legacy" | "code" = "legacy"): string[] {
+  // shortcut: ce CLI n'a pas d'entrée stdin/fichier pour --prompt ; retirer la borne lorsqu'il en propose une.
+  if (dialect === "code" && Buffer.byteLength(prompt, "utf8") > 64 * 1024) {
+    throw new Error("Contexte trop long pour ce CLI Kimi (64 Kio maximum). Réduis la discussion ou configure KIMI_CLI vers une version acceptant stdin avec --print.");
+  }
   if (dialect === "code") return [
     "-m", model,
     "--output-format", "stream-json",
