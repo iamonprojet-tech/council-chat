@@ -17,9 +17,9 @@
 
 import { detect as detectAsi01 } from "../safety/asi01_detector.ts";
 
-export type CliRunKind = "executor" | "job" | "reviewer" | "council" | "chat" | "agentic";
+export type CliRunKind = "executor" | "job" | "reviewer" | "council" | "chat" | "agentic" | "atelier";
 
-export const CLI_RUN_KINDS: readonly CliRunKind[] = ["executor", "job", "reviewer", "council", "chat", "agentic"];
+export const CLI_RUN_KINDS: readonly CliRunKind[] = ["executor", "job", "reviewer", "council", "chat", "agentic", "atelier"];
 
 /** Runs qui ne doivent produire que du texte : aucun outil à effet de bord. */
 export const READ_ONLY_KINDS: ReadonlySet<CliRunKind> = new Set(["council", "chat", "reviewer"]);

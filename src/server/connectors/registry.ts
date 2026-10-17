@@ -405,6 +405,7 @@ export async function prepareConnectorRequest(c: Connector, signal?: AbortSignal
   const prepared: Connector = {
     id: c.id, displayName: c.displayName, tier: c.tier, kind: c.kind,
     hideFromCouncil: c.hideFromCouncil,
+    supportsAtelier: c.supportsAtelier,
     requiresManualLogin: c.requiresManualLogin.bind(c), supportsGroupDebate: c.supportsGroupDebate.bind(c),
     supportsStreaming: c.supportsStreaming.bind(c), healthCheck: c.healthCheck.bind(c),
     async sendMessage(req) {

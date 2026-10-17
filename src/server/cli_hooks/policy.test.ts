@@ -105,6 +105,8 @@ test("policy : kind lecture seule (council/chat/reviewer) + outil d'écriture �
   assert.equal(decideHook(input({ kind: "council", toolName: "Read" }), quiet).verdict, "allow");
   assert.equal(decideHook(input({ kind: "executor", toolName: "Write" }), quiet).verdict, "allow");
   assert.equal(decideHook(input({ kind: "job", toolName: "Bash" }), quiet).verdict, "allow");
+  assert.equal(decideHook(input({ kind: "atelier", toolName: "Bash" }), quiet).verdict, "allow");
+  assert.equal(decideHook(input({ kind: "atelier", toolName: "Bash" }), { ...quiet, detect: () => ({ level: "high", hits: [{ id: "test" }] }) }).verdict, "deny");
   // La règle ne vaut que sur PreToolUse : un PostToolUse Write d'un council passe.
   assert.equal(decideHook(input({ kind: "council", toolName: "Write", event: "PostToolUse" }), quiet).verdict, "allow");
 });

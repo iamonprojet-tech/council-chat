@@ -297,7 +297,7 @@ export type ServerEvent =
 
 export type { ProviderQuota, QuotaWindow, UsageQuotas } from "../../server/usage/quotas.ts";
 
-export type CliRunKind = "executor" | "job" | "reviewer" | "council" | "chat" | "agentic";
+export type CliRunKind = "executor" | "job" | "reviewer" | "council" | "chat" | "agentic" | "atelier";
 
 export type CliRunState =
   | "started"
