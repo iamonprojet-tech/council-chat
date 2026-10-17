@@ -90,6 +90,8 @@ describe("Ajouter une IA", () => {
         await dialog.getByText("Une clé est déjà enregistrée").waitFor();
         await shot(page, `${label}-3-cle-resultat`);
         await dialog.getByRole("button", { name: "Retirer la clé" }).click();
+        await page.getByRole("dialog", { name: "Retirer la clé de DeepSeek ?", exact: true }).getByRole("button", { name: "Retirer la clé", exact: true }).click();
+        await page.getByRole("dialog", { name: "Retirer la clé de DeepSeek ?", exact: true }).waitFor({ state: "hidden" });
         await dialog.getByText("Une clé est déjà enregistrée").waitFor({ state: "detached" });
         assert.equal(await noOverflow(page), true, "aucun débordement horizontal");
         assert.deepEqual(errors, []);

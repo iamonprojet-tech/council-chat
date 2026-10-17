@@ -5895,3 +5895,5 @@ Les réponses conservent séparément le modèle choisi, envoyé et retourné, l
 
 ### 2026-10-17 — Audit L06, estimation selon le modèle
 Le calcul avant envoi reçoit le choix validé ou le défaut serveur. Deux versions précises Claude sont sélectionnables avec leurs tarifs API officiels datés ; les alias et tarifs absents restent inconnus. Le repère API est séparé de l’abonnement et de la facture inconnue. Les modes dont les appels supplémentaires ne sont pas résolus n’inventent aucun total. Preuves et réserves : dossier externe `audit-codex-20261016/lot2/L06/`. Aucun déploiement.
+
+- 17 octobre 2026 — Audit L07 (D14/D15) : « Ajouter Codex » renvoie à la carte de connexion existante avec transfert de focus ; les commandes des autres IA nomment explicitement le serveur, distinct du Mac. Le retrait d’une clé cite l’IA et la conséquence, attend confirmation et garde l’erreur visible en cas de refus. Aucun nouveau pont local ni mode d’authentification.

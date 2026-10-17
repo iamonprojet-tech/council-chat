@@ -89,7 +89,10 @@ export function Council(props: Props): React.ReactElement {
         </button>
         </div>
       </div>
-      <AddAiDialog open={addAiOpen} onOpenChange={setAddAiOpen} connectors={props.connectors} onTestOne={props.onTestOne} />
+      <AddAiDialog open={addAiOpen} onOpenChange={setAddAiOpen} connectors={props.connectors} onTestOne={props.onTestOne} onOpenCodex={() => {
+        const card = document.getElementById("codex-connection");
+        card?.focus(); card?.scrollIntoView({ block: "start" });
+      }} />
       {testSummary && <div className="note" role="status" aria-live="polite">Résultat du test : {testSummary}</div>}
 
       <div className="grid grid-cols-1 md:grid-cols-2 gap-4">

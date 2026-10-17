@@ -58,7 +58,7 @@ export function CodexConnectionCard({ onTestOne }: { onTestOne: (id: string) => 
   };
 
   return (
-    <section aria-label="Mes IA" className="space-y-3" style={{ marginBottom: 28 }}>
+    <section id="codex-connection" tabIndex={-1} aria-label="Mes IA" className="space-y-3" style={{ marginBottom: 28 }}>
       <h2 className="text-xl font-semibold">Mes IA</h2>
       <div className="card" style={{ padding: 18, border: "1px solid var(--border)", borderRadius: 12 }}>
         <h3 className="font-semibold">Codex · OpenAI</h3>
