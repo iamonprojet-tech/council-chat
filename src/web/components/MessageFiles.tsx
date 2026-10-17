@@ -8,7 +8,7 @@ const Files = createContext<{ conversationId: string; files: AttachedFile[] }>({
 export function MessageFilesProvider({ messages, children }: { messages: Message[]; children: ReactNode }): React.ReactElement {
   const last = messages[messages.length - 1];
   const conversationId = last?.conversation_id ?? "";
-  const refresh = `${messages.length}:${last?.status}`;
+  const refresh = `${messages.length}:${messages.filter((m) => m.status === "done").length}:${last?.status}`;
   const [loaded, setLoaded] = useState({ conversationId: "", files: [] as AttachedFile[] });
   useEffect(() => {
     let current = true;

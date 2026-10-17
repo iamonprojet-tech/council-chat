@@ -143,3 +143,9 @@ test("la fin d'un enfant encore inconnu ne déclenche pas l'imprimante", () => {
   const e = { type: "agentic.run", runId: "quick-fix", status: "done", missionId: "e1" } as const;
   assert.equal(prints(e, KNOWN, null), false);
 });
+
+test("un fichier de discussion livré produit un signal réel, pas un simple texte", () => {
+  const done = { type: "message.done", messageId: "rapport", status: "done", meta: { atelier_delivery: { agent: "claude", files: 2 } } };
+  assert.deepEqual(play([done, done]), [[L("claude", YOU, "livraison"), L("claude", YOU, "livraison")], []]);
+  assert.deepEqual(play([{ ...done, status: "error" }, { ...done, meta: { atelier_delivery: { agent: "claude", files: 0 } } }]).flat(), []);
+});

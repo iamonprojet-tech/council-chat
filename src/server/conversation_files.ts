@@ -368,6 +368,6 @@ export function derivesFromAttachment(messages: Message[]): boolean {
 const NO_TOOLS_CLI = new Set(["claude", "kimi"]);
 
 /** Peut lire une pièce jointe ou ce qui la reprend : ni IA en ligne de commande qui garde ses outils, ni recherche web. */
-export function readsAttachmentSafely(c: Pick<Connector, "id" | "kind">): boolean {
-  return !(c.kind === "cli" && !NO_TOOLS_CLI.has(c.id)) && c.id !== "perplexity";
+export function readsAttachmentSafely(c: Pick<Connector, "id" | "kind" | "supportsAtelier">): boolean {
+  return c.supportsAtelier === true || !(c.kind === "cli" && !NO_TOOLS_CLI.has(c.id)) && c.id !== "perplexity";
 }

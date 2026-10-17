@@ -37,11 +37,11 @@ function snapshot(root: string): Map<string, string> {
       const path = join(dir, name);
       const stat = lstatSync(path);
       if (stat.isSymbolicLink()) throw new Error("lien atelier refusé");
-      if (stat.isDirectory()) { walk(path, depth + 1); continue; }
+      if (stat.isDirectory()) { if (path !== join(root, "tmp")) walk(path, depth + 1); continue; }
       if (!stat.isFile() || stat.nlink !== 1) throw new Error("fichier atelier refusé");
       bytes += stat.size;
       if (bytes > 200 * 1024 * 1024) throw new Error("atelier trop rempli (200 Mo)");
-      if (deliverable.test(name)) hashes.set(path, createHash("sha256").update(readRegular(path)).digest("hex"));
+      if (!path.startsWith(join(root, "tmp") + sep) && deliverable.test(name)) hashes.set(path, createHash("sha256").update(readRegular(path)).digest("hex"));
     }
   }
   walk(root, 0);
@@ -83,16 +83,18 @@ export async function openAtelier(conversationId: string) {
     return {
       path,
       release,
-      async collect(messageId: string) {
+      async collect(messageId: string, signal?: AbortSignal) {
         const after = snapshot(path);
         const changed = [...after].filter(([file, hash]) => before.get(file) !== hash);
         if (changed.length > MAX_PENDING_FILES) throw new Error("10 livraisons au plus par message");
         const saved: Awaited<ReturnType<typeof storeConversationFile>>[] = [];
         try {
           for (const [file] of changed) {
+            signal?.throwIfAborted();
             const name = dirname(file) === pieces ? basename(file).replace(/^[0-9a-f-]{36}-/i, "") : basename(file);
             saved.push(await storeConversationFile(conversationId, messageId, name, Readable.from(readRegular(file))));
           }
+          signal?.throwIfAborted();
           return saved;
         } catch (e) {
           rollbackAtelierFiles(conversationId, saved.map((f) => f.id));
