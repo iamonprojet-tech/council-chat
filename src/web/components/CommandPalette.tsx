@@ -11,6 +11,9 @@ import {
   type ReactNode,
 } from "react";
 import type { Conversation, Mode, Project } from "../lib/types.ts";
+import { api } from "../lib/api.ts";
+import { messageSearchHits } from "../lib/message_search.ts";
+import type { SearchHit } from "../../server/message_search.ts";
 import type { NavId } from "./NavDock.tsx";
 import { SPACES } from "../lib/shell_v2.ts";
 import { spaceLabel, v3Entries } from "../lib/shell_v3.ts";
@@ -116,6 +119,21 @@ export function CommandPalette(props: Props): ReactElement | null {
 
   const [query, setQuery] = useState("");
   const [activeIndex, setActiveIndex] = useState(0);
+  const [search, setSearch] = useState<{ query: string; hits: SearchHit[]; status: string }>({ query: "", hits: [], status: "" });
+  useEffect(() => {
+    if (!isOpen || !query.trim()) { setSearch({ query: "", hits: [], status: "" }); return; }
+    let cancelled = false;
+    setSearch({ query, hits: [], status: "Recherche dans les messages…" });
+    const timer = setTimeout(() => {
+      void api.searchMessages(query).then(response => {
+        const hits = messageSearchHits(response);
+        if (!cancelled) setSearch({ query, hits, status: hits.length ? "" : "Aucun message trouvé" });
+      }).catch(() => {
+        if (!cancelled) setSearch({ query, hits: [], status: "Recherche des messages indisponible. Réessaie." });
+      });
+    }, 250);
+    return () => { cancelled = true; clearTimeout(timer); };
+  }, [isOpen, query]);
   const listRef = useRef<HTMLDivElement | null>(null);
   const inputRef = useRef<HTMLInputElement | null>(null);
   // Restaure le focus à l'élément qui l'avait avant ouverture du palette
@@ -232,7 +250,13 @@ export function CommandPalette(props: Props): ReactElement | null {
       cmdItems.push({ id: "cmd:halt", kind: "command", icon: "■", label: "Tout arrêter", hint: "⌘⇧. · avec confirmation", run: () => { onHaltAll(); } });
     }
 
+    const messageItems: PaletteItem[] = search.query === query ? search.hits.map(hit => ({
+      id: `message:${hit.messageId}`, kind: "conversation", icon: "↳", label: hit.conversationTitle || "Conversation sans titre",
+      hint: hit.excerpt.map(segment => segment.text).join(""),
+      run: () => onSelectConversation(hit.conversationId),
+    })) : [];
     const out: Section[] = [];
+    if (messageItems.length) out.push({ title: "Messages", items: messageItems });
     if (destinations.length > 0) out.push({ title: "Destinations", items: destinations });
     if (convoItems.length > 0) out.push({ title: "Conversations", items: convoItems });
     if (projItems.length > 0) out.push({ title: "Projets", items: projItems });
@@ -251,6 +275,7 @@ export function CommandPalette(props: Props): ReactElement | null {
     onToggleSettings,
     onHaltAll,
     navigation,
+    search,
   ]);
 
   // Liste plate des items pour navigation clavier.
@@ -357,6 +382,7 @@ export function CommandPalette(props: Props): ReactElement | null {
             ref={inputRef}
             className="cc-palette-input"
             type="text"
+            maxLength={200}
             autoFocus
             value={query}
             placeholder="Rechercher projets, conversations, agents, commandes…"
@@ -366,6 +392,7 @@ export function CommandPalette(props: Props): ReactElement | null {
           />
         </div>
 
+        {isOpen && query.trim() && search.query === query && search.status && <div role="status" className="cc-palette-empty">{search.status}</div>}
         <div className="cc-palette-list" ref={listRef}>
           {flatItems.length === 0 ? (
             <div className="cc-palette-empty">
