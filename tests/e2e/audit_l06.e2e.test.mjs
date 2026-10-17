@@ -45,6 +45,14 @@ test("modèle sélectionné : repère distinct, alias inconnu et modèle transmi
     }
     await box.press("Enter");
     await page.getByText("Réponse locale du fournisseur simulé.", { exact: true }).waitFor();
+    for (const [width, height] of [[1440, 900], [390, 844]]) for (const theme of ["light", "dark"]) {
+      await page.setViewportSize({ width, height });
+      const dark = await page.locator(".bclaude").evaluate(el => el.classList.contains("dark"));
+      if (dark !== (theme === "dark")) await page.getByRole("button", { name: theme === "dark" ? "Passer en thème sombre" : "Passer en thème clair", exact: true }).click();
+      assert.ok(await box.evaluate(el => el.getBoundingClientRect().width > 100), "la saisie reste visible après une réponse");
+      await box.fill("Préciser la comparaison");
+      if (output) await page.screenshot({ path: join(output, `reponse-${theme}-${width}x${height}.png`), animations: "disabled" });
+    }
     await page.locator(".reply-provenance summary").click();
     assert.match(await page.locator(".reply-provenance").textContent(), /Choisi : claude-sonnet-5-5.*Envoyé : claude-sonnet-5-5/s);
   } finally { await ctx.close(); }

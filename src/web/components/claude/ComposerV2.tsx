@@ -240,12 +240,6 @@ export function ComposerV2(p: ComposerV2Props): React.ReactElement {
             </button>
           )}
         </div>
-        {cost && <details className="v2-muted" style={{ padding: "0 12px 8px", fontSize: ".75rem" }}>
-          <summary>Base du coût : {cost}</summary>
-          <p>{estimate.subscription ? "Abonnement/quota ou API : " : ""}Montant facturé inconnu. Le repère API n’est pas un supplément facturé.</p>
-          <p>Hypothèse : 4 caractères par jeton, 700 jetons de réponse par appel ; hors outils, cache et raisonnement supplémentaire.</p>
-          {estimate.usd === null ? <p>Aucun total fiable pour les modèles ou les appels de ce mode.</p> : <a href={MODEL_PRICE_SOURCE} target="_blank" rel="noreferrer">Tarifs Anthropic vérifiés le {MODEL_PRICE_DATE}</a>}
-        </details>}
         {open && (
           <section id={panelId} className={`v2-adv ${place.up ? "v2-adv--up" : "v2-adv--down"}`} aria-label="Réglages avancés" style={{ maxHeight: place.room }}>
             <div className="v2-adv__head">
@@ -302,6 +296,12 @@ export function ComposerV2(p: ComposerV2Props): React.ReactElement {
         )}
       </div>
       <div className="v2-composer__feedback">
+        {cost && <details className="v2-muted" style={{ padding: "0 12px 8px", fontSize: ".75rem" }}>
+          <summary>Base du coût : {cost}</summary>
+          <p>{estimate.subscription ? "Abonnement/quota ou API : " : ""}Montant facturé inconnu. Le repère API n’est pas un supplément facturé.</p>
+          <p>Hypothèse : 4 caractères par jeton, 700 jetons de réponse par appel ; hors outils, cache et raisonnement supplémentaire.</p>
+          {estimate.usd === null ? <p>Aucun total fiable pour les modèles ou les appels de ce mode.</p> : <a href={MODEL_PRICE_SOURCE} target="_blank" rel="noreferrer">Tarifs Anthropic vérifiés le {MODEL_PRICE_DATE}</a>}
+        </details>}
         {p.selected.length === 0 && <p className="composer__hint">Choisissez au moins une IA dans les réglages avancés, ou lancez une commande.</p>}
         {p.feedback}
       </div>
