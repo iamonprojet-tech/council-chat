@@ -9,11 +9,12 @@ export const NNBSP = "\u202F";
 const SYMBOL: Record<string, string> = { USD: "$", EUR: "€", GBP: "£" };
 
 /** « 2,84 € », « 1 410,00 $ », « −2,00 CHF » (arrondi au centime) ; un positif ne s'affiche jamais « 0,00 ». */
-export function formatMoney(amount: number, currency: string): string {
+export function formatMoney(amount: number, currency: string, precision: 2 | 4 = 2): string {
   const unit = SYMBOL[currency] ?? currency;
-  if (amount > 0 && amount < 0.005) return `moins de 0,01${NBSP}${unit}`;
-  const [int, dec] = Math.abs(amount).toFixed(2).split(".");
-  const sign = amount <= -0.005 ? "−" : "";
+  const step = 10 ** -precision;
+  if (amount > 0 && amount < step / 2) return `moins de ${step.toFixed(precision).replace(".", ",")}${NBSP}${unit}`;
+  const [int, dec] = Math.abs(amount).toFixed(precision).split(".");
+  const sign = amount <= -step / 2 ? "−" : "";
   return `${sign}${int!.replace(/\B(?=(\d{3})+(?!\d))/g, NNBSP)},${dec}${NBSP}${unit}`;
 }
 
@@ -77,12 +78,12 @@ export function convert(amount: number, from: string, to: string, fx: FxRates | 
 export interface Shown { text: string; estimate: boolean; origin: string | null; rate: string | null; unconverted: boolean }
 
 /** Montant `amount` connu en `from`, affiché en `to` ; `provider` : entrée de `Billing`. */
-export function showMoney(amount: number, from: string, to: string, fx: FxRates | null, provider?: Billing[string]): Shown {
-  const plain = formatMoney(amount, from);
+export function showMoney(amount: number, from: string, to: string, fx: FxRates | null, provider?: Billing[string], precision: 2 | 4 = 2): Shown {
+  const plain = formatMoney(amount, from, precision);
   const billed = provider && provider.currency === from ? `facturé ${plain} par ${provider.label}` : null;
   const value = convert(amount, from, to, fx);
   if (value === null) return { text: plain, estimate: false, origin: billed, rate: null, unconverted: from !== to };
-  return { text: formatMoney(value, to), estimate: true, origin: billed ?? `montant d'origine ${plain}`, rate: fxNote(fx!), unconverted: false };
+  return { text: formatMoney(value, to, precision), estimate: true, origin: billed ?? `montant d'origine ${plain}`, rate: fxNote(fx!), unconverted: false };
 }
 
 /** Info-bulle ou ligne de détail : « estimation · facturé 2,84 $ par Anthropic · taux BCE du 14 oct. 2026 ». */

@@ -4,6 +4,7 @@
 
 import { strict as assert } from "node:assert";
 import { test } from "node:test";
+import { AGENT_RATES } from "./pricing.ts";
 
 import {
   CONFIRM_ABOVE_USD,
@@ -105,4 +106,26 @@ test("la confirmation de coût parle français : devise à la française, mode e
   const msg = describeEstimate({ calls: 3, usd: 0.034 } as never, "debate");
   assert.match(msg, /environ 0,03/);
   assert.doesNotMatch(msg, /~\$|« debate »/);
+});
+
+test("coût inconnu : seuls les tours lourds demandent confirmation", () => {
+  // Ancienne équipe Claude/Codex/Gemini/Kimi : 700 × (15+10+5+4)/4 / 1e6 = 0,00595 USD/appel sans entrée.
+  const oldPerCall = 700 * (15 + 10 + 5 + 4) / 4 / 1e6;
+  assert.ok(16 * oldPerCall < CONFIRM_ABOVE_USD);
+  assert.ok(17 * oldPerCall >= CONFIRM_ABOVE_USD);
+  for (const calls of [0, 1, 2, 5, 11, 16]) assert.equal(needsCostConfirmation({ calls, usd: null }), false, `${calls} appels ordinaires`);
+  for (const calls of [17, 30]) assert.equal(needsCostConfirmation({ calls, usd: null }), true, `${calls} appels lourds`);
+  assert.equal(needsCostConfirmation({ calls: 1, usd: 0.1 }), true);
+  assert.equal(needsCostConfirmation({ calls: 30, usd: 0.099 }), false);
+});
+
+test("Boby avec l’équipe cloud par défaut conserve un envoi sans confirmation", () => {
+  const participantIds = ["claude", "codex", "gemini", "kimi", "deepseek_api", "grok_api", "perplexity", "mistral_api", "qwen_api", "glm_api"];
+  const e = estimateTurnCost({ mode: "boby", participantIds, maxRounds: 2, promptChars: 100, historyChars: 0 });
+  // Reproduction arithmétique de la grille précédente, sans la réutiliser en production.
+  const oldUsd = 11 * participantIds.reduce((sum, id) => sum + 25 * AGENT_RATES[id]!.input + 700 * AGENT_RATES[id]!.output, 0) / participantIds.length;
+  assert.ok(oldUsd < CONFIRM_ABOVE_USD);
+  assert.equal(e.calls, 11);
+  assert.equal(e.usd, null);
+  assert.equal(needsCostConfirmation(e), false);
 });

@@ -10,7 +10,7 @@ test("provenance de réponse, coût SDK distinct de la facture, après rechargem
   const { ctx, page } = await harness.newPage();
   try {
     await page.evaluate(async () => {
-      for (const key of ["ui.v2.enabled", "ui.v3.enabled"]) await fetch("/api/settings/features", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ key, value: true }) });
+      for (const key of ["ui.v2.enabled", "ui.v3.enabled", "ui.expert.enabled"]) await fetch("/api/settings/features", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ key, value: true }) });
       await fetch("/api/conversations", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ title: "Provenance de la réponse", mode: "direct" }) });
     });
     await page.reload({ waitUntil: "networkidle" });
@@ -33,7 +33,7 @@ test("provenance de réponse, coût SDK distinct de la facture, après rechargem
       }
     }
     assert.match(await detail.textContent(), /Envoyé : sonnet.*Retourné : claude-sonnet-4-5-20250929/s);
-    assert.match(await detail.textContent(), /Coût facturé mesuré : inconnu.*Estimation du logiciel fournisseur : \$0.0020/s);
+    assert.match(await detail.textContent(), /Coût facturé mesuré : inconnu.*Estimation du logiciel fournisseur : moins de 0,01\s*\$ estimé/s);
     await page.setViewportSize({ width: 1440, height: 900 });
     await page.reload({ waitUntil: "networkidle" });
     await page.locator(".bclaude__side").getByText("E2E_PROVENANCE_PROBE", { exact: true }).click();

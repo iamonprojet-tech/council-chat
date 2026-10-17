@@ -13,7 +13,7 @@ import { isConnectorSelectable, selectableConnectorIds } from "../../lib/connect
 import { routeCost, routeLabel } from "../../lib/discuter_v2.ts";
 import { useMoney } from "../../lib/useMoney.tsx";
 import { moneyDetail } from "../../lib/money.ts";
-import { estimateTurnCost, type TurnEstimateInput } from "../../lib/turn_estimate.ts";
+import { type TurnEstimateInput } from "../../lib/turn_estimate.ts";
 import { AIAvatar } from "../PixelAvatar.tsx";
 import { AppDialog } from "../AppDialog.tsx";
 import { AiPicker } from "./AiPicker.tsx";
@@ -136,7 +136,7 @@ export function ComposerV2(p: ComposerV2Props): React.ReactElement {
 
   const money = useMoney();
   const estimate = estimateTurnCost(p.estimate);
-  const shownCost = p.selected.length && estimate.usd !== null ? money.show(estimate.usd) : null;
+  const shownCost = p.selected.length && estimate.usd !== null ? money.show(estimate.usd, "USD", 4) : null;
   const cost = routeCost(p.estimate, shownCost?.estimate ? () => shownCost.text : undefined);
   const selectable = selectableConnectorIds(p.connectors);
   const chosen = p.selected.filter((id) => selectable.includes(id)).length;

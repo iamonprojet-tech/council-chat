@@ -3,8 +3,8 @@ import { useMoney } from "../lib/useMoney.tsx";
 import { Popover, PopoverContent, PopoverTrigger } from "./ui/popover.tsx";
 
 /** Origine et taux consultables au clavier comme au toucher. */
-export function Money({ amount, from = "USD", estimated = false }: { amount: number; from?: string; estimated?: boolean }): React.ReactElement {
-  const shown = useMoney().show(amount, from);
+export function Money({ amount, from = "USD", estimated = false, precision = 2 }: { amount: number; from?: string; estimated?: boolean; precision?: 2 | 4 }): React.ReactElement {
+  const shown = useMoney().show(amount, from, precision);
   const detail = moneyDetail(shown);
   const text = `${shown.text}${estimated || shown.estimate ? " estimé" : ""}`;
   if (!detail) return <>{text}</>;

@@ -57,3 +57,16 @@ test("showMoney : même devise sans conversion ; aucun taux = repli en devise d'
   assert.equal(moneyDetail(none), `facturé 2,84${N}$ par Anthropic · devise d'origine, aucun taux BCE`);
   assert.equal(moneyDetail(showMoney(3, "EUR", "EUR", FX)), "");
 });
+
+test("repère API : quatre décimales gardent deux prix EUR distincts et aucun faux zéro", () => {
+  const fx = { ...FX, rates: { USD: 1.1 } };
+  const opus = showMoney(0.0144, "USD", "EUR", fx, undefined, 4);
+  const sonnet = showMoney(0.0072, "USD", "EUR", fx, undefined, 4);
+  assert.equal(opus.text, `0,0131${N}€`);
+  assert.equal(sonnet.text, `0,0065${N}€`);
+  assert.notEqual(opus.text, sonnet.text);
+  assert.match(moneyDetail(opus), /montant d'origine 0,0144.*\$.*taux BCE/);
+  assert.equal(formatMoney(0.000001, "USD", 4), `moins de 0,0001${N}$`);
+  assert.equal(formatMoney(-0.001, "USD", 4), `−0,0010${N}$`);
+  assert.equal(showMoney(0.0144, "USD", "EUR", null, undefined, 4).text, `0,0144${N}$`);
+});

@@ -23,5 +23,5 @@ export function MoneyProvider({ children }: { children: ReactNode }): React.Reac
 export function useMoney() {
   const currency = useUIStore((s) => s.currency);
   const fx = useContext(Rates);
-  return { fx, show: (amount: number, from = "USD") => showMoney(amount, from, fx === undefined ? from : currency ?? from, fx ?? null) };
+  return { fx, show: (amount: number, from = "USD", precision: 2 | 4 = 2) => showMoney(amount, from, fx === undefined ? from : currency ?? from, fx ?? null, undefined, precision) };
 }

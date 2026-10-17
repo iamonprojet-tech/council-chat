@@ -104,8 +104,12 @@ export function estimateTurnCost(input: TurnEstimateInput): TurnEstimate {
  */
 export const CONFIRM_ABOVE_USD = 0.1;
 
+// Ancienne équipe Claude/Codex/Gemini/Kimi : 700 × (15+10+5+4)/4 / 1e6 = 0,00595 USD/appel.
+// 0,10 / 0,00595 arrondi au supérieur = 17 ; seuil de volume, pas un prix ni une garantie de budget.
+const CONFIRM_UNKNOWN_AT_CALLS = 17;
+
 export function needsCostConfirmation(estimate: TurnEstimate): boolean {
-  return estimate.usd === null ? estimate.calls > 1 : estimate.usd >= CONFIRM_ABOVE_USD;
+  return estimate.usd === null ? estimate.calls >= CONFIRM_UNKNOWN_AT_CALLS : estimate.usd >= CONFIRM_ABOVE_USD;
 }
 
 /** Cible à confirmer avant qu'un mode Projet ne dépense le moindre appel council. */

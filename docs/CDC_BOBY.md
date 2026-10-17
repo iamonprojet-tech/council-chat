@@ -5907,3 +5907,9 @@ Le calcul avant envoi reçoit le choix validé ou le défaut serveur. Deux versi
 
 - Abonnement `PostToolUseFailure` ajouté aux settings CLI hôte/cage et à la liste dérivée des événements acceptés. Test de configuration réelle, shim sur socket, diffusion WebSocket, extinction des stagiaires/signaux et instantané de reconnexion vide avant la fin du run.
 - Contrôles ciblés : TypeScript, 559 tests web et 109 tests serveur hooks/bureau verts ; pré-commit du diff et scans ciblés verts. Gate globale non validée sur ce Mac : `make test` exige `/usr/bin/bwrap`, absent ; pré-commit global signale du formatage et des findings préexistants hors périmètre. Revues Claude/Codex terminées, aucun finding HIGH/CRITICAL. Aucune fusion ni mise en ligne.
+
+### 17 octobre 2026 — Train lot 2 et petits correctifs
+
+Les lots L03–L07 et les petits correctifs sont réunis avec conservation des journaux. Le repère API reste distinct de la facture et de l’abonnement après conversion ; ses quatre décimales évitent de confondre deux petits prix. La provenance est réservée à Expert et aux messages qui la portent, avec les montants dans la devise choisie. Les taux distinguent chargement et absence.
+
+Un coût inconnu ne confirme qu’à partir de 17 appels : ancien repère de 0,10 USD divisé par 700 jetons × moyenne des sorties Claude/Codex/Gemini/Kimi (15/10/5/4 USD par million), arrondi au supérieur. Ce seuil de volume n’est ni un tarif actuel ni une garantie de budget ; le seuil monétaire des prix connus et la confirmation Projet sont conservés. Tests rouges puis verts et contre-épreuve de l’Accueil sur main conservés hors dépôt dans `audit-codex-20261016/lot2/train/`. Aucune fusion de PR ni production.

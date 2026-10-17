@@ -35,14 +35,6 @@ async function openV3(page) {
   await page.waitForFunction(() => document.documentElement.classList.contains("v3"));
 }
 
-// Les alias CLI n'ont pas de tarif vérifié : confirmer les tours à plusieurs appels.
-async function confirmUnknownCost(page) {
-  const dialog = page.getByRole("dialog", { name: "Confirmer le coût estimé" });
-  await dialog.waitFor();
-  assert.match(await dialog.innerText(), /coût inconnu/);
-  await dialog.getByRole("button", { name: "Envoyer", exact: true }).click();
-}
-
 describe("interface v3 : composer unique", () => {
   it("Nouvelle demande : rien n'est créé avant l'envoi ; brouillon gardé ; titre tiré de la demande", async () => {
     const { ctx, page } = await harness.newPage();
@@ -73,7 +65,6 @@ describe("interface v3 : composer unique", () => {
       // Création refusée : la demande reste dans la zone, rien n'est perdu.
       await page.route("**/api/conversations", (route) => (route.request().method() === "POST" ? route.fulfill({ status: 500, contentType: "application/json", body: "{}" }) : route.continue()));
       await page.getByRole("button", { name: "Envoyer", exact: true }).click();
-      await confirmUnknownCost(page);
       await page.getByText("Impossible de créer une nouvelle conversation.").first().waitFor();
       assert.equal(await page.locator(".bclaude__dock textarea").first().inputValue(), "Comparer trois devis de parquet\nPour la maison Garnier");
       await page.unroute("**/api/conversations");
@@ -86,7 +77,6 @@ describe("interface v3 : composer unique", () => {
       });
       await page.locator(".bclaude__dock textarea").first().press("Enter");
       await page.locator(".bclaude__dock textarea").first().press("Enter");
-      await confirmUnknownCost(page);
       await reply(page).waitFor();
       await page.unroute("**/api/conversations");
       assert.equal(posts, 1, "une discussion, créée à l'envoi");
@@ -129,7 +119,6 @@ describe("interface v3 : composer unique", () => {
       assert.equal(searches, 0);
       await box.fill("E2E_STOP_PROBE depuis l'accueil");
       await page.getByRole("button", { name: "Envoyer", exact: true }).click();
-      await confirmUnknownCost(page);
       await page.getByText("Génération simulée en cours.", { exact: true }).waitFor();
       const dock = page.locator(".bclaude__dock textarea").first();
       await dock.fill("La suite pendant qu'elle répond");
