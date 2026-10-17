@@ -82,6 +82,11 @@ if (process.argv.includes("--fixture-connector")) {
   connector.healthCheck = async () => ({ ok: true, available: true, authenticated: true, detail: "Fournisseur simulé E2E" });
   connector.sendMessage = async (request) => ({ connectorId: connector.id, internal: request });
   connector.fetchReply = async function* (handle) {
+    if (handle.internal.prompt.startsWith("E2E_ATTACHMENT_PROBE")) {
+      const amount = /<fichier[^>]*>\nTotal facture : (\d+) euros\n<\/fichier>/.exec(handle.internal.prompt)?.[1];
+      yield { delta: amount ? `Montant lu dans le document : ${amount} euros.` : "Document absent du prompt fournisseur." };
+      return;
+    }
     if (handle.internal.prompt.includes("E2E_STOP_PROBE")) {
       yield { delta: "Génération simulée en cours." };
       await delay(10000, undefined, { signal: handle.internal.signal });

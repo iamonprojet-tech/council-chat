@@ -35,7 +35,8 @@ describe("round.start : liens réels entre IA", () => {
   it("débat : tour 2 = chaque réponse aboutie du tour 1 vers les autres ; tour 3 = tout vers le juge", async () => {
     const events = await play(runDebate, [fake("claude"), fake("codex"), fake("kimi", true)], "codex");
     assert.deepEqual(links(events, 1), [], "tour 1 : personne ne transmet rien");
-    assert.deepEqual(links(events, 2), ["claude>codex", "claude>kimi", "codex>claude", "codex>kimi"], "Kimi en échec n'envoie rien");
+    // Audit L35 : une IA en échec au tour 1 n'envoie rien et ne critique plus au tour 2.
+    assert.deepEqual(links(events, 2), ["claude>codex", "codex>claude"], "Kimi en échec n'envoie ni ne reçoit rien");
     assert.deepEqual(links(events, 3), ["claude>codex"]);
   });
   it("chef : son plan part vers les auditeurs, leurs retours reviennent au chef", async () => {

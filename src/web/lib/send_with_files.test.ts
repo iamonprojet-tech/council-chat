@@ -3,6 +3,10 @@ import { describe, it } from "node:test";
 import { sendWithFiles, uploadConversationFile, type UploadResult } from "./send_with_files.ts";
 
 describe("send_with_files", () => {
+  it("un envoi refusé après le dépôt ne devient pas un succès", async () => {
+    const result = await sendWithFiles({ files: ["f"], ensureConversation: async () => "c", upload: async () => ({ ok: true, id: "f" }), send: async () => false });
+    assert.equal(result.sent, false);
+  });
   it("crée la discussion, dépose chaque fichier puis envoie si tout a réussi", async () => {
     const calls: string[] = [];
     const out = await sendWithFiles({

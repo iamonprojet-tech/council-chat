@@ -3,7 +3,7 @@
 import "./test_helpers/force_test_db.ts";
 
 import assert from "node:assert/strict";
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, symlinkSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, symlinkSync, unlinkSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Readable } from "node:stream";
@@ -209,8 +209,29 @@ test("dans l'application : sans session, 401 avant tout dépôt ou toute liste",
     const post = await full.inject({ method: "POST", url: `/api/conversations/${conv.id}/files`, headers, payload: Buffer.from("x") });
     assert.equal(post.statusCode, 401);
     assert.equal((await full.inject({ method: "GET", url: `/api/conversations/${conv.id}/files` })).statusCode, 401);
+    assert.equal((await full.inject({ method: "GET", url: `/api/conversations/${conv.id}/files/inconnu` })).statusCode, 401);
     assert.equal(existsSync(storedDir(conv.id)), false);
   } finally {
     await full.close();
   }
+});
+
+test("consultation : octets originaux, téléchargement sûr, conversation et fichier strictement associés", async () => {
+  const a = createConversation("documents A", "direct");
+  const b = createConversation("documents B", "direct");
+  const file = (await upload(a.id, "devis d’été (final)'s.txt", Buffer.from("Total 105 euros"))).json().file;
+  const response = await app.inject({ method: "GET", url: `/api/conversations/${a.id}/files/${file.id}` });
+  assert.equal(response.statusCode, 200);
+  assert.equal(response.body, "Total 105 euros");
+  assert.equal(response.headers["content-type"], "application/octet-stream");
+  assert.match(String(response.headers["content-disposition"]), /attachment; filename\*=UTF-8''devis%20d%E2%80%99%C3%A9t%C3%A9%20%28final%29%27s.txt/);
+  assert.equal(response.headers["x-content-type-options"], "nosniff");
+  for (const url of [`/api/conversations/${b.id}/files/${file.id}`, `/api/conversations/${a.id}/files/inconnu`]) {
+    assert.equal((await app.inject({ method: "GET", url })).statusCode, 404);
+  }
+  const stored = db.prepare("SELECT storage_name FROM conversation_files WHERE id = ?").get(file.id) as { storage_name: string };
+  const path = join(storedDir(a.id), stored.storage_name);
+  unlinkSync(path);
+  symlinkSync("inexistant", path);
+  assert.equal((await app.inject({ method: "GET", url: `/api/conversations/${a.id}/files/${file.id}` })).statusCode, 404, "ne suit jamais un lien symbolique");
 });

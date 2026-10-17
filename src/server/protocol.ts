@@ -32,12 +32,14 @@ export type ServerEvent =
   | { type: "discussion.stopped"; conversationId: string }
   | {
       type: "executor.log";
+      workOrderId?: string;
       runId: string;
       stream: "stdout" | "stderr" | "sys";
       line: string;
     }
   | {
       type: "executor.status";
+      workOrderId?: string;
       runId: string;
       // `review` : run sandbox terminé, diff capturé, en attente de décision.
       status: "queued" | "running" | "done" | "error" | "review";

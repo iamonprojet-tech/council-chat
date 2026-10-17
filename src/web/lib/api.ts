@@ -161,7 +161,7 @@ type Err = { ok: false; error: string };
 export interface GenerateResult {
   ok: boolean;
   workOrder?: WorkOrder;
-  row?: { id: string; status: string };
+  row?: { id: string; status: string; conversation_id: string | null };
   errors?: string[];
   raw?: string;
   error?: string;
@@ -306,6 +306,8 @@ export const api = {
     connectorId?: string;
     isolation?: "host" | "sandbox";
   }) => jpost<GenerateResult>("/api/workorder", body, undefined, 120_000),
+  latestWorkOrder: (conversationId: string) =>
+    jget<GenerateResult>(`/api/conversations/${encodeURIComponent(conversationId)}/workorder`, DASHBOARD_TIMEOUT_MS),
   /** Diff RÉEL produit par un run sandbox, en attente de décision. */
   sandboxResult: (runId: string) =>
     jget<{
@@ -327,7 +329,7 @@ export const api = {
       newIdemKey(),
     ),
   decideWorkOrder: (id: string, decision: "approved" | "rejected") =>
-    jpost<{ ok: boolean }>(`/api/workorder/${id}/decision`, { decision }, newIdemKey()),
+    jpost<{ ok: boolean; error?: string; httpStatus?: number }>(`/api/workorder/${id}/decision`, { decision }, newIdemKey()),
   projectPatches: (projectId: string) =>
     jget<{ patches: Array<{ id: string; title: string; diff_text: string; status: string; base_ref: string | null; created_at: string; applied_commit_sha?: string | null }> }>(
       `/api/projects/${projectId}/patches`,

@@ -80,6 +80,8 @@ function entry(overrides) {
 }
 
 async function openCatalogue(page) {
+  const library = page.getByRole("button", { name: "Bibliothèque", exact: true });
+  if (await library.count()) await library.click();
   await page.getByRole("button", { name: "Catalogue", exact: true }).first().click();
   await page.getByRole("heading", { name: "Catalogue de connecteurs" }).waitFor({ timeout: 20_000 });
 }
@@ -165,7 +167,7 @@ describe("lot7 — catalogue de connecteurs", () => {
     });
     try {
       await openCatalogue(page);
-      const modal = page.locator(".fixed.inset-0.z-50");
+      const modal = page.getByRole("dialog");
 
       await page.getByRole("heading", { name: "Démo Native Prête" }).click();
       await modal.waitFor({ timeout: 20_000 });
@@ -219,7 +221,7 @@ describe("lot7 — catalogue de connecteurs", () => {
     });
     try {
       await openCatalogue(page);
-      const modal = page.locator(".fixed.inset-0.z-50");
+      const modal = page.getByRole("dialog");
 
       // Serveur MCP annoncé « pending » : même avec des outils comptés, l'UI
       // refuse de fermer la fiche et explique l'état réel.

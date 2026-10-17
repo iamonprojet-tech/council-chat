@@ -11,13 +11,13 @@ export async function sendWithFiles<F>(opts: {
   uploadedIds?: string[];
   ensureConversation: () => Promise<string>;
   upload: (conversationId: string, file: F) => Promise<UploadResult>;
-  send: (conversationId: string, fileIds: string[]) => Promise<void>;
+  send: (conversationId: string, fileIds: string[]) => Promise<void | boolean>;
 }): Promise<{ conversationId: string; results: UploadResult[]; sent: boolean }> {
   const conversationId = await opts.ensureConversation();
   const results: UploadResult[] = [];
   for (const file of opts.files) results.push(await opts.upload(conversationId, file));
-  const sent = results.every((r) => r.ok);
-  if (sent) await opts.send(conversationId, [...(opts.uploadedIds ?? []), ...results.flatMap((r) => (r.ok ? [r.id] : []))]);
+  let sent = results.every((r) => r.ok);
+  if (sent) sent = (await opts.send(conversationId, [...(opts.uploadedIds ?? []), ...results.flatMap((r) => (r.ok ? [r.id] : []))])) !== false;
   return { conversationId, results, sent };
 }
 

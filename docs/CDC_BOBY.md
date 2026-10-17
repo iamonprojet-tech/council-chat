@@ -5823,6 +5823,48 @@ Bibi répond oui aux 11 questions de la spec 020 « IA embarquée » (llama.cpp 
 
 - Branche `feat/ui-v3-equipes-20261015`. Récapitulatif « mode · IA · coût » du composer, sélecteur d'IA à recherche (⌘⇧M), équipes enregistrées dans le navigateur appliquées en deux gestes. Pourquoi : SYSTEME v3 §1.2 (changer d'équipe en deux gestes), §5.15.
 
+## Session 17-octobre : L00, décision d'ordre confirmée par le serveur
+
+- Branche `fix/audit-l1-l00-20261017`. Le statut et le son de décision changent uniquement après une réponse HTTP 2xx portant `ok: true`. Un refus 409/500 ou une coupure conserve le plan et son statut, affiche l'erreur dans le panneau et permet une nouvelle tentative ; les deux décisions sont bloquées pendant l'attente.
+- Reproduction navigateur sur SQLite jetable : 409 réel, 500 et rupture réseau injectés ; génération simulée, décisions positives enregistrées par le vrai serveur. Captures avant/après en clair/sombre, 1440×900 et 390×844, hors dépôt dans le dossier de preuves L00. Aucun lancement d'exécutant ni fournisseur réel.
+
+## Session 17-octobre : L37, ordre rattaché à sa discussion
+
+- Branche `fix/audit-l1-l37-20261017`, basée sur L00. Lecture du dernier ordre par discussion, sans génération ; état serveur et cible restitués au retour et après rechargement. La sélection de discussion est retenue dans le navigateur.
+- Le rendu, les décisions et le lancement vérifient le rattachement à la discussion ; les lectures, générations et décisions tardives ne remplacent pas la discussion désormais ouverte. Un ordre consommé ne redevient pas décidable. Le plan enregistré est validé par le schéma existant lors de sa lecture.
+- Reproduction et preuve en laboratoire : A vers B, retour A, rechargement, statuts draft/approved/rejected/consumed, réponses tardives, lecture refusée, session requise et séparation des conversations. Lancement arrêté à la frontière HTTP de test après vérification de l'identifiant A ; aucun exécutant ou fournisseur réel.
+### 2026-10-17 — Audit L33 : document dès la première demande
+La nouvelle demande conserve les fichiers localement jusqu'à Entrée. Une seule discussion est alors créée ; les fichiers sont déposés via l'API existante avant le premier message. Création ou dépôt refusé : texte et fichiers restants restent disponibles, les dépôts réussis ne sont pas répétés. Vérification sur serveur de laboratoire neuf, fournisseur local simulé qui extrait le montant reçu dans le prompt ; aucune connexion ni dépense fournisseur réel.
+
+### 2026-10-17 — Audit L34 : retrouver les pièces jointes du bon message
+Les deux rendus du fil relisent les métadonnées persistées par discussion et affichent nom, type et lien au message propriétaire. La consultation exige le couple discussion/fichier et une session ; les réponses tardives d'un ancien fil restent ignorées. Le téléchargement utilise un flux sans suivi de lien symbolique, forcé en pièce jointe. Parcours laboratoire : deux messages, rechargement, retour, refus d'un identifiant d'une autre discussion ; fournisseur local simulé uniquement.
+## Session 17-octobre : catalogue sans collecte inutile (audit L01)
+
+- Les 17 services sans adaptateur refusent l'installation avant stockage ; le catalogue ne propose plus leur champ de clé. Les transports stdio et les MCP désactivés restent fermés et leur indisponibilité est visible avant le formulaire. Une ancienne clé ne réactive pas ces fiches et reste intacte.
+- Slack, Telegram et Pennylane ouvrent les réglages existants ; GitHub, Tavily et Perplexity indiquent leur administration serveur ; Supabase reste non raccordé. La route d'installation des natifs refuse désormais le faux succès sans action.
+- Vérification sur bases jetables, sans compte fournisseur : tests de refus et de conservation, parcours navigateur et captures avant/après clair/sombre au bureau et au téléphone. Aucun déploiement ni activation fournisseur dans ce lot.
+### 17 octobre 2026 — L02 : fiches du catalogue accessibles
+
+Cartes activables au clavier, dialogue v3 avec Échap et retour du focus, remise à zéro des champs à chaque fermeture/ouverture. Reproduction navigateur avant correction et parcours dédiés sur base jetable ; preuves dans le dossier local audit/lot1/L02. Gates globales consignées séparément, aucun déploiement.
+## Session 17-octobre : débat avec au moins deux avis (audit L35)
+
+- Branche `fix/audit-l1-l35-20261017` : après admission et filtrage, moins de deux IA arrête le débat avant tout appel ; le refus propose explicitement « Chacun répond », sans bascule automatique. Après le premier tour, moins de deux réponses terminées et non vides arrête critiques et synthèse ; seuls les avis effectivement reçus participent à la suite.
+- L'interface relit la disponibilité des IA après un refus de débat. Tests déterministes sur connecteurs simulés et parcours navigateur contre une base de laboratoire neuve ; aucune inférence fournisseur réelle, aucune publication en production.
+
+### 17 octobre 2026 — Train lot 1 : non-régressions et courses d’interface
+
+- Les trois tests CI hérités suivent les contrats L01/L35 : refus avant stockage et débat avec deux participants simulés. Les assertions d’isolation et d’absence d’écriture sont conservées et renforcées ; les tests catalogue combinent le dialogue accessible L02 et les services réellement raccordés L01.
+- Le retour A → B → A conserve en mémoire le run de chaque ordre, ses journaux et son arrêt, même sans nouvel événement. Les IDs des fichiers déposés sont transmis explicitement au message malgré une réconciliation tardive. Reproductions rouges et validations consignées dans le bilan externe `/Users/sami/boby-wip-plan-v3-20261013/audit-codex-20261016/lot1/TRAIN.md` ; aucune fusion ni production.
+
+### 17 octobre 2026 — Train lot 1 : arrêt WebSocket du débat
+
+- Le test d’arrêt utilisait un seul participant et échouait avant tout lancement. Fixture portée à deux participants locaux, assertions existantes conservées et arrêt sans erreur de débat explicitement vérifié. Le garde-fou d’annulation existant est confirmé par une contre-épreuve rouge lorsqu’il est retiré temporairement ; aucun changement produit nécessaire. Test isolé et 17 tests WebSocket/débat verts.
+- Le dossier `lot1/` est retiré du dépôt ; bilan et preuves sont conservés dans le dossier d’audit externe.
+
+### 17 octobre 2026 — Débat refusé : pièces jointes rendues au réessai
+
+- Le contrôle des deux IA se fait dans `runTurnInner`, après les filtres, où les fichiers du message refusé peuvent être libérés avant de proposer le repli. Aucun appel IA n’est lancé et un seul événement de fin est émis.
+- Test rouge puis vert : fichier remis en attente, contenu reçu au réessai direct et rattachement au nouveau message. Cas d’une IA sélectionnée et de deux IA dont une filtrée couverts ; 40 tests fichiers/débats/WebSocket et TypeScript verts. Preuves dans le dossier d’audit externe.
 
 ## Session 17-octobre : Bureau v3, attente et imprimante (PR #333)
 

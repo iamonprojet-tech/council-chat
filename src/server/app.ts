@@ -32,6 +32,7 @@ import {
   getProjectBySlug,
   getSetting,
   getWorkOrder,
+  latestConversationWorkOrder,
   auditSid,
   insertAuditEvent,
   isAuthSessionActive,
@@ -182,7 +183,7 @@ import { summarizeTurns, windowForMode } from "./council/history_window.ts";
 
 /** Modes dont le plafond de contexte est exposé à l'UI (#48). */
 const MODES_CONTEXTE = ["direct", "group", "debate", "discussion", "boss", "agentique", "projet", "boby"] as const;
-import { generateWorkOrder } from "./workorder.ts";
+import { generateWorkOrder, validateWorkOrder } from "./workorder.ts";
 import { registerPushRoutes } from "./push/routes.ts";
 import { registerMCPRoutes } from "./mcp/routes.ts";
 import {
@@ -2478,6 +2479,16 @@ export async function buildApp(opts: BuildAppOptions = {}): Promise<BuiltApp> {
     return { row, payload: JSON.parse(row.payload) as unknown };
   });
 
+  app.get("/api/conversations/:id/workorder", async (req, reply) => {
+    const { id } = req.params as { id: string };
+    if (!getConversation(id)) return reply.code(404).send({ ok: false, error: "Conversation introuvable" });
+    const row = latestConversationWorkOrder(id);
+    if (!row) return { ok: true };
+    const workOrder: unknown = JSON.parse(row.payload);
+    if (!validateWorkOrder(workOrder).ok) return reply.code(422).send({ ok: false, error: "Le plan enregistré est invalide." });
+    return { ok: true, row, workOrder };
+  });
+
   // Wrapping try/catch sur les routes idempotentes (audit Antigravity P1 #2) :
   // si une exception non catchée fuit avant completeIdempotency, la clé reste
   // bloquée en 'pending' → tout rejeu reçoit 425 in-flight pendant 24h.
@@ -2537,7 +2548,9 @@ export async function buildApp(opts: BuildAppOptions = {}): Promise<BuiltApp> {
         completeIdempotency(idem.key, response, 400);
         return reply.code(400).send(response);
       }
-      const result = await startExecution(workOrderId, broadcast);
+      const result = await startExecution(workOrderId, (event) => broadcast(
+        event.type === "executor.log" || event.type === "executor.status" ? { ...event, workOrderId } : event,
+      ));
       const status = result.ok ? 200 : 400;
       completeIdempotency(idem.key, result, status);
       return reply.code(status).send(result);

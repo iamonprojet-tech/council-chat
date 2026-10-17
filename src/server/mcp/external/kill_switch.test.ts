@@ -4,7 +4,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import Fastify from "fastify";
 
-import { setSetting } from "../../db.ts";
+import { db, setSetting } from "../../db.ts";
 import { getServerStatus, setServerStateForConv } from "../gateway/gateway.ts";
 import type { McpServerId } from "../gateway/types.ts";
 import { upsertEntry } from "../gateway/tools_registry.ts";
@@ -121,12 +121,18 @@ test("kill switch off : bloque add/test/refresh/call/dispatch ; delete reste per
     });
     assert.equal(snap.statusCode, 403);
 
+    const stored = () => [db.prepare("SELECT * FROM mcp_external_servers").all(),
+      db.prepare("SELECT * FROM tools_credentials").all(), db.prepare("SELECT * FROM service_activation").all()];
+    const beforeInstall = stored();
     const market = await app.inject({
       method: "POST",
       url: "/api/connectors/marketplace/install/gitlab",
       payload: { mcp_url: "https://mcp.example.test/gitlab" },
     });
-    assert.equal(market.statusCode, 503);
+    assert.equal(market.statusCode, 403);
+    assert.equal(market.json().ok, false);
+    assert.match(market.json().message, /kill switch/);
+    assert.deepEqual(stored(), beforeInstall);
 
     const del = await app.inject({
       method: "DELETE",

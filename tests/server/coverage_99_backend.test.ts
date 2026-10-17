@@ -182,9 +182,12 @@ test("marketplace — inconnu, coming-soon, adapter absent, adapter présent et 
   assert.equal((await req("POST", "/api/connectors/marketplace/install/inconnu", {})).statusCode, 404);
   assert.equal((await req("POST", "/api/connectors/marketplace/install/gmail", {})).statusCode, 409);
 
+  const stored = db.prepare("SELECT * FROM tools_credentials WHERE user_id=?").all("bibi");
   const unmapped = await req("POST", "/api/connectors/marketplace/install/fly_io", { api_key: "lab-key" });
-  assert.equal(unmapped.statusCode, 200);
+  assert.equal(unmapped.statusCode, 409);
   assert.equal(unmapped.json().ok, false);
+  assert.equal(unmapped.json().error, "installation_indisponible");
+  assert.deepEqual(db.prepare("SELECT * FROM tools_credentials WHERE user_id=?").all("bibi"), stored);
 
   const mapped = await req("POST", "/api/connectors/marketplace/install/e2b_sandbox", { api_key: "lab-key" });
   assert.equal(mapped.statusCode, 200);
@@ -192,8 +195,9 @@ test("marketplace — inconnu, coming-soon, adapter absent, adapter présent et 
 
   assert.equal((await req("POST", "/api/connectors/marketplace/install/postgres", {})).statusCode, 403);
   const native = await req("POST", "/api/connectors/marketplace/install/github", {});
-  assert.equal(native.statusCode, 200);
-  assert.equal(native.json().ok, true);
+  assert.equal(native.statusCode, 409);
+  assert.equal(native.json().ok, false);
+  assert.equal(native.json().error, "configuration_separee");
 });
 
 test("confirmation directe — disabled, contexte, raisons et preuves invalides", () => {

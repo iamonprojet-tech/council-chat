@@ -62,14 +62,22 @@ async function connect() {
 }
 
 for (const mode of ["direct", "group", "debate", "discussion", "agentique"] as const) {
-  test(`WebSocket réelle : arrêt ${mode}, propriétaire unique et historique conservé`, async () => {
+  test(`WebSocket réelle : arrêt ${mode}, propriétaire unique et historique conservé`, async (t) => {
+    let companionCalls = 0;
+    if (mode === "debate") {
+      const companion = registry.getConnector("mock")!;
+      registry.setKilled(companion.id, false);
+      t.after(() => registry.setKilled(companion.id, true));
+      t.mock.method(companion, "sendMessage", async () => { companionCalls++; return { connectorId: companion.id, internal: null }; });
+      t.mock.method(companion, "fetchReply", async function* () { yield { delta: "Avis local du second participant" }; });
+    }
     const conversation = db.createConversation("Arrêt " + mode, mode, project.id);
     db.insertMessage({ conversation_id: conversation.id, role: "user", author_id: "user", author_name: "Fixture", content: "HISTORY_AMBRE", status: "done" });
     db.insertMessage({ conversation_id: conversation.id, role: "assistant", author_id: "claude", author_name: "Fixture", content: "HISTORY_ASSISTANT_AMBRE", status: "done" });
     const before = calls().length;
     const { ws, events } = await connect();
     try {
-      const send = { type: "send", conversationId: conversation.id, mode, text: "SLOW_FIXTURE", participantIds: ["claude"], maxRounds: 1 };
+      const send = { type: "send", conversationId: conversation.id, mode, text: "SLOW_FIXTURE", participantIds: mode === "debate" ? ["claude", "mock"] : ["claude"], maxRounds: 1 };
       ws.send(JSON.stringify(send));
       await waitFor(() => calls().slice(before).some(row => row.event === "start"), () => events);
       ws.send(JSON.stringify({ ...send, text: "DUPLICATE_MUST_NOT_START" }));
@@ -81,6 +89,12 @@ for (const mode of ["direct", "group", "debate", "discussion", "agentique"] as c
       assert.ok(events.some(event => event.type === "error" && event.message.includes("encore actif")));
       if (mode === "direct" || mode === "agentique") { assert.match(observed[0].input, /HISTORY_AMBRE/); assert.match(observed[0].input, /HISTORY_ASSISTANT_AMBRE/); }
       assert.equal(events.some(event => String(event.delta).includes("LOCAL_FIXTURE_COMPLETE")), false);
+      if (mode === "debate") {
+        assert.equal(companionCalls, 1, "deux participants admis, aucun second tour lancé");
+        assert.deepEqual(events.filter(event => event.type === "round.start").map(event => event.round), [1]);
+        assert.deepEqual(events.filter(event => event.type === "error").map(event => event.message), ["Un tour est encore actif dans cette conversation."]);
+        assert.ok(events.some(event => event.type === "message.done" && event.meta?.user_aborted === true));
+      }
     } finally { ws.close(); await once(ws, "close"); }
   });
 }

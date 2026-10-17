@@ -320,8 +320,12 @@ describe("gate 99 — parcours applicatifs de App", () => {
             : route.fallback());
         await target.route("**/api/projects", (route) =>
           route.request().method() === "GET" ? json(route, { projects: [] }) : route.fallback());
-        await target.route("**/api/workorder", (route) =>
-          abortGenerate ? route.abort("failed") : json(route, generate()));
+        await target.route("**/api/workorder", (route) => {
+          const result = generate();
+          return abortGenerate ? route.abort("failed") : json(route, result.row
+            ? { ...result, row: { ...result.row, conversation_id: route.request().postDataJSON().conversationId } }
+            : result);
+        });
         await target.route("**/api/workorder/*/decision", (route) => json(route, { ok: true }));
         await target.route("**/api/executor/run", async (route) => {
           if (runDelayMs) await new Promise((r) => setTimeout(r, runDelayMs));
@@ -417,16 +421,16 @@ describe("gate 99 — parcours applicatifs de App", () => {
 
       assert.ok(socket, "le client n'a pas ouvert de WebSocket");
       socket.send(JSON.stringify({
-        type: "executor.log", runId: "run-42", stream: "stdout", line: "npm test — 42 tests OK",
+        type: "executor.log", workOrderId: "wo-1", runId: "run-42", stream: "stdout", line: "npm test — 42 tests OK",
       }));
       await page.getByText("npm test — 42 tests OK").waitFor({ timeout: 10_000 });
       socket.send(JSON.stringify({
-        type: "executor.log", runId: "run-42", stream: "stderr", line: "warning: cache froid",
+        type: "executor.log", workOrderId: "wo-1", runId: "run-42", stream: "stderr", line: "warning: cache froid",
       }));
       await page.getByText("warning: cache froid").waitFor({ timeout: 10_000 });
 
       socket.send(JSON.stringify({
-        type: "executor.status", runId: "run-42", status: "running", exitCode: null,
+        type: "executor.status", workOrderId: "wo-1", runId: "run-42", status: "running", exitCode: null,
       }));
       await page.waitForFunction(
         () => document.querySelector(".logbox-wrapper .wo-status")?.textContent?.trim() === "running",
@@ -465,7 +469,7 @@ describe("gate 99 — parcours applicatifs de App", () => {
       // Nouvelle console, donc nouvel identifiant vide : la trame de statut le
       // renseigne toute seule.
       socket.send(JSON.stringify({
-        type: "executor.status", runId: "run-77", status: "running", exitCode: null,
+        type: "executor.status", workOrderId: "wo-1", runId: "run-77", status: "running", exitCode: null,
       }));
       await page.waitForFunction(
         () => document.querySelector(".logbox-wrapper .wo-status")?.textContent?.trim() === "running",

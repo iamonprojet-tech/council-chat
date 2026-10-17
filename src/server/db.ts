@@ -2449,6 +2449,11 @@ export function getWorkOrder(id: string): WorkOrderRow | null {
     .get(id) as unknown as WorkOrderRow) ?? null;
 }
 
+export function latestConversationWorkOrder(conversationId: string): WorkOrderRow | null {
+  return (db.prepare("SELECT * FROM work_orders WHERE conversation_id = ? ORDER BY created_at DESC, rowid DESC LIMIT 1")
+    .get(conversationId) as unknown as WorkOrderRow) ?? null;
+}
+
 /**
  * Décide d'un work order. AUTORISE uniquement la transition `draft → approved|rejected`.
  * Renvoie `true` si la transition a eu lieu, `false` sinon (déjà décidé / consommé /

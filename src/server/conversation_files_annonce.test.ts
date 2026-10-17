@@ -209,7 +209,7 @@ test("une pièce jointe ne déclenche aucune proposition d'outil", async () => {
   }
 });
 
-test("annonce dans le tour : fichiers désignés seulement, rattachés au message, jamais réannoncés", async () => {
+test("annonce dans le tour : fichiers désignés seulement, rattachés au message, jamais réannoncés", async (t) => {
   const mock = getConnector("mock")!;
   const originalSend = mock.sendMessage;
   const originalFetch = mock.fetchReply;
@@ -251,18 +251,50 @@ test("annonce dans le tour : fichiers désignés seulement, rattachés au messag
     assert.match(String(events.find((e) => e.type === "error")?.message), /Pièces jointes non lues/);
     assert.equal(listMessages(conv.id).filter((m) => m.role === "user").length, 2);
 
+    // Un débat exige deux participants disponibles ; les deux réponses restent locales.
+    const second = getConnector("claude")!;
+    const secondPrompts: string[] = [];
+    t.mock.method(second, "healthCheck", async () => ({ ok: true, available: true, authenticated: true, detail: "fixture locale" }));
+    t.mock.method(second, "sendMessage", async (req: AskRequest) => { secondPrompts.push(req.prompt); return { connectorId: second.id, internal: req }; });
+    t.mock.method(second, "fetchReply", async function* () { yield { delta: "avis local" }; });
     // Mode délégué (débat) : l'annonce arrive aussi, le texte total reste borné.
     const debate = createConversation("débat", "debate");
     const big = [];
     for (const n of ["a", "b", "c"]) big.push(await id(debate.id, `${n}.txt`, Buffer.from(n.repeat(30_000))));
-    await runTurn({ type: "send", conversationId: debate.id, mode: "debate", text: "lis", participantIds: ["mock"], fileIds: big }, () => {});
+    await runTurn({ type: "send", conversationId: debate.id, mode: "debate", text: "lis", participantIds: ["mock", "claude"], fileIds: big }, () => {});
     assert.ok(!prompts.some((p) => p.includes("brouillon.txt")));
     assert.ok(files.some((f) => f.id === abandoned && f.message_id === null));
-    const first = prompts[2]!;
-    assert.ok(first.includes("a.txt") && first.includes("c.txt"), first.slice(0, 300));
-    assert.ok(first.length < 45_000, `bloc borné : ${first.length}`);
+    for (const first of [prompts[2], secondPrompts[0]]) {
+      assert.ok(first, "chaque participant reçoit le premier tour");
+      assert.ok(first.includes("a.txt") && first.includes("c.txt"), first.slice(0, 300));
+      assert.ok(first.length < 45_000, `bloc borné : ${first.length}`);
+    }
   } finally {
     mock.sendMessage = originalSend;
     mock.fetchReply = originalFetch;
   }
+});
+
+for (const filtered of [false, true]) test(`débat refusé : libère la pièce jointe puis le réessai reçoit le document (filtrage ${filtered})`, async (t) => {
+  const mock = getConnector("mock")!;
+  const prompts: string[] = [];
+  t.mock.method(mock, "sendMessage", async (req: AskRequest) => { prompts.push(req.prompt); return { connectorId: mock.id, internal: req }; });
+  t.mock.method(mock, "fetchReply", async function* () { yield { delta: "document reçu" }; });
+  const unsafe = getConnector("codex")!;
+  t.mock.method(unsafe, "healthCheck", async () => ({ ok: true, available: true, authenticated: true, detail: "fixture locale" }));
+  t.mock.method(unsafe, "sendMessage", async () => { assert.fail("aucun appel à l’IA retirée du tour"); });
+  const conv = createConversation("débat refusé avec document", "debate");
+  const fileId = (await upload(conv.id, "devis.txt", Buffer.from("Montant du devis : 731 euros"))).json().file.id as string;
+  const events: Array<{ type: string; message?: unknown }> = [];
+  await runTurn({ type: "send", conversationId: conv.id, mode: "debate", text: "compare", participantIds: filtered ? ["mock", "codex"] : ["mock"], fileIds: [fileId] }, e => events.push(e));
+  assert.equal(prompts.length, 0, "aucun appel avant le repli explicite");
+  if (filtered) assert.ok(events.some(e => e.type === "error" && String(e.message).includes("retiré(s) de ce tour")));
+  assert.ok(events.some(e => e.type === "error" && String(e.message).includes("au moins deux IA")));
+  assert.equal(events.filter(e => e.type === "turn.complete").length, 1);
+  assert.equal((await list(conv.id)).json().files[0].message_id, null, "le refus ne consomme pas le document");
+  await runTurn({ type: "send", conversationId: conv.id, mode: "direct", text: "lis le devis", participantIds: ["mock"], fileIds: [fileId] }, () => {});
+  assert.equal(prompts.length, 1);
+  assert.match(prompts[0]!, /Montant du devis : 731 euros/);
+  const retry = listMessages(conv.id).find(m => m.role === "user" && m.content === "lis le devis")!;
+  assert.equal((await list(conv.id)).json().files[0].message_id, retry.id);
 });
