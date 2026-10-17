@@ -32,7 +32,6 @@ import { AppDialog } from "./components/AppDialog.tsx";
 const SettingsPanel = lazy(() => import("./components/SettingsPanel.tsx").then((m) => ({ default: m.SettingsPanel })));
 const ClassroomPanel = lazy(() => import("./components/ClassroomPanel.tsx").then((m) => ({ default: m.ClassroomPanel })));
 const TerminalPanel = lazy(() => import("./components/TerminalPanel.tsx").then((m) => ({ default: m.TerminalPanel })));
-const AutonomyProposalsPanel = lazy(() => import("./components/AutonomyProposalsPanel.tsx").then((m) => ({ default: m.AutonomyProposalsPanel })));
 const Bureau = lazy(() => import("./components/claude/Bureau.tsx"));
 const AgenticRunsPanel = lazy(() => import("./components/AgenticRunsPanel.tsx").then((m) => ({ default: m.AgenticRunsPanel })));
 const EngineRunsPanel = lazy(() => import("./components/EngineRunsPanel.tsx").then((m) => ({ default: m.EngineRunsPanel })));
@@ -799,7 +798,7 @@ export function App(): React.ReactElement {
         toggleCommandPalette();
       }
       // ⌘⇧F appartient au filtre des discussions (v3), pas au mode Focus.
-      if ((e.metaKey || e.ctrlKey) && !e.shiftKey && e.key.toLowerCase() === "f") {
+      if (!uiV3 && (e.metaKey || e.ctrlKey) && !e.shiftKey && e.key.toLowerCase() === "f") {
         e.preventDefault();
         // Read latest value via store.getState() pour ne pas dépendre du
         // closure (le useEffect a [] en deps).
@@ -810,7 +809,7 @@ export function App(): React.ReactElement {
     };
     window.addEventListener("keydown", handleGlobalKeyDown);
     return () => window.removeEventListener("keydown", handleGlobalKeyDown);
-  }, []);
+  }, [uiV3]);
 
   const handleLogin = async (
     token: string,
@@ -1903,7 +1902,7 @@ export function App(): React.ReactElement {
             />
           </Suspense>
         )
-      : activeNav === "proposals" ? <Suspense fallback={<LazyFallback />}><AutonomyProposalsPanel onClose={() => setActiveNav("chats")} /></Suspense>
+      : activeNav === "proposals" ? <Suspense fallback={<LazyFallback />}><AValiderV2 onOpen={openDayTarget} /></Suspense>
       : activeNav === "routines" ? <Suspense fallback={<LazyFallback />}><RoutinesPanel onClose={() => setActiveNav("chats")} /></Suspense>
       // Interface v2 : « Accueil » ouvre « Ma journée » même gate éteinte, et
       // « À valider » son bloc homonyme.
@@ -1934,6 +1933,7 @@ export function App(): React.ReactElement {
       : activeNav === "settings" ? (
           <Suspense fallback={<LazyFallback />}>
             <SettingsPanel
+              onSetBudget={promptBudget}
               asPage
               connectors={connectors} settings={settings} onKill={killSwitch} onRefresh={refresh} onTestOne={testConnector}
               onAddRoot={addRoot} onToggleVerify={toggleVerify} onLogout={handleLogout}
@@ -2036,6 +2036,7 @@ export function App(): React.ReactElement {
               onSwitchMode={(m: Mode) => setMode(m)}
               onExecuteCommand={handleCommand}
               onToggleRightPanel={toggleRightPanel}
+              navigation={uiV3 ? { here: activeNav, expert: uiExpert, showPacks: packsEnabled, select: setActiveNav } : undefined}
               onHaltAll={uiV3 ? () => window.dispatchEvent(new Event(HALT_ALL)) : undefined}
               onToggleSettings={() => setActiveNav("settings")}
             />
@@ -2328,6 +2329,7 @@ export function App(): React.ReactElement {
           {drawer === "settings" ? (
             <Suspense fallback={<LazyFallback />}>
               <SettingsPanel
+              onSetBudget={promptBudget}
                 connectors={connectors}
                 settings={settings}
                 onKill={killSwitch}
@@ -2367,7 +2369,7 @@ export function App(): React.ReactElement {
             />
           ) : activeNav === "proposals" ? (
             <Suspense fallback={<LazyFallback />}>
-              <AutonomyProposalsPanel onClose={() => setActiveNav("chats")} />
+              <AValiderV2 onOpen={openDayTarget} />
             </Suspense>
           ) : activeNav === "agentic-runs" ? (
             <Suspense fallback={<LazyFallback />}>

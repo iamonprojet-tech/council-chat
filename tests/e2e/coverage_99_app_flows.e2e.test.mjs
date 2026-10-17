@@ -525,6 +525,7 @@ describe("gate 99 — parcours applicatifs de App", () => {
       await summary.waitFor({ timeout: 10_000 });
       assert.match(await summary.innerText(), /1 opérationnel\(s\) · 1 en échec · 0 non testé\(s\)/);
 
+      await settings.getByRole("navigation", { name: "Sections des réglages" }).getByRole("button", { name: "Avancé", exact: true }).click();
       const removeButton = settings.getByRole("button", {
         name: `Retirer ${ROOT_A} des dossiers autorisés`,
       });
@@ -618,6 +619,7 @@ describe("gate 99 — parcours applicatifs de App", () => {
       await page.getByRole("button", { name: "Réglages", exact: true }).click();
       const settings = page.getByRole("region", { name: "Réglages" });
       await settings.waitFor({ timeout: 20_000 });
+      await settings.getByRole("navigation", { name: "Sections des réglages" }).getByRole("button", { name: "Avancé", exact: true }).click();
       assert.match(await settings.innerText(), /Aucun dossier autorisé pour l'instant\./);
 
       await settings.getByRole("textbox", {
@@ -628,6 +630,7 @@ describe("gate 99 — parcours applicatifs de App", () => {
       // Le serveur a accepté : l'UI le dit. Mais elle n'invente PAS une liste
       // qu'elle n'a jamais reçue — l'allowlist reste vide à l'écran.
       await waitForText(page, "Dossier autorisé.");
+      await settings.getByRole("navigation", { name: "Sections des réglages" }).getByRole("button", { name: "Avancé", exact: true }).click();
       assert.match(await settings.innerText(), /Aucun dossier autorisé pour l'instant\./);
       assert.equal(
         await settings.getByRole("button", { name: /^Retirer / }).count(),

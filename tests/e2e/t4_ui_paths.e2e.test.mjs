@@ -176,6 +176,7 @@ async function switchConversationFromPalette(page, title) {
 async function openSettings(page) {
   await page.getByRole("button", { name: "Réglages", exact: true }).first().click();
   await page.getByRole("heading", { name: "Réglages" }).waitFor({ timeout: 20_000 });
+  await page.getByRole("navigation", { name: "Sections des réglages" }).getByRole("button", { name: "Avancé", exact: true }).click();
 }
 
 describe("T4 — panneau MCP : requêtes abandonnées", () => {

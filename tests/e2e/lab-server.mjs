@@ -105,6 +105,7 @@ const { app } = await buildApp({
   labIsolated: true,
   staticRoot: process.env.BOBY_WEB_DIST_DIR,
 });
+if (process.argv.includes("--fixture-decisions")) await (await import("./decision-fixture.mjs")).seedDecisionFixture();
 await app.listen({ port, host: "127.0.0.1" });
 
 async function shutdown() {

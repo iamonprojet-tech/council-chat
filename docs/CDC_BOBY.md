@@ -5917,3 +5917,8 @@ Un coût inconnu ne confirme qu’à partir de 17 appels : ancien repère de 0,1
 ### 17 octobre 2026 — Trois blocages de l’essai réel
 
 Compatibilité Kimi détectée via l’aide locale : ancien CLI conservé, Kimi Code utilise son profil Markdown sans outils et un dossier temporaire sans MCP/plugins utilisateur. Le parseur ignore les métadonnées de reprise. Un échec d’inférence reste indisponible. Les ordres privilégient l’exécutant choisi, puis une IA connectée compatible ; le générateur est nommé et conservé après rechargement. Une réponse Codex réussie invalide les fenêtres saturées antérieures et les lectures de quotas déjà en vol. Tests de régression et contrôles ciblés ; aucun déploiement ni fusion.
+### 2026-10-17 — Train audit L08 à L13
+
+Routines quotidiennes/hebdomadaires avec aperçu daté avant activation et reprise, fuseau explicite, livraisons expliquées et arrêt individuel confirmé. Clavier web distinct des réservations du navigateur ; palette raccordée au catalogue du shell et à la recherche plein texte existante. Réglages en six sections, focus et saisies conservés. Demandes et Propositions réunies dans une seule file, ancienne destination conservée comme alias.
+
+Les preuves restent hors dépôt dans `audit-codex-20261016/lot3/`. Les décisions locales des questions, workflows, plans, runs et effets du courtier sont exercées avec des objets jetables et des dépendances factices ; aucune exécution fournisseur, livraison externe ou décision Telegram réelle n'est prétendue. La gate `make test` est bloquée sur ce Mac par `/usr/bin/bwrap` absent ; les résultats exacts des contrôles et réserves des suites historiques figurent dans le bilan externe. Train proposé en une PR, sans fusion ni déploiement.

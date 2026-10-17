@@ -1,3 +1,4 @@
+import { useUIStore } from "../../store/uiStore.ts";
 // ClaudeShell — refonte UI « style claude.ai » branchée aux vraies données.
 // Clair par défaut + toggle sombre. Réutilise les vraies briques (ChatThread,
 // Composer) re-stylées dans le scope .bclaude (cf styles/claude.css).
@@ -211,9 +212,8 @@ function StatusDot({ ok }: { ok: boolean | null }): React.ReactElement {
 }
 
 export function ClaudeShell(props: ClaudeShellProps): React.ReactElement {
-  const [dark, setDark] = useState<boolean>(() => {
-    try { return localStorage.getItem("boby.claudeTheme") === "dark"; } catch { return false; }
-  });
+  const dark = useUIStore((s) => s.theme === "dark");
+  const toggleTheme = useUIStore((s) => s.toggleTheme);
   const [sysOpenLegacy, setSysOpenLegacy] = useState<boolean>(() => {
     try { return localStorage.getItem("boby.claudeSys") === "1"; } catch { return false; }
   });
@@ -621,7 +621,7 @@ export function ClaudeShell(props: ClaudeShellProps): React.ReactElement {
             dark={dark}
             onMenu={() => setSideOpen((v) => !v)}
             onToggleSys={() => setSysOpen((v) => !v)}
-            onToggleTheme={() => setDark((v) => !v)}
+            onToggleTheme={toggleTheme}
             onHaltChange={shellStatus.setHalted}
             relabel={v3 ? (h) => v3Heading(props.activeNav, h) : undefined}
             v3={v3 ? { expert } : undefined}
@@ -675,7 +675,7 @@ export function ClaudeShell(props: ClaudeShellProps): React.ReactElement {
             <button className="bclaude__icon-btn" onClick={() => setSysOpen((v) => !v)} title="Panneau système" aria-label={sysOpen ? "Masquer le panneau système" : "Afficher le panneau système"} aria-pressed={sysOpen}>
               <BarChart3 size={17} />
             </button>
-            <button className="bclaude__icon-btn" onClick={() => setDark((v) => !v)} title="Thème clair/sombre" aria-label={dark ? "Passer en thème clair" : "Passer en thème sombre"}>
+            <button className="bclaude__icon-btn" onClick={toggleTheme} title="Thème clair/sombre" aria-label={dark ? "Passer en thème clair" : "Passer en thème sombre"}>
               {dark ? <Sun size={17} /> : <Moon size={17} />}
             </button>
           </div>
@@ -744,7 +744,7 @@ export function ClaudeShell(props: ClaudeShellProps): React.ReactElement {
             total={total}
             budget={shellStatus.budget}
             dark={dark}
-            onToggleTheme={() => setDark((v) => !v)}
+            onToggleTheme={toggleTheme}
             onCommands={props.onOpenSearch}
           />
         )}

@@ -628,6 +628,7 @@ describe("lot3 — réglages applicatifs", () => {
     });
     try {
       await openSettings(page);
+      await page.getByRole("navigation", { name: "Sections des réglages" }).getByRole("button", { name: "Avancé", exact: true }).click();
       const field = page.getByLabel("Chemin d'un dossier à autoriser pour l'exécutant");
       await field.fill("/tmp/boby-root-b");
       await page.getByRole("button", { name: "Ajouter ce dossier" }).click();

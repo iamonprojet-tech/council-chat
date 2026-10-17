@@ -42,7 +42,7 @@ describe("interface v3 : composer unique", () => {
       await openV3(page);
       let posts = 0;
       page.on("request", (r) => { if (r.method() === "POST" && new URL(r.url()).pathname === "/api/conversations") posts += 1; });
-      await page.keyboard.press("ControlOrMeta+n");
+      await page.keyboard.press("ControlOrMeta+Shift+Enter");
       const box = page.locator(".bclaude__dock textarea").first();
       await box.waitFor();
       assert.equal(await box.evaluate((el) => el === document.activeElement), true, "le curseur est dans la zone");
@@ -59,7 +59,7 @@ describe("interface v3 : composer unique", () => {
 
       await box.fill("Comparer trois devis de parquet\nPour la maison Garnier");
       await page.reload({ waitUntil: "networkidle" });
-      await page.keyboard.press("ControlOrMeta+n");
+      await page.keyboard.press("ControlOrMeta+Shift+Enter");
       assert.equal(await page.locator(".bclaude__dock textarea").first().inputValue(), "Comparer trois devis de parquet\nPour la maison Garnier", "brouillon gardé au rechargement");
 
       // Création refusée : la demande reste dans la zone, rien n'est perdu.
@@ -83,12 +83,12 @@ describe("interface v3 : composer unique", () => {
       // Une nouvelle demande en cours d'écriture ne part pas dans une discussion qu'on ouvre ensuite.
       // (Le tour finit à `turn.complete`, après la réponse : Envoyer revient alors.)
       await page.getByRole("button", { name: "Envoyer", exact: true }).waitFor();
-      await page.keyboard.press("ControlOrMeta+n");
+      await page.keyboard.press("ControlOrMeta+Shift+Enter");
       await page.locator(".bclaude__dock textarea").first().fill("Brouillon pour plus tard");
       await page.locator(".bclaude__side").getByText("Comparer trois devis de parquet", { exact: true }).click();
       await reply(page).waitFor();
       assert.equal(await page.locator(".bclaude__dock textarea").first().inputValue(), "", "la discussion ouverte n'hérite pas du brouillon");
-      await page.locator(".bclaude__dock textarea").first().press("ControlOrMeta+n");
+      await page.locator(".bclaude__dock textarea").first().press("ControlOrMeta+Shift+Enter");
       await page.waitForTimeout(300);
       assert.equal(await page.locator(".bclaude__dock textarea").first().inputValue(), "Brouillon pour plus tard");
       await page.locator(".bclaude__dock textarea").first().fill("");
@@ -125,7 +125,7 @@ describe("interface v3 : composer unique", () => {
       assert.equal(await dock.inputValue(), "La suite pendant qu'elle répond");
       assert.equal(await page.getByRole("button", { name: "Envoyer", exact: true }).count(), 0, "Arrêter tient la place d'Envoyer");
       // Nouvelle demande pendant le tour : refusée, Arrêter reste à sa place.
-      await page.keyboard.press("ControlOrMeta+n");
+      await page.keyboard.press("ControlOrMeta+Shift+Enter");
       await page.getByText("Un tour est en cours : attendez sa fin ou arrêtez-le avant une nouvelle demande.").first().waitFor();
       assert.equal(await dock.inputValue(), "La suite pendant qu'elle répond");
       await page.getByRole("button", { name: "Arrêter", exact: true }).click();

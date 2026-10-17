@@ -23,7 +23,7 @@ export interface Space {
 
 export const SPACES: readonly Space[] = [
   { id: "accueil", label: "Accueil", entries: [{ nav: "home", label: "Tableau de bord" }, { nav: "day", label: "Ma journée" }] },
-  { id: "a-valider", label: "À valider", entries: [{ nav: "inbox", label: "Demandes" }, { nav: "proposals", label: "Propositions" }] },
+  { id: "a-valider", label: "À valider", entries: [{ nav: "inbox", label: "Décisions" }] },
   { id: "discuter", label: "Discuter", entries: [{ nav: "chats", label: "Discussions" }] },
   {
     id: "travaux",
@@ -57,7 +57,7 @@ export function spaceEntries(space: Space, showPacks: boolean): SpaceEntry[] {
 }
 
 export function spaceOf(nav: NavId): Space | null {
-  return SPACES.find((s) => s.entries.some((e) => e.nav === nav)) ?? null;
+  return SPACES.find((s) => s.entries.some((e) => e.nav === (nav === "proposals" ? "inbox" : nav))) ?? null;
 }
 
 function longDate(now: Date): string {
@@ -84,7 +84,7 @@ export function screenHeading(nav: NavId, ctx: HeadingContext): { title: string;
   if (nav === "chats") return { title: ctx.conversationTitle ?? "Discuter", sub: ctx.modeLabel };
   if (nav === "home") return { title: "Accueil", sub: longDate(ctx.now) };
   if (nav === "bureau") return { title: "Le bureau", sub: `${longDate(ctx.now)}, ${ctx.now.getHours()} h ${String(ctx.now.getMinutes()).padStart(2, "0")}` };
-  if (nav === "inbox") {
+  if (nav === "inbox" || nav === "proposals") {
     const n = ctx.inboxTotal;
     if (n === null) return { title: "À valider", sub: "" };
     if (n === 0) return { title: "À valider", sub: "Rien à valider" };
