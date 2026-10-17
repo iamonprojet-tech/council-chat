@@ -7,7 +7,13 @@
 // est volontairement grossière — elle sert à distinguer « quelques centimes »
 // de « plus d'un dollar », pas à facturer.
 
-import { AGENT_RATES, FALLBACK_RATE } from "./pricing.ts";
+// Prix API standard hors cache/outils, vérifiés le 17/10/2026. Aucun tarif pour les alias.
+export const MODEL_PRICE_SOURCE = "https://platform.claude.com/docs/en/about-claude/pricing";
+export const MODEL_PRICE_DATE = "2026-10-17";
+const CLAUDE_RATES: Record<string, { input: number; output: number }> = {
+  "claude-opus-5-5": { input: 4 / 1e6, output: 20 / 1e6 },
+  "claude-sonnet-5-5": { input: 2 / 1e6, output: 10 / 1e6 },
+};
 import { MODE_LABEL } from "./modes.ts";
 import type { Mode } from "./types.ts";
 
@@ -16,6 +22,7 @@ const OUTPUT_TOKENS_PER_CALL = 700;
 const CHARS_PER_TOKEN = 4;
 
 export interface TurnEstimateInput {
+  models?: Record<string, string>;
   mode: Mode;
   /** Ids des connecteurs qui vont répondre. */
   participantIds: string[];
@@ -30,7 +37,8 @@ export interface TurnEstimateInput {
 export interface TurnEstimate {
   /** Nombre d'appels de modèle que ce tour va déclencher. */
   calls: number;
-  usd: number;
+  usd: number | null;
+  subscription?: boolean;
 }
 
 /**
@@ -76,13 +84,17 @@ export function estimateTurnCost(input: TurnEstimateInput): TurnEstimate {
   if (calls === 0) return { calls: 0, usd: 0 };
 
   const inputTokens = (input.historyChars + input.promptChars) / CHARS_PER_TOKEN;
-  // Tarif moyen des participants : le tour est réparti entre eux.
-  const rates = input.participantIds.map((id) => AGENT_RATES[id] ?? FALLBACK_RATE);
-  const avgIn = rates.reduce((a, r) => a + r.input, 0) / rates.length;
-  const avgOut = rates.reduce((a, r) => a + r.output, 0) / rates.length;
-
+  const subscription = input.participantIds.some(id => ["claude", "codex", "gemini", "kimi"].includes(id));
+  const rates = input.participantIds.map(id => {
+    const model = input.models?.[id];
+    return id === "claude" && model && Object.hasOwn(CLAUDE_RATES, model) ? CLAUDE_RATES[model] : null;
+  });
+  // Routeur, juge et auditeurs peuvent différer des participants : pas de faux total.
+  if (["boby", "boss", "projet", "debate", "agentique"].includes(input.mode) || rates.some(r => r === null)) return { calls, usd: null, subscription };
+  const avgIn = rates.reduce((a, r) => a + r!.input, 0) / rates.length;
+  const avgOut = rates.reduce((a, r) => a + r!.output, 0) / rates.length;
   const usd = calls * (inputTokens * avgIn + OUTPUT_TOKENS_PER_CALL * avgOut);
-  return { calls, usd };
+  return { calls, usd, subscription };
 }
 
 /**
@@ -93,7 +105,7 @@ export function estimateTurnCost(input: TurnEstimateInput): TurnEstimate {
 export const CONFIRM_ABOVE_USD = 0.1;
 
 export function needsCostConfirmation(estimate: TurnEstimate): boolean {
-  return estimate.usd >= CONFIRM_ABOVE_USD;
+  return estimate.usd === null ? estimate.calls > 1 : estimate.usd >= CONFIRM_ABOVE_USD;
 }
 
 /** Cible à confirmer avant qu'un mode Projet ne dépense le moindre appel council. */
@@ -105,17 +117,19 @@ export function describeEngineTarget(projectName: string | null | undefined): st
 
 /** Phrase affichée dans la confirmation. */
 export function describeEstimate(estimate: TurnEstimate, mode: Mode): string {
+  const cost = estimate.usd === null ? "un coût inconnu" : `un repère API estimé à environ ${estimate.usd.toLocaleString("fr-FR", { minimumFractionDigits: 2, maximumFractionDigits: 2 })} $`;
+  const billing = estimate.subscription ? " Abonnement/quota ou API : coût facturé inconnu." : "";
   if (mode === "projet") {
     return (
       `La planification du projet va déclencher ${estimate.calls} appel${estimate.calls > 1 ? "s" : ""} ` +
-      `de modèle, pour un coût estimé à environ ${estimate.usd.toLocaleString("fr-FR", { minimumFractionDigits: 2, maximumFractionDigits: 2 })} $. ` +
+      `de modèle, pour ${cost}.${billing} ` +
       `L'exécution agentique et la revue ajouteront ensuite des appels variables, plafonnés par le moteur.\n\n` +
       `Envoyer quand même ?`
     );
   }
   return (
     `Ce tour en mode « ${MODE_LABEL[mode]} » va déclencher ${estimate.calls} appel${estimate.calls > 1 ? "s" : ""} ` +
-    `de modèle, pour un coût estimé à environ ${estimate.usd.toLocaleString("fr-FR", { minimumFractionDigits: 2, maximumFractionDigits: 2 })} $.\n\n` +
+    `de modèle, pour ${cost}.${billing}\n\n` +
     `Envoyer quand même ?`
   );
 }

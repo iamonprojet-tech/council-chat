@@ -22,6 +22,8 @@ export const MODEL_CATALOG: Record<string, ModelCatalogEntry> = {
       { id: "opus", label: "Claude Opus 5.5 (le plus capable)" },
       { id: "sonnet", label: "Claude Sonnet 5.5 (plus rapide)" },
       { id: "haiku", label: "Claude Haiku 5.5 (très rapide)" },
+      { id: "claude-opus-5-5", label: "Claude Opus 5.5 (version précise)" },
+      { id: "claude-sonnet-5-5", label: "Claude Sonnet 5.5 (version précise)" },
     ],
   },
   codex: {

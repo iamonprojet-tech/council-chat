@@ -277,7 +277,7 @@ function AskBar({ onAsk, settings }: { onAsk: HomeDashboardProps["onAsk"]; setti
         />
         {text.trim() && (
           <span className="v2h-ask__cost v2h-muted">
-            {sending === null ? settings.participantIds.length && estimate.usd !== null ? <>Coût estimé : <Money amount={estimate.usd} estimated /></> : previewAsk(text, settings).cost : sending ? "Annulation…" : "Envoi…"}
+            {sending === null ? settings.participantIds.length && estimate.usd !== null ? <>Repère API : <Money amount={estimate.usd} estimated /> · facture inconnue{estimate.subscription && " · abonnement/API"}</> : previewAsk(text, settings).cost : sending ? "Annulation…" : "Envoi…"}
           </span>
         )}
         {sending === null ? (

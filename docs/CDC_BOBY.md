@@ -5888,3 +5888,10 @@ La préférence de devise raccorde le composer, le coût de discussion et la bar
 ### 2026-10-17 — Audit L04 : devise commune dans les vues de coûts
 
 Accueil, crédits, usage et Bureau utilisent le même formateur et les mêmes taux partagés que L03. Les montants d’origine et la date de conversion restent consultables ; les budgets serveur restent explicitement en USD. Les états de quota, de solde épuisé, de coût inconnu et d’IA locale sont conservés. Les preuves du laboratoire sont stockées hors dépôt dans le dossier d’audit L04.
+
+
+### 2026-10-17 — Audit L05, provenance des réponses
+Les réponses conservent séparément le modèle choisi, envoyé et retourné, l’usage déclaré et l’estimation du logiciel fournisseur. Les champs absents restent inconnus ; aucun coût SDK n’est présenté comme une facture. Claude transmet ces données même sans pont de hooks. Preuves et réserves : dossier externe `audit-codex-20261016/lot2/L05/`. Aucun déploiement.
+
+### 2026-10-17 — Audit L06, estimation selon le modèle
+Le calcul avant envoi reçoit le choix validé ou le défaut serveur. Deux versions précises Claude sont sélectionnables avec leurs tarifs API officiels datés ; les alias et tarifs absents restent inconnus. Le repère API est séparé de l’abonnement et de la facture inconnue. Les modes dont les appels supplémentaires ne sont pas résolus n’inventent aucun total. Preuves et réserves : dossier externe `audit-codex-20261016/lot2/L06/`. Aucun déploiement.

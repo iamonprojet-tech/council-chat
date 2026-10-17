@@ -3437,3 +3437,6 @@ textarea, input, select { font: inherit; }
   -webkit-box-orient: vertical;
   overflow: hidden;
 }
+
+.reply-provenance { font-size: .8rem; overflow-wrap: anywhere; margin-block: .5rem; }
+.reply-provenance summary { cursor: pointer; }

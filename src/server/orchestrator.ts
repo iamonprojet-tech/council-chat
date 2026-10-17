@@ -1,3 +1,4 @@
+import type { ReplyProvenance } from "./connectors/types.ts";
 // Moteur d'orchestration de la conversation : modes direct / group / debate.
 // Persiste les messages, diffuse les événements temps réel, gère les
 // erreurs et les cooldowns Tier 2 sans jamais réessayer en aveugle.
@@ -234,7 +235,9 @@ async function runConnector(
   // prompt. Ordre final = [BOBY_CONTEXT] + [MEMORY_V1] + [MEMORY_V2] + [USER_SYSTEM].
   // No-op si settings("boby_context.enabled")=false.
   req = { ...req, system: withBobyContextPrefix(req.system ?? "") };
+  const provenance: ReplyProvenance = { chosenModel: req.model ?? null, sentModel: null, returnedModel: null, source: null, usage: null, providerEstimatedUsd: null, measuredCostUsd: null };
   const msg = insertMessage({
+    meta: { provenance },
     conversation_id: conversationId,
     role,
     author_id: c.id,
@@ -250,9 +253,9 @@ async function runConnector(
   const cd = getCooldown(c.id);
   if (cd > 0) {
     const note = `⚠️ ${pausedUntilNote(c.displayName, cd)}`;
-    updateMessage(msg.id, { content: note, status: "cooldown" });
+    updateMessage(msg.id, { content: note, status: "cooldown", meta: { ...msg.meta, provenance } });
     emit({ type: "message.chunk", messageId: msg.id, delta: note });
-    emit({ type: "message.done", messageId: msg.id, status: "cooldown" });
+    emit({ type: "message.done", messageId: msg.id, status: "cooldown", meta: { ...msg.meta, provenance } });
     return { ...msg, content: note, status: "cooldown" };
   }
 
@@ -295,7 +298,7 @@ async function runConnector(
     flushChunks();
     const marker = "⏹️ Réponse interrompue par l’utilisateur.";
     const finalContent = content.trim().length > 0 ? `${content}\n\n${marker}` : marker;
-    const meta = { ...(msg.meta ?? {}), user_aborted: true };
+    const meta = { ...(msg.meta ?? {}), provenance, user_aborted: true };
     updateMessage(msg.id, {
       content: finalContent,
       status: "error",
@@ -322,8 +325,14 @@ async function runConnector(
 
   try {
     const handle = await c.sendMessage(req);
+    provenance.sentModel = handle.sentModel ?? null;
     for await (const chunk of c.fetchReply(handle)) {
       if (req.signal?.aborted) break;
+      if (chunk.provenance) {
+        for (const key of ["returnedModel", "source", "usage", "providerEstimatedUsd"] as const) {
+          if (Object.hasOwn(chunk.provenance, key)) Object.assign(provenance, { [key]: chunk.provenance[key] });
+        }
+      }
       if (chunk.delta) {
         content += chunk.delta;
         chunkBuffer += chunk.delta;
@@ -347,8 +356,8 @@ async function runConnector(
     // La santé est publiée sous l'identité admise, avant tout callback externe.
     markConnectorInferenceSuccess(c);
     recordSuccess(c.id);
-    updateMessage(msg.id, { content, status: "done", thinking: finalThinking });
-    emit({ type: "message.done", messageId: msg.id, status: "done", thinking: finalThinking });
+    updateMessage(msg.id, { content, status: "done", thinking: finalThinking, meta: { ...msg.meta, provenance } });
+    emit({ type: "message.done", messageId: msg.id, status: "done", thinking: finalThinking, meta: { ...msg.meta, provenance } });
     log("orchestrator", { connector: c.id, round, chars: content.length, thinking_chars: thinking.length });
 
     // PR-AGENCY v0.93.0 — Si le caller (mode direct ou synthèse Boss) a
@@ -368,6 +377,7 @@ async function runConnector(
           // Stocker workflow_id dans meta du message pour que l'UI puisse
           // résoudre et afficher le bandeau d'approval.
           const meta = {
+            ...msg.meta, provenance,
             workflow_id: attempt.workflow.id,
             workflow_summary: attempt.workflow.title,
             workflow_n_steps: attempt.workflow.dag.length,
@@ -498,7 +508,7 @@ async function runConnector(
       }
     }
 
-    return { ...msg, content, status: "done", thinking: finalThinking };
+    return { ...msg, content, status: "done", thinking: finalThinking, meta: { ...msg.meta, provenance } };
   } catch (err) {
     const isUserAbort =
       req.signal?.aborted === true ||
@@ -517,9 +527,9 @@ async function runConnector(
       markConnectorInferenceFailure(c, err);
       setCooldown(err.connectorId, err.cooldownUntil);
       const note = `⚠️ ${pauseDetectedNote(c.displayName, err.reason)}`;
-      updateMessage(msg.id, { content: note, status: "cooldown" });
+      updateMessage(msg.id, { content: note, status: "cooldown", meta: { ...msg.meta, provenance } });
       emit({ type: "message.chunk", messageId: msg.id, delta: note });
-      emit({ type: "message.done", messageId: msg.id, status: "cooldown" });
+      emit({ type: "message.done", messageId: msg.id, status: "cooldown", meta: { ...msg.meta, provenance } });
       emit({
         type: "cooldown",
         connectorId: c.id,
@@ -543,10 +553,10 @@ async function runConnector(
     // L'utilisateur lit quoi faire ; la cause brute ne va qu'au journal.
     const raw = err instanceof Error ? err.message : String(err);
     const emsg = `⚠️ ${err instanceof ConnectorAdmissionError ? `Erreur ${c.displayName} : ${raw}` : explainConnectorError(c, err)}`;
-    updateMessage(msg.id, { content: emsg, status: "error" });
+    updateMessage(msg.id, { content: emsg, status: "error", meta: { ...msg.meta, provenance } });
     emit({ type: "message.chunk", messageId: msg.id, delta: emsg });
     // `content` : un flux partiel déjà diffusé est remplacé, comme en base.
-    emit({ type: "message.done", messageId: msg.id, status: "error", content: emsg });
+    emit({ type: "message.done", messageId: msg.id, status: "error", content: emsg, meta: { ...msg.meta, provenance } });
     log("error", { connector: c.id, error: `⚠️ Erreur ${c.displayName} : ${raw}` });
     return { ...msg, content: emsg, status: "error" };
   }

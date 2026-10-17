@@ -181,21 +181,22 @@ export function routeLabel(mode: Mode, participants: number): string {
  * avant envoi (lib/turn_estimate.ts), en dollars comme le budget du serveur.
  * Rien sans participant : il n'y a alors rien à estimer.
  */
-export function routeCost(input: TurnEstimateInput): string | null {
+export function routeCost(input: TurnEstimateInput, formatMoney?: (usd: number) => string): string | null {
   if (input.participantIds.length === 0) return null;
-  const { usd } = estimateTurnCost(input);
-  if (usd < 0.01) return "moins de 0,01 $";
-  return `environ ${usd.toLocaleString("fr-FR", { minimumFractionDigits: 2, maximumFractionDigits: 2 })} $`;
+  const { usd, subscription } = estimateTurnCost(input);
+  if (usd === null) return subscription ? "abonnement/API · coût inconnu" : "coût inconnu";
+  const amount = formatMoney ? formatMoney(usd) : `${usd.toLocaleString("fr-FR", { minimumFractionDigits: 4, maximumFractionDigits: 4 })} $`;
+  return `repère API ≈ ${amount}${subscription ? " · abonnement/API" : ""}`;
 }
 
 /**
  * Coût estimé de la relance d'une demande avec un autre choix d'IA : la
  * demande, renvoyée avec l'historique qui la précède (comme à l'envoi).
  */
-export function relaunchCost(messages: Message[], ask: Message, over: { mode: Mode; participantIds: string[] }): string | null {
+export function relaunchCost(messages: Message[], ask: Message, over: { mode: Mode; participantIds: string[] }, models?: Record<string, string>): string | null {
   const before = messages.slice(0, Math.max(0, messages.findIndex((m) => m.id === ask.id)));
   return routeCost({
-    mode: over.mode, participantIds: over.participantIds, maxRounds: 0,
+    models, mode: over.mode, participantIds: over.participantIds, maxRounds: 0,
     promptChars: ask.content.length, historyChars: before.reduce((n, m) => n + m.content.length, 0),
   });
 }

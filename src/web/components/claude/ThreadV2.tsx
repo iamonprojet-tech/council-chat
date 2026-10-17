@@ -9,7 +9,8 @@
 import { Fragment, memo, useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent } from "react";
 import { useVirtualizer } from "@tanstack/react-virtual";
 import { AlertTriangle, Check, CheckCheck, ChevronDown, Copy, GitBranch, Pencil, RotateCcw, Split, CircleHelp } from "lucide-react";
-import type { Message, Mode } from "../../lib/types.ts";
+import { modelsForEstimate, useModelStore } from "../../store/modelStore.ts";
+import type { ConnectorInfo, Message, Mode } from "../../lib/types.ts";
 import { consensusCardFromMessage, type ConsensusCard } from "../../lib/consensus_card.ts";
 import { consensusView, councilNote, councilRound, councilView, errorCause, failedReply, groupTurns, judgeName, messageTime, progressText, recordedCast, relaunchCost, roundBreak, type CouncilView, type RoundProgress, type Turn } from "../../lib/discuter_v2.ts";
 import { useUIStore } from "../../store/uiStore.ts";
@@ -41,6 +42,7 @@ const VIRT_THRESHOLD = 50;
 const TURN_GAP = 44;
 
 export interface ThreadV2Props {
+  connectors?: ConnectorInfo[];
   /** Jamais vide : l'état vide a son propre écran. */
   messages: Message[];
   onFork?: (messageId: string) => void;
@@ -53,7 +55,9 @@ export interface ThreadV2Props {
   progress?: RoundProgress | null;
 }
 
-export function ThreadV2({ messages, onFork, onRelaunch, relaunchWith, busy, progress }: ThreadV2Props): React.ReactElement {
+export function ThreadV2({ connectors = [], messages, onFork, onRelaunch, relaunchWith, busy, progress }: ThreadV2Props): React.ReactElement {
+  const selectedModels = useModelStore(s => s.models);
+  const models = modelsForEstimate(selectedModels, connectors, connectors.map(c => c.id));
   const showThinking = useUIStore((s) => s.showThinking);
   const ref = useRef<HTMLDivElement>(null);
   const end = useRef<HTMLDivElement>(null);
@@ -69,8 +73,8 @@ export function ThreadV2({ messages, onFork, onRelaunch, relaunchWith, busy, pro
     fork: canFork ? (id) => latest.current.onFork!(id) : undefined,
     relaunch: canRelaunch ? (ask, edit, over) => latest.current.onRelaunch!(ask.id, ask.content, edit, over) : undefined,
     choices: () => latest.current.relaunchWith ?? [],
-    cost: (ask, over) => relaunchCost(latest.current.messages, ask, over),
-  }), [canFork, canRelaunch, choiceKey]);
+    cost: (ask, over) => relaunchCost(latest.current.messages, ask, over, models),
+  }), [canFork, canRelaunch, choiceKey, JSON.stringify(models)]);
   const last = messages[messages.length - 1];
   const turns = groupTurns(messages);
   const lastTurn = turns[turns.length - 1].key;
