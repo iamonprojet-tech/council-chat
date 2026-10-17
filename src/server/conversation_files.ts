@@ -10,7 +10,7 @@ import { randomUUID } from "node:crypto";
 import { closeSync, constants, lstatSync, mkdirSync, openSync, readSync, realpathSync, unlinkSync } from "node:fs";
 import { open } from "node:fs/promises";
 import { join, sep } from "node:path";
-import type { Readable } from "node:stream";
+import { Readable } from "node:stream";
 import { pipeline } from "node:stream/promises";
 import type { FastifyInstance, FastifyReply } from "fastify";
 import { dataRoot } from "./data_root.ts";
@@ -164,6 +164,54 @@ function quotaLeft(convId: string): number {
   return Math.min(MAX_CONVERSATION_BYTES - sum("WHERE conversation_id = ?", convId), MAX_TOTAL_BYTES - sum(""));
 }
 
+/** Même validation et mêmes quotas pour les envois et les livraisons de l'atelier. */
+export async function storeConversationFile(convId: string, messageId: string | null, rawName: string, source: Readable) {
+  if (!getConversation(convId)) throw new Error("conversation introuvable");
+  if (messageId && !db.prepare("SELECT id FROM messages WHERE id = ? AND conversation_id = ? AND role = 'assistant'").get(messageId, convId)) throw new Error("message de livraison refusé");
+  const name = cleanFileName(rawName);
+  const ext = name.slice(name.lastIndexOf(".") + 1).toLowerCase();
+  if (!name || !MIME[ext]) throw typeRefused();
+  const row: FileRow = {
+    id: randomUUID(), conversation_id: convId, message_id: messageId, original_name: name,
+    storage_name: `${randomUUID()}.${ext}`, mime: MIME[ext], size: 0, created_at: new Date().toISOString(),
+  };
+  const path = join(conversationDir(convId), row.storage_name);
+  const fh = await open(path, constants.O_WRONLY | constants.O_CREAT | constants.O_EXCL | constants.O_NOFOLLOW, 0o600);
+  try {
+    const size = { n: 0 };
+    await pipeline(source, checked(ext, size), fh.createWriteStream());
+    row.size = size.n;
+    const count = messageId
+      ? (db.prepare("SELECT COUNT(*) AS n FROM conversation_files WHERE message_id = ?").get(messageId) as { n: number }).n
+      : pendingCount(convId);
+    if (count >= MAX_PENDING_FILES) throw tooMany();
+    if (row.size > quotaLeft(convId)) throw quotaFull();
+    db.prepare("INSERT INTO conversation_files (id,conversation_id,message_id,original_name,storage_name,mime,size,created_at) VALUES (?,?,?,?,?,?,?,?)")
+      .run(row.id, convId, messageId, name, row.storage_name, row.mime, row.size, row.created_at);
+    return publicFile(row);
+  } catch (e) {
+    await fh.close().catch(() => undefined);
+    unlinkSync(path);
+    throw e;
+  }
+}
+
+/** Les chemins de stockage restent internes au serveur. */
+export function atelierInputs(convId: string) {
+  return (db.prepare("SELECT * FROM conversation_files WHERE conversation_id = ? AND message_id IS NOT NULL").all(convId) as unknown as FileRow[])
+    .map((r) => ({ name: `${r.id}-${r.original_name}`, path: join(conversationDir(convId), r.storage_name), size: r.size }));
+}
+
+/** Annule uniquement les livraisons du message courant en cas d'échec de collecte. */
+export function rollbackAtelierFiles(convId: string, ids: string[]): void {
+  for (const id of ids) {
+    const row = db.prepare("SELECT * FROM conversation_files WHERE id = ? AND conversation_id = ? AND message_id IS NOT NULL").get(id, convId) as FileRow | undefined;
+    if (!row) continue;
+    unlinkSync(join(conversationDir(convId), row.storage_name));
+    db.prepare("DELETE FROM conversation_files WHERE id = ?").run(id);
+  }
+}
+
 export function registerConversationFileRoutes(app: FastifyInstance): void {
   app.register(async (scope) => {
     // Flux brut : rien n'est lu avant le gestionnaire, qui écrit au fil de l'eau.
@@ -190,31 +238,13 @@ export function registerConversationFileRoutes(app: FastifyInstance): void {
       if (pendingCount(id) >= MAX_PENDING_FILES) return fail(reply, 409, "TOO_MANY_FILES", tooMany().message);
       if (declared > quotaLeft(id)) return fail(reply, 413, "QUOTA_EXCEEDED", "Espace des pièces jointes plein");
 
-      const row: FileRow = {
-        id: randomUUID(), conversation_id: id, message_id: null, original_name: name,
-        storage_name: `${randomUUID()}.${ext}`, mime: MIME[ext], size: 0, created_at: new Date().toISOString(),
-      };
-      let path: string | null = null;
       try {
-        const target = join(conversationDir(id), row.storage_name);
-        const fh = await open(target, constants.O_WRONLY | constants.O_CREAT | constants.O_EXCL | constants.O_NOFOLLOW, 0o600);
-        path = target;
-        const size = { n: 0 };
-        await pipeline(req.body as Readable, checked(ext, size), fh.createWriteStream());
-        row.size = size.n;
-        // Relus après écriture, sans await jusqu'à l'insertion : dépôts simultanés,
-        // ou corps sans Content-Length.
-        if (pendingCount(id) >= MAX_PENDING_FILES) throw tooMany();
-        if (row.size > quotaLeft(id)) throw quotaFull();
-        db.prepare(
-          "INSERT INTO conversation_files (id,conversation_id,message_id,original_name,storage_name,mime,size,created_at) VALUES (?,?,?,?,?,?,?,?)",
-        ).run(row.id, row.conversation_id, null, row.original_name, row.storage_name, row.mime, row.size, row.created_at);
+        const file = await storeConversationFile(id, null, name, req.body as Readable);
+        return reply.code(201).send({ ok: true, file });
       } catch (e) {
-        if (path) try { unlinkSync(path); } catch { /* déjà absent */ }
         const r = e instanceof Refused ? e : new Refused(500, "STORAGE_REFUSED", "Stockage refusé");
         return fail(reply, r.status, r.code, r.message);
       }
-      return reply.code(201).send({ ok: true, file: publicFile(row) });
     });
 
     scope.get("/api/conversations/:id/files", async (req, reply) => {
