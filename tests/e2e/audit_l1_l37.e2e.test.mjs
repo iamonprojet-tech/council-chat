@@ -33,7 +33,10 @@ async function open(width = 1440, height = 900, theme = "light") {
       if (state.delay) await state.delay;
       db.prepare("INSERT INTO work_orders(id,conversation_id,payload,status,created_at) VALUES(?,?,?,?,?)")
         .run(id, cid, JSON.stringify(plan), "draft", new Date().toISOString());
-      return json(r, { ok: true, row: { id, status: "draft", conversation_id: cid }, workOrder: plan });
+      const generator = { id: "codex", name: "Codex" };
+      db.prepare("INSERT INTO messages(id,conversation_id,role,author_id,author_name,content,status,meta,created_at) VALUES(?,?,?,?,?,?,?,?,?)")
+        .run(`msg-${id}`, cid, "system", "system", "Work order", "Plan généré par Codex", "done", JSON.stringify({ workOrderId: id, generator }), new Date().toISOString());
+      return json(r, { ok: true, row: { id, status: "draft", conversation_id: cid }, workOrder: plan, generator });
     });
     await p.route("**/api/executor/run", (r) => { state.runs.push(r.request().postDataJSON()); return json(r, { ok: false, error: "Exécution arrêtée à la frontière de test" }, 409); });
   } });
@@ -93,6 +96,7 @@ for (const [theme, width, height, status] of [["light", 1440, 900, "approved"], 
         const goalCount = await panel.getByText(plan.goal, { exact: false }).count();
         const statusText = await panel.locator(".wo-display .wo-status").first().textContent({ timeout: 1000 }).catch(() => null);
         check(() => assert.equal(goalCount, 1, "le plan est relu sans génération"));
+        assert.ok(await panel.getByText("Générateur du plan : Codex", { exact: true }).isVisible());
         check(() => assert.equal(statusText, status, "le statut est celui du serveur"));
         check(() => assert.equal(state.calls, 1, "aucun appel de génération supplémentaire"));
       }

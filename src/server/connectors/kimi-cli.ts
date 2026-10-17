@@ -1,11 +1,11 @@
 // Tier 1 — connecteur Kimi via le CLI officiel `kimi` (Moonshot).
-// Mode non-interactif : `kimi --print --output-format stream-json --prompt …`.
+// Mode non-interactif détecté par --help : ancien --print ou nouveau --prompt.
 // Auth : login OAuth « Kimi Code » (ou clé API) configuré une fois via
 // `kimi` puis `/login`. Pas de scraping, pas de triche.
 //
 // L'invocation, le profil sans outil et le parsing stream-json sont validés
 // contre la session Kimi configurée sur le VPS (canari 2026-07-27).
-import { mkdtemp, readdir, rm } from "node:fs/promises";
+import { mkdtemp, readdir, readFile, rm, mkdir, symlink, writeFile } from "node:fs/promises";
 import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -76,7 +76,14 @@ export function buildKimiCliEnv(): NodeJS.ProcessEnv {
   return env;
 }
 
-export function buildKimiCliArgs(workDir = tmpdir(), model = CLI_MODEL): string[] {
+export function buildKimiCliArgs(workDir = tmpdir(), model = CLI_MODEL, prompt = "", dialect: "legacy" | "code" = "legacy"): string[] {
+  if (dialect === "code") return [
+    "-m", model,
+    "--output-format", "stream-json",
+    "--agent-file", fileURLToPath(new URL("./kimi-boby-chat-agent.md", import.meta.url)),
+    "--skills-dir", getKimiEmptySkillsPath(),
+    `--prompt=${prompt}`,
+  ];
   return [
     "--print",
     "-m", model,
@@ -102,6 +109,28 @@ export function assertKimiCommandSucceeded(result: {
   if (result.code !== 0) {
     throw new Error(`kimi CLI a échoué (code ${result.code}).`);
   }
+}
+
+export async function prepareKimiCodeHome(workDir: string, root = process.env.KIMI_CODE_HOME || join(homedir(), ".kimi-code")): Promise<string> {
+  const home = join(workDir, "kimi-home");
+  await mkdir(home, { mode: 0o700 });
+  // Les hooks tournent hors du profil agent : refus plutôt que retrait partiel d'un TOML.
+  let config = "";
+  try { config = await readFile(join(root, "config.toml"), "utf8"); }
+  catch (error) { if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error; }
+  if (/^\s*(?:\[\[?\s*["']?hooks\b|["']?hooks["']?\s*=)/m.test(config)) throw new Error("Kimi salon refusé : hooks utilisateur configurés hors du profil sans outil.");
+  await writeFile(join(home, "config.toml"), config, { mode: 0o600 });
+  // Le lien conserve les renouvellements OAuth ; aucun jeton n'est copié.
+  await symlink(join(root, "credentials"), join(home, "credentials"), "dir");
+  return home;
+}
+
+async function kimiDialect(): Promise<"legacy" | "code"> {
+  const help = await runCli(CLI, ["--help"], { timeoutMs: 8_000, env: buildKimiCliEnv() });
+  if (help.code !== 0) throw new Error("Aide Kimi inaccessible.");
+  if (/--print\b/.test(help.stdout)) return "legacy";
+  if (/--prompt\b/.test(help.stdout) && /--agent-file\b/.test(help.stdout)) return "code";
+  throw new Error("Version Kimi incompatible.");
 }
 
 export class KimiCliConnector implements Connector {
@@ -140,24 +169,31 @@ export class KimiCliConnector implements Connector {
     // Refus explicite avant le spawn : une installation future ne doit jamais
     // réactiver silencieusement des outils dans le salon.
     await assertNoKimiPlugins();
+    const dialect = await kimiDialect();
     // Répertoire 0700 unique : aucune configuration ou skill de projet placé
     // dans un /tmp partagé ne peut être découvert par le CLI.
     const workDir = await mkdtemp(join(tmpdir(), "boby-kimi-chat-"));
     let r: Awaited<ReturnType<typeof runCli>>;
     try {
+      const env = buildKimiCliEnv();
+      if (dialect === "code") {
+        env.KIMI_CODE_HOME = await prepareKimiCodeHome(workDir);
+        env.KIMI_CODE_EXPERIMENTAL_FLAG = "1";
+      }
       r = await runCli(
         CLI,
         // Kimi n'expose pas de niveau high/medium : `--thinking` active son
         // raisonnement maximal disponible pour le modèle sélectionné.
-        buildKimiCliArgs(workDir, (handle.internal as { model?: string }).model),
+        buildKimiCliArgs(workDir, (handle.internal as { model?: string }).model, (handle.internal as { prompt: string }).prompt, dialect),
         // Brief 1 v0.89.4 — bump 30→60s : kimi-cli stream-json + thinking
         // bloque 25-40s sur prompts longs.
         // PR-V099 — bump 60→120s : kimi en débat multi-round peut dépasser 60s
         // (vu en live, "Délai dépassé 60000 ms pour kimi").
         {
-          input: (handle.internal as { prompt: string }).prompt,
+          input: dialect === "legacy" ? (handle.internal as { prompt: string }).prompt : undefined,
+          cwd: workDir,
           timeoutMs: 120_000,
-          env: buildKimiCliEnv(),
+          env,
           signal: (handle.internal as { signal?: AbortSignal }).signal,
         },
       );
@@ -172,20 +208,20 @@ export class KimiCliConnector implements Connector {
     }
     assertKimiCommandSucceeded(r);
     const { answer, thinking } = extractKimiAnswerAndThinking(r.stdout);
+    if (!answer) throw new Error("Kimi n’a renvoyé aucune réponse exploitable.");
     yield { delta: answer, thinking: thinking || undefined };
   }
 
   async healthCheck(): Promise<HealthStatus> {
     const ok = await cliAvailable(CLI);
-    return ok
-      ? {
-          ok: true,
-          detail: `CLI \`${CLI}\` disponible. (Login : \`kimi\` puis \`/login\` si non fait.)`,
-        }
-      : {
-          ok: false,
-          detail: cliMissingDetail(this.displayName, CLI),
-        };
+    if (!ok) return { ok: false, detail: cliMissingDetail(this.displayName, CLI) };
+    try {
+      await kimiDialect();
+      await assertNoKimiPlugins();
+      return { ok: true, available: true, inference_tested: false, detail: "CLI Kimi compatible ; réponse à vérifier." };
+    } catch {
+      return { ok: false, available: false, failed: true, detail: "CLI Kimi incompatible ou inaccessible." };
+    }
   }
 }
 
@@ -209,6 +245,7 @@ export function extractKimiAnswerAndThinking(stdout: string): { answer: string; 
     if (t.startsWith("{")) {
       try {
         const ev = JSON.parse(t) as Record<string, unknown>;
+        if (ev.role !== undefined && ev.role !== "assistant") continue;
         const { text, think } = pickTextAndThink(ev);
         if (text) fromJsonText = text;
         if (think) thinkParts.push(think);

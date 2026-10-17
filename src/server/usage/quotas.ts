@@ -77,6 +77,7 @@ class QuotaReadError extends Error {}
 
 const readings = new Map<SourceKey, Reading>();
 const inflight = new Map<string, Promise<void>>();
+let codexSuccessRevision = 0;
 let emit: ((e: ServerEvent) => void) | null = null;
 let connectors: () => QuotaConnector[] = () => [];
 
@@ -194,10 +195,20 @@ export function observeCodexRateLimits(params: unknown): void {
   if (windows.length > 0) merge("codex", windows, slug(snapshot?.planType));
 }
 
+/** Un succès réel contredit une fenêtre saturée, sans inventer un nouveau solde. */
+export function observeCodexReplySuccess(): void {
+  codexSuccessRevision += 1;
+  const previous = current("codex");
+  if (!previous?.windows.some((w) => w.used_pct >= 100)) return;
+  store("codex", { ...previous, windows: previous.windows.filter((w) => w.used_pct < 100),
+    detail: "Réponse Codex réussie : ancienne limite invalidée, prochain relevé à confirmer." });
+}
+
 async function readCodex(): Promise<Fetched> {
   const gen = codexConnectionGeneration();
+  const revision = codexSuccessRevision;
   const rpc = openCodexAccountRpc((method, params) => {
-    if (method === "account/rateLimits/updated" && codexConnectionGeneration() === gen) observeCodexRateLimits(params);
+    if (method === "account/rateLimits/updated" && codexConnectionGeneration() === gen && revision === codexSuccessRevision) observeCodexRateLimits(params);
   }, { timeoutMs: CODEX_TIMEOUT_MS });
   const deadline = setTimeout(() => rpc.close(), CODEX_TIMEOUT_MS);
   try {
@@ -279,13 +290,14 @@ const READERS: Record<ActiveKey, () => Promise<Fetched>> = {
 
 function refresh(key: ActiveKey): Promise<void> {
   const gen = generationOf(key);
+  const revision = codexSuccessRevision;
   const last = current(key);
   if (last && Date.now() - Date.parse(last.read_at) < (last.ok ? TTL_MS : RETRY_MS)) return Promise.resolve();
   const slot = `${key}:${gen ?? ""}`;
   let pending = inflight.get(slot);
   if (!pending) {
     // Une réponse arrivée après un changement de connexion Codex est jetée.
-    const keep = (r: Reading): void => { if (generationOf(key) === gen) store(key, r); };
+    const keep = (r: Reading): void => { if (generationOf(key) === gen && (key !== "codex" || revision === codexSuccessRevision)) store(key, r); };
     pending = READERS[key]()
       .then(
         (fetched) => keep({ ...fetched, ok: true, read_at: new Date().toISOString(), gen }),
@@ -322,7 +334,7 @@ export function parisSpend(now: number): { today: Record<string, number>; month:
 function buildProvider(c: QuotaConnector, now: number, spend: ReturnType<typeof parisSpend>): ProviderQuota {
   const key = sourceOf(c.id);
   const r = key ? current(key) : undefined;
-  const good = r?.ok ? r : undefined;
+  const good = r?.ok && (key !== "codex" || now - Date.parse(r.read_at) < TTL_MS) ? r : undefined;
   // Une fenêtre passée sa remise à zéro ne dit plus rien de juste : retirée.
   const windows = (good?.windows ?? []).filter((w) => w.resets_at === null || Date.parse(w.resets_at) > now);
   const local = c.id === "boby-local";

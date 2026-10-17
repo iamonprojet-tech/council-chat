@@ -270,6 +270,7 @@ export function WorkOrderPanel(props: Props): React.ReactElement {
                 Gemini sera proposé après validation de son image et de sa passerelle isolées.
               </div>
             </div>
+            <p className="wo-hint">Le plan est généré en priorité par {executor === "codex" ? "Codex" : "Claude"}, sinon par une IA connectée compatible avec la discussion.</p>
             {/* Deuxième axe, distinct de l'exécutant : l'agent dit QUI travaille,
                 l'isolation dit OÙ. Sans ce choix, l'exécution était refusée en
                 production et renvoyait vers un « runner sandbox » inexistant. */}
@@ -305,6 +306,7 @@ export function WorkOrderPanel(props: Props): React.ReactElement {
               )}
             </button>
 
+            {result?.generator && <p role="status">Générateur du plan : {result.generator.name}</p>}
             {result && !result.ok && (
               <div className="note note--warn" style={{ marginTop: 12 }}>
                 <strong>Génération invalide :</strong>

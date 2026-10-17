@@ -117,3 +117,41 @@ test("Grok reçoit le prompt dans un fichier temporaire privé puis supprimé", 
   }
   await assert.rejects(access(promptPath));
 });
+
+test("Kimi Code 0.29 accepte le prompt comme valeur et un profil Markdown sans outils", async () => {
+  const args = buildKimiCliArgs("/tmp", "kimi-code/k3", "--prompt attaque", "code");
+  assert.ok(!args.includes("--print"));
+  assert.ok(args.includes("--prompt=--prompt attaque"));
+  assert.ok(!args.includes("--input-format"));
+  const agent = await readFile(optionValue(args, "--agent-file")!, "utf8");
+  assert.match(agent, /^tools: \[\]$/m);
+  assert.match(agent, /^subagents: \[\]$/m);
+});
+
+test("Kimi Code isole les MCP et plugins, conserve OAuth et refuse les hooks", async () => {
+  const { prepareKimiCodeHome } = await import("./kimi-cli.ts");
+  const { mkdir, readlink } = await import("node:fs/promises");
+  const root = await mkdtemp(join(tmpdir(), "boby-kimi-code-config-"));
+  const work = await mkdtemp(join(tmpdir(), "boby-kimi-code-work-"));
+  try {
+    await writeFile(join(root, "config.toml"), "default_model = 'kimi-code/k3'\n");
+    await writeFile(join(root, "mcp.json"), '{"mcpServers":{"test":{}}}');
+    await mkdir(join(root, "plugins"));
+    const home = await prepareKimiCodeHome(work, root);
+    assert.equal(await readlink(join(home, "credentials")), join(root, "credentials"));
+    await assert.rejects(() => access(join(home, "mcp.json")));
+    await assert.rejects(() => access(join(home, "plugins")));
+    assert.equal((await stat(join(home, "config.toml"))).mode & 0o777, 0o600);
+    await rm(home, { recursive: true });
+    await writeFile(join(root, "config.toml"), "[[hooks]]\nevent = 'SessionStart'\n");
+    await assert.rejects(() => prepareKimiCodeHome(work, root), /hooks utilisateur/);
+  } finally { await rm(root, { recursive: true, force: true }); await rm(work, { recursive: true, force: true }); }
+});
+
+test("Kimi conserve la réponse assistant malgré le conseil de reprise ajouté ensuite", async () => {
+  const { extractKimiAnswer } = await import("./kimi-cli.ts");
+  assert.equal(extractKimiAnswer([
+    JSON.stringify({ role: "assistant", content: "BOBY_HEALTH_OK" }),
+    JSON.stringify({ role: "meta", type: "session.resume_hint", content: "To resume this session: kimi -r session-test" }),
+  ].join("\n")), "BOBY_HEALTH_OK");
+});

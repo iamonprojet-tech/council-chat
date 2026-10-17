@@ -193,3 +193,52 @@ describe("buildExecutorPrompt — chemin effectif et listes", () => {
     assert.doesNotMatch(prompt, /CHEMIN EFFECTIF : \/tmp\/projet-declare/);
   });
 });
+
+describe("générateur disponible", () => {
+  it("choisit Codex sans dépendre de Claude et annonce le générateur", async () => {
+    const { getConnector } = await import("./connectors/registry.ts");
+    const codex = getConnector("codex")!;
+    const mock = getConnector("mock")!;
+    const claude = getConnector("claude")!;
+    const claudeSend = claude.sendMessage;
+    claude.sendMessage = async () => { throw new Error("claude: not logged in"); };
+    const original = { healthCheck: codex.healthCheck, sendMessage: codex.sendMessage, fetchReply: codex.fetchReply };
+    codex.healthCheck = async () => ({ ok: true, authenticated: true, available: true, detail: "fixture connectée" });
+    codex.sendMessage = mock.sendMessage.bind(mock);
+    codex.fetchReply = mock.fetchReply.bind(mock);
+    try {
+      const conv = dbMod.createConversation("codex disponible", "direct", null);
+      seedMessages(conv.id, 2);
+      const res = await generateWorkOrder(conv.id, { executor: "codex", projectPath: "/tmp/projet" });
+      assert.equal(res.ok, true, JSON.stringify(res.errors));
+      assert.deepEqual(res.generator, { id: "codex", name: "Codex" });
+    } finally { Object.assign(codex, original); claude.sendMessage = claudeSend; }
+  });
+});
+
+it("se replie sur une IA connectée, exclut les IA coupées et refuse si aucune ne répond aux prérequis", async () => {
+  const registry = await import("./connectors/registry.ts");
+  const all = registry.getEnabledConnectors();
+  const originals = all.map((c) => ({ c, health: c.healthCheck, send: c.sendMessage, fetch: c.fetchReply }));
+  const gemini = registry.getConnector("gemini")!;
+  const mock = registry.getConnector("mock")!;
+  for (const c of all) c.healthCheck = async () => ({ ok: false, detail: "déconnectée" });
+  gemini.healthCheck = async () => ({ ok: true, detail: "connectée" });
+  gemini.sendMessage = mock.sendMessage.bind(mock);
+  gemini.fetchReply = mock.fetchReply.bind(mock);
+  const conv = dbMod.createConversation("repli", "direct", null);
+  seedMessages(conv.id, 2);
+  try {
+    const res = await generateWorkOrder(conv.id, { executor: "codex", projectPath: "/tmp/projet" });
+    assert.equal(res.ok, true, JSON.stringify(res.errors));
+    assert.equal(res.generator?.id, "gemini");
+    assert.equal(res.workOrder?.executor, "codex");
+    registry.setKilled("gemini", true);
+    const refused = await generateWorkOrder(conv.id, { executor: "codex", projectPath: "/tmp/projet" });
+    assert.equal(refused.ok, false);
+    assert.match(refused.errors!.join(), /Aucune IA connectée/);
+  } finally {
+    registry.setKilled("gemini", false);
+    for (const { c, health, send, fetch } of originals) Object.assign(c, { healthCheck: health, sendMessage: send, fetchReply: fetch });
+  }
+});
