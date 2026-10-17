@@ -16,9 +16,11 @@ test('L10 : destinations françaises et gates de la palette', { timeout: 120000 
     const palette = page.getByRole('dialog', { name: 'Palette de commandes' });
     if (process.env.L10_CAPTURES) {
      mkdirSync(process.env.L10_CAPTURES, { recursive: true });
+     await palette.waitFor();
+     await page.waitForTimeout(350);
      await page.screenshot({ path: `${process.env.L10_CAPTURES}/${theme}-${width}.png` });
     }
-    if (process.env.L10_BEFORE || width !== 1440 || theme !== "light") continue;
+    if (process.env.L10_BEFORE || process.env.L10_VISUAL) continue;
     for (const label of ['Accueil','Ma journée','Décisions','Discussions','Projets','Le bureau','Tâches autonomes','Routines','Catalogue','Services connectés','Ce que boby a appris','Réglages']) {
      await palette.getByRole('textbox').fill(label);
      await palette.getByRole('button', { name: new RegExp(`^↗ ${label} `) }).click();
@@ -53,6 +55,7 @@ test('L10 : destinations françaises et gates de la palette', { timeout: 120000 
       for (const key of ['ui.expert.enabled', 'packs.enabled']) await fetch('/api/settings/features', {method:'POST', headers:{'content-type':'application/json'}, body:JSON.stringify({key,value:false})});
      });
     }
+    break;
    } finally { await ctx.close(); }
   }
  } finally { await h.close(); }
