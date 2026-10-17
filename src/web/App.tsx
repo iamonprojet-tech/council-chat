@@ -32,7 +32,6 @@ import { AppDialog } from "./components/AppDialog.tsx";
 const SettingsPanel = lazy(() => import("./components/SettingsPanel.tsx").then((m) => ({ default: m.SettingsPanel })));
 const ClassroomPanel = lazy(() => import("./components/ClassroomPanel.tsx").then((m) => ({ default: m.ClassroomPanel })));
 const TerminalPanel = lazy(() => import("./components/TerminalPanel.tsx").then((m) => ({ default: m.TerminalPanel })));
-const AutonomyProposalsPanel = lazy(() => import("./components/AutonomyProposalsPanel.tsx").then((m) => ({ default: m.AutonomyProposalsPanel })));
 const Bureau = lazy(() => import("./components/claude/Bureau.tsx"));
 const AgenticRunsPanel = lazy(() => import("./components/AgenticRunsPanel.tsx").then((m) => ({ default: m.AgenticRunsPanel })));
 const EngineRunsPanel = lazy(() => import("./components/EngineRunsPanel.tsx").then((m) => ({ default: m.EngineRunsPanel })));
@@ -1903,7 +1902,7 @@ export function App(): React.ReactElement {
             />
           </Suspense>
         )
-      : activeNav === "proposals" ? <Suspense fallback={<LazyFallback />}><AutonomyProposalsPanel onClose={() => setActiveNav("chats")} /></Suspense>
+      : activeNav === "proposals" ? <Suspense fallback={<LazyFallback />}><AValiderV2 onOpen={openDayTarget} /></Suspense>
       : activeNav === "routines" ? <Suspense fallback={<LazyFallback />}><RoutinesPanel onClose={() => setActiveNav("chats")} /></Suspense>
       // Interface v2 : « Accueil » ouvre « Ma journée » même gate éteinte, et
       // « À valider » son bloc homonyme.
@@ -2370,7 +2369,7 @@ export function App(): React.ReactElement {
             />
           ) : activeNav === "proposals" ? (
             <Suspense fallback={<LazyFallback />}>
-              <AutonomyProposalsPanel onClose={() => setActiveNav("chats")} />
+              <AValiderV2 onOpen={openDayTarget} />
             </Suspense>
           ) : activeNav === "agentic-runs" ? (
             <Suspense fallback={<LazyFallback />}>

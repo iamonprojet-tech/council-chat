@@ -13,7 +13,7 @@ const ALL: NavId[] = [
 
 test("chaque écran existant a sa place : un espace, ou le pied pour Réglages", () => {
   const placed = SPACES.flatMap((s) => s.entries.map((e) => e.nav));
-  assert.deepEqual([...placed, "settings"].sort(), [...ALL].sort());
+  assert.deepEqual([...placed, "settings"].sort(), [...ALL.filter((nav) => nav !== "proposals")].sort());
   assert.equal(new Set(placed).size, placed.length, "aucun écran dans deux espaces");
   assert.deepEqual(SPACES.map((s) => s.label), ["Accueil", "À valider", "Discuter", "Travaux", "Bibliothèque"]);
   assert.equal(spaceOf("settings"), null);
@@ -45,7 +45,7 @@ test("titre et sous-titre de la barre d'outils", () => {
   assert.deepEqual(screenHeading("inbox", { ...ctx, inboxTotal: 1, inboxOldestAt: hourAgo }), { title: "À valider", sub: "1 demande, il y a 1 h" });
   assert.deepEqual(screenHeading("inbox", { ...ctx, inboxOldestAt: "pas une date" }), { title: "À valider", sub: "3 demandes" });
   assert.deepEqual(screenHeading("settings", ctx), { title: "Réglages", sub: "" });
-  assert.deepEqual(screenHeading("proposals", ctx), { title: "À valider", sub: "Propositions" });
+  assert.deepEqual(screenHeading("proposals", ctx), { title: "À valider", sub: "3 demandes" });
   for (const space of SPACES.filter((s) => s.id === "travaux" || s.id === "bibliotheque")) {
     for (const e of space.entries.filter((x) => x.nav !== "bureau")) assert.deepEqual(screenHeading(e.nav, ctx), { title: space.label, sub: e.label });
   }
@@ -161,4 +161,11 @@ test("réponse de /api/day validée avant usage", () => {
   ]) {
     assert.equal(dayStatus(bad), null, JSON.stringify(bad));
   }
+});
+
+ test("L13 : une seule file, ancienne destination conservée comme alias", () => {
+  assert.deepEqual(SPACES.find((s) => s.id === "a-valider")?.entries, [{ nav: "inbox", label: "Décisions" }]);
+  assert.equal(spaceOf("proposals"), spaceOf("inbox"));
+  const ctx = { conversationTitle: null, modeLabel: "", inboxTotal: 2, inboxOldestAt: null, now: new Date() };
+  assert.deepEqual(screenHeading("proposals", ctx), screenHeading("inbox", ctx));
 });
