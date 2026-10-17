@@ -8,7 +8,8 @@ export type ServerEvent =
   | { type: "message.chunk.batch"; messageId: string; delta: string }
   | { type: "message.thinking"; messageId: string; delta: string }
   | { type: "message.done"; messageId: string; status: MsgStatus; thinking?: string | null; meta?: Record<string, unknown>; content?: string }
-  | { type: "round.start"; round: number; label: string; totalAgents?: number }
+  /** `links` (bureau v3) : réponses abouties transmises au début du tour, de leur auteur à qui les reçoit. */
+  | { type: "round.start"; round: number; label: string; totalAgents?: number; links?: Array<{ from: string; to: string }> }
   | {
       type: "cooldown";
       connectorId: string;
@@ -51,6 +52,8 @@ export type ServerEvent =
       phase: "plan" | "execute" | "verify" | "review" | "deliver";
       status: "started" | "done" | "error";
       detail?: string;
+      /** Bureau v3 : IA qui mènent la phase (identifiants de connecteur), quand le moteur les connaît. */
+      agents?: string[];
     }
   | {
       // Spec 007 — changement de palier du garde-fou gradué (best-effort, badges).
@@ -147,8 +150,9 @@ export type ServerEvent =
     }
   | { type: "quota.update"; provider: ProviderQuota }
   /** Temps réel (live.ts) : transitions, identifiants et statut seulement ; le client relit l'API. */
-  | { type: "agentic.run"; runId: string; status: string }
-  | { type: "workflow.update"; workflowId: string; status: string }
+  | { type: "agentic.run"; runId: string; status: string; missionId?: string }
+  /** `agentIds` (bureau v3) : à la création seulement, avant que la relecture ne le connaisse. */
+  | { type: "workflow.update"; workflowId: string; status: string; agentIds?: string[] }
   | { type: "engine.run"; runId: string; status: string }
   | { type: "routine.run"; routineId: string; runId: string; status: string }
   | { type: "to_validate.changed" };

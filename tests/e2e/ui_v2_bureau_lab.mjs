@@ -87,8 +87,13 @@ export async function goBureau(page, width) {
   const side = page.locator(".v2-side");
   if (width < 900) { await page.getByRole("button", { name: "Ouvrir le menu" }).click(); await page.waitForTimeout(400); }
   await side.getByRole("button", { name: "Travaux" }).click();
-  if (width < 900) { await page.waitForTimeout(400); await page.getByRole("button", { name: "Ouvrir le menu" }).click(); await page.waitForTimeout(400); }
-  await side.getByRole("button", { name: "Le bureau" }).click();
+  // v3 (allumée par défaut) : « Le bureau » est un onglet de Travaux, le menu se referme seul ; v2 : une entrée du menu, à rouvrir.
+  const entry = page.locator("button, [role=tab], a").filter({ hasText: /^Le bureau$/ }).first();
+  if (width < 900) {
+    await page.locator("[aria-label='Ouvrir le menu'][aria-expanded=false]").waitFor();
+    if (!(await entry.waitFor({ state: "visible", timeout: 3000 }).then(() => true, () => false))) await page.getByRole("button", { name: "Ouvrir le menu" }).click();
+  }
+  await entry.click();
   await page.locator(".v2-roster").waitFor();
 }
 
@@ -131,3 +136,25 @@ export function startDebate(box) {
 export const tag = (page, key) => page.locator(`.v2-otag[data-agent="${key}"]`);
 export const row = (page, key) => page.locator(`.v2-rrow[data-agent="${key}"]`);
 export const canvasShot = (page) => page.locator(".v2-office canvas").evaluate((c) => c.toDataURL());
+
+// ── Scénario réel d'événements (bulles d'action, vidéo du point de contrôle) : Claude lit, écrit,
+// demande un accord, est refusée puis livre (« a terminé, à relire ») ; Gemini cherche, Kimi réfléchit.
+// Formes exactes émises par le serveur (cli.hook et cli.state avec `agent`, agentic.tool).
+const hookEvent = (toolName, extra) => ({ type: "cli.hook", runId: "chat-lab", kind: "chat", agent: "claude", seq: 1, ts: new Date().toISOString(), event: "PreToolUse", toolName, ...extra });
+export const SCENARIO = [
+  [hookEvent("Read", { decision: "allow", object: "devis-perrin.pdf" }), "claude", "lit devis-perrin.pdf"],
+  [{ type: "agentic.tool", runId: "b-gemini", agentIds: ["gemini"], fnName: "tavily__search", phase: "start", at: new Date().toISOString() }, "gemini", "cherche sur le web"],
+  [{ type: "message.thinking", messageId: "b-solo-1", delta: "texte du modèle jamais affiché" }, "kimi", "."],
+  [hookEvent("Edit", { decision: "allow", object: "devis-perrin.md" }), "claude", "modifie devis-perrin.md"],
+  [{ type: "cli.state", runId: "chat-lab", agent: "claude", state: "waiting_permission" }, "claude", "attend votre feu vert"],
+  [hookEvent("Bash", { decision: "deny" }), "claude", "action refusée par boby"],
+  [{ type: "cli.state", runId: "chat-lab", agent: "claude", state: "stopped" }, "claude", "a terminé, à relire"],
+];
+/** Joue le scénario ; `gapMs` ≥ 1 500 (une bulle par IA au plus toutes les 1,5 s) ; `onStep` après chaque envoi. */
+export async function playScenario(box, { gapMs = 1_700, onStep } = {}) {
+  for (const [event, agent, expected] of SCENARIO) {
+    box.socket.send(JSON.stringify(event));
+    if (onStep) await onStep(agent, expected);
+    await new Promise((resolve) => setTimeout(resolve, gapMs));
+  }
+}

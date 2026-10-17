@@ -2,7 +2,8 @@
 // quelques choix guidés parmi nos propres palettes, aucun asset externe, aucune
 // photo. La description (des identifiants de choix) reste dans ce navigateur.
 
-import { figure, type Frame, type Grid, type Look, type Pose, type Style } from "./pixel_avatars.ts";
+import type { Frame, Grid, Look, Pose, Style } from "./pixel_avatars.ts";
+import { PORTRAIT_H, recipeOf, spriteOf } from "./pixel_composer.ts";
 
 /** Teints : clair et son ombre. */
 export const SKINS: ReadonlyArray<readonly [string, string]> = [
@@ -83,12 +84,16 @@ export function avatarLook(a: UserAvatar, name: string): Look {
   };
 }
 
-/** Personnage de l'utilisateur, col clair pour le distinguer des IA. */
+/**
+ * Personnage de l'utilisateur, au composeur des IA et à leur taille (18 × 32) : col clair pour le
+ * distinguer. Les avatars enregistrés (mêmes choix) sont dessinés ainsi, sans migration.
+ */
 export function avatarFigure(a: UserAvatar, pose: Pose, frame: Frame): Grid {
-  return figure(avatarLook(a, "Vous"), pose, frame, (g) => { g[12][7] = "#e8dccb"; g[12][8] = "#e8dccb"; });
+  const r = recipeOf(avatarLook(a, "Vous"), { cloth: "collar", brow: "flat", mouth: "smile" });
+  return spriteOf(`vous:${JSON.stringify(a)}`, r, pose, frame);
 }
 
-/** Portrait 14 × 15, même cadrage que les IA. */
+/** Portrait, même cadrage que les IA. */
 export function avatarPortrait(a: UserAvatar): Grid {
-  return avatarFigure(a, "front", 3).slice(0, 15).map((row) => row.slice(1, 15));
+  return avatarFigure(a, "front", 3).slice(0, PORTRAIT_H);
 }

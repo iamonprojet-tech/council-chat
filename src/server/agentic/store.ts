@@ -377,7 +377,9 @@ export function updateRun(
   db.prepare(`UPDATE agentic_runs SET ${sets.join(", ")} WHERE id=?`).run(...vals);
   // Temps réel : changement de statut, ou nouvelle confirmation au même statut (pause needs_confirm = « À valider »).
   if (patch.status && (patch.status !== before || patch.confirm_id !== undefined)) {
-    emitLive({ type: "agentic.run", runId: id, status: patch.status });
+    const conversationId = getRun(id)?.conversation_id;
+    emitLive({ type: "agentic.run", runId: id, status: patch.status,
+      ...(conversationId?.startsWith("engine:") ? { missionId: conversationId.slice(7) } : {}) });
     emitIfToValidate(["needs_confirm"], before, patch.status);
   }
 }

@@ -1,5 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
+import { EMPTY_LINKS, reduceLinks } from "../../web/lib/bureau_links.ts";
 import { runEnginePlan } from "./planner.ts";
 import type { Connector, AskRequest, ReplyHandle } from "../connectors/types.ts";
 
@@ -50,4 +51,20 @@ test("runEnginePlan : aucun participant utilisable → throw", async () => {
     () => runEnginePlan({ goal: "g", participants: [mockConn("mock", "Mock", () => "x")] }),
     /aucun participant/,
   );
+});
+
+test("Bureau : seuls les auditeurs ayant contribué transmettent un relais", async () => {
+  for (const answer of [null, "", "critique utile"]) {
+    let cast: string[] = [];
+    const result = await runEnginePlan({ goal: "g", participants: [
+      mockConn("claude", "Claude", () => "plan"),
+      mockConn("gemini", "Gemini", () => { if (answer === null) throw new Error("indisponible"); return answer; }),
+    ], onCast: ids => { cast = ids; } });
+    assert.deepEqual(cast, ["claude", "gemini"]);
+    assert.deepEqual(result.auditorIds, answer ? ["gemini"] : []);
+    const known = { agentic: null, engine: null, workflows: null };
+    const plan = reduceLinks(EMPTY_LINKS, { type: "engine.phase", runId: "m", phase: "plan", status: "done", agents: [result.chefId, ...result.auditorIds] }, known);
+    const execution = reduceLinks(plan.memory, { type: "engine.phase", runId: "m", phase: "execute", status: "started", agents: ["codex"] }, known);
+    assert.deepEqual(execution.links.map(l => l.from), answer ? ["claude", "gemini"] : ["claude"]);
+  }
 });

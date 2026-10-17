@@ -14,6 +14,7 @@ const store = await import("./store.ts");
 const { dbRecorder } = await import("./run_recorder.ts");
 const { deletePushSubscription, insertPushSubscription, listPushSubscriptions } = await import("../db.ts");
 const triggers = await import("../push/triggers.ts");
+const { addLiveEmit } = await import("../live.ts");
 
 test("onGuard persiste guard_level/guard_reason et notifie aux paliers constrained et stopped", () => {
   store._resetForTest();
@@ -24,6 +25,9 @@ test("onGuard persiste guard_level/guard_reason et notifie aux paliers constrain
   triggers._resetTriggersForTest();
   triggers._setSenderForTest((p) => { sent.push({ tag: p.tag, title: p.title, body: p.body }); });
   triggers.setPushTriggersEnabled(true);
+  // Bureau v3 : chaque palier part aussi en direct (anneau d'alerte au poste).
+  const live: unknown[] = [];
+  const off = addLiveEmit((e) => { if (e.type === "run.guard") live.push(e); });
   try {
     const recorder = dbRecorder(run.id);
     assert.equal(recorder.run_id, run.id);
@@ -54,7 +58,10 @@ test("onGuard persiste guard_level/guard_reason et notifie aux paliers constrain
     recorder.onGuard!({ level: "healthy", reason: null });
     assert.equal(store.getRun(run.id)!.guard_level, "healthy");
     assert.equal(sent.length, 2, "la récupération ne notifie pas");
+    assert.deepEqual(live.map((e) => (e as { level: string }).level), ["steering", "constrained", "stopped", "healthy"]);
+    assert.deepEqual(live[1], { type: "run.guard", surface: "agentic", runId: run.id, level: "constrained", reason: "erreurs d'outil consécutives (5)" });
   } finally {
+    off();
     triggers._setSenderForTest(null);
     for (const s of listPushSubscriptions()) deletePushSubscription(s.id);
   }
