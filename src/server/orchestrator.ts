@@ -361,8 +361,18 @@ async function runConnector(
     assertConnectorRequestCurrent(c);
     if (content.trim().length === 0) throw new Error("empty inference response");
 
-    const delivered = atelier ? await atelier.collect(msg.id, req.signal) : [];
-    if (delivered.length) msg.meta = { ...msg.meta, atelier_delivery: { agent: c.id, files: delivered.length } };
+    if (atelier) {
+      try {
+        const delivered = await atelier.collect(msg.id, req.signal);
+        if (delivered.length) msg.meta = { ...msg.meta, atelier_delivery: { agent: c.id, files: delivered.length } };
+      } catch (err) {
+        if (req.signal?.aborted) return finishInterrupted();
+        const note = "\n\n⚠️ Livraison refusée : aucun fichier enregistré. Demandez de recréer les fichiers au format et aux limites autorisés.";
+        content += note;
+        emit({ type: "message.chunk", messageId: msg.id, delta: note });
+        log("error", { scope: "atelier.collect", connector: c.id, error: err instanceof Error ? err.message : String(err) });
+      }
+    }
     const finalThinking = thinking.length > 0 ? thinking : null;
     // La santé est publiée sous l'identité admise, avant tout callback externe.
     markConnectorInferenceSuccess(c);

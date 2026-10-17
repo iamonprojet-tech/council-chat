@@ -2,9 +2,9 @@
 // buildApp + listen uniquement. Pas de .env, MCP bootstrap, Telegram,
 // mémoire, pipeline, ni index.ts.
 
-import { mkdirSync } from "node:fs";
+import { mkdirSync, writeFileSync, readdirSync } from "node:fs";
 import { setTimeout as delay } from "node:timers/promises";
-import { dirname, isAbsolute } from "node:path";
+import { dirname, isAbsolute, join } from "node:path";
 
 const REQUIRED_ABS = [
   "HOME",
@@ -82,6 +82,13 @@ if (process.argv.includes("--fixture-connector")) {
   connector.healthCheck = async () => ({ ok: true, available: true, authenticated: true, detail: "Fournisseur simulé E2E" });
   connector.sendMessage = async (request) => ({ connectorId: connector.id, sentModel: request.prompt.startsWith("E2E_PROVENANCE_PROBE") ? "sonnet" : request.model, internal: request });
   connector.fetchReply = async function* (handle) {
+    if (handle.internal.prompt.startsWith("E2E_ATELIER_PROBE")) {
+      const atelier = handle.internal.atelierPath;
+      if (!atelier || !readdirSync(join(atelier, "pieces")).some((name) => name.endsWith("-devis.pdf"))) throw new Error("pièce jointe absente de l'atelier");
+      writeFileSync(join(atelier, "devis-corrige.pdf"), "%PDF-1.7 nouveau prix 250 EUR adresse 8 rue Neuve");
+      yield { delta: "Voici le devis corrigé (fournisseur simulé)." };
+      return;
+    }
     if (handle.internal.prompt.startsWith("E2E_PROVENANCE_PROBE")) {
       yield { delta: "Réponse locale avec provenance simulée.", provenance: { returnedModel: "claude-sonnet-4-5-20250929", source: "claude-cli", usage: { input_tokens: 10, output_tokens: 4 }, providerEstimatedUsd: 0.002 } };
       return;

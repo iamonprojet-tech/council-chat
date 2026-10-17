@@ -4,8 +4,11 @@ import { test } from "node:test";
 import { writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { getConnector } from "./connectors/registry.ts";
-import { createConversation, db, listMessages } from "./db.ts";
+import { createConversation, db, listMessages, setContextPath } from "./db.ts";
 import { runTurn } from "./orchestrator.ts";
+import Fastify from "fastify";
+import { registerConversationFileRoutes } from "./conversation_files.ts";
+import { getBreakerState } from "./health/circuit_breaker.ts";
 import type { AskRequest } from "./connectors/types.ts";
 
 test("la livraison est enregistrée avant message.done, sans outil hors atelier", async () => {
@@ -35,4 +38,45 @@ test("la livraison est enregistrée avant message.done, sans outil hors atelier"
     connector.sendMessage = send; connector.fetchReply = fetch;
     delete (connector as any).supportsAtelier;
   }
+});
+
+
+test("une pièce jointe avec contexte projet reste confinée dans l'atelier", async () => {
+  const connector = getConnector("mock")!;
+  const send = connector.sendMessage, fetch = connector.fetchReply;
+  Object.defineProperty(connector, "supportsAtelier", { value: true, configurable: true });
+  const app = Fastify(); registerConversationFileRoutes(app); await app.ready();
+  const conv = createConversation("projet et pièce", "direct");
+  setContextPath(conv.id, process.cwd());
+  const uploaded = await app.inject({ method: "POST", url: `/api/conversations/${conv.id}/files`, headers: { "content-type": "application/octet-stream", "x-file-name": "note.txt" }, payload: "Document de test" });
+  let called = false;
+  connector.sendMessage = async (req) => {
+    called = true; assert.equal(req.contextPath, undefined); assert.ok(req.atelierPath);
+    return { connectorId: "mock", internal: null };
+  };
+  connector.fetchReply = async function* () { yield { delta: "Lu." }; };
+  try {
+    await runTurn({ type: "send", conversationId: conv.id, mode: "direct", participantIds: ["mock"], text: "Lis la pièce", fileIds: [uploaded.json().file.id] }, () => {});
+    assert.equal(called, true);
+  } finally { connector.sendMessage = send; connector.fetchReply = fetch; delete (connector as any).supportsAtelier; await app.close(); }
+});
+
+test("un fichier refusé ne dégrade pas la santé du fournisseur", async () => {
+  const connector = getConnector("mock")!;
+  const send = connector.sendMessage, fetch = connector.fetchReply;
+  Object.defineProperty(connector, "supportsAtelier", { value: true, configurable: true });
+  connector.sendMessage = async (req) => {
+    writeFileSync(join(req.atelierPath!, "faux.pdf"), "ceci n'est pas un PDF");
+    return { connectorId: "mock", internal: null };
+  };
+  connector.fetchReply = async function* () { yield { delta: "Réponse conservée." }; };
+  const conv = createConversation("livraison refusée", "direct");
+  try {
+    await runTurn({ type: "send", conversationId: conv.id, mode: "direct", participantIds: ["mock"], text: "rapport" }, () => {});
+    const message = listMessages(conv.id).at(-1)!;
+    assert.equal(message.status, "done"); assert.match(message.content, /Réponse conservée/);
+    assert.match(message.content, /Livraison refusée/);
+    assert.equal(getBreakerState("mock").consecutiveFailures, 0);
+    assert.equal(db.prepare("SELECT COUNT(*) AS n FROM conversation_files WHERE message_id = ?").get(message.id)?.n, 0);
+  } finally { connector.sendMessage = send; connector.fetchReply = fetch; delete (connector as any).supportsAtelier; }
 });

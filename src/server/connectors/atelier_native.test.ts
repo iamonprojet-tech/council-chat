@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { atelierClaudeArgs, atelierCodexArgs, atelierEnv } from "./atelier_native.ts";
+import { atelierClaudeArgs, atelierCodexArgs, atelierEnv, checkAtelierSandbox } from "./atelier_native.ts";
 
 test("Claude atelier : outils confinés, réseau fermé, aucun repli hors sandbox", () => {
   const args = atelierClaudeArgs("/private/tmp/atelier");
@@ -22,6 +22,8 @@ test("Codex atelier : lecture limitée et aucune approbation d'évasion", () => 
   assert.ok(args.includes('default_permissions="atelier"'));
   assert.ok(args.some((a) => a.includes('\":root\"=\"deny\"')));
   assert.ok(args.includes("permissions.atelier.network.enabled=false"));
+  assert.ok(args.some((a) => a.includes('":slash_tmp"="deny"')));
+  assert.ok(args.some((a) => a.includes('":tmpdir"="write"')));
   assert.ok(args.includes("--ephemeral"));
   assert.ok(!args.some((a) => a.includes("dangerously")));
 });
@@ -41,4 +43,13 @@ test("atelier : environnement sans clés, proxies ni variables de configuration 
     delete process.env.CLAUDE_TEST_SECRET;
     delete process.env.HTTPS_PROXY;
   }
+});
+
+test("atelier : un CLI absent ferme l'exécution avec un message utilisable", async () => {
+  const { mkdtempSync, realpathSync, rmSync } = await import("node:fs");
+  const { tmpdir } = await import("node:os");
+  const { join } = await import("node:path");
+  const dir = mkdtempSync(join(realpathSync(tmpdir()), "boby-native-test-"));
+  try { await assert.rejects(checkAtelierSandbox("/aucun-cli-boby", "codex", dir), /Atelier indisponible sur ce serveur/); }
+  finally { rmSync(dir, { recursive: true, force: true }); }
 });

@@ -11,6 +11,8 @@ const db = await import("../../src/server/db.ts");
 const registry = await import("../../src/server/connectors/registry.ts");
 const { runTurn } = await import("../../src/server/orchestrator.ts");
 const connector = registry.getConnector("claude")!;
+// Ce faux CLI vérifie le protocole de provenance, pas le sandbox natif.
+Object.defineProperty(connector, "supportsAtelier", { value: false, configurable: true });
 mock.method(connector, "healthCheck", async () => ({ ok: true, available: true, authenticated: true, detail: "fixture" }));
 for (const key of ["cli_hooks.enabled", "boby_context.enabled", "memory_v2.enabled", "answer.search_grounding.enabled", "agency.enabled"]) db.setSetting(key, "false");
 after(() => { mock.restoreAll(); db.db.close(); rmSync(scratch, { recursive: true, force: true }); });

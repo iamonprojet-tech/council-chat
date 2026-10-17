@@ -191,7 +191,7 @@ export async function storeConversationFile(convId: string, messageId: string | 
     return publicFile(row);
   } catch (e) {
     await fh.close().catch(() => undefined);
-    unlinkSync(path);
+    try { unlinkSync(path); } catch { /* conserver la cause du refus */ }
     throw e;
   }
 }
@@ -207,7 +207,7 @@ export function rollbackAtelierFiles(convId: string, ids: string[]): void {
   for (const id of ids) {
     const row = db.prepare("SELECT * FROM conversation_files WHERE id = ? AND conversation_id = ? AND message_id IS NOT NULL").get(id, convId) as FileRow | undefined;
     if (!row) continue;
-    unlinkSync(join(conversationDir(convId), row.storage_name));
+    try { unlinkSync(join(conversationDir(convId), row.storage_name)); } catch { /* continuer le rollback des autres lignes */ }
     db.prepare("DELETE FROM conversation_files WHERE id = ?").run(id);
   }
 }

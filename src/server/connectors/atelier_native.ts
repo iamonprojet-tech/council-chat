@@ -39,7 +39,7 @@ export function atelierCodexArgs(path: string): string[] {
   return ["--ignore-user-config", "--ignore-rules", "--ephemeral", "--strict-config",
     "-c", 'approval_policy="never"',
     "-c", 'default_permissions="atelier"',
-    "-c", 'permissions.atelier.filesystem={":root"="deny",":minimal"="read",":workspace_roots"="write"}',
+    "-c", 'permissions.atelier.filesystem={":root"="deny",":slash_tmp"="deny",":tmpdir"="write",":minimal"="read","/opt/homebrew"="read",":workspace_roots"="write"}',
     "-c", "permissions.atelier.network.enabled=false",
     "-c", 'web_search="live"',
     "-c", "project_doc_max_bytes=0", "-c", "agents.enabled=false",
@@ -51,7 +51,7 @@ export function atelierCodexArgs(path: string): string[] {
 }
 
 /** Vérifie le mécanisme OS avant toute inférence ; le CLI reste lui-même fail-closed. */
-export async function checkAtelierSandbox(cli: string, agent: "claude" | "codex", path: string, signal?: AbortSignal): Promise<void> {
+async function checkNativeSandbox(cli: string, agent: "claude" | "codex", path: string, signal?: AbortSignal): Promise<void> {
   mkdirSync(join(path, "tmp"), { recursive: true, mode: 0o700 });
   if (process.platform !== "darwin" && process.platform !== "linux") throw new Error(ATELIER_UNAVAILABLE);
   if (process.platform === "darwin") {
@@ -74,4 +74,9 @@ export async function checkAtelierSandbox(cli: string, agent: "claude" | "codex"
     const result = await runCli(cli, ["sandbox", "-C", path, "-P", "atelier", ...options, "--", "/usr/bin/true"], { env: atelierEnv(path), timeoutMs: 8000, signal });
     if (result.code !== 0) throw new Error(ATELIER_UNAVAILABLE);
   }
+}
+
+export async function checkAtelierSandbox(cli: string, agent: "claude" | "codex", path: string, signal?: AbortSignal): Promise<void> {
+  try { await checkNativeSandbox(cli, agent, path, signal); }
+  catch { throw new Error(ATELIER_UNAVAILABLE); }
 }

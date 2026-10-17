@@ -48,6 +48,8 @@ test("atelier : lien symbolique et faux PDF refusés sans livraison", async () =
     symlinkSync("/etc/passwd", join(atelier.path, "fuite.txt"));
     await assert.rejects(atelier.collect(reply(conv.id).id), /lien|refusé/);
   } finally { atelier.release(); }
+  const recovered = await openAtelier(conv.id);
+  try { assert.equal((await recovered.collect(reply(conv.id).id)).length, 0); } finally { recovered.release(); }
   const other = createConversation("signature", "direct");
   const bad = await openAtelier(other.id);
   try {

@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { constants, closeSync, fstatSync, ftruncateSync, lstatSync, mkdirSync, openSync, readFileSync, readdirSync, realpathSync, writeFileSync } from "node:fs";
+import { constants, closeSync, fstatSync, ftruncateSync, lstatSync, mkdirSync, openSync, readFileSync, readdirSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { basename, dirname, join, resolve, sep } from "node:path";
 import { Readable } from "node:stream";
 import { dataRoot } from "./data_root.ts";
@@ -65,6 +65,8 @@ export async function openAtelier(conversationId: string) {
     // Le défaut historique <dépôt>/data n'est pas un emplacement d'exécution.
     if (root === resolve(process.cwd()) || root.startsWith(resolve(process.cwd()) + sep)) throw new Error("Atelier indisponible sur ce serveur : BOBY_DATA_ROOT doit être hors du dépôt");
     const path = directory(join(directory(join(root, "ateliers")), conversationId));
+    // Les livraisons sont conservées en base ; aucun résidu refusé ne bloque le tour suivant.
+    for (const name of readdirSync(path)) rmSync(join(path, name), { recursive: true, force: true });
     const pieces = directory(join(path, "pieces"));
     for (const input of atelierInputs(conversationId)) {
       const target = join(pieces, input.name);
