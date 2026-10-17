@@ -23,6 +23,10 @@ const plan = { project_name: "Devis", project_path: "/tmp/l00", goal: "Préparer
 const captures = process.env.BOBY_AUDIT_CAPTURES;
 
 async function checkButtons(panel, failures) {
+  // Mesurer les couleurs finales après réactivation, pas une transition de 160 ms.
+  await panel.locator("button.btn:visible").evaluateAll(async buttons => {
+    await Promise.all(buttons.flatMap(b => b.getAnimations()).map(a => a.finished.catch(() => {})));
+  });
   const issues = await panel.locator("button.btn:visible").evaluateAll((buttons) => {
     const issues = [];
     const canvas = document.createElement("canvas");
