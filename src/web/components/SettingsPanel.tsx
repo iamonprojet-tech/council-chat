@@ -45,7 +45,14 @@ export function SettingsPanel(props: Props): React.ReactElement {
   const drawerRef = useRef<HTMLDivElement>(null);
   const closeRef = useRef(props.onClose);
   closeRef.current = props.onClose;
-  const close = useCallback(() => closeRef.current(), []);
+  const close = useCallback(() => {
+    closeRef.current();
+    requestAnimationFrame(() => {
+      // Sur mobile, le bouton Réglages appartient au menu désormais masqué.
+      const menu = document.querySelector<HTMLButtonElement>(".bclaude__menu-btn");
+      if (menu?.offsetParent) menu.focus();
+    });
+  }, []);
   useDrawerFocus(drawerRef, close, true, !props.asPage);
 
   // PR-UX-V2 — préférence d'affichage des thinking tokens.

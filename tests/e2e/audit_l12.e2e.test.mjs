@@ -56,6 +56,7 @@ for (const [width, height] of [[1440, 900], [390, 844]]) for (const theme of ["l
       await page.keyboard.press("Escape");
       await page.getByRole("heading", { name: "Réglages", exact: true }).waitFor({ state: "hidden" });
       if (width === 1440) assert.equal(await open.evaluate((el) => el === document.activeElement), true);
+      else await page.waitForFunction(() => document.activeElement?.getAttribute("aria-label") === "Ouvrir le menu");
     } finally { await ctx.close(); }
   });
 }
