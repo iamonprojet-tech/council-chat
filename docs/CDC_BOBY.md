@@ -5926,3 +5926,6 @@ Les preuves restent hors dépôt dans `audit-codex-20261016/lot3/`. Les décisio
 ### 17 octobre 2026 — Suivi CI de la PR 350
 
 Le faux exécutable du test des quatre connecteurs expose désormais l’aide de l’ancien Kimi, utilisée par la détection de dialecte. Le CLI Kimi Code 0.29.1 installé ne propose ni stdin ni fichier de prompt en mode `--prompt` : borne conservatrice de 64 Kio UTF-8 avec erreur explicite, sans troncature ; les longues discussions restent possibles avec l’ancien dialecte `--print` via stdin. Cette borne évite l’argument démesuré mais ne constitue pas un transport des longs prompts sur le nouveau CLI.
+### 2026-10-17 — Défilement pendant la saisie
+
+Le fil v2 observe aussi la taille de sa fenêtre : lorsque le composer grandit, le suivi du bas reste actif sans ramener une lecture plus haut vers la fin. Régression navigateur dédiée sur historique court et virtualisé, à 1440 et 390 pixels, avec réponse simulée en streaming. PR séparée, sans fusion ni déploiement ; résultats et réserves conservés dans le dossier d’audit externe demandé.
