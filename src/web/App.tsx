@@ -1961,8 +1961,9 @@ export function App(): React.ReactElement {
           onSetTeam={setTeam}
           onExpertChange={(on) => {
             setUiExpert(on);
+            useModelStore.getState().setExpert(on);
             // Refusé : l'affichage revient en arrière, et on le dit.
-            const undo = (): void => { setUiExpert(!on); pushAlert("Le mode n'a pas pu être enregistré : l'affichage reste comme avant."); };
+            const undo = (): void => { setUiExpert(!on); useModelStore.getState().setExpert(!on); pushAlert("Le mode n'a pas pu être enregistré : l'affichage reste comme avant."); };
             void api.features.set("ui.expert.enabled", on, false).then((r) => { if (!r.ok) undo(); }, undo);
           }}
           showDay={dayEnabled}
