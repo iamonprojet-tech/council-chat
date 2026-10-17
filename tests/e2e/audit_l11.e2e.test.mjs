@@ -24,6 +24,7 @@ test('L11 : trouver un message sans son titre par la vraie route FTS', { timeout
     if (!process.env.L11_BEFORE) await palette.getByRole('button',{name:/Dossier cuisine/}).waitFor();
     if (process.env.L11_CAPTURES) {
      mkdirSync(process.env.L11_CAPTURES,{recursive:true});
+     await page.waitForTimeout(350);
      await page.screenshot({path:`${process.env.L11_CAPTURES}/${theme}-${width}.png`});
     }
     if (process.env.L11_BEFORE) continue;
