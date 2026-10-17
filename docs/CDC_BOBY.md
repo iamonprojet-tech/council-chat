@@ -5880,3 +5880,11 @@ Cartes activables au clavier, dialogue v3 avec Échap et retour du focus, remise
 - Relais du plan : seuls les auditeurs ayant renvoyé une critique non vide sont transmis comme contributeurs ; les participants sollicités restent annoncés avant leurs appels. Test du vrai planificateur et du réducteur de liens, avec échec, réponse vide et contribution valide ; cinq tests passent.
 
 - Reconnexion : une pause fournisseur reçue pendant la relecture conserve sa date et empêche le rejeu d’outils antérieurs. Les âges de l’instantané sont ancrés au départ de la requête ; une nouvelle action directe reste acceptée. Régression cooldown/quota rouge puis verte et scénario navigateur avec réponse retardée.
+
+### 2026-10-17 — Audit L03 : devise du composer et des barres
+
+La préférence de devise raccorde le composer, le coût de discussion et la barre d’état au formateur monétaire existant. Taux BCE daté partagé, origine conservée, conversion signalée comme estimation et taux absent explicitement indiqué. Les valeurs et limites serveur restent dans leur devise. La validation et les captures de laboratoire sont conservées hors dépôt, dans le dossier d’audit L03.
+
+### 2026-10-17 — Audit L04 : devise commune dans les vues de coûts
+
+Accueil, crédits, usage et Bureau utilisent le même formateur et les mêmes taux partagés que L03. Les montants d’origine et la date de conversion restent consultables ; les budgets serveur restent explicitement en USD. Les états de quota, de solde épuisé, de coût inconnu et d’IA locale sont conservés. Les preuves du laboratoire sont stockées hors dépôt dans le dossier d’audit L04.

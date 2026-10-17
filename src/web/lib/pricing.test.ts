@@ -163,7 +163,7 @@ test("un coût positif inférieur à un centime ne s'affiche jamais comme zéro"
     "utf8",
   );
   const topbar = readFileSync(new URL("../components/Topbar.tsx", import.meta.url), "utf8");
-  assert.match(claudeShell, /formatEstimatedUsd\(props\.sessionCost\)/);
+  assert.match(claudeShell, /<Money amount=\{props\.sessionCost\} estimated\s*\/>/);
   assert.match(topbar, /formatEstimatedUsd\(sessionCost\)/);
   assert.doesNotMatch(claudeShell, /sessionCost\.toFixed\(3\)/);
   assert.doesNotMatch(topbar, /sessionCost\.toFixed\(3\)/);

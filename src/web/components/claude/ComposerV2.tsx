@@ -10,7 +10,9 @@ import type { ConnectorInfo, Mode } from "../../lib/types.ts";
 import { MODES, MODE_INFO } from "../../lib/modes.ts";
 import { isConnectorSelectable, selectableConnectorIds } from "../../lib/connector_selection.ts";
 import { routeCost, routeLabel } from "../../lib/discuter_v2.ts";
-import type { TurnEstimateInput } from "../../lib/turn_estimate.ts";
+import { useMoney } from "../../lib/useMoney.tsx";
+import { moneyDetail } from "../../lib/money.ts";
+import { estimateTurnCost, type TurnEstimateInput } from "../../lib/turn_estimate.ts";
 import { AIAvatar } from "../PixelAvatar.tsx";
 import { AppDialog } from "../AppDialog.tsx";
 import { AiPicker } from "./AiPicker.tsx";
@@ -131,7 +133,9 @@ export function ComposerV2(p: ComposerV2Props): React.ReactElement {
     root.current!.querySelector("textarea")!.focus();
   }, [p.busy]);
 
-  const cost = routeCost(p.estimate);
+  const money = useMoney();
+  const shownCost = p.selected.length ? money.show(estimateTurnCost(p.estimate).usd) : null;
+  const cost = shownCost?.estimate ? `environ ${shownCost.text}` : routeCost(p.estimate);
   const selectable = selectableConnectorIds(p.connectors);
   const chosen = p.selected.filter((id) => selectable.includes(id)).length;
   const team = p.connectors.filter((c) => p.selected.includes(c.id));
@@ -294,6 +298,7 @@ export function ComposerV2(p: ComposerV2Props): React.ReactElement {
         )}
       </div>
       <div className="v2-composer__feedback">
+        {shownCost && moneyDetail(shownCost) && <p className="v2-muted" data-money="composer">{moneyDetail(shownCost)}</p>}
         {p.selected.length === 0 && <p className="composer__hint">Choisissez au moins une IA dans les réglages avancés, ou lancez une commande.</p>}
         {p.feedback}
       </div>

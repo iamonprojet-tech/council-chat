@@ -21,7 +21,7 @@ import { ThreadV2, type RelaunchChoice } from "./ThreadV2.tsx";
 import { V2Me, V2SettingsButton, V2SideNav, V2StatusBar, V2Toolbar, useNewRequestShortcut, useShellStatus } from "./ShellV2.tsx";
 import { chatMeta, conversationTitle, groupRecents, projectLine } from "../../lib/shell_v2.ts";
 import { V3ConvSearch, V3ModeSwitch, V3SideNav, V3SpaceTabs, HALT_ALL, V3FootMenu, V3HaltBanner, haltAll, useHaltShortcut } from "./ShellV3.tsx";
-import { filterByTitle, v3Heading, simpleCost } from "../../lib/shell_v3.ts";
+import { filterByTitle, v3Heading } from "../../lib/shell_v3.ts";
 import { EmptyState } from "../ui/empty-state.tsx";
 import { Button } from "../ui/button.tsx";
 import { Tip } from "../ui/tooltip.tsx";
@@ -32,7 +32,7 @@ import { StatusDot as V3StatusDot } from "../ui/status-dot.tsx";
 import type { RoundProgress } from "../../lib/discuter_v2.ts";
 import { Composer, type ComposerSendBinding } from "../Composer.tsx";
 import { isConnectorSelectable, selectableConnectorIds } from "../../lib/connector_selection.ts";
-import { formatEstimatedUsd } from "../../lib/pricing.ts";
+import { Money } from "../Money.tsx";
 import { systemHealth } from "../../lib/system_health.ts";
 
 
@@ -613,7 +613,7 @@ export function ClaudeShell(props: ClaudeShellProps): React.ReactElement {
             nav={props.activeNav}
             heading={{ conversationTitle: conversationTitle(props.conversations, props.conversationId), modeLabel: MODE_LABEL[props.mode], inboxTotal: shellStatus.inboxTotal, inboxOldestAt: shellStatus.inboxOldestAt, now: new Date() }}
             // v3 Simple : le coût seulement ; jetons et contexte en mode Expert.
-            meta={!isChat ? null : v3 && !expert ? simpleCost(props.sessionCost) : chatMeta(props.tokenCount, budget, historyChars, props.sessionCost)}
+            meta={!isChat ? null : v3 && !expert ? (props.sessionCost > 0 && <Money amount={props.sessionCost} estimated />) : props.tokenCount > 0 && <>{chatMeta(props.tokenCount, budget, historyChars, props.sessionCost, "")}<Money amount={props.sessionCost} estimated /></>}
             // En Simple, seul le coût est montré : l'alerte de contexte ne le colore pas.
             metaWarn={contexteTendu && !(v3 && !expert)}
             sideOpen={sideOpen}
@@ -669,7 +669,7 @@ export function ClaudeShell(props: ClaudeShellProps): React.ReactElement {
             </div>
             <div className="bclaude__stat">
               <div className="bclaude__stat-k">session</div>
-              <div className="bclaude__stat-v">{formatEstimatedUsd(props.sessionCost)}</div>
+              <div className="bclaude__stat-v"><Money amount={props.sessionCost} estimated /></div>
             </div>
             <AutonomyHaltButton />
             <button className="bclaude__icon-btn" onClick={() => setSysOpen((v) => !v)} title="Panneau système" aria-label={sysOpen ? "Masquer le panneau système" : "Afficher le panneau système"} aria-pressed={sysOpen}>
@@ -800,7 +800,7 @@ export function ClaudeShell(props: ClaudeShellProps): React.ReactElement {
               <span className="serif" style={{ fontSize: 15 }} title={props.usageError ?? undefined}>
                 {props.historicalCosts === null
                   ? props.usageError ? "Indisponible" : "Chargement…"
-                  : formatEstimatedUsd(usageCosts.reduce((a, b) => a + b, 0))}
+                  : <Money amount={usageCosts.reduce((a, b) => a + b, 0)} estimated />}
               </span>
             </div>
             <div className="bclaude__bars">
@@ -818,7 +818,7 @@ export function ClaudeShell(props: ClaudeShellProps): React.ReactElement {
               onClick={props.onSetBudget}
               aria-label="Modifier le budget quotidien"
             >
-              <span>Budget quotidien</span>
+              <span>Budget quotidien (USD)</span>
               <strong>${props.dailyBudget.toFixed(2)}</strong>
             </button>
           </div>

@@ -1,3 +1,4 @@
+import { Money } from "./Money.tsx";
 import { formatEstimatedUsd, type AgentBudget } from "../lib/pricing.ts";
 
 interface Props {
@@ -36,7 +37,7 @@ export function UsageChart({
         <span className="cc-card__count" title={error ?? undefined}>
           {costs === null
             ? error ? "Indisponible" : "Chargement…"
-            : formatEstimatedUsd(safeCosts.reduce((a, b) => a + b, 0))}
+            : <Money amount={safeCosts.reduce((a, b) => a + b, 0)} estimated />}
         </span>
       </div>
       <svg
