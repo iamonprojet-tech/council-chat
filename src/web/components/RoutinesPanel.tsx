@@ -1,18 +1,13 @@
 // Panneau « Routines » (spec 002) — exécutions planifiées livrées sur Telegram
 // et push. Liste, création, activation, run immédiat, historique.
 
-import React, { useCallback, useEffect, useState } from "react";
+import React, { useCallback, useEffect, useRef, useState } from "react";
 import { Clock, Play, Trash2, RefreshCw, X, Power, History } from "lucide-react";
 import { api, type Routine, type RoutineRun, type RoutineAction } from "../lib/api.ts";
 import { SkeletonList } from "./Skeleton.tsx";
+import { ROUTINE_DAYS, routineCron, describeRoutineSchedule, formatRoutineDate as fmtDate } from "../lib/routineSchedule.ts";
 
-const CRON_HINT = "minute heure jour mois jour-semaine — ex. « 0 8 * * 1-5 » = 8 h du lundi au vendredi";
-
-function fmtDate(iso: string | null): string {
-  if (!iso) return "—";
-  const d = new Date(iso);
-  return Number.isNaN(d.getTime()) ? "—" : d.toLocaleString("fr-FR", { dateStyle: "short", timeStyle: "short" });
-}
+const TIME_ZONE = "Europe/Paris";
 
 function describeAction(a: RoutineAction): string {
   return a.kind === "notify" ? `Message : ${a.text}` : `Council (${a.agents.join(" + ")}) : ${a.prompt}`;
@@ -28,13 +23,18 @@ export function RoutinesPanel({ onClose }: { onClose: () => void }): React.React
 
   // Formulaire de création.
   const [name, setName] = useState("");
-  const [cron, setCron] = useState("0 8 * * 1-5");
+  const [day, setDay] = useState("1");
+  const [time, setTime] = useState("08:00");
+  const cron = routineCron(day, time);
   const [kind, setKind] = useState<RoutineAction["kind"]>("council_prompt");
   const [text, setText] = useState("");
   const [agents, setAgents] = useState<Array<"claude" | "codex">>(["claude", "codex"]);
   const [deliverTelegram, setDeliverTelegram] = useState(true);
   const [deliverPush, setDeliverPush] = useState(true);
-  const [preview, setPreview] = useState<string[] | null>(null);
+  const [preview, setPreview] = useState<{ cron: string; next: string[] } | null>(null);
+  const previewRequest = useRef(0);
+  const [previewBusy, setPreviewBusy] = useState(false);
+  const [resumePreview, setResumePreview] = useState<{ id: string; next: string[] } | null>(null);
 
   const load = useCallback(async (keepErr = false) => {
     const r = await api.routines.list();
@@ -76,27 +76,45 @@ export function RoutinesPanel({ onClose }: { onClose: () => void }): React.React
   );
 
   const previewCron = useCallback(async () => {
-    const r = await api.routines.preview(cron);
-    if (!r.ok) {
-      setPreview(null);
-      setErr(r.error ?? "cron invalide");
+    if (!cron) return;
+    const request = ++previewRequest.current;
+    setPreview(null);
+    setPreviewBusy(true);
+    try {
+      const r = await api.routines.preview(cron, TIME_ZONE);
+      if (request !== previewRequest.current) return;
+      if (!r.ok || r.next.length === 0) {
+        setErr(r.ok ? "Aucune date prévue." : r.error ?? "Aperçu indisponible");
+        return;
+      }
+      setErr(null);
+      setPreview({ cron, next: r.next });
+    } finally { if (request === previewRequest.current) setPreviewBusy(false); }
+  }, [cron]);
+
+  const previewResume = async (r: Routine) => {
+    setResumePreview(null);
+    const result = await api.routines.preview(r.cron, r.tz);
+    if (!result.ok || result.next.length === 0) {
+      setErr(result.ok ? "Aucune date prévue." : result.error);
       return;
     }
     setErr(null);
-    setPreview(r.next);
-  }, [cron]);
+    setResumePreview({ id: r.id, next: result.next });
+  };
 
   const create = useCallback(async () => {
+    if (!cron || preview?.cron !== cron || previewBusy) return;
     const action: RoutineAction = kind === "notify" ? { kind, text } : { kind, prompt: text, agents };
     const ok = await act("new", () =>
-      api.routines.create({ name, cron, action, deliver: { telegram: deliverTelegram, push: deliverPush } }),
+      api.routines.create({ name, cron, tz: TIME_ZONE, action, deliver: { telegram: deliverTelegram, push: deliverPush } }),
     );
     // Finding Codex P2 : sur un 400 (cron invalide…), la saisie reste et l'erreur aussi.
     if (!ok) return;
     setName("");
     setText("");
     setPreview(null);
-  }, [act, agents, cron, deliverPush, deliverTelegram, kind, name, text]);
+  }, [act, agents, cron, deliverPush, deliverTelegram, kind, name, text, preview, previewBusy]);
 
   const showRuns = useCallback(async (id: string) => {
     const r = await api.routines.runs(id);
@@ -104,7 +122,7 @@ export function RoutinesPanel({ onClose }: { onClose: () => void }): React.React
     else setErr(r.error ?? "historique indisponible");
   }, []);
 
-  const canCreate = name.trim().length > 0 && text.trim().length > 0 && (kind === "notify" || agents.length > 0);
+  const canCreate = !!cron && preview?.cron === cron && !previewBusy && name.trim().length > 0 && text.trim().length > 0 && (kind === "notify" || agents.length > 0);
 
   return (
     <div className="cc-panel" aria-label="Routines planifiées">
@@ -156,18 +174,24 @@ export function RoutinesPanel({ onClose }: { onClose: () => void }): React.React
           <input value={name} onChange={(e) => setName(e.target.value)} maxLength={80} placeholder="Point du matin" />
         </label>
         <label style={{ display: "grid", gap: 4 }}>
-          Planning (cron, heure de Paris)
-          <div style={{ display: "flex", gap: 6 }}>
-            <input value={cron} onChange={(e) => setCron(e.target.value)} maxLength={64} style={{ flex: 1 }} />
-            <button type="button" className="ring-primary" onClick={() => void previewCron()}>
-              Aperçu
-            </button>
-          </div>
-          <span style={{ color: "var(--fg-muted)", fontSize: 12 }}>{CRON_HINT}</span>
-          {preview && (
-            <span style={{ fontSize: 12 }}>Prochains passages : {preview.map((p) => fmtDate(p)).join(" · ")}</span>
-          )}
+          Répétition
+          <select value={day} onChange={(e) => { setDay(e.target.value); setPreview(null); previewRequest.current++; setPreviewBusy(false); }}>
+            {ROUTINE_DAYS.map(([value, label]) => <option key={value} value={value}>{label}</option>)}
+          </select>
         </label>
+        <label style={{ display: "grid", gap: 4 }}>
+          Heure
+          <input type="time" value={time} onChange={(e) => { setTime(e.target.value); setPreview(null); previewRequest.current++; setPreviewBusy(false); }} required />
+        </label>
+        {cron && <strong>{describeRoutineSchedule(cron)}</strong>}
+        <span style={{ color: "var(--fg-muted)", fontSize: 12 }}>Fuseau : {TIME_ZONE} — l'heure locale est conservée aux changements d'heure.</span>
+        <button type="button" className="ring-primary" disabled={!cron || previewBusy} onClick={() => void previewCron()}>
+          {previewBusy ? "Calcul en cours…" : "Aperçu"}
+        </button>
+        {preview?.cron === cron && preview && (
+          <span style={{ fontSize: 12 }} role="status">Prochains passages — {TIME_ZONE} : {preview.next.map((p) => fmtDate(p, TIME_ZONE)).join(" · ")}</span>
+        )}
+        {!preview && <span style={{ color: "var(--fg-muted)", fontSize: 12 }}>Vérifiez les trois prochaines dates avant de créer la routine.</span>}
         <label style={{ display: "grid", gap: 4 }}>
           Action
           <select value={kind} onChange={(e) => setKind(e.target.value as RoutineAction["kind"])}>
@@ -201,6 +225,10 @@ export function RoutinesPanel({ onClose }: { onClose: () => void }): React.React
             <input type="checkbox" checked={deliverPush} onChange={(e) => setDeliverPush(e.target.checked)} /> Push
           </label>
         </div>
+        <p style={{ color: "var(--fg-muted)", fontSize: 12, margin: 0 }}>
+          Telegram : résultat complet si le bot est configuré. Push : extrait sur les appareils où les notifications sont autorisées.
+          Le résultat reste consultable dans Historique, même sans livraison. Une exécution réussie ne garantit pas la réception d'une notification.
+        </p>
         <div>
           <button type="submit" className="wf-banner__btn-approve" disabled={!canCreate || busy === "new"}>
             Créer
@@ -217,22 +245,23 @@ export function RoutinesPanel({ onClose }: { onClose: () => void }): React.React
           <div key={r.id} className="wf-banner" style={{ marginBottom: 12, opacity: r.enabled ? 1 : 0.6 }}>
             <div className="wf-banner__head">
               <span className="wf-banner__title">{r.name}</span>
-              <code style={{ fontSize: 12 }}>{r.cron}</code>
+              <span style={{ fontSize: 12 }}>{describeRoutineSchedule(r.cron)} · {r.tz}</span>
             </div>
             <div className="wf-banner__meta">
               <span className="wf-banner__summary">{describeAction(r.action)}</span>
               <span className="wf-banner__stats">
-                prochain : {fmtDate(r.nextRunAt)} · dernier : {fmtDate(r.lastRunAt)} ·{" "}
+                prochain : {fmtDate(r.nextRunAt, r.tz)} · dernier : {fmtDate(r.lastRunAt, r.tz)} ·{" "}
                 {[r.deliverTelegram && "Telegram", r.deliverPush && "push"].filter(Boolean).join(" + ") || "sans livraison"}
               </span>
             </div>
+            <p style={{ fontSize: 12 }}>{r.enabled ? (enabled ? "Programmée" : "En attente de l’activation générale") : "Arrêtée"}</p>
             <div className="wf-banner__actions" style={{ display: "flex", gap: 6, flexWrap: "wrap" }}>
               <button
                 className="ring-primary"
                 disabled={busy === r.id}
-                onClick={() => void act(r.id, () => api.routines.update(r.id, { enabled: !r.enabled }))}
+                onClick={() => r.enabled ? void act(r.id, () => api.routines.update(r.id, { enabled: false })) : void previewResume(r)}
               >
-                {r.enabled ? "Suspendre" : "Reprendre"}
+                {r.enabled ? "Arrêter cette routine" : "Reprendre"}
               </button>
               <button
                 className="wf-banner__btn-approve"
@@ -255,12 +284,18 @@ export function RoutinesPanel({ onClose }: { onClose: () => void }): React.React
                 <Trash2 size={14} aria-hidden="true" /> Supprimer
               </button>
             </div>
+            {!r.enabled && resumePreview?.id === r.id && (
+              <div style={{ fontSize: 12, marginTop: 8 }}>
+                <p>Reprise — {r.tz} : {resumePreview.next.map(p => fmtDate(p, r.tz)).join(" · ")}</p>
+                <button className="ring-primary" disabled={busy === r.id} onClick={() => void act(r.id, () => api.routines.update(r.id, { enabled: true })).then(ok => { if (ok) setResumePreview(null); })}>Confirmer la reprise</button>
+              </div>
+            )}
             {runsFor?.id === r.id && (
               <ul style={{ marginTop: 8, fontSize: 12, display: "grid", gap: 4 }}>
                 {runsFor.runs.length === 0 && <li style={{ color: "var(--fg-muted)" }}>Aucun run.</li>}
                 {runsFor.runs.map((run) => (
                   <li key={run.id}>
-                    <strong>{run.status}</strong> · {fmtDate(run.startedAt)} · {run.trigger}
+                    <strong>{run.status}</strong> · {fmtDate(run.startedAt, r.tz)} · {run.trigger}
                     {run.error ? ` · ${run.error}` : ""}
                     {run.output ? <pre style={{ whiteSpace: "pre-wrap", marginTop: 4 }}>{run.output.slice(0, 600)}</pre> : null}
                   </li>
