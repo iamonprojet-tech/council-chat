@@ -757,7 +757,7 @@ export async function connectorInfo(
       health.failed !== true && getCooldown(c.id) === 0 && getBreakerState(c.id).state === "closed",
     hideFromCouncil: c.hideFromCouncil === true,
     models: catalogFor(c.id),
-    reads_attachments: readsAttachmentSafely(c),
+    reads_attachments: readsAttachmentSafely(c) || c.supportsAtelier === true,
     health,
   };
 }

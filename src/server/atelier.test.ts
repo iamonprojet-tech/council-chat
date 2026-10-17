@@ -78,3 +78,22 @@ test("atelier : deux tours sont sérialisés par discussion", async () => {
   first.release();
   (await waiting).release();
 });
+
+
+test("atelier : nom multioctet accepté, copie bornée et nom livré conservé", async () => {
+  const name = "é".repeat(110) + ".txt";
+  const conv = createConversation("unicode", "direct");
+  const uploaded = await app.inject({ method: "POST", url: `/api/conversations/${conv.id}/files`, headers: { "content-type": "application/octet-stream", "x-file-name": encodeURIComponent(name) }, payload: "original" });
+  assert.equal(uploaded.statusCode, 201);
+  const file = uploaded.json().file;
+  db.prepare("UPDATE conversation_files SET message_id = ? WHERE id = ?").run(reply(conv.id).id, file.id);
+  const { atelierInputs } = await import("./conversation_files.ts");
+  const input = atelierInputs(conv.id)[0];
+  assert.ok(Buffer.byteLength(input.name) <= 255);
+  const atelier = await openAtelier(conv.id);
+  try {
+    writeFileSync(join(atelier.path, "pieces", input.name), "modifié");
+    const delivered = await atelier.collect(reply(conv.id).id);
+    assert.equal(delivered[0].name, name);
+  } finally { atelier.release(); }
+});

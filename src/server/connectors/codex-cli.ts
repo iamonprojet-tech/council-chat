@@ -135,6 +135,7 @@ export class CodexCliConnector implements Connector {
   }
 
   async sendMessage(req: AskRequest): Promise<ReplyHandle> {
+    if (req.noTools && !req.atelierPath) throw new Error("Codex ne peut pas fonctionner sans outils hors atelier");
     const model = resolveModel(this.id, req.model, CLI_MODEL);
     return {
       connectorId: this.id,

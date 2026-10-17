@@ -176,11 +176,11 @@ async function computeGroundingSystem(
 }
 
 /**
- * IA d'un tour avec pièce jointe : celles en ligne de commande qui ne savent pas couper leurs
- * outils sont retirées ; si le sous-pool rapide n'en laisse aucune, on reprend les IA sûres de la sélection.
+ * Admission pour runConnector, qui ouvre aussi un atelier pour le juge.
+ * Sans atelier, seules les IA capables de couper leurs outils sont admises.
  */
 export function attachmentParticipants(pool: Connector[], selected: Connector[]): { participants: Connector[]; removed: Connector[] } {
-  const unsafe = (p: Connector) => !readsAttachmentSafely(p);
+  const unsafe = (p: Connector) => !readsAttachmentSafely(p) && !p.supportsAtelier;
   const safe = pool.filter((p) => !unsafe(p));
   return { participants: safe.length > 0 ? safe : selected.filter((p) => !unsafe(p)), removed: pool.filter(unsafe) };
 }
@@ -326,7 +326,7 @@ async function runConnector(
 
   let atelier: Awaited<ReturnType<typeof openAtelier>> | undefined;
   try {
-    if (c.supportsAtelier && role === "assistant" && !req.contextPath) {
+    if (c.supportsAtelier && (role === "assistant" || role === "judge") && !req.contextPath) {
       atelier = await openAtelier(conversationId);
       if (req.signal?.aborted) return finishInterrupted();
       req = { ...req, atelierPath: atelier.path, noTools: false,

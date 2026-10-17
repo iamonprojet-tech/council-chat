@@ -68,7 +68,8 @@ export async function openAtelier(conversationId: string) {
     // Les livraisons sont conservées en base ; aucun résidu refusé ne bloque le tour suivant.
     for (const name of readdirSync(path)) rmSync(join(path, name), { recursive: true, force: true });
     const pieces = directory(join(path, "pieces"));
-    for (const input of atelierInputs(conversationId)) {
+    const inputs = atelierInputs(conversationId);
+    for (const input of inputs) {
       const target = join(pieces, input.name);
       const data = readRegular(input.path);
       if (data.length !== input.size) throw new Error("pièce jointe indisponible");
@@ -93,7 +94,7 @@ export async function openAtelier(conversationId: string) {
         try {
           for (const [file] of changed) {
             signal?.throwIfAborted();
-            const name = dirname(file) === pieces ? basename(file).replace(/^[0-9a-f-]{36}-/i, "") : basename(file);
+            const name = dirname(file) === pieces ? (inputs.find((input) => input.name === basename(file))?.originalName ?? basename(file)) : basename(file);
             saved.push(await storeConversationFile(conversationId, messageId, name, Readable.from(readRegular(file))));
           }
           signal?.throwIfAborted();

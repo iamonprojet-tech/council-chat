@@ -18,6 +18,7 @@ for (const width of [1440, 390]) test(`atelier ${width} : livraison sous la rép
     await box.press("Enter");
     const link = page.getByRole("link", { name: /devis-corrige.pdf/ });
     await link.waitFor({ timeout: 10000 });
+    assert.equal(await link.textContent(), "devis-corrige.pdf · PDF");
     assert.equal(await page.locator(".v2-umsg").getByRole("link", { name: /devis-corrige.pdf/ }).count(), 0);
     const response = await page.request.get(harness.baseUrl + await link.getAttribute("href"));
     assert.equal(response.status(), 200);

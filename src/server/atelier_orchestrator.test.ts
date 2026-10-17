@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { getConnector } from "./connectors/registry.ts";
+import { getConnector, setKilled, isKilled } from "./connectors/registry.ts";
 import { createConversation, db, listMessages, setContextPath } from "./db.ts";
 import { runTurn } from "./orchestrator.ts";
 import Fastify from "fastify";
@@ -79,4 +79,32 @@ test("un fichier refusé ne dégrade pas la santé du fournisseur", async () => 
     assert.equal(getBreakerState("mock").consecutiveFailures, 0);
     assert.equal(db.prepare("SELECT COUNT(*) AS n FROM conversation_files WHERE message_id = ?").get(message.id)?.n, 0);
   } finally { connector.sendMessage = send; connector.fetchReply = fetch; delete (connector as any).supportsAtelier; }
+});
+
+
+test("le juge Codex reste dans l'atelier après lecture d'une pièce jointe", async () => {
+  const connector = getConnector("codex")!;
+  const killed = isKilled("codex"); setKilled("codex", false);
+  const send = connector.sendMessage, fetch = connector.fetchReply, health = connector.healthCheck;
+  const app = Fastify(); registerConversationFileRoutes(app); await app.ready();
+  const conv = createConversation("juge et pièce", "debate");
+  setContextPath(conv.id, process.cwd());
+  const uploaded = await app.inject({ method: "POST", url: `/api/conversations/${conv.id}/files`, headers: { "content-type": "application/octet-stream", "x-file-name": "note.txt" }, payload: "Document de test" });
+  const requests: AskRequest[] = [];
+  connector.healthCheck = async () => ({ ok: true, available: true, authenticated: true, detail: "fixture" });
+  connector.sendMessage = async (req) => {
+    requests.push(req);
+    return { connectorId: "codex", internal: null };
+  };
+  connector.fetchReply = async function* () { yield { delta: "Lu." }; };
+  try {
+    await runTurn({ type: "send", conversationId: conv.id, mode: "debate", participantIds: ["codex", "mock"], judgeId: "codex", text: "Lis la pièce", fileIds: [uploaded.json().file.id] }, () => {});
+    assert.equal(listMessages(conv.id).at(-1)?.role, "judge");
+    assert.equal(requests.length, 3);
+    for (const req of requests) {
+      assert.equal(req.contextPath, undefined);
+      assert.ok(req.atelierPath);
+      assert.equal(req.noTools, false);
+    }
+  } finally { connector.sendMessage = send; connector.fetchReply = fetch; connector.healthCheck = health; setKilled("codex", killed); await app.close(); }
 });

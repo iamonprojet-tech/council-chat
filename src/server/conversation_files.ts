@@ -199,7 +199,12 @@ export async function storeConversationFile(convId: string, messageId: string | 
 /** Les chemins de stockage restent internes au serveur. */
 export function atelierInputs(convId: string) {
   return (db.prepare("SELECT * FROM conversation_files WHERE conversation_id = ? AND message_id IS NOT NULL").all(convId) as unknown as FileRow[])
-    .map((r) => ({ name: `${r.id}-${r.original_name}`, path: join(conversationDir(convId), r.storage_name), size: r.size }));
+    .map((r) => {
+      // Le nom de stockage ASCII reste borné, même pour 120 caractères multioctets.
+      const name = Buffer.byteLength(`${r.id}-${r.original_name}`) <= 255
+        ? `${r.id}-${r.original_name}` : `${r.id}-${r.storage_name}`;
+      return { name, originalName: r.original_name, path: join(conversationDir(convId), r.storage_name), size: r.size };
+    });
 }
 
 /** Annule uniquement les livraisons du message courant en cas d'échec de collecte. */
@@ -369,5 +374,5 @@ const NO_TOOLS_CLI = new Set(["claude", "kimi"]);
 
 /** Peut lire une pièce jointe ou ce qui la reprend : ni IA en ligne de commande qui garde ses outils, ni recherche web. */
 export function readsAttachmentSafely(c: Pick<Connector, "id" | "kind" | "supportsAtelier">): boolean {
-  return c.supportsAtelier === true || !(c.kind === "cli" && !NO_TOOLS_CLI.has(c.id)) && c.id !== "perplexity";
+  return !(c.kind === "cli" && !NO_TOOLS_CLI.has(c.id)) && c.id !== "perplexity";
 }
