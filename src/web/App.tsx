@@ -1,3 +1,4 @@
+import { MoneyProvider } from "./lib/useMoney.tsx";
 import { lazy, Suspense, useEffect, useMemo, useRef, useState } from "react";
 import { api, type GenerateResult, type Settings } from "./lib/api.ts";
 import { errorMessage } from "./lib/api_error.ts";
@@ -1944,7 +1945,7 @@ export function App(): React.ReactElement {
       : null;
 
     return (
-      <>
+      <MoneyProvider>
         <ClaudeShell
           activeNav={activeNav}
           uiV2={uiV2}
@@ -2076,12 +2077,12 @@ export function App(): React.ReactElement {
             />
           </label>
         </AppDialog>
-      </>
+      </MoneyProvider>
     );
   }
 
   return (
-    <div className={`cc-shell ${focusMode ? "cc-shell--focus" : ""}`}>
+    <MoneyProvider><div className={`cc-shell ${focusMode ? "cc-shell--focus" : ""}`}>
       <Topbar
         projectName={currentProject?.name ?? null}
         mode={mode}
@@ -2458,6 +2459,6 @@ export function App(): React.ReactElement {
           />
         </label>
       </AppDialog>
-    </div>
+    </div></MoneyProvider>
   );
 }

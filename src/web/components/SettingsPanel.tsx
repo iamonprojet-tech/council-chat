@@ -215,7 +215,7 @@ export function SettingsPanel(props: Props): React.ReactElement {
             <label className="connector-row__name" htmlFor="boby-currency">Afficher les montants en</label>
             <div className="connector-row__detail" id="boby-currency-note">
               {fx === undefined ? null : fx
-                ? `Taux disponibles (${fxNote(fx)}). Pour l'instant, les écrans affichent encore les montants dans la devise du fournisseur ; votre choix est gardé.`
+                ? `Taux disponibles (${fxNote(fx)}). Le composer et les barres de discussion et d’état suivent votre choix ; les autres écrans restent dans la devise d’origine.`
                 : "Aucun taux BCE disponible pour le moment : les montants restent dans la devise du fournisseur."}
             </div>
           </div>

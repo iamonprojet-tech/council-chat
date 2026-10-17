@@ -186,10 +186,10 @@ export function conversationTitle(conversations: Array<{ id: string; title: stri
 }
 
 /** Jetons, remplissage du contexte et coût de la discussion ; rien avant le premier message. */
-export function chatMeta(tokens: number, budgetChars: number, historyChars: number, costUsd: number): string | null {
+export function chatMeta(tokens: number, budgetChars: number, historyChars: number, costUsd: number, costLabel = formatUsd(costUsd)): string | null {
   if (tokens <= 0) return null;
   const fill = budgetChars > 0 ? ` (${Math.round((historyChars / budgetChars) * 100)} % du contexte)` : "";
-  return `${tokens.toLocaleString("fr-FR")} jetons${fill} · ${formatUsd(costUsd)}`;
+  return `${tokens.toLocaleString("fr-FR")} jetons${fill} · ${costLabel}`;
 }
 
 /** Libellé et pastille du bouton Réglages (alertes récentes). */
