@@ -2486,7 +2486,8 @@ export async function buildApp(opts: BuildAppOptions = {}): Promise<BuiltApp> {
     if (!row) return { ok: true };
     const workOrder: unknown = JSON.parse(row.payload);
     if (!validateWorkOrder(workOrder).ok) return reply.code(422).send({ ok: false, error: "Le plan enregistré est invalide." });
-    return { ok: true, row, workOrder };
+    const generator = listMessages(id).find((m) => m.meta.workOrderId === row.id)?.meta.generator;
+    return { ok: true, row, workOrder, generator };
   });
 
   // Wrapping try/catch sur les routes idempotentes (audit Antigravity P1 #2) :

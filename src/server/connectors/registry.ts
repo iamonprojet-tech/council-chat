@@ -1,6 +1,7 @@
 // Registre des connecteurs : instanciation, kill switch, cooldown, état.
 // Le kill switch et l'activation globale du Tier 2 sont persistés en base
 // (table settings). Le cooldown Tier 2 est tenu en mémoire (process courant).
+import { observeCodexReplySuccess } from "../usage/quotas.ts";
 import { createHash } from "node:crypto";
 
 import { db, getSetting, setSetting } from "../db.ts";
@@ -427,6 +428,7 @@ export async function prepareConnectorRequest(c: Connector, signal?: AbortSignal
 
 export function markConnectorInferenceSuccess(c: Connector): void {
   assertConnectorRequestCurrent(c);
+  if (c.id === "codex") observeCodexReplySuccess();
   inferenceHealth.set(c.id, {
     config_fingerprint: connectorConfigFingerprint(c.id),
     ok: true,

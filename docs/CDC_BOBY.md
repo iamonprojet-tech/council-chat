@@ -5914,12 +5914,18 @@ Les lots L03–L07 et les petits correctifs sont réunis avec conservation des j
 
 Un coût inconnu ne confirme qu’à partir de 17 appels : ancien repère de 0,10 USD divisé par 700 jetons × moyenne des sorties Claude/Codex/Gemini/Kimi (15/10/5/4 USD par million), arrondi au supérieur. Ce seuil de volume n’est ni un tarif actuel ni une garantie de budget ; le seuil monétaire des prix connus et la confirmation Projet sont conservés. Tests rouges puis verts et contre-épreuve de l’Accueil sur main conservés hors dépôt dans `audit-codex-20261016/lot2/train/`. Aucune fusion de PR ni production.
 
+### 17 octobre 2026 — Trois blocages de l’essai réel
+
+Compatibilité Kimi détectée via l’aide locale : ancien CLI conservé, Kimi Code utilise son profil Markdown sans outils et un dossier temporaire sans MCP/plugins utilisateur. Le parseur ignore les métadonnées de reprise. Un échec d’inférence reste indisponible. Les ordres privilégient l’exécutant choisi, puis une IA connectée compatible ; le générateur est nommé et conservé après rechargement. Une réponse Codex réussie invalide les fenêtres saturées antérieures et les lectures de quotas déjà en vol. Tests de régression et contrôles ciblés ; aucun déploiement ni fusion.
 ### 2026-10-17 — Train audit L08 à L13
 
 Routines quotidiennes/hebdomadaires avec aperçu daté avant activation et reprise, fuseau explicite, livraisons expliquées et arrêt individuel confirmé. Clavier web distinct des réservations du navigateur ; palette raccordée au catalogue du shell et à la recherche plein texte existante. Réglages en six sections, focus et saisies conservés. Demandes et Propositions réunies dans une seule file, ancienne destination conservée comme alias.
 
 Les preuves restent hors dépôt dans `audit-codex-20261016/lot3/`. Les décisions locales des questions, workflows, plans, runs et effets du courtier sont exercées avec des objets jetables et des dépendances factices ; aucune exécution fournisseur, livraison externe ou décision Telegram réelle n'est prétendue. La gate `make test` est bloquée sur ce Mac par `/usr/bin/bwrap` absent ; les résultats exacts des contrôles et réserves des suites historiques figurent dans le bilan externe. Train proposé en une PR, sans fusion ni déploiement.
 
+### 17 octobre 2026 — Suivi CI de la PR 350
+
+Le faux exécutable du test des quatre connecteurs expose désormais l’aide de l’ancien Kimi, utilisée par la détection de dialecte. Le CLI Kimi Code 0.29.1 installé ne propose ni stdin ni fichier de prompt en mode `--prompt` : borne conservatrice de 64 Kio UTF-8 avec erreur explicite, sans troncature ; les longues discussions restent possibles avec l’ancien dialecte `--print` via stdin. Cette borne évite l’argument démesuré mais ne constitue pas un transport des longs prompts sur le nouveau CLI.
 ### 2026-10-17 — Défilement pendant la saisie
 
 Le fil v2 observe aussi la taille de sa fenêtre : lorsque le composer grandit, le suivi du bas reste actif sans ramener une lecture plus haut vers la fin. Régression navigateur dédiée sur historique court et virtualisé, à 1440 et 390 pixels, avec réponse simulée en streaming. PR séparée, sans fusion ni déploiement ; résultats et réserves conservés dans le dossier d’audit externe demandé.

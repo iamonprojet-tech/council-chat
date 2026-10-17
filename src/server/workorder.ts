@@ -3,7 +3,7 @@
 // en est la copie publique (les deux doivent rester identiques).
 import { Ajv } from "ajv";
 import { insertMessage, insertWorkOrder, listMessages, type WorkOrderRow } from "./db.ts";
-import { getConnector } from "./connectors/registry.ts";
+import { ConnectorAdmissionError, getConnector, getEnabledConnectors, prepareConnectorRequest, markConnectorInferenceSuccess, markConnectorInferenceFailure } from "./connectors/registry.ts";
 import { derivesFromAttachment, readsAttachmentSafely } from "./conversation_files.ts";
 
 export interface WorkOrder {
@@ -143,6 +143,7 @@ const MIN_MESSAGES_FOR_WORK_ORDER = 2;
 export interface GenerateResult {
   ok: boolean;
   workOrder?: WorkOrder;
+  generator?: { id: string; name: string };
   row?: WorkOrderRow;
   errors?: string[];
   raw?: string;
@@ -173,9 +174,8 @@ export async function generateWorkOrder(
   if (opts.executor && opts.executor !== "claude-code" && opts.executor !== "codex") {
     return { ok: false, errors: [`Exécutant indisponible : ${opts.executor}`] };
   }
-  const connectorId = opts.connectorId ?? "claude";
-  const connector = getConnector(connectorId);
-  if (!connector) return { ok: false, errors: [`Connecteur ${connectorId} introuvable`] };
+
+  if (opts.connectorId && !getConnector(opts.connectorId)) return { ok: false, errors: [`Connecteur ${opts.connectorId} introuvable`] };
 
   const executor: WorkOrder["executor"] =
     opts.executor === "codex"
@@ -212,19 +212,32 @@ export async function generateWorkOrder(
 
   // Plan v3 2.5 — discussion qui reprend une pièce jointe : génération sans aucun outil, par une IA qui sait les couper.
   const confined = derivesFromAttachment(usable);
-  if (confined && !readsAttachmentSafely(connector)) {
-    return { ok: false, errors: [`${connector.displayName} garde ses outils : cette discussion reprend une pièce jointe, générez l'ordre de travail avec Claude ou Kimi.`] };
+  const preferred = getConnector(opts.connectorId ?? (executor === "codex" ? "codex" : "claude"));
+  if (opts.connectorId && confined && preferred && !readsAttachmentSafely(preferred)) {
+    return { ok: false, errors: [`${preferred.displayName} garde ses outils : cette discussion reprend une pièce jointe, générez l'ordre de travail avec Claude ou Kimi.`] };
   }
+  const candidates = opts.connectorId ? [preferred!] : [preferred, ...getEnabledConnectors().filter((c) => c !== preferred)];
+  let connector;
+  for (const candidate of candidates) {
+    if (!candidate || (confined && !readsAttachmentSafely(candidate))) continue;
+    try { connector = await prepareConnectorRequest(candidate); } catch { continue; }
+    if (connector) break;
+  }
+  if (!connector) return { ok: false, errors: ["Aucune IA connectée et compatible pour générer ce plan. Vérifie les connexions dans Réglages."] };
+  const generator = { id: connector.id, name: connector.displayName };
   let raw = "";
   try {
     const handle = await connector.sendMessage({ prompt, history: [], noTools: confined });
     for await (const chunk of connector.fetchReply(handle)) raw += chunk.delta;
+    if (!raw.trim()) throw new Error("Réponse vide.");
+    markConnectorInferenceSuccess(connector);
   } catch (err) {
-    return { ok: false, errors: [`Échec génération : ${String(err)}`] };
+    if (!(err instanceof ConnectorAdmissionError)) markConnectorInferenceFailure(connector, err);
+    return { ok: false, generator, errors: [`Échec génération avec ${generator.name} : ${String(err)}`] };
   }
 
   const parsed = extractJson(raw);
-  if (!parsed) return { ok: false, errors: ["Aucun JSON exploitable dans la réponse"], raw };
+  if (!parsed) return { ok: false, generator, errors: ["Aucun JSON exploitable dans la réponse"], raw };
 
   // Seuls ces champs sont fixés côté serveur ; le reste est validé tel quel.
   // `isolation` en fait partie : c'est une décision de sécurité, pas quelque
@@ -240,7 +253,7 @@ export async function generateWorkOrder(
 
   const result = validateWorkOrder(candidate);
   if (!result.ok) {
-    return { ok: false, errors: result.errors, raw, workOrder: candidate as unknown as WorkOrder };
+    return { ok: false, generator, errors: result.errors, raw, workOrder: candidate as unknown as WorkOrder };
   }
 
   const wo = candidate as unknown as WorkOrder;
@@ -251,11 +264,11 @@ export async function generateWorkOrder(
     author_id: "system",
     author_name: "Work order",
     tier: 1,
-    content: `Work order généré (brouillon) — id ${row.id}. En attente de validation humaine.`,
+    content: `Plan généré par ${generator.name} (brouillon) — id ${row.id}. En attente de validation humaine.`,
     status: "done",
-    meta: { workOrderId: row.id },
+    meta: { workOrderId: row.id, generator },
   });
-  return { ok: true, workOrder: wo, row };
+  return { ok: true, workOrder: wo, row, generator };
 }
 
 /** Met en forme le work order en instructions pour l'agent exécutant. */

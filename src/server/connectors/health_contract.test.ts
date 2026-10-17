@@ -613,3 +613,13 @@ test("un préflight positif n'efface pas un vrai échec d'inférence", async () 
   assert.equal(info.health?.failed, true);
   assert.equal(info.request_ready, false);
 });
+
+test("Kimi ne redevient pas prête après un échec réel malgré un CLI disponible", async () => {
+  const kimi = connector({ id: "kimi", error: new Error("unknown option --print") });
+  registry.markConnectorInferenceSuccess(kimi);
+  const health = await registry.probeConnectorInference(kimi);
+  assert.equal(health.ok, false);
+  const info = await registry.connectorInfo(kimi);
+  assert.equal(info.request_ready, false);
+  assert.equal(info.health?.failed, true);
+});

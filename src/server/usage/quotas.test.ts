@@ -409,3 +409,20 @@ test("application réelle : route sous l'authentification globale, `quota.update
     await built.app.close();
   }
 });
+
+test("une réponse Codex réussie efface le quota saturé et diffuse la correction", async () => {
+  await quotas.getUsageQuotas();
+  quotas.observeCodexRateLimits({ rateLimits: { primary: { usedPercent: 100, windowDurationMins: 300, resetsAt: R5H } } });
+  assert.ok(provider((await quotas.getUsageQuotas()).providers, "codex").windows.some((w) => w.used_pct === 100));
+  const { getConnector, markConnectorInferenceSuccess } = await import("../connectors/registry.ts");
+  markConnectorInferenceSuccess(getConnector("codex")!);
+  assert.ok(provider((await quotas.getUsageQuotas()).providers, "codex").windows.every((w) => w.used_pct < 100));
+  assert.ok(emitted.some((e) => e.type === "quota.update" && e.provider.id === "codex" && e.provider.windows.every((w) => w.used_pct < 100)));
+});
+
+test("une lecture Codex commencée avant le succès ne rétablit pas ses anciennes limites", async () => {
+  const pending = quotas.getUsageQuotas();
+  quotas.observeCodexReplySuccess();
+  assert.deepEqual(provider((await pending).providers, "codex").windows, []);
+  assert.ok(provider((await quotas.getUsageQuotas()).providers, "codex").windows.length > 0, "un nouveau relevé reste possible");
+});

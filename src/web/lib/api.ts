@@ -160,6 +160,7 @@ type Ok<T> = { ok: true } & T;
 type Err = { ok: false; error: string };
 
 export interface GenerateResult {
+  generator?: { id: string; name: string };
   ok: boolean;
   workOrder?: WorkOrder;
   row?: { id: string; status: string; conversation_id: string | null };
