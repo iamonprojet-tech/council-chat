@@ -1,3 +1,4 @@
+import type { SearchHit } from "../../server/message_search.ts";
 import type { ProjectBuild } from "../../server/projects/builds.ts";
 type BuildResponse = { ok: boolean; build: ProjectBuild | null; error?: string };
 // Client REST minimal vers le backend local.
@@ -193,6 +194,7 @@ export interface Settings {
 }
 
 export const api = {
+  searchMessages: (query: string) => jget<{ results: SearchHit[] }>(`/api/search?q=${encodeURIComponent(query)}&limit=8`, 8000),
   projectBuildArtifacts: (id: string) => jget<{ ok: boolean; artifacts: Array<Pick<ProjectBuild, "id" | "created_at" | "artifact_bytes">>; error?: string }>(`/api/projects/${encodeURIComponent(id)}/builds/artifacts`),
   latestProjectBuild: (id: string) => jget<BuildResponse>(`/api/projects/${encodeURIComponent(id)}/builds/latest`),
   startProjectBuild: (id: string, requestKey: string) => jpost<BuildResponse>(`/api/projects/${encodeURIComponent(id)}/builds`, { requestKey }),

@@ -30,7 +30,7 @@ test("L34 : chaque fichier reste au bon message, reload et autre discussion sans
       });
     });
     await page.reload({ waitUntil: "networkidle" });
-    await page.keyboard.press("ControlOrMeta+n");
+    await page.keyboard.press("ControlOrMeta+Shift+Enter");
     await box(page).fill("E2E_ATTACHMENT_PROBE Première facture");
     await page.locator("input[type=file]").setInputFiles({ name: "facture-A.txt", mimeType: "text/plain", buffer: Buffer.from("Total facture : 731 euros") });
     await box(page).press("Enter");

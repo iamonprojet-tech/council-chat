@@ -42,6 +42,18 @@ interface SideNavProps {
 }
 
 export function V3SideNav(props: SideNavProps): React.ReactElement {
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent): void => {
+      if (!(e.metaKey || e.ctrlKey) || !e.altKey || e.shiftKey || e.isComposing) return;
+      const index = /^Digit[1-5]$/.test(e.code) ? Number(e.code.slice(-1)) - 1 : -1;
+      const space = SPACES[index];
+      if (!space && e.code !== "Comma") return;
+      e.preventDefault();
+      props.onSelectNav(space ? v3Entries(space, props.showPacks, props.expert, props.activeNav)[0].nav : "settings");
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [props.activeNav, props.showPacks, props.expert, props.onSelectNav]);
   const here = spaceOf(props.activeNav);
   const badge = inboxBadge(props.inboxTotal);
   return (
@@ -53,7 +65,7 @@ export function V3SideNav(props: SideNavProps): React.ReactElement {
       <div className="flex flex-none flex-col gap-px">
         <button type="button" className={ROW} onClick={props.onNew}>
           <SquarePen aria-hidden="true" /><span className="flex-1">Nouvelle demande</span>
-          <kbd aria-hidden="true" className="font-ui text-meta text-ink-3">⌘N</kbd>
+          <kbd aria-hidden="true" className="font-ui text-meta text-ink-3">⌘⇧↵</kbd>
         </button>
         <button type="button" className={ROW} onClick={props.onSearch}>
           <Search aria-hidden="true" /><span className="flex-1">Rechercher</span>
@@ -86,6 +98,14 @@ export function V3SideNav(props: SideNavProps): React.ReactElement {
           );
         })}
       </nav>
+      <details className="mt-3 font-ui text-meta text-ink-3">
+        <summary className="cursor-pointer">Raccourcis web</summary>
+        <p>⌘ / Ctrl + ⇧ + Entrée : nouvelle demande</p>
+        <p>⌘ / Ctrl + Alt + 1…5 : espaces</p>
+        <p>⌘ / Ctrl + Alt + virgule : réglages</p>
+        <p>⌘ / Ctrl + K : rechercher ; ⇧F : filtrer</p>
+        <p>⌘ / Ctrl + F : recherche du navigateur</p>
+      </details>
     </>
   );
 }

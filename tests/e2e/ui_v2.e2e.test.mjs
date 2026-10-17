@@ -212,7 +212,7 @@ describe("interface v2", () => {
     }
   });
 
-  it("À valider : compteur terracotta, demandes, propositions", async () => {
+  it("À valider : compteur terracotta et file unique", async () => {
     const { ctx, page } = await openV2();
     try {
       const total = (await api(page, "GET", "/api/day")).to_validate.total;
@@ -227,8 +227,7 @@ describe("interface v2", () => {
       await page.getByRole("heading", { name: "À valider", level: 1 }).waitFor({ state: "attached" });
       await page.locator(".v2av-row", { hasText: "Quel ton pour la relance de M. Lefèvre ?" }).waitFor();
       assert.equal(await page.locator(".myday__budget").count(), 0, "un seul bloc, sans budget");
-      await page.getByRole("group", { name: "À valider" }).getByRole("button", { name: "Propositions", exact: true }).click();
-      assert.equal(await toolbar(page).locator(".v2-tbar__sub").textContent(), "Propositions");
+      assert.equal(await page.getByRole("button", { name: "Propositions", exact: true }).count(), 0);
     } finally {
       await ctx.close();
     }
@@ -257,7 +256,7 @@ describe("interface v2", () => {
       assert.equal(loaded, true, "Newsreader servi localement");
 
       const before = (await api(page, "GET", "/api/conversations")).conversations.length;
-      await page.keyboard.press("ControlOrMeta+n");
+      await page.keyboard.press("ControlOrMeta+Shift+Enter");
       await page.waitForFunction(async (n) => {
         const r = await fetch("/api/conversations", { credentials: "same-origin" });
         return (await r.json()).conversations.length === n + 1;

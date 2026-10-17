@@ -121,7 +121,7 @@ async function waitForChildExit(child, timeoutMs = 8_000) {
  * Démarre le serveur laboratoire + le navigateur. Renvoie de quoi ouvrir des
  * pages déjà authentifiées, et un `close()` qui range tout.
  */
-export async function startHarness({ port = 8791, fixtureConnector = false, uiBuildCache } = {}) {
+export async function startHarness({ port = 8791, fixtureConnector = false, fixtureDecisions = false, uiBuildCache } = {}) {
   const scratch = realpathSync.native(mkdtempSync(join(tmpdir(), "boby-e2e-")));
   const deployableRoot = join(REPO, "dist", "web");
   const deployableBefore = snapshotTreeSha256(deployableRoot);
@@ -188,7 +188,7 @@ export async function startHarness({ port = 8791, fixtureConnector = false, uiBu
   // Relançable à l'identique (même base, même env) pour prouver la persistance
   // à travers un vrai redémarrage de l'instance laboratoire.
   const spawnServer = () => {
-    const child = spawn(process.execPath, [LAB_SERVER, ...(fixtureConnector ? ["--fixture-connector"] : [])], {
+    const child = spawn(process.execPath, [LAB_SERVER, ...(fixtureConnector ? ["--fixture-connector"] : []), ...(fixtureDecisions ? ["--fixture-decisions"] : [])], {
       cwd: REPO,
       env: labSpawnEnv({
         port,

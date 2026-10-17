@@ -85,6 +85,7 @@ describe("interface v3 : jetons", () => {
       await page.reload({ waitUntil: "networkidle" });
       await page.waitForFunction(() => document.documentElement.classList.contains("v3"));
       await page.getByRole("button", { name: "Réglages", exact: true }).first().click();
+      await page.getByRole("navigation", { name: "Sections des réglages" }).getByRole("button", { name: "Compte", exact: true }).click();
       await page.getByRole("button", { name: "Se déconnecter", exact: true }).click();
       await page.waitForFunction(() => !document.querySelector(".bclaude"));
       assert.equal(await page.evaluate(() => document.documentElement.classList.contains("v3")), false);

@@ -109,7 +109,7 @@ export const useUIStore = create<UIState>((set) => ({
   toggleSlash: () => set((s) => ({ slashOpen: !s.slashOpen })),
 
   // V3 — thème
-  theme: "light",
+  theme: (() => { try { return localStorage.getItem("boby.claudeTheme") === "dark" ? "dark" : "light"; } catch { return "light"; } })(),
   setTheme: (theme) => set({ theme }),
   toggleTheme: () => set((s) => ({ theme: s.theme === "light" ? "dark" : "light" })),
 

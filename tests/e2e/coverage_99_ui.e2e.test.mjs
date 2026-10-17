@@ -107,6 +107,7 @@ describe("gate 99 — dialogues et état global", () => {
     });
     try {
       await page.getByRole("button", { name: "Réglages", exact: true }).click();
+      await page.getByRole("navigation", { name: "Sections des réglages" }).getByRole("button", { name: "Avancé", exact: true }).click();
       await page.getByRole("button", { name: "Retirer /tmp/projet-boby des dossiers autorisés" }).click();
       await page.waitForTimeout(200);
       assert.deepEqual(requests, [{ path: "/tmp/projet-boby" }]);
@@ -376,6 +377,7 @@ describe("gate 99 — panneau MCP conversationnel", () => {
     try {
       await page.getByText("Conversation MCP", { exact: true }).first().click();
       await page.getByRole("button", { name: "Réglages", exact: true }).click();
+      await page.getByRole("navigation", { name: "Sections des réglages" }).getByRole("button", { name: "Avancé", exact: true }).click();
       await page.getByRole("button", { name: "Réessayer" }).click();
       await page.getByText("My Server", { exact: true }).waitFor();
       const serverToggle = page.getByRole("switch", { name: /Activer My Server/ });

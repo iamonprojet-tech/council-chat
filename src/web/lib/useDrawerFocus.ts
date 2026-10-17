@@ -37,6 +37,7 @@ export function useDrawerFocus(
   ref: RefObject<HTMLElement | null>,
   onClose: () => void,
   enabled?: boolean,
+  trapFocus = true,
 ): void {
   if (enabled === undefined) enabled = true;
   useEffect(() => {
@@ -66,7 +67,7 @@ export function useDrawerFocus(
     const handleKey = (e: KeyboardEvent): void => {
       // Spec 021 : une modale ouverte DANS le tiroir (AppDialog de confirmation)
       // gère seule Échap et Tab ; sinon Échap fermait tout le tiroir.
-      if (root.querySelector("[aria-modal='true']")) return;
+      if (Array.from(document.querySelectorAll("[aria-modal='true']")).some((modal) => modal !== root)) return;
       if (e.key === "Escape") {
         e.preventDefault();
         e.stopPropagation();
@@ -74,7 +75,7 @@ export function useDrawerFocus(
         onClose();
         return;
       }
-      if (e.key !== "Tab") return;
+      if (e.key !== "Tab" || !trapFocus) return;
 
       // Re-query à chaque Tab : la liste peut changer (drawer dynamique).
       const items = getFocusable(root);
@@ -116,5 +117,5 @@ export function useDrawerFocus(
         }
       }
     };
-  }, [ref, onClose, enabled]);
+  }, [ref, onClose, enabled, trapFocus]);
 }

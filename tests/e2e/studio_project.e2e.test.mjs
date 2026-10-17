@@ -570,7 +570,8 @@ it('review25: save in flight survives remount and logout discards only after con
   release();await page.getByRole('status').filter({hasText:'Brouillon enregistré : one.ts'}).waitFor();await page.unroute(pattern);
   await input.fill('export const one = 93; // unsaved after save\n');
   await page.getByRole('button',{name:'Réglages',exact:true}).click();
-  await page.getByRole('button',{name:'Se déconnecter',exact:true}).click();
+  await page.getByRole("navigation", { name: "Sections des réglages" }).getByRole("button", { name: "Compte", exact: true }).click();
+      await page.getByRole('button',{name:'Se déconnecter',exact:true}).click();
   const dialog=page.getByRole('dialog',{name:'Quitter avec une saisie non enregistrée ?',exact:true});
   await dialog.getByRole('button',{name:'Annuler',exact:true}).click();await openStudio(page);
   assert.equal(await input.inputValue(),'export const one = 93; // unsaved after save\n');
@@ -580,7 +581,8 @@ it('review25: save in flight survives remount and logout discards only after con
    const response=await route.fetch();enteredLate();await lateBlocked;await route.fulfill({response});
   });
   await page.getByRole('button',{name:'Enregistrer le brouillon',exact:true}).click();await lateStarted;
-  await page.getByRole('button',{name:'Réglages',exact:true}).click();await page.getByRole('button',{name:'Se déconnecter',exact:true}).click();
+  await page.getByRole('button',{name:'Réglages',exact:true}).click();await page.getByRole("navigation", { name: "Sections des réglages" }).getByRole("button", { name: "Compte", exact: true }).click();
+      await page.getByRole('button',{name:'Se déconnecter',exact:true}).click();
   const logout=page.waitForResponse(r=>r.request().method()==='POST'&&r.url().endsWith('/api/auth/logout'));
   await dialog.getByRole('button',{name:'Me déconnecter',exact:true}).click();await logout;
   // Observe completion of the delayed save after the authentication boundary.

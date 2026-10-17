@@ -23,7 +23,7 @@ async function open() {
   assert.deepEqual(featureStatuses, [200, 200], "initialisation des fonctions v3");
   await opened.page.reload({ waitUntil: "networkidle" });
   await opened.page.waitForFunction(() => document.documentElement.classList.contains("v3"));
-  await opened.page.keyboard.press("ControlOrMeta+n");
+  await opened.page.keyboard.press("ControlOrMeta+Shift+Enter");
   await box(opened.page).waitFor();
   return opened;
 }
@@ -204,7 +204,7 @@ test("train : une réconciliation tardive pendant deux dépôts ne retire aucun 
       if (message.type === "send") sent = message;
     }));
     await page.reload({ waitUntil: "networkidle" });
-    await page.keyboard.press("ControlOrMeta+n");
+    await page.keyboard.press("ControlOrMeta+Shift+Enter");
     let releaseRead, releaseSecond, secondStarted;
     const staleRead = new Promise((resolve) => { releaseRead = resolve; });
     const second = new Promise((resolve) => { releaseSecond = resolve; });

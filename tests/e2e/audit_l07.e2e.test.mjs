@@ -113,7 +113,7 @@ test("L07 : le sélecteur du composer renvoie aussi à la carte Codex unique", a
     await page.reload();
     await page.waitForFunction(() => document.documentElement.classList.contains("v3"));
     await page.waitForLoadState("networkidle");
-    await page.keyboard.press("ControlOrMeta+n");
+    await page.keyboard.press("ControlOrMeta+Shift+Enter");
     await page.locator(".bclaude__dock .v2-route").waitFor();
     await page.waitForLoadState("networkidle");
     await page.keyboard.press("ControlOrMeta+Shift+M");
