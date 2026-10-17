@@ -5885,3 +5885,8 @@ Cartes activables au clavier, dialogue v3 avec Échap et retour du focus, remise
 ### 2026-10-17 — Petits correctifs : ordres de travail
 
 - Boutons du panneau : icône et texte alignés, couleurs de décision conservées au survol, état désactivé lisible dans les deux thèmes. Régression navigateur sur 1440×900 et 390×844, scénarios de décision 409/500/réseau et lancement disponible après approbation. Captures conservées hors dépôt.
+
+### 2026-10-17 — Petits correctifs : fin des sous-tâches en échec
+
+- Abonnement `PostToolUseFailure` ajouté aux settings CLI hôte/cage et à la liste dérivée des événements acceptés. Test de configuration réelle, shim sur socket, diffusion WebSocket, extinction des stagiaires/signaux et instantané de reconnexion vide avant la fin du run.
+- Contrôles ciblés : TypeScript, 559 tests web et 109 tests serveur hooks/bureau verts ; pré-commit du diff et scans ciblés verts. Gate globale non validée sur ce Mac : `make test` exige `/usr/bin/bwrap`, absent ; pré-commit global signale du formatage et des findings préexistants hors périmètre. Revues Claude/Codex terminées, aucun finding HIGH/CRITICAL. Aucune fusion ni mise en ligne.

@@ -10,12 +10,13 @@
 // l'environnement (BOBY_HOOK_SOCK / BOBY_HOOK_RUN / BOBY_HOOK_TOKEN). Le prompt
 // système reste donc cache-stable.
 
-/** Les 10 frontières écoutées, dans l'ordre du cycle de vie d'une session. */
+/** Les 11 frontières écoutées, dans l'ordre du cycle de vie d'une session. */
 export const HOOK_EVENTS = [
   "SessionStart",
   "UserPromptSubmit",
   "PreToolUse",
   "PostToolUse",
+  "PostToolUseFailure",
   "Notification",
   "Stop",
   "SubagentStop",
@@ -29,7 +30,7 @@ export type HookEventName = (typeof HOOK_EVENTS)[number];
 /** Délai (secondes) accordé par le CLI à chaque hook ; le shim s'arrête bien avant (5 s). */
 export const HOOK_TIMEOUT_S = 10;
 
-const MATCHED_EVENTS: ReadonlySet<HookEventName> = new Set(["PreToolUse", "PostToolUse"]);
+const MATCHED_EVENTS: ReadonlySet<HookEventName> = new Set(["PreToolUse", "PostToolUse", "PostToolUseFailure"]);
 
 export interface ClaudeHookSettingsInput {
   /** Binaire Node qui exécute le shim (`process.execPath` sur l'hôte, `node` dans la cage). */
