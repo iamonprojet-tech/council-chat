@@ -2036,6 +2036,7 @@ export function App(): React.ReactElement {
               onSwitchMode={(m: Mode) => setMode(m)}
               onExecuteCommand={handleCommand}
               onToggleRightPanel={toggleRightPanel}
+              navigation={uiV3 ? { here: activeNav, expert: uiExpert, showPacks: packsEnabled, select: setActiveNav } : undefined}
               onHaltAll={uiV3 ? () => window.dispatchEvent(new Event(HALT_ALL)) : undefined}
               onToggleSettings={() => setActiveNav("settings")}
             />

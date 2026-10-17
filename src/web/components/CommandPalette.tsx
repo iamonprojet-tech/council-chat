@@ -11,6 +11,9 @@ import {
   type ReactNode,
 } from "react";
 import type { Conversation, Mode, Project } from "../lib/types.ts";
+import type { NavId } from "./NavDock.tsx";
+import { SPACES } from "../lib/shell_v2.ts";
+import { spaceLabel, v3Entries } from "../lib/shell_v3.ts";
 import { MODE_INFO, MODES as SELECTOR_MODES } from "../lib/modes.ts";
 
 interface Props {
@@ -28,6 +31,7 @@ interface Props {
   onToggleSettings: () => void;
   /** Interface v3 : « Tout arrêter » (arrêt d'urgence, avec confirmation). */
   onHaltAll?: () => void;
+  navigation?: { here: NavId; expert: boolean; showPacks: boolean; select: (id: NavId) => void };
 }
 
 type ItemKind = "conversation" | "project" | "mode" | "command";
@@ -107,6 +111,7 @@ export function CommandPalette(props: Props): ReactElement | null {
     onExecuteCommand,
     onToggleSettings,
     onHaltAll,
+    navigation,
   } = props;
 
   const [query, setQuery] = useState("");
@@ -152,6 +157,15 @@ export function CommandPalette(props: Props): ReactElement | null {
   }, [isOpen]);
 
   const sections: Section[] = useMemo(() => {
+    const destinations: PaletteItem[] = navigation ? [
+      ...SPACES.flatMap(space => v3Entries(space, navigation.showPacks, navigation.expert, navigation.here)
+        .map(entry => ({ ...entry, group: spaceLabel(space) }))),
+      { nav: "settings" as const, label: "Réglages", group: "Compte et préférences" },
+    ].map(entry => ({
+      id: `nav:${entry.nav}`, kind: "command" as const, icon: "↗",
+      label: entry.nav === "home" ? "Accueil" : entry.label, hint: entry.group,
+      run: () => navigation.select(entry.nav),
+    })).filter(entry => matches(query, entry.label) || matches(query, entry.hint)) : [];
     const convoItems: PaletteItem[] = conversations
       .filter((c) => matches(query, c.title || "Conversation"))
       .slice(0, 8)
@@ -194,7 +208,7 @@ export function CommandPalette(props: Props): ReactElement | null {
     }));
 
     const cmdItems: PaletteItem[] = COMMAND_DEFS
-      .filter((c) => matches(query, c.label))
+      .filter((c) => (!navigation || c.action.kind !== "settings") && matches(query, c.label))
       .map((c, i) => ({
         id: `cmd:${i}`,
         kind: "command",
@@ -219,6 +233,7 @@ export function CommandPalette(props: Props): ReactElement | null {
     }
 
     const out: Section[] = [];
+    if (destinations.length > 0) out.push({ title: "Destinations", items: destinations });
     if (convoItems.length > 0) out.push({ title: "Conversations", items: convoItems });
     if (projItems.length > 0) out.push({ title: "Projets", items: projItems });
     if (modeItems.length > 0) out.push({ title: "Modes", items: modeItems });
@@ -235,6 +250,7 @@ export function CommandPalette(props: Props): ReactElement | null {
     onExecuteCommand,
     onToggleSettings,
     onHaltAll,
+    navigation,
   ]);
 
   // Liste plate des items pour navigation clavier.
