@@ -5880,3 +5880,8 @@ Cartes activables au clavier, dialogue v3 avec Échap et retour du focus, remise
 - Relais du plan : seuls les auditeurs ayant renvoyé une critique non vide sont transmis comme contributeurs ; les participants sollicités restent annoncés avant leurs appels. Test du vrai planificateur et du réducteur de liens, avec échec, réponse vide et contribution valide ; cinq tests passent.
 
 - Reconnexion : une pause fournisseur reçue pendant la relecture conserve sa date et empêche le rejeu d’outils antérieurs. Les âges de l’instantané sont ancrés au départ de la requête ; une nouvelle action directe reste acceptée. Régression cooldown/quota rouge puis verte et scénario navigateur avec réponse retardée.
+
+
+### 2026-10-17 — Petits correctifs : ordres de travail
+
+- Boutons du panneau : icône et texte alignés, couleurs de décision conservées au survol, état désactivé lisible dans les deux thèmes. Régression navigateur sur 1440×900 et 390×844, scénarios de décision 409/500/réseau et lancement disponible après approbation. Captures conservées hors dépôt.

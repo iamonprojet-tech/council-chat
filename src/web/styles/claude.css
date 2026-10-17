@@ -1023,6 +1023,15 @@
 }
 .bclaude .drawer__body { padding: 24px 28px 56px !important; }
 .bclaude .wo-stepper { padding: 14px 28px !important; background: transparent; }
+/* Les SVG sont block depuis le reset : le bouton doit aligner icône et libellé. */
+.bclaude .work-order-panel .btn { display: inline-flex; align-items: center; justify-content: center; gap: 8px; }
+.bclaude .work-order-panel .btn > svg { flex-shrink: 0; }
+.bclaude .work-order-panel .btn--success:hover { background: var(--success); border-color: var(--success); }
+.bclaude .work-order-panel .btn--danger:hover { background: var(--danger); border-color: var(--danger); }
+.bclaude .work-order-panel .btn:disabled {
+  opacity: 1; background: var(--surface-3); border-color: var(--border);
+  color: var(--fg-subtle); cursor: not-allowed; filter: none;
+}
 .bclaude .drawer__head {
   padding: 18px 28px !important;
   font-size: 16px; font-weight: 600; letter-spacing: -0.005em;
