@@ -16,7 +16,8 @@ test('L11 : trouver un message sans son titre par la vraie route FTS', { timeout
    const { ctx,page } = await h.newPage({ width,height });
    page.setDefaultTimeout(5000);
    try {
-    await page.evaluate(t => document.documentElement.dataset.theme=t,theme);
+    await page.evaluate(t => localStorage.setItem("boby.claudeTheme",t),theme);
+    await page.reload({waitUntil:"networkidle"});
     await page.keyboard.press('ControlOrMeta+k');
     const palette=page.getByRole('dialog',{name:'Palette de commandes'});
     await palette.getByRole('textbox').fill('Tournesol');

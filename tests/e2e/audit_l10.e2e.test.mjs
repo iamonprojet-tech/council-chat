@@ -10,7 +10,8 @@ test('L10 : destinations françaises et gates de la palette', { timeout: 120000 
    const { ctx,page } = await h.newPage({ width,height });
    page.setDefaultTimeout(5000);
    try {
-    await page.evaluate(t => document.documentElement.dataset.theme = t, theme);
+    await page.evaluate(t => localStorage.setItem("boby.claudeTheme", t), theme);
+    await page.reload({ waitUntil: "networkidle" });
     await page.keyboard.press('ControlOrMeta+k');
     const palette = page.getByRole('dialog', { name: 'Palette de commandes' });
     if (process.env.L10_CAPTURES) {
@@ -18,10 +19,12 @@ test('L10 : destinations françaises et gates de la palette', { timeout: 120000 
      await page.screenshot({ path: `${process.env.L10_CAPTURES}/${theme}-${width}.png` });
     }
     if (process.env.L10_BEFORE) continue;
-    for (const label of ['Accueil','Ma journée','Demandes','Discussions','Projets','Le bureau','Tâches autonomes','Routines','Catalogue','Services connectés','Ce que boby a appris','Réglages']) {
+    for (const label of ['Accueil','Ma journée','Décisions','Discussions','Projets','Le bureau','Tâches autonomes','Routines','Catalogue','Services connectés','Ce que boby a appris','Réglages']) {
      await palette.getByRole('textbox').fill(label);
      await palette.getByRole('button', { name: new RegExp(`^↗ ${label} `) }).click();
      await palette.waitFor({ state: 'hidden' });
+     const current = await page.locator('[aria-current=page]').evaluateAll(nodes => nodes.map(node => node.getAttribute('aria-label') || node.textContent || ''));
+     assert.ok(current.some(text => text.includes(label === 'Décisions' ? 'À valider' : label)), `${label} devient la destination active`);
      await page.keyboard.press('ControlOrMeta+k');
     }
     await palette.getByRole('textbox').fill('Atelier');
@@ -33,6 +36,23 @@ test('L10 : destinations françaises et gates de la palette', { timeout: 120000 
     const confirmation = page.getByRole('dialog', { name: 'Tout arrêter ?' });
     await confirmation.waitFor();
     await confirmation.getByRole('button', { name: 'Annuler' }).click();
+    if (width === 1440 && theme === 'light') {
+     await page.evaluate(async () => {
+      for (const key of ['ui.expert.enabled', 'packs.enabled']) await fetch('/api/settings/features', {method:'POST', headers:{'content-type':'application/json'}, body:JSON.stringify({key,value:true})});
+     });
+     await page.reload({waitUntil:'networkidle'});
+     await page.keyboard.press('ControlOrMeta+k');
+     for (const label of ['Studio','Atelier','Améliorer boby','Ordres de travail','Packs']) {
+      await palette.getByRole('textbox').fill(label);
+      await palette.getByRole('button',{name:new RegExp(`^↗ ${label} `)}).click();
+      await palette.waitFor({state:'hidden'});
+      await page.keyboard.press('ControlOrMeta+k');
+     }
+     await page.keyboard.press('Escape');
+     await page.evaluate(async () => {
+      for (const key of ['ui.expert.enabled', 'packs.enabled']) await fetch('/api/settings/features', {method:'POST', headers:{'content-type':'application/json'}, body:JSON.stringify({key,value:false})});
+     });
+    }
    } finally { await ctx.close(); }
   }
  } finally { await h.close(); }

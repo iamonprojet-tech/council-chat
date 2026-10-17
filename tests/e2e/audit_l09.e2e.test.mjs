@@ -9,7 +9,8 @@ test('L09 : raccourcis web, recherche native et filtre distinct', { timeout: 120
     for (const [theme, width, height] of [['light',1440,900],['dark',1440,900],['light',390,844],['dark',390,844]]) {
       const { ctx, page } = await h.newPage({ width, height });
       try {
-        await page.evaluate(t => document.documentElement.dataset.theme = t, theme);
+        await page.evaluate(t => localStorage.setItem("boby.claudeTheme", t), theme);
+        await page.reload({ waitUntil: "networkidle" });
         const menu = page.getByRole('button', { name: 'Ouvrir le menu' });
         if (await menu.isVisible()) await menu.click();
         if (process.env.L09_CAPTURES) {
