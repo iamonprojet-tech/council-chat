@@ -799,7 +799,7 @@ export function App(): React.ReactElement {
         toggleCommandPalette();
       }
       // ⌘⇧F appartient au filtre des discussions (v3), pas au mode Focus.
-      if ((e.metaKey || e.ctrlKey) && !e.shiftKey && e.key.toLowerCase() === "f") {
+      if (!uiV3 && (e.metaKey || e.ctrlKey) && !e.shiftKey && e.key.toLowerCase() === "f") {
         e.preventDefault();
         // Read latest value via store.getState() pour ne pas dépendre du
         // closure (le useEffect a [] en deps).
@@ -810,7 +810,7 @@ export function App(): React.ReactElement {
     };
     window.addEventListener("keydown", handleGlobalKeyDown);
     return () => window.removeEventListener("keydown", handleGlobalKeyDown);
-  }, []);
+  }, [uiV3]);
 
   const handleLogin = async (
     token: string,

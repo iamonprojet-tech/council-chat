@@ -103,7 +103,7 @@ describe("Ajouter une IA", () => {
     const { ctx, page } = await harness.newPage();
     try {
       await openV3(page);
-      await page.keyboard.press("ControlOrMeta+n");
+      await page.keyboard.press("ControlOrMeta+Shift+Enter");
       await page.locator(".bclaude__dock .v2-route").waitFor();
       await page.waitForLoadState("networkidle");
       const picker = page.getByRole("dialog", { name: "Choisir les IA" });

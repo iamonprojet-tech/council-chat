@@ -89,14 +89,14 @@ export function useShellStatus(enabled: boolean, activeNav: NavId): ShellStatus 
   return { ...s, setHalted };
 }
 
-/** ⌘N / Ctrl+N : nouvelle demande, là où le navigateur laisse passer la touche. */
+/** ⌘⇧Entrée / Ctrl+Maj+Entrée : nouvelle demande sur le web. */
 export function useNewRequestShortcut(enabled: boolean, onNew: () => void): void {
   const latest = useRef(onNew);
   latest.current = onNew;
   useEffect(() => {
     if (!enabled) return;
     const onKey = (e: KeyboardEvent): void => {
-      if ((e.metaKey || e.ctrlKey) && !e.shiftKey && !e.altKey && e.key.toLowerCase() === "n") {
+      if ((e.metaKey || e.ctrlKey) && e.shiftKey && !e.altKey && e.key === "Enter") {
         e.preventDefault();
         latest.current();
       }
@@ -128,7 +128,7 @@ export function V2SideNav(props: SideNavProps): React.ReactElement {
       </div>
       <div className="v2-nav">
         <button type="button" className="v2-nrow" onClick={props.onNew}>
-          <SquarePen aria-hidden="true" /><span>Nouvelle demande</span><kbd aria-hidden="true">⌘N</kbd>
+          <SquarePen aria-hidden="true" /><span>Nouvelle demande</span><kbd aria-hidden="true">⌘⇧↵</kbd>
         </button>
         <button type="button" className="v2-nrow" onClick={props.onSearch}>
           <Search aria-hidden="true" /><span>Rechercher</span><kbd aria-hidden="true">⌘K</kbd>

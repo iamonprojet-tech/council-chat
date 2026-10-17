@@ -33,7 +33,7 @@ test("EUR : composer et statut convertis, origine datée consultable, repli expl
     await page.reload({ waitUntil: "networkidle" });
     await page.locator(".bclaude__side").getByText("Conversion monétaire", { exact: true }).click();
     await page.waitForFunction(() => document.querySelector(".v2-route")?.getAttribute("aria-label")?.includes("Chacun répond"));
-    await page.keyboard.press("ControlOrMeta+n");
+    await page.keyboard.press("ControlOrMeta+Shift+Enter");
     await page.locator(".bclaude__dock textarea").first().fill("Comparer les devis de rénovation" + " en détail".repeat(60));
     const captures = process.env.BOBY_AUDIT_CAPTURES;
     if (captures) {
@@ -59,7 +59,7 @@ test("EUR : composer et statut convertis, origine datée consultable, repli expl
     await page.reload({ waitUntil: "networkidle" });
     await page.locator(".bclaude__side").getByText("Conversion monétaire", { exact: true }).click();
     await page.waitForFunction(() => document.querySelector(".v2-route")?.getAttribute("aria-label")?.includes("Chacun répond"));
-    await page.keyboard.press("ControlOrMeta+n");
+    await page.keyboard.press("ControlOrMeta+Shift+Enter");
     assert.match(await page.locator(".v3-recap__cost").first().innerText(), /\$/);
     await page.locator('[data-money="composer"]').filter({ hasText: "aucun taux BCE" }).waitFor();
     await status.getByText(/taux indisponible/).first().waitFor();
@@ -67,13 +67,13 @@ test("EUR : composer et statut convertis, origine datée consultable, repli expl
     await page.reload({ waitUntil: "networkidle" });
     await page.locator(".bclaude__side").getByText("Conversion monétaire", { exact: true }).click();
     await page.waitForFunction(() => document.querySelector(".v2-route")?.getAttribute("aria-label")?.includes("Chacun répond"));
-    await page.keyboard.press("ControlOrMeta+n");
+    await page.keyboard.press("ControlOrMeta+Shift+Enter");
     await page.locator('[data-money="composer"]').filter({ hasText: "dernier taux connu" }).waitFor();
     await post(page, "/api/settings/ui-prefs", { currency: null });
     await page.reload({ waitUntil: "networkidle" });
     await page.locator(".bclaude__side").getByText("Conversion monétaire", { exact: true }).click();
     await page.waitForFunction(() => document.querySelector(".v2-route")?.getAttribute("aria-label")?.includes("Chacun répond"));
-    await page.keyboard.press("ControlOrMeta+n");
+    await page.keyboard.press("ControlOrMeta+Shift+Enter");
     assert.match(await page.locator(".v3-recap__cost").first().innerText(), /\$/);
     assert.equal(await page.locator('[data-money="composer"]').count(), 0);
   } finally { await ctx.close(); }

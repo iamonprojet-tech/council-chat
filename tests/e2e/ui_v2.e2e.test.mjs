@@ -257,7 +257,7 @@ describe("interface v2", () => {
       assert.equal(loaded, true, "Newsreader servi localement");
 
       const before = (await api(page, "GET", "/api/conversations")).conversations.length;
-      await page.keyboard.press("ControlOrMeta+n");
+      await page.keyboard.press("ControlOrMeta+Shift+Enter");
       await page.waitForFunction(async (n) => {
         const r = await fetch("/api/conversations", { credentials: "same-origin" });
         return (await r.json()).conversations.length === n + 1;
