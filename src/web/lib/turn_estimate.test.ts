@@ -66,13 +66,13 @@ test("sans participant, il n'y a rien à estimer", () => {
 test("le coût croît avec l'historique renvoyé à chaque appel", () => {
   const base = {
     mode: "direct" as const,
-    participantIds: SEPT_AGENTS,
+    participantIds: ["claude"], models: { claude: "claude-opus-5-5" },
     maxRounds: 1,
     promptChars: 400,
   };
   const court = estimateTurnCost({ ...base, historyChars: 1_000 });
   const long = estimateTurnCost({ ...base, historyChars: 400_000 });
-  assert.ok(long.usd > court.usd * 10, "un historique 400× plus long doit se voir");
+  assert.ok(long.usd! > court.usd! * 10, "un historique 400× plus long doit se voir");
 });
 
 test("un débat à 7 agents sur un long historique dépasse le seuil de confirmation", () => {
@@ -85,7 +85,7 @@ test("un débat à 7 agents sur un long historique dépasse le seuil de confirma
     historyChars: 200_000,
   });
   assert.equal(e.calls, 22);
-  assert.ok(needsCostConfirmation(e), `estimé $${e.usd.toFixed(3)}, seuil $${CONFIRM_ABOVE_USD}`);
+  assert.ok(needsCostConfirmation(e), `coût ${e.usd}, seuil $${CONFIRM_ABOVE_USD}`);
   assert.match(describeEstimate(e, "debate"), /22 appels/);
 });
 

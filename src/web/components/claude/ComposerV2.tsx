@@ -1,3 +1,4 @@
+import { estimateTurnCost, MODEL_PRICE_DATE, MODEL_PRICE_SOURCE } from "../../lib/turn_estimate.ts";
 // Interface v2, zone de saisie (maquette design-v2 : .composer, .route, .dock) :
 // la zone de texte, « Joindre », « Dicter », le bouton d'aiguillage qui ouvre
 // les « Réglages avancés », l'envoi rond. Toute la logique (suggestions, envoi,
@@ -131,6 +132,7 @@ export function ComposerV2(p: ComposerV2Props): React.ReactElement {
     root.current!.querySelector("textarea")!.focus();
   }, [p.busy]);
 
+  const estimate = estimateTurnCost(p.estimate);
   const cost = routeCost(p.estimate);
   const selectable = selectableConnectorIds(p.connectors);
   const chosen = p.selected.filter((id) => selectable.includes(id)).length;
@@ -238,6 +240,12 @@ export function ComposerV2(p: ComposerV2Props): React.ReactElement {
             </button>
           )}
         </div>
+        {cost && <details className="v2-muted" style={{ padding: "0 12px 8px", fontSize: ".75rem" }}>
+          <summary>Base du coût : {cost}</summary>
+          <p>{estimate.subscription ? "Abonnement/quota ou API : " : ""}Montant facturé inconnu. Le repère API n’est pas un supplément facturé.</p>
+          <p>Hypothèse : 4 caractères par jeton, 700 jetons de réponse par appel ; hors outils, cache et raisonnement supplémentaire.</p>
+          {estimate.usd === null ? <p>Aucun total fiable pour les modèles ou les appels de ce mode.</p> : <a href={MODEL_PRICE_SOURCE} target="_blank" rel="noreferrer">Tarifs Anthropic vérifiés le {MODEL_PRICE_DATE}</a>}
+        </details>}
         {open && (
           <section id={panelId} className={`v2-adv ${place.up ? "v2-adv--up" : "v2-adv--down"}`} aria-label="Réglages avancés" style={{ maxHeight: place.room }}>
             <div className="v2-adv__head">

@@ -64,7 +64,7 @@ import { playSuccessSound, playErrorSound, playCooldownSound } from "./lib/sound
 import { useUIStore } from "./store/uiStore.ts";
 import { takePendingFileIds, uploadRefusal, usePendingFiles } from "./lib/pending_files.ts";
 import { sendWithFiles, uploadConversationFile } from "./lib/send_with_files.ts";
-import { modelsForSend, useModelStore } from "./store/modelStore.ts";
+import { modelsForEstimate, modelsForSend, useModelStore } from "./store/modelStore.ts";
 import { ClaudeShell } from "./components/claude/ClaudeShell.tsx";
 import { HALT_ALL } from "./components/claude/ShellV3.tsx";
 import { requestTitle } from "./lib/shell_v3.ts";
@@ -96,6 +96,7 @@ interface WoState {
 }
 
 export function App(): React.ReactElement {
+  const selectedModels = useModelStore(s => s.models);
   // Feature flag refonte UI V3 (cf docs/boby_claude_theme_v3.jsx).
   // Activation via ?v3=1 dans l'URL — pas de localStorage, pas de cookie,
   // l'URL est la seule source de vérité tant que la V3 n'est pas validée
@@ -649,7 +650,7 @@ export function App(): React.ReactElement {
     if (!macAsk || !startupReady || !featuresRead) return;
     setMacAsk(null);
     if (macAsk.expired()) return;
-    const hold = previewAsk(macAsk.text, { mode, participantIds: selected, maxRounds, projectName: currentProject?.name ?? null }).confirm !== null;
+    const hold = previewAsk(macAsk.text, { models: modelsForEstimate(useModelStore.getState().models, connectors, selected), mode, participantIds: selected, maxRounds, projectName: currentProject?.name ?? null }).confirm !== null;
     void askInNew(macAsk.text, macAsk.expired, hold).then((r) => {
       // Suivi jusqu'au premier signe du serveur, même après une longue coupure de la WebSocket.
       if (r?.sent) {
@@ -1425,7 +1426,7 @@ export function App(): React.ReactElement {
       setJudgeId(turn.judgeId ?? turn.participantIds[0] ?? "");
       if (turn.maxRounds !== undefined) setMaxRounds(turn.maxRounds);
       const confirm = turn.mode === "projet" || needsCostConfirmation(estimateTurnCost({
-        mode: turn.mode, participantIds: turn.participantIds, maxRounds: turn.maxRounds ?? maxRounds, promptChars: text.length, historyChars,
+        models: modelsForEstimate(useModelStore.getState().models, connectors, turn.participantIds), mode: turn.mode, participantIds: turn.participantIds, maxRounds: turn.maxRounds ?? maxRounds, promptChars: text.length, historyChars,
       }));
       if (edit || confirm) {
         setComposerDraft(text);
@@ -1908,7 +1909,7 @@ export function App(): React.ReactElement {
       : activeNav === "day" && (dayEnabled || uiV2) ? <Suspense fallback={<LazyFallback />}><MyDay onOpen={openDayTarget} inbox={uiV2} /></Suspense>
       : activeNav === "home" && uiV2 ? (
           <Suspense fallback={<LazyFallback />}>
-            <HomeDashboard event={homeEvent} onAsk={askFromHome} askSettings={{ mode, participantIds: selected, maxRounds, projectName: currentProject?.name ?? null }} onNav={setActiveNav} onOpenTask={openTask} onOpenDay={openDayTarget} />
+            <HomeDashboard event={homeEvent} onAsk={askFromHome} askSettings={{ models: modelsForEstimate(selectedModels, connectors, selected), mode, participantIds: selected, maxRounds, projectName: currentProject?.name ?? null }} onNav={setActiveNav} onOpenTask={openTask} onOpenDay={openDayTarget} />
           </Suspense>
         )
       : activeNav === "inbox" && uiV2 ? <Suspense key="inbox" fallback={<LazyFallback />}><AValiderV2 onOpen={openDayTarget} /></Suspense>

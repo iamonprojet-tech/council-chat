@@ -120,9 +120,9 @@ test("routeLabel : boby aiguille, sinon le mode ; le nombre d'IA", () => {
 test("routeCost : l'estimation existante, rien sans participant", () => {
   const base = { mode: "debate" as const, maxRounds: 4, promptChars: 0, historyChars: 0 };
   assert.equal(routeCost({ ...base, participantIds: [] }), null);
-  assert.equal(routeCost({ ...base, mode: "direct", participantIds: ["mock"] }), "moins de 0,01 $");
-  // 3 IA en débat : 10 appels × 700 jetons de sortie au tarif Claude (0,000015 $) = 0,105 $.
-  assert.equal(routeCost({ ...base, participantIds: ["claude", "claude", "claude"] }), "environ 0,11 $");
+  assert.equal(routeCost({ ...base, mode: "direct", participantIds: ["mock"] }), "coût inconnu");
+  // Alias non résolu : aucun tarif emprunté à un autre modèle.
+  assert.equal(routeCost({ ...base, participantIds: ["claude", "claude", "claude"] }), "abonnement/API · coût inconnu");
 });
 
 test("progressText : tour du débat, qui répond, sans jargon", () => {
@@ -183,7 +183,7 @@ test("relaunchCost : la demande et l'historique qui la précède seulement, au p
   // Ce qui suit la demande (a2) ne compte pas : la variante est coupée avant elle.
   assert.equal(relaunchCost(all, u2, solo), relaunchCost([u1, a1, u2], u2, solo));
   const debate = { mode: "debate" as const, participantIds: ["claude", "gemini", "codex"] };
-  assert.notEqual(relaunchCost(all, u2, debate), relaunchCost(all, u2, solo));
+  assert.equal(relaunchCost(all, u2, debate), "abonnement/API · coût inconnu");
   assert.equal(relaunchCost(all, u2, { mode: "direct", participantIds: [] }), null);
 });
 

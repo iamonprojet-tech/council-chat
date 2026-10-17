@@ -1,3 +1,4 @@
+import { modelsForEstimate, useModelStore } from "../store/modelStore.ts";
 import { useState, useRef, useEffect } from "react";
 import { FileUp } from "lucide-react";
 import type { ConnectorInfo, Mode } from "../lib/types.ts";
@@ -96,6 +97,8 @@ const COMMANDS: Array<{ id: string; name: string; desc: string; icon: LucideIcon
 
 export function Composer(props: Props): React.ReactElement {
   const { connectors, selected, mode, judgeId, busy, maxRounds } = props;
+  const chosenModels = useModelStore(s => s.models);
+  const models = modelsForEstimate(chosenModels, connectors, selected);
   const [stopping, setStopping] = useState(false);
   useEffect(() => { if (!busy) setStopping(false); }, [busy]);
   useEffect(() => { setStopping(false); }, [props.conversationId]);
@@ -343,7 +346,7 @@ export function Composer(props: Props): React.ReactElement {
     // 2026-08-10, P2 #38). On ne demande confirmation qu'au-dessus du seuil,
     // pour ne pas transformer chaque message en dialogue.
     const estimation = estimateTurnCost({
-      mode,
+      models, mode,
       participantIds: selected,
       maxRounds,
       promptChars: t.length,
@@ -699,7 +702,7 @@ export function Composer(props: Props): React.ReactElement {
         mode={mode}
         allOn={allOn}
         // Une commande /… ne lance pas de tour : pas de coût de tour à annoncer.
-        estimate={{ mode, participantIds: text.trim().startsWith("/") ? [] : selected, maxRounds, promptChars: text.trim().length, historyChars: props.historyChars ?? 0 }}
+        estimate={{ models, mode, participantIds: text.trim().startsWith("/") ? [] : selected, maxRounds, promptChars: text.trim().length, historyChars: props.historyChars ?? 0 }}
         modeFields={modeFields}
         onSwitchMode={props.onSwitchMode as (m: Mode) => void}
         onToggle={props.onToggle}

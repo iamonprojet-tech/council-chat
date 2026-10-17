@@ -711,7 +711,7 @@ export function ClaudeShell(props: ClaudeShellProps): React.ReactElement {
                         fil d'Ariane, d'où le rendu hors écran. */}
                     <h1 className="sr-only">{currentConvTitle}</h1>
                     {v2
-                      ? <ThreadV2 messages={props.messages} onFork={props.onForkMessage} onRelaunch={props.onRelaunch} relaunchWith={relaunchWith} busy={props.generating} progress={props.roundProgress} />
+                      ? <ThreadV2 connectors={props.connectors} messages={props.messages} onFork={props.onForkMessage} onRelaunch={props.onRelaunch} relaunchWith={relaunchWith} busy={props.generating} progress={props.roundProgress} />
                       : <ChatThread messages={props.messages} onFork={props.onForkMessage} />}
                   </>
                 )}
