@@ -5880,3 +5880,36 @@ Cartes activables au clavier, dialogue v3 avec Échap et retour du focus, remise
 - Relais du plan : seuls les auditeurs ayant renvoyé une critique non vide sont transmis comme contributeurs ; les participants sollicités restent annoncés avant leurs appels. Test du vrai planificateur et du réducteur de liens, avec échec, réponse vide et contribution valide ; cinq tests passent.
 
 - Reconnexion : une pause fournisseur reçue pendant la relecture conserve sa date et empêche le rejeu d’outils antérieurs. Les âges de l’instantané sont ancrés au départ de la requête ; une nouvelle action directe reste acceptée. Régression cooldown/quota rouge puis verte et scénario navigateur avec réponse retardée.
+
+### 2026-10-17 — Audit L03 : devise du composer et des barres
+
+La préférence de devise raccorde le composer, le coût de discussion et la barre d’état au formateur monétaire existant. Taux BCE daté partagé, origine conservée, conversion signalée comme estimation et taux absent explicitement indiqué. Les valeurs et limites serveur restent dans leur devise. La validation et les captures de laboratoire sont conservées hors dépôt, dans le dossier d’audit L03.
+
+### 2026-10-17 — Audit L04 : devise commune dans les vues de coûts
+
+Accueil, crédits, usage et Bureau utilisent le même formateur et les mêmes taux partagés que L03. Les montants d’origine et la date de conversion restent consultables ; les budgets serveur restent explicitement en USD. Les états de quota, de solde épuisé, de coût inconnu et d’IA locale sont conservés. Les preuves du laboratoire sont stockées hors dépôt dans le dossier d’audit L04.
+
+
+### 2026-10-17 — Audit L05, provenance des réponses
+Les réponses conservent séparément le modèle choisi, envoyé et retourné, l’usage déclaré et l’estimation du logiciel fournisseur. Les champs absents restent inconnus ; aucun coût SDK n’est présenté comme une facture. Claude transmet ces données même sans pont de hooks. Preuves et réserves : dossier externe `audit-codex-20261016/lot2/L05/`. Aucun déploiement.
+
+### 2026-10-17 — Audit L06, estimation selon le modèle
+Le calcul avant envoi reçoit le choix validé ou le défaut serveur. Deux versions précises Claude sont sélectionnables avec leurs tarifs API officiels datés ; les alias et tarifs absents restent inconnus. Le repère API est séparé de l’abonnement et de la facture inconnue. Les modes dont les appels supplémentaires ne sont pas résolus n’inventent aucun total. Preuves et réserves : dossier externe `audit-codex-20261016/lot2/L06/`. Aucun déploiement.
+
+- 17 octobre 2026 — Audit L07 (D14/D15) : « Ajouter Codex » renvoie à la carte de connexion existante avec transfert de focus ; les commandes des autres IA nomment explicitement le serveur, distinct du Mac. Le retrait d’une clé cite l’IA et la conséquence, attend confirmation et garde l’erreur visible en cas de refus. Aucun nouveau pont local ni mode d’authentification.
+
+
+### 2026-10-17 — Petits correctifs : ordres de travail
+
+- Boutons du panneau : icône et texte alignés, couleurs de décision conservées au survol, état désactivé lisible dans les deux thèmes. Régression navigateur sur 1440×900 et 390×844, scénarios de décision 409/500/réseau et lancement disponible après approbation. Captures conservées hors dépôt.
+
+### 2026-10-17 — Petits correctifs : fin des sous-tâches en échec
+
+- Abonnement `PostToolUseFailure` ajouté aux settings CLI hôte/cage et à la liste dérivée des événements acceptés. Test de configuration réelle, shim sur socket, diffusion WebSocket, extinction des stagiaires/signaux et instantané de reconnexion vide avant la fin du run.
+- Contrôles ciblés : TypeScript, 559 tests web et 109 tests serveur hooks/bureau verts ; pré-commit du diff et scans ciblés verts. Gate globale non validée sur ce Mac : `make test` exige `/usr/bin/bwrap`, absent ; pré-commit global signale du formatage et des findings préexistants hors périmètre. Revues Claude/Codex terminées, aucun finding HIGH/CRITICAL. Aucune fusion ni mise en ligne.
+
+### 17 octobre 2026 — Train lot 2 et petits correctifs
+
+Les lots L03–L07 et les petits correctifs sont réunis avec conservation des journaux. Le repère API reste distinct de la facture et de l’abonnement après conversion ; ses quatre décimales évitent de confondre deux petits prix. La provenance est réservée à Expert et aux messages qui la portent, avec les montants dans la devise choisie. Les taux distinguent chargement et absence.
+
+Un coût inconnu ne confirme qu’à partir de 17 appels : ancien repère de 0,10 USD divisé par 700 jetons × moyenne des sorties Claude/Codex/Gemini/Kimi (15/10/5/4 USD par million), arrondi au supérieur. Ce seuil de volume n’est ni un tarif actuel ni une garantie de budget ; le seuil monétaire des prix connus et la confirmation Projet sont conservés. Tests rouges puis verts et contre-épreuve de l’Accueil sur main conservés hors dépôt dans `audit-codex-20261016/lot2/train/`. Aucune fusion de PR ni production.

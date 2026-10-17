@@ -1,3 +1,4 @@
+import { estimateTurnCost, MODEL_PRICE_DATE, MODEL_PRICE_SOURCE } from "../../lib/turn_estimate.ts";
 // Interface v2, zone de saisie (maquette design-v2 : .composer, .route, .dock) :
 // la zone de texte, « Joindre », « Dicter », le bouton d'aiguillage qui ouvre
 // les « Réglages avancés », l'envoi rond. Toute la logique (suggestions, envoi,
@@ -10,7 +11,9 @@ import type { ConnectorInfo, Mode } from "../../lib/types.ts";
 import { MODES, MODE_INFO } from "../../lib/modes.ts";
 import { isConnectorSelectable, selectableConnectorIds } from "../../lib/connector_selection.ts";
 import { routeCost, routeLabel } from "../../lib/discuter_v2.ts";
-import type { TurnEstimateInput } from "../../lib/turn_estimate.ts";
+import { useMoney } from "../../lib/useMoney.tsx";
+import { moneyDetail } from "../../lib/money.ts";
+import { type TurnEstimateInput } from "../../lib/turn_estimate.ts";
 import { AIAvatar } from "../PixelAvatar.tsx";
 import { AppDialog } from "../AppDialog.tsx";
 import { AiPicker } from "./AiPicker.tsx";
@@ -131,7 +134,10 @@ export function ComposerV2(p: ComposerV2Props): React.ReactElement {
     root.current!.querySelector("textarea")!.focus();
   }, [p.busy]);
 
-  const cost = routeCost(p.estimate);
+  const money = useMoney();
+  const estimate = estimateTurnCost(p.estimate);
+  const shownCost = p.selected.length && estimate.usd !== null ? money.show(estimate.usd, "USD", 4) : null;
+  const cost = routeCost(p.estimate, shownCost?.estimate ? () => shownCost.text : undefined);
   const selectable = selectableConnectorIds(p.connectors);
   const chosen = p.selected.filter((id) => selectable.includes(id)).length;
   const team = p.connectors.filter((c) => p.selected.includes(c.id));
@@ -294,6 +300,13 @@ export function ComposerV2(p: ComposerV2Props): React.ReactElement {
         )}
       </div>
       <div className="v2-composer__feedback">
+        {shownCost && moneyDetail(shownCost) && <p className="v2-muted" data-money="composer">{moneyDetail(shownCost)}</p>}
+        {cost && <details className="v2-muted" style={{ padding: "0 12px 8px", fontSize: ".75rem" }}>
+          <summary>Base du coût : {cost}</summary>
+          <p>{estimate.subscription ? "Abonnement/quota ou API : " : ""}Montant facturé inconnu. Le repère API n’est pas un supplément facturé.</p>
+          <p>Hypothèse : 4 caractères par jeton, 700 jetons de réponse par appel ; hors outils, cache et raisonnement supplémentaire.</p>
+          {estimate.usd === null ? <p>Aucun total fiable pour les modèles ou les appels de ce mode.</p> : <a href={MODEL_PRICE_SOURCE} target="_blank" rel="noreferrer">Tarifs Anthropic vérifiés le {MODEL_PRICE_DATE}</a>}
+        </details>}
         {p.selected.length === 0 && <p className="composer__hint">Choisissez au moins une IA dans les réglages avancés, ou lancez une commande.</p>}
         {p.feedback}
       </div>

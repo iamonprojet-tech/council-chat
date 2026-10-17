@@ -1,3 +1,4 @@
+import { MoneyProvider } from "./lib/useMoney.tsx";
 import { lazy, Suspense, useEffect, useMemo, useRef, useState } from "react";
 import { api, type GenerateResult, type Settings } from "./lib/api.ts";
 import { errorMessage } from "./lib/api_error.ts";
@@ -64,7 +65,7 @@ import { playSuccessSound, playErrorSound, playCooldownSound } from "./lib/sound
 import { useUIStore } from "./store/uiStore.ts";
 import { takePendingFileIds, uploadRefusal, usePendingFiles } from "./lib/pending_files.ts";
 import { sendWithFiles, uploadConversationFile } from "./lib/send_with_files.ts";
-import { modelsForSend, useModelStore } from "./store/modelStore.ts";
+import { modelsForEstimate, modelsForSend, useModelStore } from "./store/modelStore.ts";
 import { ClaudeShell } from "./components/claude/ClaudeShell.tsx";
 import { HALT_ALL } from "./components/claude/ShellV3.tsx";
 import { requestTitle } from "./lib/shell_v3.ts";
@@ -96,6 +97,7 @@ interface WoState {
 }
 
 export function App(): React.ReactElement {
+  const selectedModels = useModelStore(s => s.models);
   // Feature flag refonte UI V3 (cf docs/boby_claude_theme_v3.jsx).
   // Activation via ?v3=1 dans l'URL — pas de localStorage, pas de cookie,
   // l'URL est la seule source de vérité tant que la V3 n'est pas validée
@@ -649,7 +651,7 @@ export function App(): React.ReactElement {
     if (!macAsk || !startupReady || !featuresRead) return;
     setMacAsk(null);
     if (macAsk.expired()) return;
-    const hold = previewAsk(macAsk.text, { mode, participantIds: selected, maxRounds, projectName: currentProject?.name ?? null }).confirm !== null;
+    const hold = previewAsk(macAsk.text, { models: modelsForEstimate(useModelStore.getState().models, connectors, selected), mode, participantIds: selected, maxRounds, projectName: currentProject?.name ?? null }).confirm !== null;
     void askInNew(macAsk.text, macAsk.expired, hold).then((r) => {
       // Suivi jusqu'au premier signe du serveur, même après une longue coupure de la WebSocket.
       if (r?.sent) {
@@ -1425,7 +1427,7 @@ export function App(): React.ReactElement {
       setJudgeId(turn.judgeId ?? turn.participantIds[0] ?? "");
       if (turn.maxRounds !== undefined) setMaxRounds(turn.maxRounds);
       const confirm = turn.mode === "projet" || needsCostConfirmation(estimateTurnCost({
-        mode: turn.mode, participantIds: turn.participantIds, maxRounds: turn.maxRounds ?? maxRounds, promptChars: text.length, historyChars,
+        models: modelsForEstimate(useModelStore.getState().models, connectors, turn.participantIds), mode: turn.mode, participantIds: turn.participantIds, maxRounds: turn.maxRounds ?? maxRounds, promptChars: text.length, historyChars,
       }));
       if (edit || confirm) {
         setComposerDraft(text);
@@ -1908,7 +1910,7 @@ export function App(): React.ReactElement {
       : activeNav === "day" && (dayEnabled || uiV2) ? <Suspense fallback={<LazyFallback />}><MyDay onOpen={openDayTarget} inbox={uiV2} /></Suspense>
       : activeNav === "home" && uiV2 ? (
           <Suspense fallback={<LazyFallback />}>
-            <HomeDashboard event={homeEvent} onAsk={askFromHome} askSettings={{ mode, participantIds: selected, maxRounds, projectName: currentProject?.name ?? null }} onNav={setActiveNav} onOpenTask={openTask} onOpenDay={openDayTarget} />
+            <HomeDashboard event={homeEvent} onAsk={askFromHome} askSettings={{ models: modelsForEstimate(selectedModels, connectors, selected), mode, participantIds: selected, maxRounds, projectName: currentProject?.name ?? null }} onNav={setActiveNav} onOpenTask={openTask} onOpenDay={openDayTarget} />
           </Suspense>
         )
       : activeNav === "inbox" && uiV2 ? <Suspense key="inbox" fallback={<LazyFallback />}><AValiderV2 onOpen={openDayTarget} /></Suspense>
@@ -1944,7 +1946,7 @@ export function App(): React.ReactElement {
       : null;
 
     return (
-      <>
+      <MoneyProvider>
         <ClaudeShell
           activeNav={activeNav}
           uiV2={uiV2}
@@ -1959,8 +1961,9 @@ export function App(): React.ReactElement {
           onSetTeam={setTeam}
           onExpertChange={(on) => {
             setUiExpert(on);
+            useModelStore.getState().setExpert(on);
             // Refusé : l'affichage revient en arrière, et on le dit.
-            const undo = (): void => { setUiExpert(!on); pushAlert("Le mode n'a pas pu être enregistré : l'affichage reste comme avant."); };
+            const undo = (): void => { setUiExpert(!on); useModelStore.getState().setExpert(!on); pushAlert("Le mode n'a pas pu être enregistré : l'affichage reste comme avant."); };
             void api.features.set("ui.expert.enabled", on, false).then((r) => { if (!r.ok) undo(); }, undo);
           }}
           showDay={dayEnabled}
@@ -2076,12 +2079,12 @@ export function App(): React.ReactElement {
             />
           </label>
         </AppDialog>
-      </>
+      </MoneyProvider>
     );
   }
 
   return (
-    <div className={`cc-shell ${focusMode ? "cc-shell--focus" : ""}`}>
+    <MoneyProvider><div className={`cc-shell ${focusMode ? "cc-shell--focus" : ""}`}>
       <Topbar
         projectName={currentProject?.name ?? null}
         mode={mode}
@@ -2458,6 +2461,6 @@ export function App(): React.ReactElement {
           />
         </label>
       </AppDialog>
-    </div>
+    </div></MoneyProvider>
   );
 }

@@ -8,6 +8,7 @@ import type {
   ReplyChunk,
   ReplyHandle,
 } from "./types.ts";
+import { claudeProvenance } from "./claude_provenance.ts";
 import { randomUUID } from "node:crypto";
 import { cliAvailable, ENV_PROFILES, runCli, runCliStream, safeEnv } from "./process.ts";
 import { flattenPrompt } from "./prompt.ts";
@@ -80,6 +81,7 @@ export class ClaudeCliConnector implements Connector {
     const model = resolveModel(this.id, req.model, CLI_MODEL);
     return {
       connectorId: this.id,
+      sentModel: model,
       internal: {
         model,
         prompt: flattenPrompt(req, {
@@ -120,6 +122,8 @@ export class ClaudeCliConnector implements Connector {
       } catch {
         return; // ligne JSON partielle/non terminée : ignorée
       }
+      const provenance = claudeProvenance(ev);
+      if (Object.keys(provenance).length) yield { delta: "", provenance };
       if (ev.type === "stream_event" && ev.event?.type === "content_block_delta") {
         const d = ev.event.delta;
         if (d?.type === "text_delta" && typeof d.text === "string") {

@@ -362,3 +362,8 @@
   .v3 .bclaude--v2 .v2-composer--reply .composer__input { flex-basis: 100%; }
   .v3 .bclaude--v2 .v2-composer--reply .v2-composer__bar { flex: 1 1 100%; justify-content: flex-end; }
 }
+
+/* Le repère complet reste lisible sous le composer quand la barre est étroite. */
+@media (max-width: 480px) {
+  .v3 .bclaude--v2 .v2-route .v3-recap__cost { display: none; }
+}

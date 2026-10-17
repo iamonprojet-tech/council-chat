@@ -34,7 +34,8 @@ test("frame : trame valide → run_id, token, hook normalisé", () => {
 
 test("frame : Status accepté comme événement (statusLine) ; événement inconnu refusé", () => {
   assert.ok(parseFrame(line({ hook_event_name: "Status", context_window: {} })).ok);
-  const bad = parseFrame(line({ hook_event_name: "PostToolUseFailure" }));
+  assert.ok(parseFrame(line({ hook_event_name: "PostToolUseFailure" })).ok);
+  const bad = parseFrame(line({ hook_event_name: "UnknownHook" }));
   assert.equal(bad.ok, false);
   assert.match(bad.error, /hook_event_name/);
 });

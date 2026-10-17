@@ -1,4 +1,4 @@
-// Spec 008 — `--settings` par run : 10 hooks `command` + statusLine, rien d'autre.
+// Spec 008 — `--settings` par run : 11 hooks `command` + statusLine, rien d'autre.
 import { strict as assert } from "node:assert";
 import { test } from "node:test";
 
@@ -11,11 +11,11 @@ import {
 const NODE = "/usr/local/bin/node";
 const SHIM = "/srv/boby/data/cli-hooks/runs/4f1c2d3e-aaaa-bbbb-cccc-0123456789ab/shim.cjs";
 
-test("settings : exactement 10 hooks `command` (timeout 10 s) et une statusLine", () => {
+test("settings : exactement 11 hooks `command` (timeout 10 s) et une statusLine", () => {
   const s = buildClaudeHookSettings({ nodePath: NODE, shimPath: SHIM, enforce: false });
   const hooks = s.hooks as Record<string, Array<{ matcher?: string; hooks: Array<Record<string, unknown>> }>>;
   assert.deepEqual(Object.keys(hooks).sort(), [...HOOK_EVENTS].sort());
-  assert.equal(HOOK_EVENTS.length, 10);
+  assert.equal(HOOK_EVENTS.length, 11);
   for (const event of HOOK_EVENTS) {
     const entries = hooks[event];
     assert.equal(entries.length, 1, event);
@@ -24,7 +24,7 @@ test("settings : exactement 10 hooks `command` (timeout 10 s) et une statusLine"
     assert.equal(h.type, "command");
     assert.equal(h.timeout, 10);
     assert.equal(h.command, `${NODE} ${SHIM}`);
-    if (event === "PreToolUse" || event === "PostToolUse") assert.equal(entries[0].matcher, "*");
+    if (event === "PreToolUse" || event === "PostToolUse" || event === "PostToolUseFailure") assert.equal(entries[0].matcher, "*");
     else assert.equal(entries[0].matcher, undefined);
   }
   const status = s.statusLine as Record<string, unknown>;
@@ -59,6 +59,7 @@ test("settings : snapshot stable (clés ordonnées, forme figée)", () => {
       UserPromptSubmit: [plain("UserPromptSubmit")],
       PreToolUse: [{ matcher: "*", hooks: [{ type: "command", command: cmd, timeout: 10 }] }],
       PostToolUse: [{ matcher: "*", hooks: [{ type: "command", command: cmd, timeout: 10 }] }],
+      PostToolUseFailure: [{ matcher: "*", hooks: [{ type: "command", command: cmd, timeout: 10 }] }],
       Notification: [plain("Notification")],
       Stop: [plain("Stop")],
       SubagentStop: [plain("SubagentStop")],

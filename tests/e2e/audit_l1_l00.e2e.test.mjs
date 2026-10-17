@@ -22,6 +22,50 @@ const plan = { project_name: "Devis", project_path: "/tmp/l00", goal: "Préparer
   tasks: ["Préparer le devis"], constraints: [], files_to_create: [], files_to_modify: [], acceptance_criteria: [], risk_level: "low", requires_human_approval: true };
 const captures = process.env.BOBY_AUDIT_CAPTURES;
 
+async function checkButtons(panel, failures) {
+  // Mesurer les couleurs finales après réactivation, pas une transition de 160 ms.
+  await panel.locator("button.btn:visible").evaluateAll(async buttons => {
+    await Promise.all(buttons.flatMap(b => b.getAnimations()).map(a => a.finished.catch(() => {})));
+  });
+  const issues = await panel.locator("button.btn:visible").evaluateAll((buttons) => {
+    const issues = [];
+    const canvas = document.createElement("canvas");
+    const c = canvas.getContext("2d");
+    const luminance = (color) => {
+      c.clearRect(0, 0, 1, 1); c.fillStyle = color; c.fillRect(0, 0, 1, 1);
+      const pixel = c.getImageData(0, 0, 1, 1).data;
+      if (pixel[3] !== 255) issues.push(`couleur non opaque : contraste non mesurable (${color})`);
+      const rgb = [...pixel].slice(0, 3).map((v) => {
+        v /= 255; return v <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4;
+      });
+      return rgb[0] * 0.2126 + rgb[1] * 0.7152 + rgb[2] * 0.0722;
+    };
+    for (const b of buttons) {
+      const name = b.textContent.trim(), box = b.getBoundingClientRect(), style = getComputedStyle(b);
+      const icon = b.querySelector("svg")?.getBoundingClientRect();
+      const walker = document.createTreeWalker(b, NodeFilter.SHOW_TEXT);
+      let text, measured = 0;
+      while ((text = walker.nextNode())) {
+        if (!text.textContent.trim() || text.parentElement.closest("svg")) continue;
+        measured++;
+        const range = document.createRange(); range.selectNodeContents(text);
+        const t = range.getBoundingClientRect();
+        if (t.top < box.top || t.bottom > box.bottom || t.left < box.left || t.right > box.right) issues.push(`${name}: texte coupé`);
+        if (icon && Math.abs((icon.top + icon.bottom - t.top - t.bottom) / 2) > 2) issues.push(`${name}: icône et texte désalignés`);
+      }
+      if (!measured) issues.push(`${name}: géométrie du libellé absente`);
+      if (!b.disabled) {
+        const fg = luminance(style.color), bg = luminance(style.backgroundColor);
+        const contrast = (Math.max(fg, bg) + 0.05) / (Math.min(fg, bg) + 0.05);
+        if (contrast < 4.5) issues.push(`${name}: contraste ${contrast.toFixed(2)}`);
+      }
+    }
+    return issues;
+  });
+  failures.push(...issues);
+}
+
+
 for (const [theme, width, height] of [["light", 1440, 900], ["dark", 1440, 900], ["light", 390, 844], ["dark", 390, 844]]) {
   it(`décisions confirmées, ${theme}, ${width}`, async () => {
     let currentId, fail = 0, generation = 0, hold;
@@ -78,6 +122,7 @@ for (const [theme, width, height] of [["light", 1440, 900], ["dark", 1440, 900],
             await panel.locator(".wo-display").scrollIntoViewIfNeeded();
             await page.screenshot({ path: join(captures, `${theme}-${width}.png`) });
           }
+          await checkButtons(panel, failures);
           try {
             assert.equal(await panel.locator(".wo-display .wo-status").first().textContent(), "draft", `${status} ${decision} : statut inchangé`);
             assert.equal(await panel.locator(".execution-section").count(), 0, "aucune exécution proposée");
@@ -108,6 +153,15 @@ for (const [theme, width, height] of [["light", 1440, 900], ["dark", 1440, 900],
         assert.equal(db.prepare("SELECT status FROM work_orders WHERE id = ?").get(currentId).status, decision);
         assert.equal(await panel.locator(".execution-section").count(), decision === "approved" ? 1 : 0);
         assert.ok(await page.evaluate(() => window.__tones) > tonesBefore);
+        if (decision === "approved") {
+          const launch = panel.getByRole("button", { name: /^Lancer Codex/ });
+          await launch.scrollIntoViewIfNeeded();
+          if (captures) await page.screenshot({ path: join(captures, `${theme}-${width}-execution.png`) });
+          await checkButtons(panel, failures);
+          await launch.hover();
+          await page.waitForTimeout(200);
+          await checkButtons(panel, failures);
+        }
       }
       assert.deepEqual(failures, []);
     } finally { await ctx.close(); }

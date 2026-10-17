@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useRef, useState } from "react";
 import { X, Folder, Brain, Trash2 } from "lucide-react";
 import type { Settings } from "../lib/api.ts";
 import { errorMessage } from "../lib/api_error.ts";
@@ -11,7 +11,8 @@ import { CodexConnectionCard } from "./CodexConnectionCard.tsx";
 import { AskHumanSettings } from "./AskHumanSettings.tsx";
 import { FeatureSettings } from "./FeatureSettings.tsx";
 import { useUIStore } from "../store/uiStore.ts";
-import { currencyOptions, fxNote, parseFxReply, type FxRates } from "../lib/money.ts";
+import { useMoney } from "../lib/useMoney.tsx";
+import { currencyOptions, fxNote } from "../lib/money.ts";
 const CURRENCY_NAMES = new Intl.DisplayNames("fr", { type: "currency" });
 
 interface Props {
@@ -43,10 +44,7 @@ export function SettingsPanel(props: Props): React.ReactElement {
   const setShowThinking = useUIStore((s) => s.setShowThinking);
   const currency = useUIStore((s) => s.currency);
   const setCurrency = useUIStore((s) => s.setCurrency);
-  const [fx, setFx] = useState<FxRates | null | undefined>(undefined); // undefined : lecture en cours
-  useEffect(() => {
-    fetch("/api/fx/rates", { credentials: "same-origin" }).then((r) => r.json()).then((raw: unknown) => setFx(parseFxReply(raw).fx), () => setFx(null));
-  }, []);
+  const { fx } = useMoney();
 
   return (
     <div
@@ -214,8 +212,8 @@ export function SettingsPanel(props: Props): React.ReactElement {
           <div className="connector-row__main" style={{ flex: "1 1 260px" }}>
             <label className="connector-row__name" htmlFor="boby-currency">Afficher les montants en</label>
             <div className="connector-row__detail" id="boby-currency-note">
-              {fx === undefined ? null : fx
-                ? `Taux disponibles (${fxNote(fx)}). Pour l'instant, les écrans affichent encore les montants dans la devise du fournisseur ; votre choix est gardé.`
+              {fx === undefined ? "Chargement des taux… Les montants restent dans leur devise d’origine." : fx
+                ? `Taux disponibles (${fxNote(fx)}). Le composer, les barres, l’Accueil, l’usage et le Bureau suivent votre choix. Les budgets serveur restent en USD.`
                 : "Aucun taux BCE disponible pour le moment : les montants restent dans la devise du fournisseur."}
             </div>
           </div>

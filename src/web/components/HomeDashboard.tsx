@@ -12,15 +12,19 @@ import type { NavId } from "./NavDock.tsx";
 import { AIAvatar, PixelAvatarsContext } from "./PixelAvatar.tsx";
 import { WorkflowApprovalBanner } from "./WorkflowApprovalBanner.tsx";
 import { AppDialog } from "./AppDialog.tsx";
+import { Money } from "./Money.tsx";
+import { useMoney } from "../lib/useMoney.tsx";
+import { moneyDetail } from "../lib/money.ts";
+import { estimateTurnCost } from "../lib/turn_estimate.ts";
 import { api } from "../lib/api.ts";
 import { coalesce, liveTopic } from "../lib/live_refresh.ts";
 import { onServerEvent, onServerReconnect } from "../lib/ws.ts";
 import type { DayTarget } from "../lib/my_day.ts";
 import type { ServerEvent } from "../lib/types.ts";
 import {
-  TASK_FILTERS, assemble, filterCounts, filterTasks, costLabel, formatDuration, progressLabel, projectTasksLabel,
+  TASK_FILTERS, assemble, filterCounts, filterTasks, formatDuration, progressLabel, projectTasksLabel,
   PENDING_SLOW, isProviderQuota, readFast, readSlow, slowWithQuotaUpdate, taskStateLabel, withEnginePhase, withQuotaUpdate,
-  type CreditRow, type DashboardData, type DashProject, type DashTask, type FastReads, type SlowReads, type SpendWeek, type TaskFilter, type TaskSourceId,
+  type ProviderQuotaInput, type CreditRow, type DashboardData, type DashProject, type DashTask, type FastReads, type SlowReads, type SpendWeek, type TaskFilter, type TaskSourceId,
 } from "../lib/dashboard.ts";
 import { canStop, loadTaskDetail, type TaskDetail } from "../lib/dashboard_detail.ts";
 import { previewAsk, type AskSettings } from "../lib/home_ask.ts";
@@ -234,6 +238,7 @@ export function HomeDashboard(props: HomeDashboardProps): React.ReactElement {
 
 function AskBar({ onAsk, settings }: { onAsk: HomeDashboardProps["onAsk"]; settings: AskSettings }): React.ReactElement {
   const [text, setText] = useState("");
+  const estimate = estimateTurnCost({ ...settings, promptChars: text.trim().length, historyChars: 0 });
   const [confirm, setConfirm] = useState<string | null>(null);
   // null : rien en cours ; false : création en cours ; true : annulée, la création se termine sans rien ouvrir.
   const [sending, setSending] = useState<boolean | null>(null);
@@ -272,7 +277,7 @@ function AskBar({ onAsk, settings }: { onAsk: HomeDashboardProps["onAsk"]; setti
         />
         {text.trim() && (
           <span className="v2h-ask__cost v2h-muted">
-            {sending === null ? previewAsk(text, settings).cost : sending ? "Annulation…" : "Envoi…"}
+            {sending === null ? settings.participantIds.length && estimate.usd !== null ? <>Repère API : <Money amount={estimate.usd} estimated precision={4} /> · facture inconnue{estimate.subscription && " · abonnement/API"}</> : previewAsk(text, settings).cost : sending ? "Annulation…" : "Envoi…"}
           </span>
         )}
         {sending === null ? (
@@ -339,6 +344,11 @@ function StateLabel({ task }: { task: DashTask }): React.ReactElement {
 interface TasksProps { tasks: DashboardData["tasks"]; onSelect: (t: DashTask) => void; onOpen: (t: DashTask) => void }
 
 function TasksSection({ tasks, onSelect, onOpen }: TasksProps): React.ReactElement {
+  const money = useMoney();
+  const cost = (amount: number, estimated = false): string => {
+    const shown = money.show(amount);
+    return `${shown.text}${estimated || shown.estimate ? " estimé" : ""}${shown.unconverted ? " · taux indisponible" : ""}`;
+  };
   const [filter, setFilter] = useState<TaskFilter>("all");
   const items = tasks ? tasks.items : [];
   const counts = filterCounts(items);
@@ -373,7 +383,7 @@ function TasksSection({ tasks, onSelect, onOpen }: TasksProps): React.ReactEleme
                 <span className="v2h-run__t"><b>{t.title}</b><span>{t.project ?? KIND_LABEL[t.kind]}{t.ais.length === 0 && " · sans IA identifiée"}</span></span>
                 <StateLabel task={t} />
                 <span className="v2h-run__time num" aria-label={`depuis ${formatDuration(t.since_ms)}`}>{formatDuration(t.since_ms)}</span>
-                {withCost && <span className="v2h-run__cost num">{t.cost_usd === null ? "" : costLabel(t.cost_usd, t.cost_estimated)}</span>}
+                {withCost && <span className="v2h-run__cost num">{t.cost_usd === null ? "" : cost(t.cost_usd, t.cost_estimated)}</span>}
               </button>
               <span className="v2h-run__end">
                 {t.state === "wait"
@@ -455,7 +465,7 @@ function ProjectRow({ project: p, tasks, open, onToggle, onSelect }: ProjectRowP
           </ul>
         )}
         <p className="v2h-muted">{p.last_mission ?? "Aucune mission sur ce projet."}</p>
-        {p.spent_usd !== null && <p className="v2h-muted">{`Dépensé : ${costLabel(p.spent_usd, p.spent_estimated)}`}</p>}
+        {p.spent_usd !== null && <p className="v2h-muted">Dépensé : <Money amount={p.spent_usd} estimated={p.spent_estimated} /></p>}
       </div>
     </li>
   );
@@ -499,14 +509,17 @@ function NightSection({ night, onOpen }: { night: DashboardData["night"]; onOpen
 
 const GAUGE_TONE: Record<CreditRow["level"], string> = { ok: "plain", bas: "low", vide: "empty", inconnu: "plain" };
 
-function CreditLine({ row, onConnectors }: { row: CreditRow; onConnectors: () => void }): React.ReactElement {
+function CreditLine({ row, provider, onConnectors }: { row: CreditRow; provider: ProviderQuotaInput; onConnectors: () => void }): React.ReactElement {
+  const monetary = provider.mode !== "locale" && provider.windows.length === 0;
+  const counted = monetary && !provider.balance && provider.source === "compte";
+  const amount = monetary && provider.balance ? (provider.balance.amount > 0 ? provider.balance : null) : counted && provider.spent_month_usd !== null ? { amount: provider.spent_month_usd, currency: "USD" } : null;
   const tip = useId();
   return (
     <li className={`v2h-crow v2h-crow--${row.level}`}>
       <span className="v2h-av" aria-hidden="true">{row.ai && <AIAvatar id={row.ai} />}</span>
       <div className="v2h-crow__main">
         <div className="v2h-crow__head">
-          <b>{row.name}</b><span className="v2h-crow__plan">{row.plan}</span><span className="v2h-crow__val num">{row.value_label}</span>
+          <b>{row.name}</b><span className="v2h-crow__plan">{row.plan}</span><span className="v2h-crow__val num">{amount ? <Money amount={amount.amount} from={amount.currency} estimated={provider.source === "compte"} /> : row.value_label}</span>
         </div>
         {row.pct !== null && (
           <span
@@ -529,7 +542,7 @@ function CreditLine({ row, onConnectors }: { row: CreditRow; onConnectors: () =>
           {row.line}
           {row.action && <> <button type="button" className="v2h-link" onClick={onConnectors}>{row.action}</button></>}
         </p>
-        {row.pct === null && row.detail_lines.map((l) => <p key={l}>{l}</p>)}
+        {row.pct === null && row.detail_lines.map((l, i) => <p key={l}>{counted && provider.spent_today_usd !== null && i === 0 ? <>Aujourd’hui : <Money amount={provider.spent_today_usd} estimated /></> : l}</p>)}
         <p className="v2h-crow__src">{row.source_label}</p>
       </div>
     </li>
@@ -546,11 +559,11 @@ function CreditsSection({ credits, onConnectors }: { credits: DashboardData["cre
       {!credits ? <p className="v2h-muted">Lecture des crédits impossible pour le moment.</p> : (
         <>
           <ul className="v2h-creds">
-            {credits.rows.map((r) => <CreditLine key={r.id} row={r} onConnectors={onConnectors} />)}
+            {credits.rows.map((r) => <CreditLine key={r.id} row={r} provider={credits.quotas.providers.find((p) => p.id === r.id)!} onConnectors={onConnectors} />)}
           </ul>
-          <p className="v2h-month">{credits.summary.month_label}</p>
-          <p className="v2h-muted v2h-small">{credits.summary.today_label}</p>
-          {credits.summary.cap_label && <p className="v2h-muted v2h-small">{credits.summary.cap_label}</p>}
+          <p className="v2h-month">Ce mois : <Money amount={credits.quotas.month.spent_usd} estimated /> comptés par boby{credits.quotas.month.budget_usd ? ` · budget serveur ${credits.quotas.month.budget_usd} USD` : ""}</p>
+          <p className="v2h-muted v2h-small">Aujourd’hui : <Money amount={credits.quotas.today.spent_usd} estimated /></p>
+          {credits.summary.cap_label && <p className="v2h-muted v2h-small">{credits.summary.cap_label} (devise serveur : USD)</p>}
         </>
       )}
     </section>
@@ -563,6 +576,11 @@ function CreditsSection({ credits, onConnectors }: { credits: DashboardData["cre
 const yOf = (y: number): number => 28 - y * 26;
 
 function SpendSection({ spend }: { spend: SpendWeek | null }): React.ReactElement {
+  const money = useMoney();
+  const pointAmount = (amount: number): string => {
+    const shown = money.show(amount);
+    return [shown.text, moneyDetail(shown)].filter(Boolean).join(" · ");
+  };
   const tip = useId();
   const [active, setActive] = useState<number | null>(null);
   const last = spend ? spend.points.length - 1 : 0;
@@ -581,7 +599,7 @@ function SpendSection({ spend }: { spend: SpendWeek | null }): React.ReactElemen
     <section className="v2h-sec" aria-labelledby="v2h-spend-h">
       <div className="v2h-sec__head">
         <h2 id="v2h-spend-h">Dépenses sur 7 jours</h2>
-        {spend && <span className="v2h-muted num">{spend.total_label}</span>}
+        {spend && <span className="v2h-muted num"><Money amount={spend.total_usd} estimated /> sur 7 jours</span>}
       </div>
       {!spend ? <p className="v2h-muted">Lecture des dépenses impossible pour le moment.</p> : (
         <>
@@ -602,7 +620,7 @@ function SpendSection({ spend }: { spend: SpendWeek | null }): React.ReactElemen
             </svg>
             {point && <span className="v2h-spark__dot" style={{ left: `${point.x * 100}%`, top: `${(yOf(point.y) / 30) * 100}%` }} />}
             <span className="v2h-tip v2h-spark__tip" id={tip} role="status" data-show={point !== null}>
-              {point ? point.tooltip : ""}
+              {point ? `${point.day_label} : ${pointAmount(point.usd)} estimés pour vos conversations${point.agent_usd === null ? "" : `, ${pointAmount(point.agent_usd)} pour les agents`}` : ""}
             </span>
           </div>
           <p className="v2h-muted v2h-small">{spend.note}</p>
@@ -705,7 +723,7 @@ function TaskPanel({ task, gone, tick, onClose, onOpen, onStopped }: PanelProps)
       </div>
       <p className="v2h-muted">
         {`${task.project ?? KIND_LABEL[task.kind]} · ${taskStateLabel(task)} · depuis ${formatDuration(task.since_ms)}`}
-        {task.cost_usd !== null && ` · ${costLabel(task.cost_usd, task.cost_estimated)}`}
+        {task.cost_usd !== null && <> · <Money amount={task.cost_usd} estimated={task.cost_estimated} /></>}
       </p>
       {gone && <p className="v2h-note" role="status">Cette tâche n’est plus en cours.</p>}
       {!shown && <p className="v2h-muted" role="status">Lecture du détail…</p>}

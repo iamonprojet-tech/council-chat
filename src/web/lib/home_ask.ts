@@ -8,6 +8,7 @@ import type { Mode } from "./types.ts";
 
 /** Réglages qu'utilisera l'envoi : ceux du composer d'une nouvelle conversation. */
 export interface AskSettings {
+  models?: Record<string, string>;
   mode: Mode;
   participantIds: string[];
   maxRounds: number;
@@ -26,7 +27,7 @@ export const UNKNOWN_COST_CONFIRM =
 
 export function previewAsk(text: string, s: AskSettings): AskPreview {
   // Nouvelle conversation : aucun historique renvoyé avec le prompt.
-  const input = { mode: s.mode, participantIds: s.participantIds, maxRounds: s.maxRounds, promptChars: text.trim().length, historyChars: 0 };
+  const input = { models: s.models, mode: s.mode, participantIds: s.participantIds, maxRounds: s.maxRounds, promptChars: text.trim().length, historyChars: 0 };
   const cost = routeCost(input);
   if (cost === null) return { cost: "coût estimé : inconnu", confirm: UNKNOWN_COST_CONFIRM };
   const estimate = estimateTurnCost(input);

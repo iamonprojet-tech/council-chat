@@ -42,3 +42,12 @@ export function modelsForSend(models: Record<string, string>, connectors: Connec
   }
   return Object.keys(out).length > 0 ? out : undefined;
 }
+
+/** Modèles que le serveur résoudra : choix encore autorisé, sinon défaut annoncé. */
+export function modelsForEstimate(models: Record<string, string>, connectors: ConnectorInfo[], ids: string[]): Record<string, string> {
+  const chosen = modelsForSend(models, connectors, ids) ?? {};
+  return Object.fromEntries(ids.flatMap(id => {
+    const model = chosen[id] ?? connectors.find(c => c.id === id)?.models?.default;
+    return model ? [[id, model]] : [];
+  }));
+}

@@ -2,14 +2,15 @@
 // d'outils fine, barre d'état en bas. Rendue par ClaudeShell à la place de sa
 // sidebar et de son header ; le contenu (discussion, panneaux) est le même.
 
-import { useEffect, useRef, useState, type ComponentType } from "react";
+import { useEffect, useRef, useState, type ComponentType, type ReactNode } from "react";
 import { BarChart3, Briefcase, CircleAlert, CircleCheck, Command, House, Inbox, Library, Menu, MessageSquare, Moon, Search, Settings, SquarePen, Sun, UserRound, Users, Wallet, type LucideProps } from "lucide-react";
 import type { NavId } from "../NavDock.tsx";
 import { AutonomyHaltButton } from "../AutonomyHaltButton.tsx";
+import { Money } from "../Money.tsx";
 import { api } from "../../lib/api.ts";
 import { coalesce, liveTopic } from "../../lib/live_refresh.ts";
 import { onServerEvent, onServerReconnect } from "../../lib/ws.ts";
-import { SPACES, aiAvailability, dayStatus, formatUsd, inboxBadge, keepKnown, screenHeading, settingsButton, spaceEntries, spaceOf, statusLine, type HeadingContext, type ShellHealth, type SpaceId } from "../../lib/shell_v2.ts";
+import { SPACES, aiAvailability, dayStatus, inboxBadge, keepKnown, screenHeading, settingsButton, spaceEntries, spaceOf, statusLine, type HeadingContext, type ShellHealth, type SpaceId } from "../../lib/shell_v2.ts";
 
 const SPACE_ICON: Record<SpaceId, ComponentType<LucideProps>> = {
   accueil: House,
@@ -200,7 +201,7 @@ export function V2SettingsButton({ alerts, active, onClick }: { alerts: number; 
 interface ToolbarProps {
   nav: NavId;
   heading: HeadingContext;
-  meta: string | null;
+  meta: ReactNode;
   metaWarn: boolean;
   sideOpen: boolean;
   sysOpen: boolean;
@@ -280,8 +281,8 @@ export function V2StatusBar(props: StatusBarProps): React.ReactElement {
           <span className="v2-sbar__item">
             <Wallet aria-hidden="true" />
             <span>
-              <span className="v2-sbar__long">Aujourd’hui </span><b className="num">{formatUsd(props.budget.spent_usd)}</b>
-              <span className="v2-sbar__long"> sur {formatUsd(props.budget.limit_usd)}</span>
+              <span className="v2-sbar__long">Aujourd’hui </span><b className="num"><Money amount={props.budget.spent_usd} /></b>
+              <span className="v2-sbar__long"> sur <Money amount={props.budget.limit_usd} /></span>
             </span>
           </span>
         )}

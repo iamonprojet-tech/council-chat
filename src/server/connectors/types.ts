@@ -47,7 +47,18 @@ export interface AskRequest {
   signal?: AbortSignal;
 }
 
+export interface ReplyProvenance {
+  chosenModel: string | null;
+  sentModel: string | null;
+  returnedModel: string | null;
+  source: string | null;
+  usage: Record<string, number> | null;
+  providerEstimatedUsd: number | null;
+  measuredCostUsd: number | null;
+}
+
 export interface ReplyChunk {
+  provenance?: Partial<ReplyProvenance>;
   delta: string;
   /**
    * PR-UX-V2 — Reasoning/thinking token émis par le modèle (extended thinking
@@ -61,6 +72,7 @@ export interface ReplyChunk {
 /** Handle opaque renvoyé par sendMessage() et consommé par fetchReply(). */
 export interface ReplyHandle {
   connectorId: string;
+  sentModel?: string;
   /** Données internes propres à chaque connecteur. */
   internal: unknown;
 }

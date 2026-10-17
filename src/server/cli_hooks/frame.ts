@@ -18,7 +18,7 @@ const PREVIEW_CHARS = 2048;
 export const ACCEPTED_EVENTS: ReadonlySet<string> = new Set([...HOOK_EVENTS, "Status"]);
 
 export interface HookPayload {
-  /** `hook_event_name` validé (10 hooks) ou `Status` (statusLine). */
+  /** `hook_event_name` validé (11 hooks) ou `Status` (statusLine). */
   event: string;
   sessionId: string | null;
   toolName: string | null;
