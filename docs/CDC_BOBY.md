@@ -5880,3 +5880,5 @@ Cartes activables au clavier, dialogue v3 avec Échap et retour du focus, remise
 - Relais du plan : seuls les auditeurs ayant renvoyé une critique non vide sont transmis comme contributeurs ; les participants sollicités restent annoncés avant leurs appels. Test du vrai planificateur et du réducteur de liens, avec échec, réponse vide et contribution valide ; cinq tests passent.
 
 - Reconnexion : une pause fournisseur reçue pendant la relecture conserve sa date et empêche le rejeu d’outils antérieurs. Les âges de l’instantané sont ancrés au départ de la requête ; une nouvelle action directe reste acceptée. Régression cooldown/quota rouge puis verte et scénario navigateur avec réponse retardée.
+
+- 17 octobre 2026 — Audit L07 (D14/D15) : « Ajouter Codex » renvoie à la carte de connexion existante avec transfert de focus ; les commandes des autres IA nomment explicitement le serveur, distinct du Mac. Le retrait d’une clé cite l’IA et la conséquence, attend confirmation et garde l’erreur visible en cas de refus. Aucun nouveau pont local ni mode d’authentification.

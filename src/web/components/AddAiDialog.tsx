@@ -3,6 +3,7 @@
 // ou un champ pour coller une clé API (chiffrée côté serveur), puis un test réel dont le résultat s'écrit en clair.
 import { useEffect, useRef, useState, type ReactElement } from "react";
 import { Check, Copy } from "lucide-react";
+import { confirm } from "../lib/confirm.ts";
 import { api } from "../lib/api.ts";
 import { errorMessage } from "../lib/api_error.ts";
 import { connectorStatus } from "../lib/connector_status.ts";
@@ -19,6 +20,7 @@ interface Props {
   onOpenChange: (open: boolean) => void;
   connectors: ConnectorInfo[];
   onTestOne: (id: string) => Promise<ConnectorInfo>;
+  onOpenCodex: () => void;
 }
 
 function Command({ text }: { text: string }): ReactElement {
@@ -44,6 +46,7 @@ export function AddAiDialog(p: Props): ReactElement {
   const [busy, setBusy] = useState(false);
   const [outcome, setOutcome] = useState<{ ok: boolean; text: string } | null>(null);
   const [problem, setProblem] = useState<string | null>(null);
+  const openCodex = useRef(false);
   const alive = useRef(true);
   useEffect(() => () => { alive.current = false; }, []);
   const load = (): void => {
@@ -72,14 +75,28 @@ export function AddAiDialog(p: Props): ReactElement {
       try { setOutcome(testOutcome(await p.onTestOne(id))); } catch (e) { setProblem(`Clé enregistrée, mais le test n'a pas pu se faire : ${errorMessage(e)}`); }
     } catch (e) { setProblem(errorMessage(e)); } finally { setBusy(false); }
   };
-  const removeKey = async (id: string): Promise<void> => {
-    setBusy(true);
-    try { await api.iaRemoveKey(id); setOutcome(null); load(); } catch (e) { setProblem(errorMessage(e)); } finally { setBusy(false); }
+  const removeKey = async (view: IaView): Promise<void> => {
+    await confirm({
+      title: `Retirer la clé de ${name(view.id)} ?`,
+      description: view.keyOnServer
+        ? "La clé enregistrée dans boby sera supprimée. La clé définie sur le serveur reste utilisée ; ce retrait ne déconnecte pas cette IA."
+        : "La clé enregistrée dans boby sera supprimée. Cette IA ne pourra plus répondre avec cette clé. La clé chez le fournisseur reste valide.",
+      confirmLabel: "Retirer la clé", doneLabel: "Clé retirée", destructive: true,
+      onConfirm: async () => {
+        const result = await api.iaRemoveKey(view.id);
+        if (result.ok !== true) throw new Error(result.error ?? "La clé n'a pas été retirée.");
+        setKey(""); setProblem(null);
+        setOutcome({ ok: true, text: `Clé enregistrée retirée pour ${name(view.id)}.${view.keyOnServer ? " La clé du serveur reste utilisée." : ""}` });
+        load();
+      },
+    });
   };
 
   return (
     <Dialog open={p.open} onOpenChange={p.onOpenChange}>
-      <DialogContent className="w-[min(560px,calc(100vw-32px))]!">
+      <DialogContent className="w-[min(560px,calc(100vw-32px))]!" onCloseAutoFocus={(event) => {
+        if (openCodex.current) { event.preventDefault(); openCodex.current = false; p.onOpenCodex(); }
+      }}>
         <DialogTitle>Ajouter une IA</DialogTitle>
         {!view ? (
           <>
@@ -98,7 +115,7 @@ export function AddAiDialog(p: Props): ReactElement {
                       <span className="block truncate text-meta text-ink-3">{CONNECTOR_PROVIDER[i.id] ?? ""}</span>
                     </span>
                     <span className={`shrink-0 text-meta ${s?.tone === "ok" ? "text-ink-1" : s?.tone === "bad" ? "text-danger" : "text-ink-3"}`}>{s?.label ?? "Pas encore vérifiée"}</span>
-                    <Button size="sm" variant="secondary" aria-label={`${rowAction(c)} ${name(i.id)}`} onClick={() => { setCurrent(i.id); setKey(""); setOutcome(null); setProblem(null); }}>{rowAction(c)}</Button>
+                    <Button size="sm" variant="secondary" aria-label={`${rowAction(c)} ${name(i.id)}`} onClick={() => { if (i.id === "codex") { openCodex.current = true; p.onOpenChange(false); return; } setCurrent(i.id); setKey(""); setOutcome(null); setProblem(null); }}>{rowAction(c)}</Button>
                   </li>
                 );
               })}
@@ -112,7 +129,7 @@ export function AddAiDialog(p: Props): ReactElement {
             </DialogDescription>
             {view.method === "login" && view.loginCommand && (
               <>
-                <p className="mt-3! mb-0! text-ui text-ink-2">Dans un terminal sur ce serveur, lancez :</p>
+                <p className="mt-3! mb-0! text-ui text-ink-2">La connexion de votre Mac ne connecte pas le serveur boby. Aucun pont local n’est disponible ici. Dans un terminal sur le serveur qui héberge boby, lancez :</p>
                 <Command text={view.loginCommand} />
               </>
             )}
@@ -143,7 +160,7 @@ export function AddAiDialog(p: Props): ReactElement {
             {outcome && <p role="status" aria-live="polite" data-ok={outcome.ok} className={`mt-3! mb-0! text-ui ${outcome.ok ? "text-ink-1" : "text-danger"}`}>{outcome.text}</p>}
             <DialogFooter>
               <Button variant="quiet" disabled={busy} onClick={() => { setCurrent(null); setKey(""); }}>Retour</Button>
-              {view.method === "key" && view.keyStored && <Button variant="danger" disabled={busy} onClick={() => void removeKey(view.id)}>Retirer la clé</Button>}
+              {view.method === "key" && view.keyStored && <Button variant="danger" disabled={busy} onClick={() => void removeKey(view)}>Retirer la clé</Button>}
               {view.method === "key" ? (
                 <Button variant="primary" loading={busy} disabled={key.trim() === ""} onClick={() => void saveKey(view.id)}>Enregistrer et tester</Button>
               ) : (
