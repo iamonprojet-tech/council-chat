@@ -36,6 +36,12 @@ export function drivenRuns(known: Known): Set<string> {
 /** Applique un événement ; renvoie les liens qu'il porte (souvent aucun). */
 export function reduceLinks(m: LinkMemory, e: ServerEvent, known: Known): { memory: LinkMemory; links: Link[] } {
   switch (e.type) {
+    case "message.done": {
+      const delivery = e.meta?.atelier_delivery as { agent?: unknown; files?: unknown } | undefined;
+      const key = `delivery:${e.messageId}`;
+      if (e.status !== "done" || !isStr(delivery?.agent) || !Number.isInteger(delivery?.files) || Number(delivery?.files) < 1 || Number(delivery?.files) > 10 || m.states[key]) return { memory: m, links: [] };
+      return { memory: { ...m, states: put(m.states, key, "done") }, links: Array.from({ length: Number(delivery.files) }, () => ({ from: delivery.agent as string, to: YOU, kind: "livraison" })) };
+    }
     case "round.start": {
       const links = Array.isArray(e.links) ? e.links.filter((l) => l && isStr(l.from) && isStr(l.to) && l.from !== l.to) : [];
       return { memory: m, links: links.map((l) => ({ from: l.from, to: l.to, kind: "debat" })) };

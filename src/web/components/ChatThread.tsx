@@ -369,6 +369,7 @@ function MessageBubbleComponent({
               {displayContent || ""}
             </ReactMarkdown>
           )}
+          {!isUser && <MessageFiles message={m} />}
           {m.status === "streaming" && <span className="msg__cursor">▍</span>}
           {m.status === "streaming" && !m.content && <span className="msg__waiting" role="status"> réfléchit…</span>}
         </div>

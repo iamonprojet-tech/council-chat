@@ -1,0 +1,129 @@
+import "./test_helpers/force_test_db.ts";
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import { writeFileSync } from "node:fs";
+import { join } from "node:path";
+import { getConnector, setKilled, isKilled } from "./connectors/registry.ts";
+import { createConversation, db, listMessages, setContextPath } from "./db.ts";
+import { runTurn } from "./orchestrator.ts";
+import Fastify from "fastify";
+import { registerConversationFileRoutes } from "./conversation_files.ts";
+import { getBreakerState } from "./health/circuit_breaker.ts";
+import type { AskRequest } from "./connectors/types.ts";
+
+test("la livraison est enregistrée avant message.done, sans outil hors atelier", async () => {
+  const connector = getConnector("mock")!;
+  const send = connector.sendMessage, fetch = connector.fetchReply;
+  Object.defineProperty(connector, "supportsAtelier", { value: true, configurable: true });
+  connector.sendMessage = async (req: AskRequest) => {
+    assert.ok(req.atelierPath);
+    assert.ok(!req.noTools);
+    writeFileSync(join(req.atelierPath!, "rapport.pdf"), "%PDF-1.7 rapport réel du test");
+    return { connectorId: "mock", internal: null };
+  };
+  connector.fetchReply = async function* () { yield { delta: "Voici le rapport." }; };
+  const conv = createConversation("atelier orchestré", "direct");
+  let delivered = false;
+  try {
+    await runTurn({ type: "send", conversationId: conv.id, mode: "direct", participantIds: ["mock"], text: "rapport PDF" }, (event) => {
+      if (event.type !== "message.done" || event.status !== "done") return;
+      const files = db.prepare("SELECT * FROM conversation_files WHERE message_id = ?").all(event.messageId);
+      assert.equal(files.length, 1);
+      assert.deepEqual(event.meta?.atelier_delivery, { agent: "mock", files: 1 });
+      delivered = true;
+    });
+    assert.equal(delivered, true);
+    assert.equal(listMessages(conv.id).at(-1)?.status, "done");
+  } finally {
+    connector.sendMessage = send; connector.fetchReply = fetch;
+    delete (connector as any).supportsAtelier;
+  }
+});
+
+
+test("une pièce jointe avec contexte projet reste confinée dans l'atelier", async () => {
+  const connector = getConnector("mock")!;
+  const send = connector.sendMessage, fetch = connector.fetchReply;
+  Object.defineProperty(connector, "supportsAtelier", { value: true, configurable: true });
+  const app = Fastify(); registerConversationFileRoutes(app); await app.ready();
+  const conv = createConversation("projet et pièce", "direct");
+  setContextPath(conv.id, process.cwd());
+  const uploaded = await app.inject({ method: "POST", url: `/api/conversations/${conv.id}/files`, headers: { "content-type": "application/octet-stream", "x-file-name": "note.txt" }, payload: "Document de test" });
+  let called = false;
+  connector.sendMessage = async (req) => {
+    called = true; assert.equal(req.contextPath, undefined); assert.ok(req.atelierPath);
+    return { connectorId: "mock", internal: null };
+  };
+  connector.fetchReply = async function* () { yield { delta: "Lu." }; };
+  try {
+    await runTurn({ type: "send", conversationId: conv.id, mode: "direct", participantIds: ["mock"], text: "Lis la pièce", fileIds: [uploaded.json().file.id] }, () => {});
+    assert.equal(called, true);
+  } finally { connector.sendMessage = send; connector.fetchReply = fetch; delete (connector as any).supportsAtelier; await app.close(); }
+});
+
+test("un fichier refusé ne dégrade pas la santé du fournisseur", async () => {
+  const connector = getConnector("mock")!;
+  const send = connector.sendMessage, fetch = connector.fetchReply;
+  Object.defineProperty(connector, "supportsAtelier", { value: true, configurable: true });
+  connector.sendMessage = async (req) => {
+    writeFileSync(join(req.atelierPath!, "faux.pdf"), "ceci n'est pas un PDF");
+    return { connectorId: "mock", internal: null };
+  };
+  connector.fetchReply = async function* () { yield { delta: "Réponse conservée." }; };
+  const conv = createConversation("livraison refusée", "direct");
+  try {
+    await runTurn({ type: "send", conversationId: conv.id, mode: "direct", participantIds: ["mock"], text: "rapport" }, () => {});
+    const message = listMessages(conv.id).at(-1)!;
+    assert.equal(message.status, "done"); assert.match(message.content, /Réponse conservée/);
+    assert.match(message.content, /Livraison refusée/);
+    assert.equal(getBreakerState("mock").consecutiveFailures, 0);
+    assert.equal(db.prepare("SELECT COUNT(*) AS n FROM conversation_files WHERE message_id = ?").get(message.id)?.n, 0);
+  } finally { connector.sendMessage = send; connector.fetchReply = fetch; delete (connector as any).supportsAtelier; }
+});
+
+
+test("le juge Codex reste dans l'atelier après lecture d'une pièce jointe", async () => {
+  const connector = getConnector("codex")!;
+  const killed = isKilled("codex"); setKilled("codex", false);
+  const send = connector.sendMessage, fetch = connector.fetchReply, health = connector.healthCheck;
+  const app = Fastify(); registerConversationFileRoutes(app); await app.ready();
+  const conv = createConversation("juge et pièce", "debate");
+  setContextPath(conv.id, process.cwd());
+  const uploaded = await app.inject({ method: "POST", url: `/api/conversations/${conv.id}/files`, headers: { "content-type": "application/octet-stream", "x-file-name": "note.txt" }, payload: "Document de test" });
+  const requests: AskRequest[] = [];
+  connector.healthCheck = async () => ({ ok: true, available: true, authenticated: true, detail: "fixture" });
+  connector.sendMessage = async (req) => {
+    requests.push(req);
+    return { connectorId: "codex", internal: null };
+  };
+  connector.fetchReply = async function* () { yield { delta: "Lu." }; };
+  try {
+    await runTurn({ type: "send", conversationId: conv.id, mode: "debate", participantIds: ["codex", "mock"], judgeId: "codex", text: "Lis la pièce", fileIds: [uploaded.json().file.id] }, () => {});
+    assert.equal(listMessages(conv.id).at(-1)?.role, "judge");
+    assert.equal(requests.length, 3);
+    for (const req of requests) {
+      assert.equal(req.contextPath, undefined);
+      assert.ok(req.atelierPath);
+      // Pièce jointe : noTools reste posé, il interdit tout repli hors atelier.
+      assert.equal(req.noTools, true);
+    }
+  } finally { connector.sendMessage = send; connector.fetchReply = fetch; connector.healthCheck = health; setKilled("codex", killed); await app.close(); }
+});
+
+test("atelier impossible à ouvrir : la réponse arrive quand même, sans atelier", async () => {
+  const connector = getConnector("mock")!;
+  const send = connector.sendMessage, fetch = connector.fetchReply;
+  Object.defineProperty(connector, "supportsAtelier", { value: true, configurable: true });
+  connector.sendMessage = async (req: AskRequest) => { assert.equal(req.atelierPath, undefined); return { connectorId: "mock", internal: null }; };
+  connector.fetchReply = async function* () { yield { delta: "bonjour" }; };
+  process.env.BOBY_ATELIER_ROOT = process.cwd();
+  const conv = createConversation("atelier absent", "direct");
+  try {
+    await runTurn({ type: "send", conversationId: conv.id, mode: "direct", participantIds: ["mock"], text: "bonjour" }, () => {});
+    assert.equal(listMessages(conv.id).at(-1)?.status, "done");
+  } finally {
+    delete process.env.BOBY_ATELIER_ROOT;
+    connector.sendMessage = send; connector.fetchReply = fetch;
+    delete (connector as any).supportsAtelier;
+  }
+});

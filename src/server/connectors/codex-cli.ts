@@ -16,6 +16,8 @@ import { cliMissingDetail } from "./user_messages.ts";
 import { resolveModel } from "./model_catalog.ts";
 import { codexAuthEpoch, codexAuthFileStamp } from "./codex_auth_epoch.ts";
 
+import { ATELIER_FALLBACK_NOTE, ATELIER_UNAVAILABLE, atelierCodexArgs, atelierEnv, checkAtelierSandbox } from "./atelier_native.ts";
+
 const CLI = process.env.CODEX_CLI || "codex";
 // La config globale ~/.codex/config.toml est en reasoning "xhigh" (lent : ~10s
 // de réflexion avant de répondre). Pour le council on override l'effort PAR
@@ -34,12 +36,12 @@ export function codexConnectionConfig(): { model: string; effort: string } {
   return { model: CLI_MODEL, effort: REASONING };
 }
 
-export function buildCodexCliArgs(cwd: string, model = CLI_MODEL): string[] {
+export function buildCodexCliArgs(cwd: string, model = CLI_MODEL, atelier = false): string[] {
   return [
     "exec",
     "-c", `model=${model}`,
     "-c", `model_reasoning_effort=${REASONING}`,
-    "--sandbox", "read-only",
+    ...(atelier ? atelierCodexArgs(cwd) : ["--sandbox", "read-only"]),
     "--skip-git-repo-check",
     "-C", cwd,
     "--color", "never",
@@ -78,25 +80,35 @@ function singleReplyChunkStream(
 async function runCodexReply(handle: ReplyHandle): Promise<ReplyChunk> {
   const authEpoch = codexAuthEpoch();
   const authStamp = codexAuthFileStamp();
-  const { prompt, contextPath, signal, model } = handle.internal as {
+  const { prompt, contextPath, signal, model, noTools } = handle.internal as {
     prompt: string;
+    noTools?: boolean;
     model?: string;
     contextPath?: string;
+    atelierPath?: string;
     signal?: AbortSignal;
   };
   // Avec contexte projet → -C contextPath (read-only sandbox déjà actif).
   // Sans contexte → tmpdir (chat participant pur, ne touche pas à un projet).
-  const cwd = contextPath ?? tmpdir();
+  let atelierPath = (handle.internal as { atelierPath?: string }).atelierPath;
+  let note = "";
+  if (atelierPath) try { await checkAtelierSandbox(CLI, "codex", atelierPath, signal); } catch {
+    // Pièce jointe non fiable : jamais hors atelier (Codex n'a pas de mode sans outils).
+    if (noTools) throw new Error(ATELIER_UNAVAILABLE);
+    atelierPath = undefined; note = ATELIER_FALLBACK_NOTE;
+  }
+  const cwd = atelierPath ?? contextPath ?? tmpdir();
   const r = await runCli(
     CLI,
-    buildCodexCliArgs(cwd, model),
+    buildCodexCliArgs(cwd, model, !!atelierPath),
     // Brief 1 v0.89.4 — bump 30→60s : codex exec --json peut bloquer
     // 25-45s sur prompts riches. PR-V099 — bump 60→120s cohérence CLI.
     {
       input: prompt,
       cwd,
-      timeoutMs: 120_000,
-      env: safeEnv(ENV_PROFILES.codex),
+      timeoutMs: atelierPath ? 300_000 : 120_000,
+      killDescendantsOnExit: !!atelierPath,
+      env: atelierPath ? atelierEnv(atelierPath) : safeEnv(ENV_PROFILES.codex),
       signal,
     },
   );
@@ -109,7 +121,7 @@ async function runCodexReply(handle: ReplyHandle): Promise<ReplyChunk> {
   if (!answer.trim()) {
     throw new Error("Codex n'a renvoyé aucune réponse exploitable.");
   }
-  return { delta: answer, thinking: reasoning || undefined };
+  return { delta: note + answer, thinking: reasoning || undefined };
 }
 
 export class CodexCliConnector implements Connector {
@@ -117,6 +129,7 @@ export class CodexCliConnector implements Connector {
   readonly displayName = "Codex";
   readonly tier = 1 as const;
   readonly kind = "cli";
+  readonly supportsAtelier = true;
 
   requiresManualLogin(): boolean {
     return false;
@@ -129,6 +142,7 @@ export class CodexCliConnector implements Connector {
   }
 
   async sendMessage(req: AskRequest): Promise<ReplyHandle> {
+    if (req.noTools && !req.atelierPath) throw new Error("Codex ne peut pas fonctionner sans outils hors atelier");
     const model = resolveModel(this.id, req.model, CLI_MODEL);
     return {
       connectorId: this.id,
@@ -139,6 +153,8 @@ export class CodexCliConnector implements Connector {
           model: `${model} reasoning ${REASONING} (Codex CLI)`,
         }),
         contextPath: req.contextPath,
+        atelierPath: req.atelierPath,
+        noTools: req.noTools,
         signal: req.signal,
       },
     };

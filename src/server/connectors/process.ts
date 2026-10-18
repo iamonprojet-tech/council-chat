@@ -31,6 +31,8 @@ export interface RunOptions {
   signal?: AbortSignal;
   timeoutMs?: number;
   env?: NodeJS.ProcessEnv;
+  /** Un tour atelier ne laisse aucun enfant continuer à écrire après sa collecte. */
+  killDescendantsOnExit?: boolean;
 }
 
 // Environnement de base partagé par tous les spawns : juste de quoi
@@ -147,6 +149,7 @@ export function runCli(
       else reject(err);
     });
     child.on("close", (code) => {
+      if (opts.killDescendantsOnExit) killTree(child.pid);
       if (timer) clearTimeout(timer);
       opts.signal?.removeEventListener("abort", abortTree);
       if (timedOut) reject(new CliTimeoutError(cmd, opts.timeoutMs ?? 0));
@@ -229,6 +232,7 @@ export async function* runCliStream(
       throw new Error(`${cmd} a échoué (code ${code}) : ${stderr.slice(0, 300)}`);
     }
   } finally {
+    if (opts.killDescendantsOnExit) killTree(child.pid);
     if (timer) clearTimeout(timer);
     if (signal) signal.removeEventListener("abort", abortTree);
   }

@@ -36,6 +36,8 @@ export interface AskRequest {
    * de mélanger code privé et web).
    */
   contextPath?: string;
+  /** Atelier préparé par le serveur, jamais un chemin fourni par le navigateur. */
+  atelierPath?: string;
   /**
    * Plan v3 2.5 — tour portant une pièce jointe (donnée non fiable) : les
    * connecteurs capables n'ouvrent aucun outil.
@@ -129,6 +131,8 @@ export class CooldownError extends Error {
 }
 
 export interface Connector {
+  /** Exécution native confinée dans l’atelier fourni par le serveur. */
+  readonly supportsAtelier?: boolean;
   readonly id: string;
   readonly displayName: string;
   readonly tier: Tier;

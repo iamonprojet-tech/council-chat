@@ -1,6 +1,8 @@
 import { createContext, useContext, useEffect, useState, type ReactNode } from "react";
 import type { Message } from "../lib/types.ts";
 
+import { fileTypeLabel } from "../lib/file_type_label.ts";
+
 interface AttachedFile { id: string; name: string; type: string; message_id: string }
 const Files = createContext<{ conversationId: string; files: AttachedFile[] }>({ conversationId: "", files: [] });
 
@@ -8,7 +10,7 @@ const Files = createContext<{ conversationId: string; files: AttachedFile[] }>({
 export function MessageFilesProvider({ messages, children }: { messages: Message[]; children: ReactNode }): React.ReactElement {
   const last = messages[messages.length - 1];
   const conversationId = last?.conversation_id ?? "";
-  const refresh = `${messages.length}:${last?.status}`;
+  const refresh = `${messages.length}:${messages.filter((m) => m.status === "done").length}:${last?.status}`;
   const [loaded, setLoaded] = useState({ conversationId: "", files: [] as AttachedFile[] });
   useEffect(() => {
     let current = true;
@@ -34,7 +36,7 @@ export function MessageFiles({ message }: { message: Message }): React.ReactElem
   if (attached.length === 0) return null;
   return <ul aria-label="Documents de ce message" style={{ listStyle: "none", padding: 0, display: "flex", flexWrap: "wrap", gap: 6 }}>
     {attached.map((f) => <li key={f.id}><a className="v2-chip" href={`/api/conversations/${encodeURIComponent(conversationId)}/files/${encodeURIComponent(f.id)}`} download>
-      {f.name} · {f.type}
+      {f.name} · {fileTypeLabel(f.type)}
     </a></li>)}
   </ul>;
 }

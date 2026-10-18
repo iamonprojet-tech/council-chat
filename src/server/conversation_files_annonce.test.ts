@@ -280,13 +280,13 @@ for (const filtered of [false, true]) test(`débat refusé : libère la pièce j
   const prompts: string[] = [];
   t.mock.method(mock, "sendMessage", async (req: AskRequest) => { prompts.push(req.prompt); return { connectorId: mock.id, internal: req }; });
   t.mock.method(mock, "fetchReply", async function* () { yield { delta: "document reçu" }; });
-  const unsafe = getConnector("codex")!;
+  const unsafe = getConnector("gemini")!;
   t.mock.method(unsafe, "healthCheck", async () => ({ ok: true, available: true, authenticated: true, detail: "fixture locale" }));
   t.mock.method(unsafe, "sendMessage", async () => { assert.fail("aucun appel à l’IA retirée du tour"); });
   const conv = createConversation("débat refusé avec document", "debate");
   const fileId = (await upload(conv.id, "devis.txt", Buffer.from("Montant du devis : 731 euros"))).json().file.id as string;
   const events: Array<{ type: string; message?: unknown }> = [];
-  await runTurn({ type: "send", conversationId: conv.id, mode: "debate", text: "compare", participantIds: filtered ? ["mock", "codex"] : ["mock"], fileIds: [fileId] }, e => events.push(e));
+  await runTurn({ type: "send", conversationId: conv.id, mode: "debate", text: "compare", participantIds: filtered ? ["mock", "gemini"] : ["mock"], fileIds: [fileId] }, e => events.push(e));
   assert.equal(prompts.length, 0, "aucun appel avant le repli explicite");
   if (filtered) assert.ok(events.some(e => e.type === "error" && String(e.message).includes("retiré(s) de ce tour")));
   assert.ok(events.some(e => e.type === "error" && String(e.message).includes("au moins deux IA")));

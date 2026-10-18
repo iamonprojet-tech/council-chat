@@ -5929,3 +5929,11 @@ Le faux exécutable du test des quatre connecteurs expose désormais l’aide de
 ### 2026-10-17 — Défilement pendant la saisie
 
 Le fil v2 observe aussi la taille de sa fenêtre : lorsque le composer grandit, le suivi du bas reste actif sans ramener une lecture plus haut vers la fin. Régression navigateur dédiée sur historique court et virtualisé, à 1440 et 390 pixels, avec réponse simulée en streaming. PR séparée, sans fusion ni déploiement ; résultats et réserves conservés dans le dossier d’audit externe demandé.
+
+### 17 octobre 2026 — atelier de discussion (abonnements)
+
+Décision Bibi : Claude Code et Codex travaillent dans un dossier dédié sous BOBY_DATA_ROOT, hors dépôt, avec leur sandbox natif, sans réseau des commandes. Les pièces jointes y sont copiées ; les fichiers nouveaux ou modifiés utilisent la table, les limites et le téléchargement existants. Le Bureau signale uniquement les livraisons enregistrées. Les preuves locales et les prérequis Linux sont conservés hors dépôt dans audit-codex-20261016/atelier/RESUME.md. Le volet API reste distinct de l'exécution des abonnements. Aucun déploiement ni fusion.
+
+### 18 octobre 2026 — corrections de la PR atelier 352, fusion bloquée
+
+L'admission sans outils est séparée de la capacité atelier : Codex est refusé pour la génération d'ordre de travail dérivée d'une pièce jointe, et le juge de débat ouvre son atelier. Les copies à nom multioctet utilisent un nom physique borné en octets tout en conservant le nom livré. Les fichiers du fil affichent PDF, Word, Excel, CSV, Image ou Texte. Les fixtures WebSocket retrouvent leurs tests d'arrêt sans prétendre implémenter un sandbox natif. Le test ajouté pour les enfants détachés échoue encore dans les deux modes CLI : l'arrêt du groupe ne garantit pas l'arrêt de tous les descendants. Ce P1 reste non résolu et bloque la fusion ; preuves hors dépôt dans le rapport atelier.

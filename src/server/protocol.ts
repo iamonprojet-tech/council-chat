@@ -158,7 +158,7 @@ export type ServerEvent =
   | { type: "to_validate.changed" };
 
 /** Spec 008 — qui a lancé le CLI (policy lecture seule pour council/chat/reviewer). */
-export type CliRunKind = "executor" | "job" | "reviewer" | "council" | "chat" | "agentic";
+export type CliRunKind = "executor" | "job" | "reviewer" | "council" | "chat" | "agentic" | "atelier";
 
 /** Spec 008 — états exposés au cockpit (`registered` n'est jamais émis). */
 export type CliRunState =

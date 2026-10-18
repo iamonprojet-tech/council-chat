@@ -36,6 +36,8 @@ for (const key of ["boby_context.enabled", "boby.memory.v2.enabled", "answer.sea
 db.setSetting("agentic.loop.enabled", "true");
 for (const c of registry.listConnectors()) registry.setKilled(c.id, c.id !== "claude");
 const connector = registry.getConnector("claude")!;
+// Ce CLI factice teste le transport et les arrêts, sans implémenter de bac à sable natif.
+Object.defineProperty(connector, "supportsAtelier", { value: false });
 mock.method(connector, "healthCheck", async () => ({ ok: true, available: true, authenticated: true, detail: "fixture locale" }));
 const { app } = await buildApp({ port: 0, labIsolated: true });
 await app.listen({ host: "127.0.0.1", port: 0 });
