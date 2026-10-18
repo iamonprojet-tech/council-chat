@@ -1,9 +1,9 @@
 #!/bin/bash
+# shellcheck disable=SC2015 # ok() ne peut pas échouer : « A && ok || ko » est sûr ici.
 # Prépare un serveur Ubuntu 24.04 pour l'atelier des discussions (Claude et Codex produisent des fichiers).
 # Idempotent, sans redémarrage de boby. À lancer en ubuntu depuis le dépôt : bash deploy/atelier/provision.sh
 # Chaque réglage ci-dessous a cassé la prod le 18 oct. 2026 : ne pas en retirer sans relire RUNTIME_OVERRIDES.md.
 set -u
-# shellcheck disable=SC2015 # ok() ne peut pas échouer : « A && ok || ko » est sûr ici.
 cd "$(dirname "$0")/../.." || exit 1
 ok() { echo "OK   $*"; }; ko() { echo "KO   $*"; FAIL=1; }; FAIL=0
 
