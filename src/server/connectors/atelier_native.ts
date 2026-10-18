@@ -1,5 +1,6 @@
 import { mkdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
+import { log } from "../logger.ts";
 import { runCli, safeEnv } from "./process.ts";
 
 const TOOLS = "Read,Write,Edit,Bash,Glob,Grep,WebSearch,WebFetch";
@@ -85,11 +86,15 @@ async function checkNativeSandbox(cli: string, agent: "claude" | "codex", path: 
     const options: string[] = [];
     for (let i = 0; i < config.length; i++) if (config[i] === "-c" && config[i + 1].startsWith("permissions.")) options.push(config[i], config[++i]);
     const result = await runCli(cli, ["sandbox", "-C", path, "-P", "atelier", ...options, "--", "/usr/bin/true"], { env: atelierEnv(path), timeoutMs: 8000, signal });
-    if (result.code !== 0) throw new Error(ATELIER_UNAVAILABLE);
+    if (result.code !== 0) throw new Error(`codex sandbox ${result.code} : ${result.stderr.slice(-500)}`);
   }
 }
 
 export async function checkAtelierSandbox(cli: string, agent: "claude" | "codex", path: string, signal?: AbortSignal): Promise<void> {
   try { await checkNativeSandbox(cli, agent, path, signal); }
-  catch { throw new Error(ATELIER_UNAVAILABLE); }
+  catch (err) {
+    // Le repli est silencieux pour l'utilisateur : la cause exacte doit rester dans le journal.
+    log("error", { scope: "atelier.sandbox", agent, error: err instanceof Error ? err.message : String(err) });
+    throw new Error(ATELIER_UNAVAILABLE);
+  }
 }
