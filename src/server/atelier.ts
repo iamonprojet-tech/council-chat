@@ -61,9 +61,10 @@ export async function openAtelier(conversationId: string) {
     unlock();
   };
   try {
-    const root = realpathSync(dataRoot());
+    // BOBY_ATELIER_ROOT sort l'atelier du dépôt sans déplacer la base (prod : <dépôt>/data).
+    const root = realpathSync(process.env.BOBY_ATELIER_ROOT || dataRoot());
     // Le défaut historique <dépôt>/data n'est pas un emplacement d'exécution.
-    if (root === resolve(process.cwd()) || root.startsWith(resolve(process.cwd()) + sep)) throw new Error("Atelier indisponible sur ce serveur : BOBY_DATA_ROOT doit être hors du dépôt");
+    if (root === resolve(process.cwd()) || root.startsWith(resolve(process.cwd()) + sep)) throw new Error("Atelier indisponible sur ce serveur : BOBY_ATELIER_ROOT doit être hors du dépôt");
     const path = directory(join(directory(join(root, "ateliers")), conversationId));
     // Les livraisons sont conservées en base ; aucun résidu refusé ne bloque le tour suivant.
     for (const name of readdirSync(path)) rmSync(join(path, name), { recursive: true, force: true });

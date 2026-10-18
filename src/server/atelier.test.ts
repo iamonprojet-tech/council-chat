@@ -1,8 +1,9 @@
 import "./test_helpers/force_test_db.ts";
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { readFileSync, writeFileSync, symlinkSync } from "node:fs";
-import { join } from "node:path";
+import { mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync, symlinkSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join, sep } from "node:path";
 import Fastify from "fastify";
 import { createConversation, insertMessage, db } from "./db.ts";
 import { registerConversationFileRoutes } from "./conversation_files.ts";
@@ -96,4 +97,16 @@ test("atelier : nom multioctet accepté, copie bornée et nom livré conservé",
     const delivered = await atelier.collect(reply(conv.id).id);
     assert.equal(delivered[0].name, name);
   } finally { atelier.release(); }
+});
+
+test("atelier : BOBY_ATELIER_ROOT place l'atelier hors du dépôt, refusé dans le dépôt", async () => {
+  const conv = createConversation("atelier racine", "direct");
+  const root = realpathSync(mkdtempSync(join(tmpdir(), "boby-atelier-root-")));
+  try {
+    process.env.BOBY_ATELIER_ROOT = root;
+    const atelier = await openAtelier(conv.id);
+    try { assert.ok(atelier.path.startsWith(join(root, "ateliers") + sep)); } finally { atelier.release(); }
+    process.env.BOBY_ATELIER_ROOT = process.cwd();
+    await assert.rejects(openAtelier(conv.id), /hors du dépôt/);
+  } finally { delete process.env.BOBY_ATELIER_ROOT; rmSync(root, { recursive: true, force: true }); }
 });
