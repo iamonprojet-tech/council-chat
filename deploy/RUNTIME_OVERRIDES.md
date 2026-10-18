@@ -130,3 +130,11 @@ choisi et hors mission en vol.
 
 Détail, preuves, sonde systemd isolée et retour arrière :
 `boby-finalisation-20260904/07-etapeG-prod/FICHE-DECISION-reset-docker.md`.
+
+## Atelier des discussions (18 oct. 2026)
+
+Tout ce que l'atelier exige de l'hôte s'installe par `bash deploy/atelier/provision.sh`. Le script est idempotent et se vérifie lui-même dans les conditions du service. Chaque point a cassé la prod :
+- `boby.service.d/atelier.conf` : racine courte `/var/lib/boby/at` (sockets Claude ≤ 108 caractères) et `ProtectKernelTunables=no` (bwrap monte son /proc). Ce fichier doit être trié après `99-hardening.conf`, qui remet `ProtectKernelTunables=true`.
+- `apparmor/boby-bac-a-sable` : imbrication d'espace de noms pour `/usr/bin/bwrap` et le bwrap de Codex. Le profil Ubuntu `bwrap-userns-restrict` est désactivé.
+- Paquets : `bubblewrap socat python3-reportlab python3-pypdf python3-docx python3-openpyxl python3-fitz`. Le bac à sable coupe le réseau : rien ne s'installe après coup.
+- Doppler `CODEX_CLI=/usr/bin/codex`. La copie `~/.local` est invisible dans le bac à sable, et Doppler l'emporte sur `.env`.
