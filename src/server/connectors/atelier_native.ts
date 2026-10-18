@@ -11,7 +11,11 @@ export const ATELIER_FALLBACK_NOTE = `⚠️ ${ATELIER_UNAVAILABLE} : réponse s
 export function linuxSocketPathFits(path: string): boolean {
   return Buffer.byteLength(join(path, "tmp", "claude-socks-0123456789abcdef.sock")) <= 107;
 }
-export const LINUX_SANDBOX_PROBES = [["bwrap", "--version"], ["socat", "-V"]] as const;
+// Vrai lancement de bwrap avec /proc : sous systemd, ProtectKernelTunables=yes l'empêche (--version passe quand même).
+export const LINUX_SANDBOX_PROBES = [
+  ["bwrap", "--unshare-pid", "--die-with-parent", "--ro-bind", "/", "/", "--dev", "/dev", "--proc", "/proc", "--", "/usr/bin/true"],
+  ["socat", "-V"],
+] as const;
 
 /** Aucun préfixe fournisseur, proxy, hook utilisateur ou secret du serveur. */
 export function atelierEnv(path: string): NodeJS.ProcessEnv {
@@ -67,8 +71,8 @@ async function checkNativeSandbox(cli: string, agent: "claude" | "codex", path: 
     if (result.code !== 0) throw new Error(ATELIER_UNAVAILABLE);
   } else if (agent === "claude") {
     if (!linuxSocketPathFits(path)) throw new Error(`${ATELIER_UNAVAILABLE} : chemin de l'atelier trop long`);
-    for (const [command, flag] of LINUX_SANDBOX_PROBES) {
-      const result = await runCli(command, [flag], { env: atelierEnv(path), timeoutMs: 5000, signal });
+    for (const [command, ...args] of LINUX_SANDBOX_PROBES) {
+      const result = await runCli(command, args, { env: atelierEnv(path), timeoutMs: 5000, signal });
       if (result.code !== 0) throw new Error(ATELIER_UNAVAILABLE);
     }
   }

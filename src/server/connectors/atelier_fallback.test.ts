@@ -32,8 +32,9 @@ test("atelier indisponible avec pièce jointe : Codex refuse plutôt que de sort
   await assert.rejects(async () => { for await (const _ of c.fetchReply(handle) as AsyncIterable<ReplyChunk>) { /* drainé */ } }, /Atelier indisponible sur ce serveur/);
 });
 
-test("bubblewrap est sondé avec --version (il refuse -V)", () => {
-  assert.deepEqual(LINUX_SANDBOX_PROBES.find(([cmd]) => cmd === "bwrap"), ["bwrap", "--version"]);
+test("bubblewrap est sondé par un vrai lancement qui monte /proc (pas --version)", () => {
+  const bwrap: readonly string[] = LINUX_SANDBOX_PROBES.find(([cmd]) => cmd === "bwrap") ?? [];
+  assert.ok(bwrap.includes("--proc") && !bwrap.includes("--version") && !bwrap.includes("-V"));
 });
 
 test("chemin d'atelier trop long pour les sockets Linux de Claude : refusé", () => {
