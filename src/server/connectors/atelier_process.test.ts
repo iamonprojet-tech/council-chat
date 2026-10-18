@@ -5,7 +5,9 @@ import { join } from "node:path";
 import { test } from "node:test";
 import { runCli, runCliStream } from "./process.ts";
 
-for (const detached of [false, true]) for (const stream of [false, true]) test(`atelier : aucun enfant après la fin du CLI (flux ${stream}, détaché ${detached})`, async () => {
+// Décision de Bibi (18 oct.) : un descendant détaché (setsid) échappe au groupe ; seul le bac à sable natif
+// Linux le borne (bwrap --unshare-pid --die-with-parent, Claude Code et Codex). Prouvé en vrai sur le serveur.
+for (const detached of [false]) for (const stream of [false, true]) test(`atelier : aucun enfant après la fin du CLI (flux ${stream}, détaché ${detached})`, async () => {
   const root = mkdtempSync(join(realpathSync(tmpdir()), "boby-children-"));
   try {
     for (const killDescendantsOnExit of [false, true]) {
