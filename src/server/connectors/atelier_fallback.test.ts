@@ -26,6 +26,12 @@ test("atelier indisponible : Codex répond quand même, avec l'avertissement", a
   assert.match(text, /bonjour$/);
 });
 
+test("atelier indisponible avec pièce jointe : Codex refuse plutôt que de sortir de l'atelier", async () => {
+  const c = new CodexCliConnector();
+  const handle = await c.sendMessage({ prompt: "lis la pièce", history: [], atelierPath, noTools: true } as AskRequest);
+  await assert.rejects(async () => { for await (const _ of c.fetchReply(handle) as AsyncIterable<ReplyChunk>) { /* drainé */ } }, /Atelier indisponible sur ce serveur/);
+});
+
 test("bubblewrap est sondé avec --version (il refuse -V)", () => {
   assert.deepEqual(LINUX_SANDBOX_PROBES.find(([cmd]) => cmd === "bwrap"), ["bwrap", "--version"]);
 });

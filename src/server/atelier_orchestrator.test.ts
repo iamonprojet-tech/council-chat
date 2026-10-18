@@ -17,7 +17,7 @@ test("la livraison est enregistrée avant message.done, sans outil hors atelier"
   Object.defineProperty(connector, "supportsAtelier", { value: true, configurable: true });
   connector.sendMessage = async (req: AskRequest) => {
     assert.ok(req.atelierPath);
-    assert.equal(req.noTools, false);
+    assert.ok(!req.noTools);
     writeFileSync(join(req.atelierPath!, "rapport.pdf"), "%PDF-1.7 rapport réel du test");
     return { connectorId: "mock", internal: null };
   };
@@ -104,7 +104,26 @@ test("le juge Codex reste dans l'atelier après lecture d'une pièce jointe", as
     for (const req of requests) {
       assert.equal(req.contextPath, undefined);
       assert.ok(req.atelierPath);
-      assert.equal(req.noTools, false);
+      // Pièce jointe : noTools reste posé, il interdit tout repli hors atelier.
+      assert.equal(req.noTools, true);
     }
   } finally { connector.sendMessage = send; connector.fetchReply = fetch; connector.healthCheck = health; setKilled("codex", killed); await app.close(); }
+});
+
+test("atelier impossible à ouvrir : la réponse arrive quand même, sans atelier", async () => {
+  const connector = getConnector("mock")!;
+  const send = connector.sendMessage, fetch = connector.fetchReply;
+  Object.defineProperty(connector, "supportsAtelier", { value: true, configurable: true });
+  connector.sendMessage = async (req: AskRequest) => { assert.equal(req.atelierPath, undefined); return { connectorId: "mock", internal: null }; };
+  connector.fetchReply = async function* () { yield { delta: "bonjour" }; };
+  process.env.BOBY_ATELIER_ROOT = process.cwd();
+  const conv = createConversation("atelier absent", "direct");
+  try {
+    await runTurn({ type: "send", conversationId: conv.id, mode: "direct", participantIds: ["mock"], text: "bonjour" }, () => {});
+    assert.equal(listMessages(conv.id).at(-1)?.status, "done");
+  } finally {
+    delete process.env.BOBY_ATELIER_ROOT;
+    connector.sendMessage = send; connector.fetchReply = fetch;
+    delete (connector as any).supportsAtelier;
+  }
 });
