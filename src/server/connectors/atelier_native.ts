@@ -7,6 +7,10 @@ export const ATELIER_UNAVAILABLE = "Atelier indisponible sur ce serveur";
 /** Sans bac à sable, la réponse continue sans outils : un serveur mal préparé ne coupe pas les discussions. */
 export const ATELIER_FALLBACK_NOTE = `⚠️ ${ATELIER_UNAVAILABLE} : réponse sans création de fichiers.\n\n`;
 /** bubblewrap refuse `-V` (seul `--version` existe) ; socat accepte `-V`. */
+/** Le pont réseau de Claude sous Linux crée `<TMPDIR>/claude-socks-<16 hex>.sock` : 107 octets au plus (sun_path). */
+export function linuxSocketPathFits(path: string): boolean {
+  return Buffer.byteLength(join(path, "tmp", "claude-socks-0123456789abcdef.sock")) <= 107;
+}
 export const LINUX_SANDBOX_PROBES = [["bwrap", "--version"], ["socat", "-V"]] as const;
 
 /** Aucun préfixe fournisseur, proxy, hook utilisateur ou secret du serveur. */
@@ -62,6 +66,7 @@ async function checkNativeSandbox(cli: string, agent: "claude" | "codex", path: 
     const result = await runCli("/usr/bin/sandbox-exec", ["-p", "(version 1)(deny default)(allow process-exec)(allow process-fork)(allow file-read*)(allow sysctl-read)(allow mach-lookup)", "/usr/bin/true"], { env: atelierEnv(path), timeoutMs: 5000, signal });
     if (result.code !== 0) throw new Error(ATELIER_UNAVAILABLE);
   } else if (agent === "claude") {
+    if (!linuxSocketPathFits(path)) throw new Error(`${ATELIER_UNAVAILABLE} : chemin de l'atelier trop long`);
     for (const [command, flag] of LINUX_SANDBOX_PROBES) {
       const result = await runCli(command, [flag], { env: atelierEnv(path), timeoutMs: 5000, signal });
       if (result.code !== 0) throw new Error(ATELIER_UNAVAILABLE);

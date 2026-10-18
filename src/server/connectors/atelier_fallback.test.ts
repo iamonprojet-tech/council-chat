@@ -14,7 +14,7 @@ const fakeCli = join(root, "codex");
 writeFileSync(fakeCli, `#!/bin/sh\nif [ "$1" = --version ]; then echo "codex-cli 0.1.0"; exit 0; fi\ncat >/dev/null\necho '${JSON.stringify({ type: "item.completed", item: { type: "agent_message", text: "bonjour" } })}'\n`, { mode: 0o700 });
 process.env.CODEX_CLI = fakeCli;
 const { CodexCliConnector } = await import("./codex-cli.ts");
-const { LINUX_SANDBOX_PROBES } = await import("./atelier_native.ts");
+const { LINUX_SANDBOX_PROBES, linuxSocketPathFits } = await import("./atelier_native.ts");
 after(() => rmSync(root, { recursive: true, force: true }));
 
 test("atelier indisponible : Codex répond quand même, avec l'avertissement", async () => {
@@ -34,4 +34,10 @@ test("atelier indisponible avec pièce jointe : Codex refuse plutôt que de sort
 
 test("bubblewrap est sondé avec --version (il refuse -V)", () => {
   assert.deepEqual(LINUX_SANDBOX_PROBES.find(([cmd]) => cmd === "bwrap"), ["bwrap", "--version"]);
+});
+
+test("chemin d'atelier trop long pour les sockets Linux de Claude : refusé", () => {
+  const id = "420bc352-7bb9-4fd0-bbb5-f6a86478953a";
+  assert.equal(linuxSocketPathFits(`/var/lib/boby/atelier-root/ateliers/${id}`), false); // 111 octets, cas réel en prod
+  assert.equal(linuxSocketPathFits(`/var/lib/boby/at/ateliers/${id}`), true);
 });
