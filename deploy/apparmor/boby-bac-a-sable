@@ -1,0 +1,12 @@
+# Bacs à sable de l'atelier : Claude (/usr/bin/bwrap) et Codex (bwrap embarqué, installation npm globale)
+# doivent imbriquer un espace de noms utilisateur, refusé par AppArmor sous Ubuntu 24.04.
+# Ciblé sur ces deux binaires : apparmor_restrict_unprivileged_userns reste à 1 pour le reste.
+# Installé par deploy/atelier/provision.sh (décision de Bibi, 18 oct. 2026).
+abi <abi/4.0>,
+include <tunables/global>
+profile boby-bwrap /usr/bin/bwrap flags=(unconfined) {
+  userns,
+}
+profile boby-codex-bwrap /usr/lib/node_modules/@openai/codex/node_modules/@openai/codex-linux-x64/vendor/x86_64-unknown-linux-musl/codex-resources/bwrap flags=(unconfined) {
+  userns,
+}
