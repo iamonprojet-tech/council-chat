@@ -44,6 +44,12 @@ run /bin/sh -c "mkdir -p $d/tmp" && run -E HOME="$d" -E TMPDIR="$d/tmp" /usr/bin
   && run /bin/test -f "$d/sonde.txt" && ok "bac à sable Codex" || ko "bac à sable Codex"
 run /bin/rm -rf "$d"
 
-v() { "$1" --version 2>/dev/null | grep -oE '[0-9]+\.[0-9]+\.[0-9]+' | head -1; }
-echo "claude $(v ~/.local/bin/claude) (minimum 2.1.302) · codex $(v /usr/bin/codex) (minimum 0.163.0)"
+# Mêmes minimums que checkNativeSandbox() (src/server/connectors/atelier_native.ts).
+version_min() {
+  local v; v=$("$1" --version 2>/dev/null | grep -oE '[0-9]+\.[0-9]+\.[0-9]+' | head -1)
+  [ -n "$v" ] && [ "$(printf '%s\n%s\n' "$2" "$v" | sort -V | head -1)" = "$2" ] \
+    && ok "$1 $v (minimum $2)" || ko "$1 « ${v:-absent} » (minimum $2)"
+}
+version_min ~/.local/bin/claude 2.1.302
+version_min /usr/bin/codex 0.163.0
 [ "$FAIL" = 0 ] && echo "PRÊT (redémarrer boby si le réglage systemd vient de changer)" || { echo "À REVOIR"; exit 1; }
