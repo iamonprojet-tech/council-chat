@@ -17,7 +17,7 @@ import { cliMissingDetail } from "./user_messages.ts";
 import { resolveModel } from "./model_catalog.ts";
 import { observeClaudeRateLimit } from "../usage/quotas.ts";
 
-import { atelierClaudeArgs, atelierEnv, checkAtelierSandbox } from "./atelier_native.ts";
+import { ATELIER_FALLBACK_NOTE, atelierClaudeArgs, atelierEnv, checkAtelierSandbox } from "./atelier_native.ts";
 
 const CLI = process.env.CLAUDE_CLI || "claude";
 // Modèle épinglé : sans `--model`, le CLI claude prenait son défaut (Sonnet) →
@@ -108,9 +108,13 @@ export class ClaudeCliConnector implements Connector {
     // pas une garantie dure quand des MCP utilisateur sont chargés.
     // Spec 008 — pont hooks (kind chat = lecture seule) ; null tant que cli_hooks.enabled est OFF.
     // Plan v3 2.5 — tour avec pièce jointe : ni pont de hooks ni `--settings`, le prompt ne quitte pas `conversation_files`.
-    const atelierPath = (handle.internal as { atelierPath?: string }).atelierPath;
-    if (atelierPath) await checkAtelierSandbox(CLI, "claude", atelierPath, (handle.internal as { signal?: AbortSignal }).signal);
-    const noTools = !atelierPath && (handle.internal as { noTools?: boolean }).noTools === true;
+    let atelierPath = (handle.internal as { atelierPath?: string }).atelierPath;
+    let fellBack = false;
+    if (atelierPath) {
+      try { await checkAtelierSandbox(CLI, "claude", atelierPath, (handle.internal as { signal?: AbortSignal }).signal); }
+      catch { atelierPath = undefined; fellBack = true; yield { delta: ATELIER_FALLBACK_NOTE }; }
+    }
+    const noTools = fellBack || (!atelierPath && (handle.internal as { noTools?: boolean }).noTools === true);
     const hooks = noTools ? null : registerCliRun({ runId: `chat-${randomUUID()}`, kind: atelierPath ? "atelier" : "chat", agent: "claude" });
     const args = buildClaudeCliArgs(atelierPath ? undefined : (handle.internal as { contextPath?: string }).contextPath, atelierPath ? undefined : hooks?.host.settingsPath, (handle.internal as { model?: string }).model);
     // Aucun outil intégré ni MCP, session non écrite sur disque, hooks et réglages perso ignorés (CLI 2.1.299).

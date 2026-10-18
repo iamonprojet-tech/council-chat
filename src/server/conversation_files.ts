@@ -167,7 +167,7 @@ function quotaLeft(convId: string): number {
 /** Même validation et mêmes quotas pour les envois et les livraisons de l'atelier. */
 export async function storeConversationFile(convId: string, messageId: string | null, rawName: string, source: Readable) {
   if (!getConversation(convId)) throw new Error("conversation introuvable");
-  if (messageId && !db.prepare("SELECT id FROM messages WHERE id = ? AND conversation_id = ? AND role = 'assistant'").get(messageId, convId)) throw new Error("message de livraison refusé");
+  if (messageId && !db.prepare("SELECT id FROM messages WHERE id = ? AND conversation_id = ? AND role IN ('assistant', 'judge')").get(messageId, convId)) throw new Error("message de livraison refusé");
   const name = cleanFileName(rawName);
   const ext = name.slice(name.lastIndexOf(".") + 1).toLowerCase();
   if (!name || !MIME[ext]) throw typeRefused();

@@ -4,6 +4,10 @@ import { runCli, safeEnv } from "./process.ts";
 
 const TOOLS = "Read,Write,Edit,Bash,Glob,Grep,WebSearch,WebFetch";
 export const ATELIER_UNAVAILABLE = "Atelier indisponible sur ce serveur";
+/** Sans bac à sable, la réponse continue sans outils : un serveur mal préparé ne coupe pas les discussions. */
+export const ATELIER_FALLBACK_NOTE = `⚠️ ${ATELIER_UNAVAILABLE} : réponse sans création de fichiers.\n\n`;
+/** bubblewrap refuse `-V` (seul `--version` existe) ; socat accepte `-V`. */
+export const LINUX_SANDBOX_PROBES = [["bwrap", "--version"], ["socat", "-V"]] as const;
 
 /** Aucun préfixe fournisseur, proxy, hook utilisateur ou secret du serveur. */
 export function atelierEnv(path: string): NodeJS.ProcessEnv {
@@ -58,8 +62,8 @@ async function checkNativeSandbox(cli: string, agent: "claude" | "codex", path: 
     const result = await runCli("/usr/bin/sandbox-exec", ["-p", "(version 1)(deny default)(allow process-exec)(allow process-fork)(allow file-read*)(allow sysctl-read)(allow mach-lookup)", "/usr/bin/true"], { env: atelierEnv(path), timeoutMs: 5000, signal });
     if (result.code !== 0) throw new Error(ATELIER_UNAVAILABLE);
   } else if (agent === "claude") {
-    for (const command of ["bwrap", "socat"]) {
-      const result = await runCli(command, ["-V"], { env: atelierEnv(path), timeoutMs: 5000, signal });
+    for (const [command, flag] of LINUX_SANDBOX_PROBES) {
+      const result = await runCli(command, [flag], { env: atelierEnv(path), timeoutMs: 5000, signal });
       if (result.code !== 0) throw new Error(ATELIER_UNAVAILABLE);
     }
   }

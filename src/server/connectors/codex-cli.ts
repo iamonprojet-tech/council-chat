@@ -16,7 +16,7 @@ import { cliMissingDetail } from "./user_messages.ts";
 import { resolveModel } from "./model_catalog.ts";
 import { codexAuthEpoch, codexAuthFileStamp } from "./codex_auth_epoch.ts";
 
-import { atelierCodexArgs, atelierEnv, checkAtelierSandbox } from "./atelier_native.ts";
+import { ATELIER_FALLBACK_NOTE, atelierCodexArgs, atelierEnv, checkAtelierSandbox } from "./atelier_native.ts";
 
 const CLI = process.env.CODEX_CLI || "codex";
 // La config globale ~/.codex/config.toml est en reasoning "xhigh" (lent : ~10s
@@ -80,7 +80,7 @@ function singleReplyChunkStream(
 async function runCodexReply(handle: ReplyHandle): Promise<ReplyChunk> {
   const authEpoch = codexAuthEpoch();
   const authStamp = codexAuthFileStamp();
-  const { prompt, contextPath, signal, model, atelierPath } = handle.internal as {
+  const { prompt, contextPath, signal, model } = handle.internal as {
     prompt: string;
     model?: string;
     contextPath?: string;
@@ -89,8 +89,10 @@ async function runCodexReply(handle: ReplyHandle): Promise<ReplyChunk> {
   };
   // Avec contexte projet → -C contextPath (read-only sandbox déjà actif).
   // Sans contexte → tmpdir (chat participant pur, ne touche pas à un projet).
+  let atelierPath = (handle.internal as { atelierPath?: string }).atelierPath;
+  let note = "";
+  if (atelierPath) try { await checkAtelierSandbox(CLI, "codex", atelierPath, signal); } catch { atelierPath = undefined; note = ATELIER_FALLBACK_NOTE; }
   const cwd = atelierPath ?? contextPath ?? tmpdir();
-  if (atelierPath) await checkAtelierSandbox(CLI, "codex", atelierPath, signal);
   const r = await runCli(
     CLI,
     buildCodexCliArgs(cwd, model, !!atelierPath),
@@ -114,7 +116,7 @@ async function runCodexReply(handle: ReplyHandle): Promise<ReplyChunk> {
   if (!answer.trim()) {
     throw new Error("Codex n'a renvoyé aucune réponse exploitable.");
   }
-  return { delta: answer, thinking: reasoning || undefined };
+  return { delta: note + answer, thinking: reasoning || undefined };
 }
 
 export class CodexCliConnector implements Connector {

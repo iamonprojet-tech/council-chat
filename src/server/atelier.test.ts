@@ -110,3 +110,13 @@ test("atelier : BOBY_ATELIER_ROOT place l'atelier hors du dépôt, refusé dans 
     await assert.rejects(openAtelier(conv.id), /hors du dépôt/);
   } finally { delete process.env.BOBY_ATELIER_ROOT; rmSync(root, { recursive: true, force: true }); }
 });
+
+test("atelier : le juge peut livrer une synthèse", async () => {
+  const conv = createConversation("atelier juge", "direct");
+  const atelier = await openAtelier(conv.id);
+  try {
+    writeFileSync(join(atelier.path, "synthese.md"), "# Synthèse\n");
+    const judge = insertMessage({ conversation_id: conv.id, role: "judge", author_id: "claude", author_name: "Claude", tier: 1, round: 0, content: "synthèse", status: "streaming" });
+    assert.equal((await atelier.collect(judge.id)).length, 1);
+  } finally { atelier.release(); }
+});
