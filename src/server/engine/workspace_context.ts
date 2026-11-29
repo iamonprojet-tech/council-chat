@@ -407,6 +407,9 @@ export async function cloneWorkspaceForRun(
     ],
     { env: SAFE_GIT_ENV },
   );
+  // Un clone sur disque insensible à la casse (macOS) repose core.ignorecase=true, que le
+  // workspace scellé refuse à la livraison : même réglage que le dépôt du projet.
+  await execFileP("git", ["-c", "core.hooksPath=/dev/null", "config", "core.ignorecase", "false"], { cwd: repoPath, env: SAFE_GIT_ENV });
   const canonical = realpathSync.native(repoPath);
   assertUnderProjectsRoot(canonical);
   return { repoPath: canonical, baseRef };

@@ -53,6 +53,11 @@ test("cloneWorkspaceForRun isole les écritures du repo canonique", async () => 
   const ws = await cloneWorkspaceForRun(target, "run-isolation-1");
   assert.notEqual(ws.repoPath, target);
   assert.equal(ws.baseRef, expectedHead);
+  // Sur macOS, init et clone posent core.ignorecase=true, que le workspace scellé refuse à
+  // la livraison : le dépôt du projet et le clone du run doivent tous deux l'avoir à false.
+  for (const repo of [target, ws.repoPath]) {
+    assert.equal(execFileSync("git", ["config", "--get", "core.ignorecase"], { cwd: repo, encoding: "utf8" }).trim(), "false");
+  }
   writeFileSync(join(ws.repoPath, "README.md"), "modifie dans le clone\n");
 
   assert.equal(readFileSync(join(target, "README.md"), "utf8"), "canonique\n");

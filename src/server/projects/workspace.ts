@@ -171,10 +171,10 @@ export async function ensureRepoExists(slug: string, exclusive = false): Promise
   // 2. git init si .git absent. On utilise execFile (pas shell) pour éviter
   // toute interpolation. `-q` pour ne pas polluer les logs.
   const gitDir = resolve(repoPath, ".git");
+  const runGit = (args: string[]) => exclusive
+    ? runWorkspaceBootstrapGit(canonical, args)
+    : execFileP("git", args, { cwd: repoPath });
   if (!existsSync(gitDir)) {
-    const runGit = (args: string[]) => exclusive
-      ? runWorkspaceBootstrapGit(canonical, args)
-      : execFileP("git", args, { cwd: repoPath });
     await runGit(["init", "-q"]);
     if (exclusive) assertRealDirectory(gitDir, "métadonnées Git");
     // Commit technique vide : aucun hook, signature interactive ou configuration hôte.
@@ -188,6 +188,11 @@ export async function ensureRepoExists(slug: string, exclusive = false): Promise
       assertRealDirectory(gitDir, "métadonnées Git");
     }
   }
+
+  // Sur un disque insensible à la casse (macOS), `git init` pose core.ignorecase=true, que le
+  // workspace scellé refuse (« arbre exact ») : toute mission échouait à la livraison. Idempotent,
+  // donc les dépôts déjà créés sur Mac sont réparés au passage.
+  await runGit(["config", "core.ignorecase", "false"]);
 
   // 3. Seconde vérification après les opérations git (défense en profondeur).
   assertUnderProjectsRoot(canonical);
