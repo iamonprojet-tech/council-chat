@@ -1862,10 +1862,11 @@ export async function buildApp(opts: BuildAppOptions = {}): Promise<BuiltApp> {
       return reply.code(409).send({ ok: false, code: "PATCH_PROTOCOL_REQUIRES_NEWER_VERSION",
         error: "Cette version ne peut pas appliquer les modifications conservées par la version suivante. Reprenez la version compatible." });
     }
-    const { commitMessage, allowFlaggedDiff, allowBlockedVerdict } = (req.body ?? {}) as {
+    const { commitMessage, allowFlaggedDiff, allowBlockedVerdict, allowUnverified } = (req.body ?? {}) as {
       commitMessage?: string;
       allowFlaggedDiff?: boolean;
       allowBlockedVerdict?: boolean;
+      allowUnverified?: boolean;
     };
     try {
       const result = await applyPatchProposal({
@@ -1879,6 +1880,8 @@ export async function buildApp(opts: BuildAppOptions = {}): Promise<BuiltApp> {
         // injection, et/ou forcer malgré un verdict council BLOCK. Audités.
         allowFlaggedDiff: allowFlaggedDiff === true,
         allowBlockedVerdict: allowBlockedVerdict === true,
+        // Sans effet hors du mode « copie isolée sans cage » (vérifié dans applyPatchProposal).
+        allowUnverified: allowUnverified === true,
       });
       return { ok: true, ...result };
     } catch (err) {

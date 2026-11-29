@@ -24,6 +24,8 @@ import { assertProjectRepoAllowed, assertWriteAllowed } from "./guards.ts";
 import { getRepoHead } from "./workspace.ts";
 import { scanToolOutput } from "../security/tool_output_guard.ts";
 import { assertPatchVerification } from "./patch_verification.ts";
+import { spawnSync } from "node:child_process";
+import { hostWorktreeEnabled } from "../executor.ts";
 import type { ApplyInSandboxResult } from "./workspace-sandbox.ts";
 import { runInSandbox, type SandboxRunResult } from "../jobs/docker-sandbox.ts";
 import {
@@ -95,6 +97,13 @@ export interface ApplyInput {
    * plus seulement un badge UI. Toujours audité avec `overridden:true`.
    */
   allowBlockedVerdict?: boolean;
+  /**
+   * Override HUMAIN explicite, seulement en mode « copie isolée sans cage » (réglage du
+   * serveur) : applique un patch sans preuve de tests. Sans cage, aucune vérification
+   * isolée ne peut exister ; lancer des tests écrits par un agent sur l'hôte serait pire
+   * qu'appliquer un diff relu. Aucun reçu n'est créé, le patch reste « unverified ».
+   */
+  allowUnverified?: boolean;
 }
 
 export interface ApplyResult {
@@ -116,6 +125,26 @@ function assertCageSuccess(result: SandboxRunResult, stage: "check" | "apply"): 
     });
   }
 }
+
+/**
+ * `git apply` sur l'hôte, dans le worktree jetable, quand il n'y a pas de cage. Mêmes
+ * arguments que la cage, sans `--unsafe-paths` : Git refuse les chemins hors du worktree et
+ * à travers un lien. Hooks et configuration globale neutralisés.
+ */
+const runPatchOnHost: typeof runInSandbox = async (opts) => {
+  const env = { PATH: "/usr/bin:/bin", HOME: "/nonexistent-boby-host-apply", GIT_CONFIG_NOSYSTEM: "1", GIT_CONFIG_GLOBAL: "/dev/null", GIT_TERMINAL_PROMPT: "0" };
+  const git = (args: string[], input?: string) => spawnSync("git", ["-c", "core.hooksPath=/dev/null", ...args],
+    { cwd: opts.worktreePath, env, input, encoding: "utf8", timeout: PATCH_APPLY_TIMEOUT_MS, maxBuffer: 16 * 1024 * 1024 });
+  const r = git([...(opts.args ?? [])], opts.stdin);
+  const status = git(["status", "--porcelain"]);
+  return {
+    exitCode: r.status, signal: r.signal, error: r.error ?? null,
+    timedOut: (r.error as NodeJS.ErrnoException | undefined)?.code === "ETIMEDOUT",
+    cancelled: false, transportUnknown: false, transportUnknownKind: null,
+    stdout: r.stdout ?? "", stderr: r.stderr ?? "", invocation: `host: git ${(opts.args ?? []).join(" ")}`,
+    workspaceChanged: status.status === 0 ? status.stdout.trim().length > 0 : undefined,
+  };
+};
 
 async function runPatchCage(
   repoPath: string,
@@ -168,7 +197,17 @@ export async function applyPatchProposal(input: ApplyInput): Promise<ApplyResult
     });
   }
 
+  // Sans cage : décidé par le serveur, jamais par la requête seule ; les deux conditions.
+  const hostMode = hostWorktreeEnabled() && input.causalDeps?.runInSandbox === undefined;
+  const unverifiedOverride = hostMode && input.allowUnverified === true;
+  if (unverifiedOverride) {
+    insertAuditEvent("security.patch_unverified_apply", input.actor ?? "user", {
+      patchId: input.patch.id, projectId: input.project.id, slug: input.project.slug,
+    });
+  }
+  const applyRunner = hostMode ? runPatchOnHost : causal.runInSandbox;
   const requireVerification = () => {
+    if (unverifiedOverride) return;
     try { assertPatchVerification(input.patch); }
     catch { throw new PatchApplyError("preuve de vérification absente, périmée ou incompatible avec ce patch"); }
   };
@@ -312,7 +351,7 @@ export async function applyPatchProposal(input: ApplyInput): Promise<ApplyResult
     let merged = false;
     try {
       const check = await runPatchCage(
-        branch.worktreePath, input.patch.diff_text, true, causal.runInSandbox,
+        branch.worktreePath, input.patch.diff_text, true, applyRunner,
       );
       assertCageSuccess(check, "check");
       if (check.workspaceChanged === true) {
@@ -320,7 +359,7 @@ export async function applyPatchProposal(input: ApplyInput): Promise<ApplyResult
       }
 
       const applied = await runPatchCage(
-        branch.worktreePath, input.patch.diff_text, false, causal.runInSandbox,
+        branch.worktreePath, input.patch.diff_text, false, applyRunner,
       );
       assertCageSuccess(applied, "apply");
       if (applied.workspaceChanged !== true) {
@@ -342,7 +381,7 @@ export async function applyPatchProposal(input: ApplyInput): Promise<ApplyResult
       }
       merged = true;
       commitSha = causal.currentSha(repoPathCanonical);
-      runnerLabel = "causal-rootless-worktree";
+      runnerLabel = hostMode ? "host-worktree" : "causal-rootless-worktree";
       if (merge.error) {
         insertAuditEvent("patch.sandbox_cleanup_warning", input.actor ?? "user", {
           patchId: input.patch.id,

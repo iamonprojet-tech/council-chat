@@ -60,6 +60,12 @@ Claude n'a pas de shell (fichiers seulement, donc ni `npm` ni tests) ; Codex a u
 réseau et **peut lire** des fichiers hors du worktree. Ignoré si le daemon Docker dédié est
 exigé.
 
+Dans ce mode, un patch de mission ne peut pas recevoir de preuve de tests (elle exige la
+cage). `POST /api/patches/:id/apply` l'applique quand même sur accord explicite
+`{"allowUnverified": true}` : `git apply` dans un worktree jetable sur la machine, puis
+fusion. Le patch reste marqué « non vérifié », l'accord est tracé dans l'audit, et le scan
+anti-injection comme le verdict BLOCK du council restent bloquants.
+
 ## Missions (moteur « Projet »)
 
 **Gate `engine.enabled`, OFF**, réglable en base seulement. Une fois active : mode
