@@ -67,11 +67,11 @@ test("scripts/rotate-token.ts tourne et produit un token, sans toucher la prod",
   const home = execFileSync("mktemp", ["-d"], { encoding: "utf8" }).trim();
   const out = execFileSync("node", [resolve(REPO, "scripts/rotate-token.ts")], {
     encoding: "utf8",
-    env: { ...process.env, HOME: home, NODE_ENV: "test", BOBY_KEYCHAIN_FILE: join(home, "keychain.json") },
+    env: { ...process.env, HOME: home, NODE_ENV: "test", BOBY_KEYCHAIN_FILE: join(home, "keychain.json"), BOBY_DB_PATH: join(home, "test.sqlite"), BOBY_DATA_ROOT: join(home, "data") },
   });
 
   assert.match(out, /Nouveau token/, "le script doit annoncer le nouveau token");
   // Le token fait 43 caractères (32 octets en base64url).
   assert.match(out, /^ {4}[A-Za-z0-9_-]{43}$/m, "un token base64url doit être imprimé");
-  assert.match(out, /révoqué/, "le script doit dire que l'ancien token est révoqué");
+  assert.match(out, /révoqué, 0 session\(s\) fermée\(s\)/, "le script doit dire que l'ancien token est révoqué et combien de sessions il a fermées");
 });

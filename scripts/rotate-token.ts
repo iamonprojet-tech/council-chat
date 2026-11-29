@@ -13,6 +13,7 @@
 // maître. Exiger un accès au serveur est la bonne barrière pour cette action.
 
 import { getAuthTokenAgeDays, rotateAuthToken, TOKEN_MAX_AGE_DAYS } from "../src/server/auth.ts";
+import { DB_PATH, revokeAllAuthSessions } from "../src/server/db.ts";
 
 const ageBefore = getAuthTokenAgeDays();
 if (ageBefore !== null) {
@@ -23,11 +24,15 @@ if (ageBefore !== null) {
 }
 
 const token = rotateAuthToken();
+// Voie de secours en cas de compromission : aucune session ouverte ne doit survivre.
+const revoked = revokeAllAuthSessions().length;
 
 console.log("");
 console.log("[rotate-token] Nouveau token (copie-le maintenant, il ne sera pas réaffiché) :");
 console.log("");
 console.log(`    ${token}`);
 console.log("");
-console.log("[rotate-token] L'ancien token est révoqué. Le serveur relit le secret à");
+console.log(`[rotate-token] L'ancien token est révoqué, ${revoked} session(s) fermée(s)`);
+// 0 alors que des sessions sont ouvertes = mauvaise base : relancer avec l'environnement du serveur.
+console.log(`[rotate-token] dans ${DB_PATH}. Le serveur relit le secret à`);
 console.log("[rotate-token] chaque vérification : aucun redémarrage n'est nécessaire.");
