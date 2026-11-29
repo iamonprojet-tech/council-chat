@@ -45,6 +45,20 @@ Disponible. Le chemin le plus contrôlé pour faire modifier un dépôt :
    inversement) relit les fichiers et poste un verdict PASS / FAIL par critère. Interrupteur
    dans Réglages ou `/verify`.
 
+### Sans cage : copie isolée sur abonnement
+
+**OFF par défaut**, à activer côté serveur avec `BOBY_EXECUTOR_HOST_WORKTREE=1`. La cage exige
+une clé API (`ANTHROPIC_API_KEY` ou `OPENAI_API_KEY`). Ce mode fait tourner Claude Code ou Codex
+sur la machine, avec votre abonnement, dans le même worktree jetable ; le diff attend toujours
+votre accord avant fusion.
+
+Ce qui protège : le worktree, le mode de permission du CLI et votre validation. Ce qui ne
+protège plus : aucun conteneur. Mesuré le 29 novembre 2026 sur macOS (claude 2.1.332,
+codex-cli 0.167.0) : écritures hors worktree et dans `.git/hooks` refusées pour les deux ;
+Claude n'a pas de shell (fichiers seulement, donc ni `npm` ni tests) ; Codex a un shell sans
+réseau et **peut lire** des fichiers hors du worktree. Ignoré si le daemon Docker dédié est
+exigé.
+
 ## Missions (moteur « Projet »)
 
 **Gate `engine.enabled`, OFF**, réglable en base seulement. Une fois active : mode

@@ -65,11 +65,32 @@ const CODEX = process.env.CODEX_CLI || "codex";
 // qui n'est pas forcément celui qui a écrit le patch.
 const CODEX_MODEL = process.env.CODEX_CLI_MODEL || "gpt-6-astra";
 const EXEC_TIMEOUT_MS = Number(process.env.EXECUTOR_TIMEOUT_MS || 20 * 60_000);
+// 240 s ne suffisaient pas : la relecture Codex d'un site de 2 fichiers a expiré (mesuré, 29 nov. 2026).
+const HOST_REVIEW_TIMEOUT_MS = Number(process.env.EXECUTOR_REVIEW_TIMEOUT_MS || 10 * 60_000);
 const now = (): string => new Date().toISOString();
 
 export function isHostExecutorAllowed(env: NodeJS.ProcessEnv = process.env): boolean {
   return env.NODE_ENV === "development" || env.NODE_ENV === "test";
 }
+
+/**
+ * Exécution « copie isolée » : même worktree jetable, même diff soumis à accord que la cage,
+ * mais le CLI de l'utilisateur tourne sur l'hôte avec son abonnement (la cage exige une clé
+ * API). Pas de conteneur : la protection vient du worktree, du mode de permission du CLI
+ * (mesuré le 29 novembre 2026 : écritures hors worktree refusées, voir HOST_WORKTREE_*_ARGS)
+ * et de l'accord humain avant fusion. Décidé par le serveur seul, jamais par une requête, et
+ * ignoré dès que le daemon dédié est exigé (VPS).
+ */
+export function hostWorktreeEnabled(env: NodeJS.ProcessEnv = process.env): boolean {
+  return env.BOBY_EXECUTOR_HOST_WORKTREE === "1" && env.BOBY_DOCKER_REQUIRE_DEDICATED !== "1";
+}
+
+// Sans --safe-mode, les règles personnelles (~/.claude/settings.json, ex. Bash(python3:*))
+// s'appliquent et le shell écrit hors worktree (mesuré). Sans shell : fichiers seulement.
+export const HOST_WORKTREE_CLAUDE_ARGS = ["--safe-mode", "--strict-mcp-config", "--disallowedTools", "Bash,WebFetch,WebSearch"];
+// workspace-write autorise aussi /tmp et $TMPDIR par défaut (mesuré) : on les retire.
+export const HOST_WORKTREE_CODEX_ARGS = ["-c", "sandbox_workspace_write.exclude_slash_tmp=true", "-c", "sandbox_workspace_write.exclude_tmpdir_env_var=true"];
+const HOST_WORKTREE_REVIEW_CLAUDE_ARGS = ["--safe-mode", "--strict-mcp-config", "--allowedTools", "Read,Glob,Grep", "--disallowedTools", "Bash,Edit,Write,WebSearch,WebFetch"];
 
 /**
  * Où doit tourner ce work order.
@@ -639,7 +660,18 @@ export async function startExecution(
   }
 
   const autoReview = autoVerifyEnabled();
-  if (isolation === "sandbox") {
+  const hostWorktree = isolation === "sandbox" && hostWorktreeEnabled();
+  if (hostWorktree) {
+    try {
+      preflightSandboxProject(wo.project_path);
+    } catch (error) {
+      return {
+        ok: false,
+        error: `Copie isolée impossible : préflight Git refusé (${error instanceof Error ? error.message : String(error)})`,
+      };
+    }
+    insertAuditEvent("security.executor_host_worktree", "system", { workOrderId, executor: wo.executor });
+  } else if (isolation === "sandbox") {
     const cage = internalDeps.preflightCage
       ? await internalDeps.preflightCage(wo.executor, { autoReview })
       : await preflightExecutorCage(wo.executor, { autoReview });
@@ -704,7 +736,7 @@ export async function startExecution(
   log("executor", { run: run.id, executor: wo.executor, path: wo.project_path });
   emit({ type: "executor.status", runId: run.id, status: "queued", exitCode: null });
 
-  void execute(run, wo, emit, autoReview, isolation, internalDeps); // asynchrone : les logs arrivent via emit
+  void execute(run, wo, emit, autoReview, isolation, internalDeps, hostWorktree); // asynchrone : les logs arrivent via emit
   return { ok: true, run };
 }
 
@@ -715,6 +747,7 @@ async function execute(
   autoReview: boolean,
   isolation: "host" | "sandbox",
   internalDeps: ExecutorInternalDeps,
+  hostWorktree = false,
 ): Promise<void> {
   updateRun(run.id, { status: "running", started_at: now() });
   emit({ type: "executor.status", runId: run.id, status: "running", exitCode: null });
@@ -785,10 +818,11 @@ async function execute(
   let hooks: CliRunHandle | null = null;
   try {
     if (sandbox) emitLog("sys", `Sandbox : worktree isolé sur la branche ${sandbox.name}`);
+    if (hostWorktree) emitLog("sys", "Copie isolée sans conteneur : l'IA tourne sur cette machine avec votre abonnement, fichiers seulement.");
     emitLog("sys", `Exécution via ${wo.executor} dans ${cwd}`);
 
   // Le prompt doit désigner le même cwd que le processus.
-  const prompt = buildExecutorPrompt(wo, isolation === "sandbox" ? "/workspace" : cwd);
+  const prompt = buildExecutorPrompt(wo, isolation === "sandbox" && !hostWorktree ? "/workspace" : cwd);
   const isClaude = wo.executor === "claude-code";
   hooks = isClaude
     ? registerCliRun({ runId: run.id, kind: "executor", agent: "claude", billing: { agent: "claude", kind: "pipeline" } })
@@ -817,7 +851,7 @@ async function execute(
   let cageFailed = false;
   let attempt: ReturnType<typeof insertRunAttempt>;
 
-  if (sandbox && cageController) {
+  if (sandbox && cageController && !hostWorktree) {
     attempt = insertRunAttempt(run.id, 0);
     const heartbeat = setInterval(() => heartbeatRunAttempt(attempt.id), 5000);
     heartbeat.unref();
@@ -856,12 +890,12 @@ async function execute(
     if (isClaude) {
       cmd = CLAUDE;
       args = ["-p", "--permission-mode", "acceptEdits", "--output-format", "stream-json", "--verbose",
-        ...(hooks?.host.args ?? [])];
+        ...(hostWorktree ? HOST_WORKTREE_CLAUDE_ARGS : []), ...(hooks?.host.args ?? [])];
       envProfile = ENV_PROFILES.claude;
     } else {
       cmd = CODEX;
       args = ["exec", "-c", `model=${CODEX_MODEL}`, "--sandbox", "workspace-write",
-        "--skip-git-repo-check", "-C", cwd, "--color", "never"];
+        ...(hostWorktree ? HOST_WORKTREE_CODEX_ARGS : []), "--skip-git-repo-check", "-C", cwd, "--color", "never"];
       envProfile = ENV_PROFILES.codex;
     }
     const execEnv = hooks ? { ...safeEnv(envProfile), ...hooks.host.env } : safeEnv(envProfile);
@@ -981,7 +1015,7 @@ async function execute(
           logLines,
           emit,
           verificationPath(wo, sandboxReviewPath),
-          isolation,
+          hostWorktree ? "host" : isolation,
           cageController?.signal,
           internalDeps,
         );
@@ -1118,10 +1152,10 @@ async function verifyRun(
       const reviewHooks = registerCliRun({ runId: `${run.id}-review`, kind: "reviewer", agent: "claude" });
       let r: Awaited<ReturnType<typeof runCli>>;
       try {
-        r = await runCli(CLAUDE, ["-p", "--output-format", "json", ...(reviewHooks?.host.args ?? [])], {
+        r = await runCli(CLAUDE, ["-p", "--output-format", "json", ...(hostWorktreeEnabled() ? HOST_WORKTREE_REVIEW_CLAUDE_ARGS : []), ...(reviewHooks?.host.args ?? [])], {
           cwd: targetPath,
           input: prompt,
-          timeoutMs: 240_000,
+          timeoutMs: HOST_REVIEW_TIMEOUT_MS,
           env: reviewHooks ? { ...safeEnv(ENV_PROFILES.claude), ...reviewHooks.host.env } : safeEnv(ENV_PROFILES.claude),
         });
         reviewHooks?.observeOutput(r.stdout);
@@ -1139,7 +1173,7 @@ async function verifyRun(
         // Prompt via stdin (input), pas en positionnel — fix audit F5 (cf exec).
         ["exec", "--sandbox", "read-only", "--skip-git-repo-check", "-C",
          targetPath, "--color", "never", "--json"],
-        { input: prompt, timeoutMs: 240_000, env: safeEnv(ENV_PROFILES.codex) },
+        { input: prompt, timeoutMs: HOST_REVIEW_TIMEOUT_MS, env: safeEnv(ENV_PROFILES.codex) },
       );
       verdict = extractCodexAnswer(r.stdout);
     }
