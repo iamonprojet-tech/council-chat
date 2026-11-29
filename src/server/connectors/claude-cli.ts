@@ -34,7 +34,12 @@ const REASONING = process.env.CLAUDE_REASONING_EFFORT || "high";
 // brute — jamais une identité inventée.
 const labelOf = (model: string): string => (model === "opus" ? "claude-opus-5-5" : model === "sonnet" ? "claude-sonnet-5-5" : model === "haiku" ? "claude-haiku-5-5" : model);
 
-export function buildClaudeCliArgs(contextPath?: string, settingsPath?: string, model = CLI_MODEL): string[] {
+// Un participant de chat ne modifie rien et n'exécute rien sur la machine. Sans cette liste,
+// les règles personnelles de l'utilisateur (~/.claude/settings.json, ex. Bash(python3:*))
+// s'appliquaient : un tour de chat écrivait hors du dossier courant (mesuré le 29 nov. 2026).
+export const CHAT_DENIED_TOOLS = "Bash,Edit,Write,NotebookEdit";
+
+export function buildClaudeCliArgs(contextPath?: string, settingsPath?: string, model = CLI_MODEL, chatGuard = false): string[] {
   const args = [
     "-p",
     "--output-format", "stream-json",
@@ -46,6 +51,8 @@ export function buildClaudeCliArgs(contextPath?: string, settingsPath?: string, 
   if (contextPath) {
     args.push("--allowedTools", "Read,Glob,Grep");
     args.push("--disallowedTools", "Bash,Edit,Write,WebSearch,WebFetch");
+  } else if (chatGuard) {
+    args.push("--disallowedTools", CHAT_DENIED_TOOLS);
   }
   // Spec 008 — fichier `--settings` par run (hooks + statusLine), seulement si le pont est ON.
   if (settingsPath) args.push("--settings", settingsPath);
@@ -116,7 +123,7 @@ export class ClaudeCliConnector implements Connector {
     }
     const noTools = fellBack || (!atelierPath && (handle.internal as { noTools?: boolean }).noTools === true);
     const hooks = noTools ? null : registerCliRun({ runId: `chat-${randomUUID()}`, kind: atelierPath ? "atelier" : "chat", agent: "claude" });
-    const args = buildClaudeCliArgs(atelierPath ? undefined : (handle.internal as { contextPath?: string }).contextPath, atelierPath ? undefined : hooks?.host.settingsPath, (handle.internal as { model?: string }).model);
+    const args = buildClaudeCliArgs(atelierPath ? undefined : (handle.internal as { contextPath?: string }).contextPath, atelierPath ? undefined : hooks?.host.settingsPath, (handle.internal as { model?: string }).model, !atelierPath);
     // Aucun outil intégré ni MCP, session non écrite sur disque, hooks et réglages perso ignorés (CLI 2.1.299).
     if (noTools) args.push("--tools", "", "--strict-mcp-config", "--no-session-persistence", "--safe-mode");
     if (atelierPath) args.push(...atelierClaudeArgs(atelierPath, hooks?.host.settingsPath));
