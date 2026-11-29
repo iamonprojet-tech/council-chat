@@ -12,6 +12,7 @@
 // auto-classify (handleConversationalMessage) reste single-claude pour
 // les messages réguliers — le council est explicite.
 
+import { cliBin } from "../cli_bins.ts";
 import { spawn } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import type { TelegramClient } from "./client.ts";
@@ -19,8 +20,6 @@ import { appendChatMessage, getRecentChatMessages, formatHistoryForPrompt, type 
 import { safeEnv, ENV_PROFILES } from "../connectors/process.ts";
 import { registerCliRun } from "../cli_hooks/bridge.ts";
 
-const DEFAULT_CLAUDE_BIN = "/home/ubuntu/.local/bin/claude";
-const DEFAULT_CODEX_BIN = "/usr/bin/codex";
 const DEFAULT_TIMEOUT_MS = 120_000; // 2 min par agent (parallèle, donc temps mur ~ 2 min)
 const TELEGRAM_MAX_LEN = 3800;
 
@@ -155,7 +154,7 @@ function runAgentBinary(agent: CouncilAgent, prompt: string): Promise<string> {
   // ici, même raison que conversational.ts — le council chat produit du
   // texte, pas d'écriture de fichiers. Les tools restent skip en --print.
   if (agent === "claude") {
-    const bin = process.env.BOBY_CLAUDE_BIN ?? DEFAULT_CLAUDE_BIN;
+    const bin = cliBin("claude");
     // Spec 008 — pont hooks (kind council = lecture seule) ; null tant que cli_hooks.enabled est OFF.
     const hooks = registerCliRun({ runId: `council-${randomUUID()}`, kind: "council", agent: "claude" });
     const env = hooks ? { ...safeEnv(ENV_PROFILES.claude), ...hooks.host.env } : safeEnv(ENV_PROFILES.claude);
@@ -163,7 +162,7 @@ function runAgentBinary(agent: CouncilAgent, prompt: string): Promise<string> {
       .finally(() => hooks?.finish(null));
   }
   if (agent === "codex") {
-    const bin = process.env.BOBY_CODEX_BIN ?? DEFAULT_CODEX_BIN;
+    const bin = cliBin("codex");
     // codex exec sans --full-auto = mode read-only, pas d'écriture.
     return spawnCapture(bin, ["exec", prompt], timeoutMs, safeEnv(ENV_PROFILES.codex));
   }

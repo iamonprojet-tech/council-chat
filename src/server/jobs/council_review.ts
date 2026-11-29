@@ -3,6 +3,7 @@
 // Les 4 reviewers sont dispo en CLI sur l'hôte (vérifié live) :
 //   claude=Anthropic, codex=OpenAI, gemini=Google, kimi=Moonshot.
 
+import { cliBin } from "../cli_bins.ts";
 import { existsSync } from "node:fs";
 import { getSetting } from "../db.ts";
 import type { CouncilAgent } from "./council-runner.ts";
@@ -87,10 +88,10 @@ export function resolveReviewers(opts: {
  */
 export function availableReviewers(exists: (p: string) => boolean = existsSync): CouncilAgent[] {
   const bins: Record<CouncilAgent, string> = {
-    claude: process.env.BOBY_CLAUDE_BIN ?? "/home/ubuntu/.local/bin/claude",
-    codex: process.env.BOBY_CODEX_BIN ?? "/usr/bin/codex",
-    gemini: process.env.BOBY_GEMINI_BIN ?? "/usr/bin/gemini",
-    kimi: process.env.BOBY_KIMI_BIN ?? "/home/ubuntu/.local/bin/kimi",
+    claude: cliBin("claude"),
+    codex: cliBin("codex"),
+    gemini: cliBin("gemini"),
+    kimi: cliBin("kimi"),
   };
   return ALL_AGENTS.filter((a) => {
     if (getSetting(`killswitch:${a}`) === "1") return false;

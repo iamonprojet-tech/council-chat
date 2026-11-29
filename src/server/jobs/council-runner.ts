@@ -12,6 +12,7 @@
 // Cf audit codex 22-mai (/tmp/codex-audit-22mai-pm.log) qui a identifié
 // cette feature comme le PROCHAIN move utile vers boby v3 vision.
 
+import { cliBin } from "../cli_bins.ts";
 import { randomUUID } from "node:crypto";
 import { spawn } from "node:child_process";
 import { db } from "../db.ts";
@@ -30,10 +31,6 @@ import { killTree } from "../connectors/process.ts";
 export type CouncilAgent = "claude" | "codex" | "gemini" | "kimi";
 export type CouncilVerdict = "PASS" | "WARN" | "BLOCK" | "ERROR";
 
-const DEFAULT_CLAUDE_BIN = "/home/ubuntu/.local/bin/claude";
-const DEFAULT_CODEX_BIN = "/usr/bin/codex";
-const DEFAULT_GEMINI_BIN = "/usr/bin/gemini";
-const DEFAULT_KIMI_BIN = "/home/ubuntu/.local/bin/kimi";
 // Même épinglage que le connecteur kimi (connectors/kimi-cli.ts) : sans `-m`,
 // kimi retomberait sur le `default_model` du config utilisateur (K2.7).
 const KIMI_MODEL = process.env.KIMI_CLI_MODEL ?? "kimi-code/k3";
@@ -332,7 +329,7 @@ async function runAgentVote(agent: CouncilAgent, prompt: string, signal?: AbortS
 function spawnAgent(agent: CouncilAgent, prompt: string, signal?: AbortSignal): Promise<string> {
   const timeoutMs = Number(process.env.BOBY_COUNCIL_TIMEOUT_MS) || DEFAULT_TIMEOUT_MS;
   if (agent === "claude") {
-    const bin = process.env.BOBY_CLAUDE_BIN ?? DEFAULT_CLAUDE_BIN;
+    const bin = cliBin("claude");
     // Pas de --dangerously-skip-permissions (audit codex P1) : on veut
     // juste un verdict JSON, pas d'écriture de fichier.
     // Spec 008 — pont hooks (kind council = lecture seule) ; null tant que cli_hooks.enabled est OFF.
@@ -341,7 +338,7 @@ function spawnAgent(agent: CouncilAgent, prompt: string, signal?: AbortSignal): 
       .finally(() => hooks?.finish(null));
   }
   if (agent === "codex") {
-    const bin = process.env.BOBY_CODEX_BIN ?? DEFAULT_CODEX_BIN;
+    const bin = cliBin("codex");
     return spawnCapture(bin, ["exec", prompt], timeoutMs, undefined, signal);
   }
   if (agent === "gemini") {
@@ -350,14 +347,14 @@ function spawnAgent(agent: CouncilAgent, prompt: string, signal?: AbortSignal): 
     // refuse (« not running in a trusted directory ») — trouvé par le benchmark
     // 2.5 (le test manuel passait avec l'env complet, pas l'env minimal council).
     // Sans risque ici : la revue lit le diff DU PROMPT, pas le workspace.
-    const bin = process.env.BOBY_GEMINI_BIN ?? DEFAULT_GEMINI_BIN;
+    const bin = cliBin("gemini");
     return spawnCapture(bin, ["-p", prompt, "--skip-trust"], timeoutMs, undefined, signal);
   }
   if (agent === "kimi") {
     // kimi -p --print --quiet = non-interactif, sortie texte propre (sinon
     // --print seul renvoie un transcript d'agent). Lignée Moonshot = la plus
     // décorrélée. On retire la ligne de fin "To resume this session: kimi -r …".
-    const bin = process.env.BOBY_KIMI_BIN ?? DEFAULT_KIMI_BIN;
+    const bin = cliBin("kimi");
     return spawnCapture(bin, ["-m", KIMI_MODEL, "-p", prompt, "--print", "--quiet"], timeoutMs, undefined, signal).then(
       stripKimiTrailer,
     );
