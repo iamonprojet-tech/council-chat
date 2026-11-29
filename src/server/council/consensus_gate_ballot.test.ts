@@ -4,6 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
 import {
+  consensusGateBinaries,
   DEFAULT_CONSENSUS_GATE_REVIEWER_CONFIG,
   buildClaudeGateArgs,
   buildCodexGateArgs,
@@ -96,15 +97,15 @@ test("env gate garde la base utile mais retire provider keys, tokens et base URL
   assert.deepEqual(Object.keys(env).sort(), ["HOME", "LANG", "PATH", "USER"]);
 });
 
-test("le singleton de production est construit avec le vrai process runner et les binaires VPS", () => {
+test("le singleton de production est construit avec le vrai process runner et les commandes des connecteurs", () => {
   assert.equal(
     DEFAULT_CONSENSUS_GATE_REVIEWER_CONFIG.processRunner,
     runConsensusGateProcess,
   );
-  assert.deepEqual(DEFAULT_CONSENSUS_GATE_REVIEWER_CONFIG.binaries, {
-    claude: "/home/ubuntu/.local/bin/claude",
-    codex: "/usr/bin/codex",
-  });
+  assert.deepEqual(DEFAULT_CONSENSUS_GATE_REVIEWER_CONFIG.binaries, consensusGateBinaries());
+  // Aucune machine imposée : le PATH par défaut, ou la même surcharge que le chat.
+  assert.deepEqual(consensusGateBinaries({}), { claude: "claude", codex: "codex" });
+  assert.deepEqual(consensusGateBinaries({ CLAUDE_CLI: "/opt/claude", CODEX_CLI: "/opt/codex" }), { claude: "/opt/claude", codex: "/opt/codex" });
   assert.equal(typeof defaultConsensusGateReviewerRunner, "function");
   const source = readFileSync(
     new URL("./consensus_gate_ballot.ts", import.meta.url),

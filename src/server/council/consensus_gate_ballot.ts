@@ -330,13 +330,18 @@ export interface ConsensusGateReviewerFactoryOptions {
   removeWorkdir?: (path: string) => Promise<void> | void;
 }
 
+/**
+ * Mêmes commandes que les connecteurs de chat (`CLAUDE_CLI`, `CODEX_CLI`, sinon le PATH).
+ * Avant : chemins du VPS en dur, donc aucun vote possible sur une autre machine.
+ */
+export function consensusGateBinaries(env: NodeJS.ProcessEnv = process.env): Record<ConsensusReviewerId, string> {
+  return { claude: env.CLAUDE_CLI || "claude", codex: env.CODEX_CLI || "codex" };
+}
+
 export function createConsensusGateReviewerRunner(
   options: ConsensusGateReviewerFactoryOptions = {},
 ): ReviewerRunner {
-  const binaries = options.binaries ?? {
-    claude: "/home/ubuntu/.local/bin/claude",
-    codex: "/usr/bin/codex",
-  };
+  const binaries = options.binaries ?? consensusGateBinaries(options.sourceEnv);
   const processRunner = options.processRunner ?? runConsensusGateProcess;
   const sourceEnv = options.sourceEnv ?? process.env;
   const createWorkdir =
@@ -382,10 +387,7 @@ export function createConsensusGateReviewerRunner(
 }
 
 export const DEFAULT_CONSENSUS_GATE_REVIEWER_CONFIG = {
-  binaries: {
-    claude: "/home/ubuntu/.local/bin/claude",
-    codex: "/usr/bin/codex",
-  },
+  binaries: consensusGateBinaries(),
   processRunner: runConsensusGateProcess,
 } satisfies ConsensusGateReviewerFactoryOptions;
 
