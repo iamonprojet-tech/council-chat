@@ -2285,7 +2285,10 @@ export function isInteractiveAuthSession(id: string): boolean {
     .get(id, now()) !== undefined;
 }
 
-/** Renvoie la session si valide, en rafraîchissant `last_seen_at` (expiration glissante). */
+/** Durée de vie maximale d'une session, glissement compris : au-delà il faut se reconnecter. */
+export const AUTH_SESSION_MAX_AGE_SECONDS = 7 * 24 * 3600;
+
+/** Renvoie la session si valide, en rafraîchissant `last_seen_at` (expiration glissante, plafonnée). */
 export function getAuthSession(id: string, slideTtlSeconds = 12 * 3600): AuthSession | null {
   const r = db.prepare("SELECT * FROM auth_sessions WHERE id = ?").get(id) as
     | AuthSession
@@ -2293,13 +2296,15 @@ export function getAuthSession(id: string, slideTtlSeconds = 12 * 3600): AuthSes
   if (!r) return null;
   // AH4 : session révoquée explicitement → invalide même si pas encore expirée.
   if (r.revoked_at) return null;
-  if (r.expires_at < now()) {
+  // Plafond absolu : sans lui le glissement gardait un cookie volé valide indéfiniment.
+  const hardLimit = Date.parse(r.created_at) + AUTH_SESSION_MAX_AGE_SECONDS * 1000;
+  if (r.expires_at < now() || Date.now() >= hardLimit) {
     db.prepare("DELETE FROM auth_sessions WHERE id = ?").run(id);
     return null;
   }
   // Glissement : on prolonge à chaque hit pour éviter la déconnexion en cours d'usage.
   const seen = now();
-  const expires = new Date(Date.now() + slideTtlSeconds * 1000).toISOString();
+  const expires = new Date(Math.min(Date.now() + slideTtlSeconds * 1000, hardLimit)).toISOString();
   db.prepare(
     "UPDATE auth_sessions SET last_seen_at = ?, expires_at = ? WHERE id = ?",
   ).run(seen, expires, id);
@@ -2329,6 +2334,13 @@ export function revokeAuthSession(id: string): void {
   db.prepare(
     "UPDATE auth_sessions SET revoked_at = ? WHERE id = ? AND revoked_at IS NULL",
   ).run(now(), id);
+}
+
+/** Révoque toutes les sessions actives sauf `keepId` ; renvoie les ids révoqués (pour fermer leurs sockets). */
+export function revokeAllAuthSessions(keepId: string | null = null): string[] {
+  const ids = listActiveAuthSessions().map((s) => s.id).filter((id) => id !== keepId);
+  for (const id of ids) revokeAuthSession(id);
+  return ids;
 }
 
 /**

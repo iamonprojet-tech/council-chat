@@ -202,5 +202,6 @@ python3 -c "import json;print(json.load(open('$HOME/.config/council-chat/secrets
 
 Rotation manuelle (invalide tous les cookies existants) : supprime l'entrée
 puis relance le backend, un nouveau token est généré au premier démarrage.
-L'endpoint authentifié `POST /api/auth/rotate` fait la même chose sans arrêt de
-service.
+L'endpoint authentifié `POST /api/auth/rotate` change le token sans arrêt de
+service et ferme toutes les sessions sauf celle qui l'appelle ; `npm run
+rotate-token` les ferme toutes. Une session vit au plus 7 jours.

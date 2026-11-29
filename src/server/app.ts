@@ -48,6 +48,7 @@ import {
   listProjectWorkOrders,
   listProjects,
   reserveClientCommand,
+  revokeAllAuthSessions,
   revokeAuthSession,
   setContextPath,
   setSetting,
@@ -1120,15 +1121,21 @@ export async function buildApp(opts: BuildAppOptions = {}): Promise<BuiltApp> {
   app.post("/api/auth/rotate", async (req, reply) => {
     const sid = req.cookies?.[SESSION_COOKIE] ?? "?";
     const newToken = rotateAuthToken();
+    // Les sessions ouvertes avec l'ancien jeton tombent avec lui. Celle qui
+    // rotate est épargnée : l'app de bureau enregistre le nouveau jeton APRÈS
+    // cet appel, la couper ici l'enfermerait dehors si l'enregistrement échoue.
+    const revoked = revokeAllAuthSessions(sid);
+    for (const id of revoked) closeSocketsForSid(id);
     insertAuditEvent("auth.token.rotated", auditSid(sid), {
       ip: req.ip ?? null,
       ua: req.headers["user-agent"] ?? null,
+      sessionsRevoked: revoked.length,
     });
     return reply.code(200).send({
       ok: true,
       newToken,
       message:
-        "Token rotated. Copy it now — it won't be shown again. Old token revoked.",
+        "Token rotated. Copy it now — it won't be shown again. Old token and all other sessions revoked.",
     });
   });
 
