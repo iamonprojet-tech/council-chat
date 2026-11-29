@@ -12,6 +12,7 @@
 // Cf audit codex 22-mai (/tmp/codex-audit-22mai-pm.log) qui a identifié
 // cette feature comme le PROCHAIN move utile vers boby v3 vision.
 
+import { CHAT_DENIED_TOOLS } from "../connectors/claude-cli.ts";
 import { cliBin } from "../cli_bins.ts";
 import { randomUUID } from "node:crypto";
 import { spawn } from "node:child_process";
@@ -334,7 +335,8 @@ function spawnAgent(agent: CouncilAgent, prompt: string, signal?: AbortSignal): 
     // juste un verdict JSON, pas d'écriture de fichier.
     // Spec 008 — pont hooks (kind council = lecture seule) ; null tant que cli_hooks.enabled est OFF.
     const hooks = registerCliRun({ runId: `council-${randomUUID()}`, kind: "council", agent: "claude" });
-    return spawnCapture(bin, ["--print", prompt, ...(hooks?.host.args ?? [])], timeoutMs, hooks?.host.env, signal)
+    // Un relecteur lit un diff écrit par un agent : ni shell ni écriture, quelles que soient les règles personnelles.
+    return spawnCapture(bin, ["--print", prompt, "--disallowedTools", CHAT_DENIED_TOOLS, ...(hooks?.host.args ?? [])], timeoutMs, hooks?.host.env, signal)
       .finally(() => hooks?.finish(null));
   }
   if (agent === "codex") {
