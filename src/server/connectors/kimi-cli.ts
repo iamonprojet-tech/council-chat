@@ -111,6 +111,10 @@ export function assertKimiCommandSucceeded(result: {
   stderr: string;
 }): void {
   if (result.code !== 0) {
+    // Déconnexion (kimi 0.29.1) : dite en clair pour que l'interface donne la commande de connexion.
+    if (/login_required|requires login|no credential configured/i.test(result.stdout + result.stderr)) {
+      throw new Error("kimi CLI : not logged in.");
+    }
     throw new Error(`kimi CLI a échoué (code ${result.code}).`);
   }
 }
