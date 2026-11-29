@@ -1213,6 +1213,10 @@ export function App(): React.ReactElement {
     setSettings((s) => (s ? { ...s, allowedRoots: r.allowedRoots as string[] } : s));
     pushAlert(`Dossier retiré de l'allowlist : ${path}`);
   };
+  const toggleHostWorktree = async (): Promise<void> => {
+    const r = await api.setHostWorktree(!(settings?.hostWorktree ?? false));
+    setSettings((s) => (s ? { ...s, hostWorktree: r.hostWorktree } : s));
+  };
   const toggleVerify = async (): Promise<void> => {
     const r = await api.setAutoVerify(!(settings?.autoVerify ?? true));
     setSettings((s) => (s ? { ...s, autoVerify: r.autoVerify } : s));
@@ -1924,7 +1928,7 @@ export function App(): React.ReactElement {
             generating={wo.generating} result={wo.result} woStatus={wo.status} exec={exec}
             loading={wo.loading}
             decisionPending={wo.deciding} decisionError={wo.decisionError}
-            allowedRoots={settings?.allowedRoots ?? []} runError={runError} runPending={runPending}
+            allowedRoots={settings?.allowedRoots ?? []} hostWorktree={settings?.hostWorktree ?? false} runError={runError} runPending={runPending}
             savedDraft={settings?.workOrderDraft} onSaveDraft={saveWorkOrderDraft}
             onGenerate={generateWO} onDecide={decideWO} onRun={runExecutor} onCancel={cancelRun}
             onClose={() => setActiveNav("chats")}
@@ -1936,7 +1940,7 @@ export function App(): React.ReactElement {
               onSetBudget={promptBudget}
               asPage
               connectors={connectors} settings={settings} onKill={killSwitch} onRefresh={refresh} onTestOne={testConnector}
-              onAddRoot={addRoot} onToggleVerify={toggleVerify} onLogout={handleLogout}
+              onAddRoot={addRoot} onToggleVerify={toggleVerify} onToggleHostWorktree={toggleHostWorktree} onLogout={handleLogout}
               onRemoveRoot={removeRoot}
               onClose={() => setActiveNav("chats")}
               conversationId={conversationId}
@@ -2337,7 +2341,7 @@ export function App(): React.ReactElement {
                 onTestOne={testConnector}
                 onAddRoot={addRoot}
                 onRemoveRoot={removeRoot}
-                onToggleVerify={toggleVerify}
+                onToggleVerify={toggleVerify} onToggleHostWorktree={toggleHostWorktree}
                 onLogout={handleLogout}
                 conversationId={conversationId}
                 onClose={() => {
@@ -2356,7 +2360,7 @@ export function App(): React.ReactElement {
               decisionPending={wo.deciding}
               decisionError={wo.decisionError}
               exec={exec}
-              allowedRoots={settings?.allowedRoots ?? []}
+              allowedRoots={settings?.allowedRoots ?? []} hostWorktree={settings?.hostWorktree ?? false}
               runError={runError}
               runPending={runPending}
               savedDraft={settings?.workOrderDraft}

@@ -26,6 +26,7 @@ interface Props {
   onAddRoot: (path: string) => Promise<void>;
   onRemoveRoot: (path: string) => Promise<void>;
   onToggleVerify: () => void;
+  onToggleHostWorktree: () => void;
   onLogout: () => void;
   onSetBudget: () => void;
   onClose: () => void;
@@ -105,6 +106,30 @@ export function SettingsPanel(props: Props): React.ReactElement {
           onRefresh={props.onRefresh}
           onTestOne={props.onTestOne}
         />
+
+        {props.settings?.hostWorktreeAvailable ? (
+          <>
+            <div className="section-title">Faire travailler les IA sur un projet</div>
+            <div className="connector-row">
+              <div className="connector-row__main">
+                <div className="connector-row__name">Utiliser mes abonnements, sans cage Docker</div>
+                <div className="connector-row__detail">
+                  Claude Code ou Codex écrit dans une copie isolée du projet, sur cette machine.
+                  Rien n'est appliqué sans votre accord. Moins étanche qu'une cage : Codex peut
+                  lire d'autres fichiers de cette machine, et Claude écrit des fichiers sans
+                  pouvoir lancer de commandes.
+                </div>
+              </div>
+              <button
+                className={`switch ${props.settings?.hostWorktree ? "switch--on" : ""}`}
+                role="switch"
+                aria-label="Utiliser mes abonnements, sans cage Docker"
+                aria-checked={props.settings?.hostWorktree ?? false}
+                onClick={props.onToggleHostWorktree}
+              />
+            </div>
+          </>
+        ) : null}
 
         <div className="section-title">Vérification croisée</div>
         <div className="connector-row">
