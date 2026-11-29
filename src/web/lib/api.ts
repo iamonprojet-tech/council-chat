@@ -42,6 +42,12 @@ export const AUTONOMY_HALT_TIMEOUT_MS = 8_000;
 /** Lectures de l'accueil : une source lente ne doit pas figer le tableau de bord. */
 export const DASHBOARD_TIMEOUT_MS = 8_000;
 
+export interface MissionDeliveryInfo {
+  patchId: string; status: string; verification: string; applied: boolean;
+  councilVerdict: string | null; lines: number;
+  projectId: string; projectName: string; projectPath: string | null; canApplyUnverified: boolean;
+}
+
 async function jget<T>(url: string, timeoutMs?: number): Promise<T> {
   const signal = timeoutMs ? AbortSignal.timeout(timeoutMs) : undefined;
   try {
@@ -192,6 +198,8 @@ export interface Settings {
   /** Ordres de travail sur abonnement, dans une copie isolée sans cage. */
   hostWorktree?: boolean;
   hostWorktreeAvailable?: boolean;
+  /** Mode Projet (moteur de missions) allumé. */
+  engineEnabled?: boolean;
   port: number;
   /** Plafond de contexte par mode, en caractères (#48). */
   contextBudget?: Record<string, number>;
@@ -342,8 +350,15 @@ export const api = {
     ),
   approvePatch: (patchId: string) =>
     jpost<{ ok: boolean; error?: string }>(`/api/patches/${patchId}/approve`, { reason: "approval UI" }, newIdemKey()),
-  applyPatch: (patchId: string) =>
-    jpost<{ ok: boolean; commitSha?: string; error?: string; detail?: unknown }>(`/api/patches/${patchId}/apply`, {}, newIdemKey(), 120_000),
+  // `allowUnverified` : accord explicite pour un travail sans tests ; le serveur l'ignore hors du mode sans cage.
+  applyPatch: (patchId: string, allowUnverified = false) =>
+    jpost<{ ok: boolean; commitSha?: string; error?: string; detail?: unknown }>(`/api/patches/${patchId}/apply`, allowUnverified ? { allowUnverified: true } : {}, newIdemKey(), 120_000),
+  missionDelivery: (runId: string) =>
+    jget<{ ok: boolean; delivery: MissionDeliveryInfo | null }>(`/api/engine/runs/${encodeURIComponent(runId)}/delivery`),
+  revealProject: (projectId: string) =>
+    jpost<{ ok: boolean; path?: string; error?: string }>(`/api/projects/${encodeURIComponent(projectId)}/reveal`, {}),
+  setEngineEnabled: (enabled: boolean) =>
+    jpost<{ ok: boolean; engineEnabled: boolean }>("/api/settings/engine", { enabled }),
   rejectPatch: (patchId: string) =>
     jpost<{ ok: boolean; error?: string }>(`/api/patches/${patchId}/reject`, { reason: "rejet UI" }, newIdemKey()),
   quarantineWorktree: (jobId: string) =>
