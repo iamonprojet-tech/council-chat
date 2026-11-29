@@ -394,6 +394,10 @@ function spawnCapture(
       HOME: process.env.HOME ?? "/home/ubuntu",
       PATH: process.env.PATH ?? "/usr/local/bin:/usr/bin:/bin",
       LANG: process.env.LANG ?? "en_US.UTF-8",
+      // Sur macOS, le CLI Claude retrouve sa connexion dans le Trousseau par USER : sans
+      // elle il répond « Not logged in » et le vote sort en ERROR (mesuré le 30 nov. 2026).
+      ...(process.env.USER ? { USER: process.env.USER } : {}),
+      ...(process.env.LOGNAME ? { LOGNAME: process.env.LOGNAME } : {}),
       ...(extraEnv ?? {}),
     };
     const child = spawn(bin, args as string[], {

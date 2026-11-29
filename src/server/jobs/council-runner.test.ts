@@ -255,6 +255,12 @@ describe("runCouncilOnDiff — arrêt de la mission", () => {
     assert.equal(session.votes[0]!.error, "arrêt demandé");
     assert.ok(session.finishedAt);
     const descendant = Number(readFileSync(pidFile, "utf8"));
+    // Le noyau met quelques millisecondes à retirer un processus tué : on attend au plus 1 s
+    // (l'assertion immédiate échouait par intermittence en CI).
+    for (let i = 0; i < 100; i++) {
+      try { process.kill(descendant, 0); } catch { break; }
+      await new Promise((resolve) => setTimeout(resolve, 10));
+    }
     assert.throws(() => process.kill(descendant, 0), /ESRCH/, "aucun descendant du CLI de revue en vie");
     // Via la revue d'un patch : trace « interrompue », jamais « terminée ».
     const { reviewPatchWithCouncil } = await import("../projects/review.ts");
