@@ -1,4 +1,4 @@
-// Poste sans cage (app Mac, `BOBY_SANDBOX_ABSENT=1`) : la cage est déclarée absente pour
+// Poste sans cage (daemon Docker dédié non exigé) : la cage est déclarée absente pour
 // toute la vie du processus, et chaque porte qui l'exige refuse avec le même message, avant
 // la moindre commande Docker. Le VPS (daemon dédié exigé) ne peut pas entrer dans ce mode.
 
@@ -31,12 +31,12 @@ after(() => {
 const MESSAGE = lifecycle.SANDBOX_ABSENT_MESSAGE;
 const refusesWithMessage = (e: unknown): boolean => e instanceof Error && e.message.includes(MESSAGE);
 
-test("le mode sans cage exige le drapeau explicite et n'existe jamais avec le daemon dédié (VPS)", () => {
+test("sans daemon dédié exigé le serveur démarre sans cage ; avec lui (VPS) jamais", () => {
   const ask = lifecycle.sandboxAbsentRequested;
-  assert.equal(ask({}), false);
-  assert.equal(ask({ BOBY_SANDBOX_ABSENT: "true" }), false);
-  assert.equal(ask({ BOBY_SANDBOX_ABSENT: "0" }), false);
+  // Démarrage du README : aucune variable, pas de plantage.
+  assert.equal(ask({}), true);
   assert.equal(ask({ BOBY_SANDBOX_ABSENT: "1" }), true);
+  assert.equal(ask({ BOBY_DOCKER_REQUIRE_DEDICATED: "0" }), true);
   assert.equal(ask({ BOBY_SANDBOX_ABSENT: "1", BOBY_DOCKER_REQUIRE_DEDICATED: "1" }), false);
   assert.equal(ask({ BOBY_DOCKER_REQUIRE_DEDICATED: "1" }), false);
 });
