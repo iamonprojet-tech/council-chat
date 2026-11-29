@@ -27,6 +27,7 @@ interface Props {
   onRemoveRoot: (path: string) => Promise<void>;
   onToggleVerify: () => void;
   onToggleHostWorktree: () => void;
+  onToggleEngine: () => void;
   onLogout: () => void;
   onSetBudget: () => void;
   onClose: () => void;
@@ -106,6 +107,25 @@ export function SettingsPanel(props: Props): React.ReactElement {
           onRefresh={props.onRefresh}
           onTestOne={props.onTestOne}
         />
+
+        <div className="section-title">Mode Projet</div>
+        <div className="connector-row">
+          <div className="connector-row__main">
+            <div className="connector-row__name">Laisser les IA construire un projet</div>
+            <div className="connector-row__detail">
+              Vous décrivez le résultat ; les IA préparent un plan, l'une d'elles réalise, les autres
+              relisent. Rien n'est écrit dans le projet sans votre accord. C'est le mode le plus
+              coûteux en appels.
+            </div>
+          </div>
+          <button
+            className={`switch ${props.settings?.engineEnabled ? "switch--on" : ""}`}
+            role="switch"
+            aria-label="Laisser les IA construire un projet"
+            aria-checked={props.settings?.engineEnabled ?? false}
+            onClick={props.onToggleEngine}
+          />
+        </div>
 
         {props.settings?.hostWorktreeAvailable ? (
           <>

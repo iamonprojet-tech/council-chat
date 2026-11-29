@@ -102,6 +102,7 @@ import { registerMessageSearchRoutes } from "./message_search.ts";
 import { registerFeatureSettingsRoutes } from "./features/routes.ts";
 import { hasModel } from "./connectors/model_catalog.ts";
 import { registerEngineRoutes } from "./engine/routes.ts";
+import { isEngineEnabled } from "./engine/config.ts";
 import { normalizeApprovalDecision } from "./approval_decision.ts";
 import { registerProjectEditorRoutes } from "./editor/project_routes.ts";
 import { registerEditorRoutes } from "./editor/routes.ts";
@@ -2652,6 +2653,7 @@ export async function buildApp(opts: BuildAppOptions = {}): Promise<BuiltApp> {
     ),
     autoVerify: autoVerifyEnabled(),
     hostWorktree: hostWorktreeEnabled(),
+    engineEnabled: isEngineEnabled(),
     hostWorktreeAvailable: hostWorktreeAvailable(),
     bobyContextEnabled: isBobyContextEnabled(),
     bobyContextVerbosity: getVerbosity(),

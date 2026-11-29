@@ -1387,8 +1387,8 @@ async function runEngineInternal(
           opts.emit({ type: "engine.phase", runId: run.id, phase: "deliver", status: "started", agents: agRun.agent_ids });
           push(
             `\n\n✅ **Livrable prêt** — patch \`${patch.id.slice(0, 8)}\` dans le projet \`${ws.slug}\`. ` +
-              `Tu restes seul à décider : approuve puis applique ` +
-              `(POST /api/patches/${patch.id}/approve → /apply, ou via l'UI projets).`,
+              `Rien n'est écrit dans le projet tant que vous ne l'appliquez pas : ` +
+              `utilisez les boutons sous ce message.`,
           );
           opts.emit({ type: "engine.phase", runId: run.id, phase: "deliver", status: "done" });
         }

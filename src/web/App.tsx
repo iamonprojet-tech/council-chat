@@ -1213,6 +1213,10 @@ export function App(): React.ReactElement {
     setSettings((s) => (s ? { ...s, allowedRoots: r.allowedRoots as string[] } : s));
     pushAlert(`Dossier retiré de l'allowlist : ${path}`);
   };
+  const toggleEngine = async (): Promise<void> => {
+    const r = await api.setEngineEnabled(!(settings?.engineEnabled ?? false));
+    setSettings((s) => (s ? { ...s, engineEnabled: r.engineEnabled } : s));
+  };
   const toggleHostWorktree = async (): Promise<void> => {
     const r = await api.setHostWorktree(!(settings?.hostWorktree ?? false));
     setSettings((s) => (s ? { ...s, hostWorktree: r.hostWorktree } : s));
@@ -1940,7 +1944,7 @@ export function App(): React.ReactElement {
               onSetBudget={promptBudget}
               asPage
               connectors={connectors} settings={settings} onKill={killSwitch} onRefresh={refresh} onTestOne={testConnector}
-              onAddRoot={addRoot} onToggleVerify={toggleVerify} onToggleHostWorktree={toggleHostWorktree} onLogout={handleLogout}
+              onAddRoot={addRoot} onToggleVerify={toggleVerify} onToggleHostWorktree={toggleHostWorktree} onToggleEngine={toggleEngine} onLogout={handleLogout}
               onRemoveRoot={removeRoot}
               onClose={() => setActiveNav("chats")}
               conversationId={conversationId}
@@ -2341,7 +2345,7 @@ export function App(): React.ReactElement {
                 onTestOne={testConnector}
                 onAddRoot={addRoot}
                 onRemoveRoot={removeRoot}
-                onToggleVerify={toggleVerify} onToggleHostWorktree={toggleHostWorktree}
+                onToggleVerify={toggleVerify} onToggleHostWorktree={toggleHostWorktree} onToggleEngine={toggleEngine}
                 onLogout={handleLogout}
                 conversationId={conversationId}
                 onClose={() => {

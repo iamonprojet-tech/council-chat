@@ -49,7 +49,11 @@ import {
   WorkspaceDirtyError,
 } from "./workspace_context.ts";
 import { extractEnginePlanPreview } from "./plan_preview.ts";
-import { listMessages } from "../db.ts";
+import { listMessages, db, getPatchProposal, getLatestCouncilVerdict } from "../db.ts";
+import { spawn } from "node:child_process";
+import { setSetting } from "../db.ts";
+import { assertProjectRepoAllowed } from "../projects/guards.ts";
+import { hostWorktreeEnabled } from "../executor.ts";
 import { goalFingerprint } from "../audit_goal.ts";
 import { missionCost } from "../billing/task_cost.ts";
 import { decisionEffectState } from "../effect_log.ts";
@@ -522,6 +526,57 @@ export function registerEngineRoutes(app: FastifyInstance, broadcast: Emit): voi
     const run = ownedEngineRun(id, req);
     if (!run) return reply.code(404).send({ ok: false, error: "engine run introuvable" });
     return reply.send({ ok: true, run: presentEngineRun(run, userIdFromReq(req)) });
+  });
+
+  // Ce que l'écran doit savoir pour proposer « appliquer » puis « ouvrir le dossier », en un
+  // appel : le patch livré, s'il est déjà appliqué, l'avis du council et le dossier du projet.
+  app.get("/api/engine/runs/:id/delivery", async (req: FastifyRequest, reply: FastifyReply) => {
+    const run = ownedEngineRun((req.params as { id?: string }).id ?? "", req);
+    if (!run) return reply.code(404).send({ ok: false, error: "engine run introuvable" });
+    const patch = run.patch_proposal_id ? getPatchProposal(run.patch_proposal_id) : null;
+    const project = run.project_id ? getProject(run.project_id) : null;
+    if (!patch || !project) return reply.send({ ok: true, delivery: null });
+    // L'application n'est tracée que dans l'audit (append-only) : c'est la source de vérité.
+    const applied = db.prepare("SELECT 1 FROM audit_events WHERE kind = 'patch.applied' AND payload_json LIKE ? LIMIT 1")
+      .get(`%"patchId":"${patch.id}"%`) !== undefined;
+    return reply.send({
+      ok: true,
+      delivery: {
+        patchId: patch.id,
+        status: patch.status,
+        verification: patch.verification,
+        applied,
+        councilVerdict: getLatestCouncilVerdict(patch.id)?.verdict ?? null,
+        lines: patch.diff_text.split("\n").length,
+        projectId: project.id,
+        projectName: project.name,
+        projectPath: project.repo_path,
+        // L'écran ne propose « sans tests » que si le serveur l'accepterait.
+        canApplyUnverified: hostWorktreeEnabled(),
+      },
+    });
+  });
+
+  // Ouvre le dossier du projet dans le Finder. Le serveur tourne sur la machine de
+  // l'utilisateur ; ailleurs que sur macOS, l'écran affiche simplement le chemin.
+  app.post("/api/projects/:id/reveal", async (req: FastifyRequest, reply: FastifyReply) => {
+    const project = getProject((req.params as { id?: string }).id ?? "");
+    if (!project) return reply.code(404).send({ ok: false, error: "Projet introuvable" });
+    let path: string;
+    try { path = assertProjectRepoAllowed(project).repoPathCanonical; }
+    catch { return reply.code(409).send({ ok: false, error: "Dossier du projet inaccessible." }); }
+    if (process.platform !== "darwin") return reply.send({ ok: false, path, error: "Ouverture automatique disponible sur macOS seulement." });
+    spawn("/usr/bin/open", [path], { detached: true, stdio: "ignore" }).unref();
+    return reply.send({ ok: true, path });
+  });
+
+  // Interrupteur du mode Projet (réglage `engine.enabled`), tracé dans l'audit.
+  app.post("/api/settings/engine", async (req: FastifyRequest, reply: FastifyReply) => {
+    const { enabled } = (req.body ?? {}) as { enabled?: unknown };
+    if (typeof enabled !== "boolean") return reply.code(400).send({ ok: false, error: "champ 'enabled' (boolean) requis" });
+    setSetting("engine.enabled", enabled ? "true" : "false");
+    insertAuditEvent("engine.enabled_setting", "user", { enabled });
+    return reply.send({ ok: true, engineEnabled: isEngineEnabled() });
   });
 
   // Arrêt ciblé d'une mission. Pas de gate engine.enabled : arrêter reste
