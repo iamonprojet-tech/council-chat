@@ -45,6 +45,7 @@ const SERIAL_SUBSTRINGS = [
   "src/server/mcp",
   "src/server/memory", // *_inject.test.ts montent l'app
   "src/server/projects", // pr3_inject / projects_inject
+  "src/server/push", // triggers.test vide push_subscriptions pendant que triggers_hooks.test compte sur son abonné (échecs intermittents sur main, 29 nov. 2026)
   "src/server/safety", // auth_inject
   "src/server/skills", // spec 009 : store/inject/lifecycle partagent la DB du dossier ; le balayage de lifecycle.test archive les lignes des autres fichiers
   "src/server/telegram", // spawn de fake binaries
