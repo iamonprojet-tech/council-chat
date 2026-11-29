@@ -50,7 +50,8 @@ describe("availableReviewers", () => {
     }
   });
   it("ne retient que les bins présents (existsSync injecté)", () => {
-    const only = availableReviewers((p: string) => p.includes("claude") || p.includes("codex"));
+    // endsWith : un nom nu est cherché dans chaque dossier du PATH, dont le chemin peut lui-même contenir « claude ».
+    const only = availableReviewers((p: string) => p.endsWith("claude") || p.endsWith("codex"));
     assert.deepEqual(only.sort(), ["claude", "codex"]);
   });
   it("aucun bin → liste vide", () => {
