@@ -2,7 +2,8 @@
   "name": "council-chat",
   "private": true,
   "version": "0.1.0",
-  "description": "Cockpit personnel local : un chat de groupe multi-IA avec mode d\u00e9bat et ex\u00e9cution Claude Code / Codex. Usage priv\u00e9, non commercial.",
+  "description": "Cockpit personnel local : un chat de groupe multi-IA avec mode d\u00e9bat et ex\u00e9cution Claude Code / Codex.",
+  "license": "MIT",
   "type": "module",
   "engines": {
     "node": ">=22.18.0"

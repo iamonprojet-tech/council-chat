@@ -3,10 +3,10 @@
 **Un cockpit d'IA : plusieurs IA répondent, débattent et travaillent ensemble sur vos
 projets, et un humain valide tout ce qui écrit ou dépense.**
 
-> Outil **strictement personnel et non commercial**. Le serveur écoute uniquement sur
+> Outil pensé pour un **usage personnel, auto-hébergé**. Le serveur écoute uniquement sur
 > `127.0.0.1`. Aucun secret n'est versionné.
 >
-> Licence : en cours de définition.
+> Licence : [MIT](LICENSE).
 
 ---
 
