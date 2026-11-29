@@ -295,13 +295,13 @@ setSandboxLifecycleTaintHandler(function handleSandboxTaint(event) {
   void gracefulShutdown(`sandbox-taint:${event.kind}`, 1);
 });
 
-// Poste sans cage (app Mac, `BOBY_SANDBOX_ABSENT=1`) : le serveur sert l'interface et la cage
+// Poste sans cage (daemon Docker dédié non exigé) : le serveur sert l'interface et la cage
 // est déclarée absente au lieu d'un arrêt fatal ; tout ce qui l'exige est refusé (fail-closed).
 // Ignoré dès que le daemon dédié est exigé (VPS) : là, une cage introuvable reste fatale.
 let lifecycleProbe: SandboxResidueProbeResult;
 if (sandboxAbsentRequested(process.env)) {
   markSandboxLifecycleAbsent();
-  lifecycleProbe = { clean: false, reason: "poste sans cage (BOBY_SANDBOX_ABSENT=1)" };
+  lifecycleProbe = { clean: false, reason: "poste sans cage (daemon Docker dédié non exigé)" };
   log("event", { msg: "cage absente sur ce poste : actions confinées refusées", reason: lifecycleProbe.reason });
 } else {
   lifecycleProbe = await initializeSandboxLifecycleRuntime({

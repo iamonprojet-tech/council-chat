@@ -127,14 +127,15 @@ export type LifecycleDockerRunner = (args: string[]) => DockerCommandResultLike;
 
 /** Ce que voit l'utilisateur quand une action exige la cage absente de ce poste. */
 export const SANDBOX_ABSENT_MESSAGE =
-  "Cette action a besoin de l'espace isolé, pas encore disponible sur ce Mac";
+  "Cette action a besoin de l'espace isolé, pas encore disponible sur ce poste";
 
 /**
- * Démarrer sans cage n'est permis que sur demande explicite (`BOBY_SANDBOX_ABSENT=1`, posée
- * par l'app Mac) et jamais quand l'environnement exige le daemon dédié (configuration du VPS).
+ * Sans daemon Docker dédié exigé (`BOBY_DOCKER_REQUIRE_DEDICATED=1`, configuration du VPS),
+ * la cage n'existe pas sur ce poste : le serveur démarre sans elle et refuse ce qui l'exige.
+ * Avant, il fallait en plus `BOBY_SANDBOX_ABSENT=1`, sinon le démarrage du README plantait.
  */
 export function sandboxAbsentRequested(env: NodeJS.ProcessEnv): boolean {
-  return env.BOBY_SANDBOX_ABSENT === "1" && env.BOBY_DOCKER_REQUIRE_DEDICATED !== "1";
+  return env.BOBY_DOCKER_REQUIRE_DEDICATED !== "1";
 }
 
 /**

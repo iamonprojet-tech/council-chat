@@ -1,6 +1,6 @@
-// Poste sans cage (app Mac) prouvé sur le VRAI bootstrap (`node src/server/index.ts`) :
-// sans aucun daemon Docker, `BOBY_SANDBOX_ABSENT=1` fait démarrer le serveur au lieu de
-// l'arrêter ; sans ce drapeau, ou avec le daemon dédié exigé (VPS), rien ne change.
+// Poste sans cage prouvé sur le VRAI bootstrap (`node src/server/index.ts`) : sans daemon
+// Docker dédié exigé, le serveur démarre (commande du README, aucune variable) et refuse ce
+// qui exige la cage ; avec le daemon dédié exigé (VPS), une cage introuvable reste fatale.
 
 import { strict as assert } from "node:assert";
 import { spawn } from "node:child_process";
@@ -77,8 +77,8 @@ function boot(env: Record<string, string>): Promise<Outcome> {
   });
 }
 
-test("poste sans cage : démarre sans Docker, agent hôte inerte, arrêt propre", async () => {
-  const { dir, env } = bootEnv({ BOBY_SANDBOX_ABSENT: "1", BOBY_AGENT: "claude" });
+test("poste sans cage, sans aucun drapeau : démarre sans Docker, agent hôte inerte, arrêt propre", async () => {
+  const { dir, env } = bootEnv({ BOBY_AGENT: "claude" });
   const out = await boot(env);
   const trace = out.stdout + out.stderr;
   assert.equal(out.code, 0, trace);
@@ -91,15 +91,6 @@ test("poste sans cage : démarre sans Docker, agent hôte inerte, arrêt propre"
   const audit = readFileSync(join(dir, "audit.jsonl"), "utf8");
   assert.match(audit, /security\.sandbox_runtime_degraded/);
   assert.match(audit, /security\.unsandboxed_agent_blocked/);
-});
-
-test("sans le drapeau : refus de démarrer, comme avant", async () => {
-  const { env } = bootEnv({});
-  const out = await boot(env);
-  const trace = out.stdout + out.stderr;
-  assert.notEqual(out.code, 0, trace);
-  assert.match(trace, /daemon Docker dédié non exigé/);
-  assert.equal(trace.includes("backend prêt"), false);
 });
 
 test("drapeau + daemon dédié exigé (VPS) : le drapeau est ignoré, l'arrêt reste fatal", async () => {
