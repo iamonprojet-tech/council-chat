@@ -82,8 +82,9 @@ process.stdin.on("end", () => process.stdout.write(JSON.stringify({ result: "VER
     PATH: `${bin}:/usr/bin:/bin:/opt/homebrew/bin`,
     HOME: root,
     BOBY_DATA_ROOT: root,
-    // Ni développement ni test : l'exécution hôte directe reste fermée, seul le mode testé joue.
-    NODE_ENV: "production",
+    // NODE_ENV absent (ni développement ni test) : l'exécution hôte directe reste fermée, seul
+    // le mode testé joue. Coffre en fichier : jamais le Trousseau réel.
+    BOBY_KEYCHAIN_FILE: join(root, "keychain.json"),
     NODE_NO_WARNINGS: "1",
     BOBY_DB_PATH: join(root, "executor.sqlite"),
     BOBY_LOG_DIR: join(root, "logs"),
