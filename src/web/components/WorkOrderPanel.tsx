@@ -254,10 +254,31 @@ export function WorkOrderPanel(props: Props): React.ReactElement {
             <div className="field">
               <label>Dossier projet cible (project_path)</label>
               <input
-                placeholder="/home/ubuntu/council-chat"
+                placeholder="/Users/vous/Projets/mon-site"
                 value={projectPath}
                 onChange={(e) => setProjectPath(e.target.value)}
               />
+              {/* La page n'a pas accès au sélecteur de dossiers du système : on propose au
+                  moins les dossiers déjà autorisés, pour ne pas retaper un chemin. */}
+              {props.allowedRoots.length > 0 && (
+                <div style={{ display: "flex", flexWrap: "wrap", gap: 6, marginTop: 6 }} aria-label="Dossiers autorisés">
+                  {props.allowedRoots.map((root) => (
+                    <button
+                      key={root}
+                      type="button"
+                      className="btn btn--sm"
+                      title={root}
+                      aria-pressed={projectPath === root}
+                      onClick={() => setProjectPath(root)}
+                    >
+                      {root.split("/").filter(Boolean).slice(-2).join("/")}
+                    </button>
+                  ))}
+                </div>
+              )}
+              <div className="wo-hint" style={{ fontSize: 11, opacity: 0.75, marginTop: 4 }}>
+                Un sous-dossier d'un dossier autorisé convient aussi : complétez le chemin à la main.
+              </div>
             </div>
             <div className="field">
               <label>Exécutant</label>

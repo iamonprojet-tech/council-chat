@@ -436,3 +436,26 @@ r.markConnectorInferenceSuccess(r.getConnector("claude")); console.log("ok");`,
     "un chemin fournisseur modifié doit invalider la disponibilité mesurée",
   );
 });
+
+test("une IA constatée déconnectée le reste après redémarrage, jusqu'à une réponse réussie", () => {
+  const scratch = mkdtempSync(join(tmpdir(), "boby-health-needs-login-"));
+  const db = join(scratch, "t.sqlite");
+  const etat = [
+    `const info = await r.connectorInfo(r.getConnector("kimi"), false);`,
+    `console.log(JSON.stringify({ needsLogin: info.health?.needsLogin === true, ready: info.request_ready }));`,
+  ];
+  const lire = (lignes: string[]) => {
+    const p = processusIsole([`const r = await import(${JSON.stringify(REGISTRY)});`, ...lignes, ...etat].join("\n"), db, scratch);
+    assert.equal(p.status, 0, p.stderr);
+    return JSON.parse(p.stdout.trim().split("\n").at(-1) as string) as { needsLogin: boolean; ready: boolean };
+  };
+
+  // Processus 1 : le fournisseur refuse faute de connexion.
+  assert.deepEqual(lire([`r.markConnectorInferenceFailure(r.getConnector("kimi"), new Error("kimi CLI : not logged in."));`]), { needsLogin: true, ready: false });
+  // Processus 2, mémoire neuve : avant, l'IA redevenait « disponible » et recevait la première demande.
+  assert.deepEqual(lire([]), { needsLogin: true, ready: false }, "la déconnexion constatée est oubliée au redémarrage");
+  // Processus 3 : une réponse réussie (reconnexion, puis « Tester » ou vraie demande) lève l'état.
+  assert.equal(lire([`r.markConnectorInferenceSuccess(r.getConnector("kimi"));`]).needsLogin, false);
+  // Processus 4 : et il ne revient pas.
+  assert.equal(lire([]).needsLogin, false);
+});
