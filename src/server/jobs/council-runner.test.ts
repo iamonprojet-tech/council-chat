@@ -8,7 +8,7 @@
 //   - formatCouncilForTelegram : formatage final pour Telegram.
 
 import { strict as assert } from "node:assert";
-import { chmodSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, describe, it } from "node:test";
@@ -271,7 +271,8 @@ describe("runCouncilOnDiff — arrêt de la mission", () => {
 
   it("revue arrêtée après un premier PASS : aucun verdict exploitable pour l'application du patch (constat Codex P2)", async () => {
     const pass = join(TMP, "revue-pass.sh");
-    writeFileSync(pass, `#!/bin/sh\necho '{"verdict":"PASS","findings":[],"next_action":"ok"}'\n`);
+    const passDone = join(TMP, "revue-pass.done");
+    writeFileSync(pass, `#!/bin/sh\necho '{"verdict":"PASS","findings":[],"next_action":"ok"}'\n: > ${passDone}\n`);
     chmodSync(pass, 0o755);
     const slow = join(TMP, "revue-lente-2.sh");
     const pidFile = join(TMP, "lente-2.pid");
@@ -283,7 +284,9 @@ describe("runCouncilOnDiff — arrêt de la mission", () => {
     const armed = setInterval(() => {
       let pid = "";
       try { pid = readFileSync(pidFile, "utf8").trim(); } catch { /* pas encore écrit */ }
-      if (pid) { clearInterval(armed); controller.abort(); }
+      // N'arrêter qu'une fois le PASS de l'autre relecteur rendu ET son processus refermé :
+      // sous charge, l'arrêt partait avant et le PASS attendu devenait ERROR (échec intermittent).
+      if (pid && existsSync(passDone)) { clearInterval(armed); setTimeout(() => controller.abort(), 300); }
     }, 10);
     const { reviewPatchWithCouncil } = await import("../projects/review.ts");
     const { getLatestCouncilVerdict } = await import("../db.ts");
