@@ -189,6 +189,9 @@ export interface Settings {
   /** Préférences d'affichage persistées serveur (P1 #23). */
   uiPrefs?: { showThinking: boolean; shareThinking: boolean; currency?: string | null };
   autoVerify: boolean;
+  /** Ordres de travail sur abonnement, dans une copie isolée sans cage. */
+  hostWorktree?: boolean;
+  hostWorktreeAvailable?: boolean;
   port: number;
   /** Plafond de contexte par mode, en caractères (#48). */
   contextBudget?: Record<string, number>;
@@ -368,6 +371,8 @@ export const api = {
     jpost<{ ok: boolean; allowedRoots: string[] }>("/api/settings/allowed-root", { path }),
   removeAllowedRoot: (path: string) =>
     jdelete<{ ok: boolean; allowedRoots: string[] }>("/api/settings/allowed-root", { path }),
+  setHostWorktree: (enabled: boolean) =>
+    jpost<{ ok: boolean; hostWorktree: boolean }>("/api/settings/host-worktree", { enabled }),
   setAutoVerify: (enabled: boolean) =>
     jpost<{ ok: boolean; autoVerify: boolean }>("/api/settings/auto-verify", { enabled }),
   saveWorkOrderDraft: (draft: WorkOrderDraft) =>

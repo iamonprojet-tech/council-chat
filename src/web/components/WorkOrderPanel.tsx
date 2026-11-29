@@ -47,6 +47,8 @@ interface Props {
    * bloque en amont plutôt que de laisser cliquer vers un 400 muet (P0 #1).
    */
   allowedRoots: string[];
+  /** Réglage « Utiliser mes abonnements, sans cage Docker » actif. */
+  hostWorktree?: boolean;
   /** Message d'échec du dernier lancement d'executor (P0 #6). */
   runError: string | null;
   /** Lancement en cours — le bouton doit le dire (P0 #6). */
@@ -277,10 +279,12 @@ export function WorkOrderPanel(props: Props): React.ReactElement {
             <div className="field">
               <label>Exécution</label>
               <select value={isolation} disabled aria-label="Exécution isolée obligatoire">
-                <option value="sandbox">Cage Docker rootless — diff à approuver</option>
+                <option value="sandbox">{props.hostWorktree ? "Copie isolée, sur vos abonnements — diff à approuver" : "Cage Docker rootless — diff à approuver"}</option>
               </select>
               <div className="wo-hint" style={{ fontSize: 11, opacity: 0.75, marginTop: 4 }}>
-                L'agent travaille dans une cage Docker rootless, sans accès direct aux secrets. Le dépôt principal ne change qu'après ta validation du diff. Si la cage n'est pas disponible, Boby refuse le lancement.
+                {props.hostWorktree
+                  ? "L'IA écrit dans une copie isolée du projet, sur cette machine et sans cage Docker (réglage « Utiliser mes abonnements »). Le projet ne change qu'après ta validation du diff. Un dossier vide est accepté."
+                  : "L'agent travaille dans une cage Docker rootless, sans accès direct aux secrets. Le dépôt principal ne change qu'après ta validation du diff. Si la cage n'est pas disponible, Boby refuse le lancement."}
               </div>
             </div>
             {missingProjectPath && !noAllowedRoots && (

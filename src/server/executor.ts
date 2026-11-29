@@ -12,8 +12,8 @@
 //    gemini en --approval-mode auto_edit (auto-approuve EDITS uniquement,
 //    pas le shell arbitraire). JAMAIS de --dangerously-skip-permissions,
 //    JAMAIS de --yolo, JAMAIS de bypass de sandbox.
-import { spawn, type ChildProcess } from "node:child_process";
-import { existsSync, realpathSync } from "node:fs";
+import { spawn, spawnSync, type ChildProcess } from "node:child_process";
+import { existsSync, readdirSync, realpathSync } from "node:fs";
 import { isAbsolute, resolve, sep } from "node:path";
 import {
   consumeAndCreateRun,
@@ -82,7 +82,34 @@ export function isHostExecutorAllowed(env: NodeJS.ProcessEnv = process.env): boo
  * ignoré dès que le daemon dédié est exigé (VPS).
  */
 export function hostWorktreeEnabled(env: NodeJS.ProcessEnv = process.env): boolean {
-  return env.BOBY_EXECUTOR_HOST_WORKTREE === "1" && env.BOBY_DOCKER_REQUIRE_DEDICATED !== "1";
+  if (!hostWorktreeAvailable(env)) return false;
+  return env.BOBY_EXECUTOR_HOST_WORKTREE === "1" || getSetting("executor.host_worktree") === "1";
+}
+/** Le mode n'existe pas là où le daemon Docker dédié est exigé (VPS) : la cage y est la règle. */
+export function hostWorktreeAvailable(env: NodeJS.ProcessEnv = process.env): boolean {
+  return env.BOBY_DOCKER_REQUIRE_DEDICATED !== "1";
+}
+/** Interrupteur de Réglages : choix du propriétaire connecté, tracé dans l'audit. */
+export function setHostWorktree(on: boolean): void {
+  setSetting("executor.host_worktree", on ? "1" : "0");
+  insertAuditEvent("security.executor_host_worktree_setting", "user", { enabled: on });
+}
+
+/**
+ * « Crée-moi un site » part souvent d'un dossier vide, et un worktree exige un dépôt avec un
+ * commit. On n'initialise QUE un dossier vide : dans un dossier déjà rempli, les fichiers non
+ * suivis seraient invisibles pour l'IA puis en conflit à la fusion.
+ */
+export function initEmptyProjectRepo(projectPath: string): boolean {
+  if (existsSync(resolve(projectPath, ".git")) || readdirSync(projectPath).length > 0) return false;
+  for (const args of [
+    ["init", "-q"],
+    ["-c", "user.name=boby", "-c", "user.email=boby@council-chat.local", "commit", "-q", "--allow-empty", "-m", "boby: dossier initial"],
+  ]) {
+    const r = spawnSync("git", args, { cwd: projectPath, encoding: "utf8", timeout: 10_000 });
+    if (r.status !== 0) throw new Error(`git ${args[0]} : ${r.stderr.trim() || "échec"}`);
+  }
+  return true;
 }
 
 // Sans --safe-mode, les règles personnelles (~/.claude/settings.json, ex. Bash(python3:*))
@@ -663,6 +690,9 @@ export async function startExecution(
   const hostWorktree = isolation === "sandbox" && hostWorktreeEnabled();
   if (hostWorktree) {
     try {
+      if (initEmptyProjectRepo(wo.project_path)) {
+        insertAuditEvent("executor.project_repo_initialized", "system", { workOrderId, project_path: wo.project_path });
+      }
       preflightSandboxProject(wo.project_path);
     } catch (error) {
       return {

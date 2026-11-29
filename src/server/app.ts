@@ -192,6 +192,9 @@ import {
   motifRefusConfinement,
   allowedRoots,
   autoVerifyEnabled,
+  hostWorktreeAvailable,
+  hostWorktreeEnabled,
+  setHostWorktree,
   cancelExecution,
   decideSandboxRun,
   getSandboxState,
@@ -2645,6 +2648,8 @@ export async function buildApp(opts: BuildAppOptions = {}): Promise<BuiltApp> {
       MODES_CONTEXTE.map((m) => [m, windowForMode(m, getSetting("context.window")).maxChars]),
     ),
     autoVerify: autoVerifyEnabled(),
+    hostWorktree: hostWorktreeEnabled(),
+    hostWorktreeAvailable: hostWorktreeAvailable(),
     bobyContextEnabled: isBobyContextEnabled(),
     bobyContextVerbosity: getVerbosity(),
     bobyContextMeta: getBobyContextMeta(),
@@ -2820,6 +2825,15 @@ export async function buildApp(opts: BuildAppOptions = {}): Promise<BuiltApp> {
   // Spec 008 — pont hooks CLI → cockpit : status, réglages (gate cli_hooks.enabled, défaut OFF),
   // runs et timeline. Le socket lui-même démarre dans index.ts (il a besoin de `broadcast`).
   registerCliHooksRoutes(app);
+
+  // Copie isolée sur abonnement : interrupteur du propriétaire ; refusé là où la cage est exigée.
+  app.post("/api/settings/host-worktree", async (req, reply) => {
+    const { enabled } = (req.body ?? {}) as { enabled?: unknown };
+    if (typeof enabled !== "boolean") return reply.code(400).send({ ok: false, error: "champ 'enabled' (boolean) requis" });
+    if (!hostWorktreeAvailable()) return reply.code(409).send({ ok: false, error: "Indisponible : ce serveur exige la cage Docker dédiée." });
+    setHostWorktree(enabled);
+    return { ok: true, hostWorktree: hostWorktreeEnabled() };
+  });
 
   app.post("/api/settings/auto-verify", async (req) => {
     const { enabled } = (req.body ?? {}) as { enabled?: boolean };

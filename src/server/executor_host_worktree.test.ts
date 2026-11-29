@@ -9,7 +9,7 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { test } from "node:test";
 
-import { HOST_WORKTREE_CLAUDE_ARGS, HOST_WORKTREE_CODEX_ARGS, hostWorktreeEnabled } from "./executor.ts";
+import { HOST_WORKTREE_CLAUDE_ARGS, HOST_WORKTREE_CODEX_ARGS, hostWorktreeAvailable, hostWorktreeEnabled, initEmptyProjectRepo } from "./executor.ts";
 
 test("hostWorktreeEnabled : opt-in serveur explicite, jamais avec le daemon dédié (VPS)", () => {
   assert.equal(hostWorktreeEnabled({}), false);
@@ -142,4 +142,29 @@ test("mode inactif : refus avant toute exécution, approbation conservée", () =
   } finally {
     rmSync(flow.root, { recursive: true, force: true });
   }
+});
+
+test("dossier vide : dépôt initialisé avec un commit ; dossier déjà rempli ou déjà dépôt : intouché", () => {
+  const root = realpathSync(mkdtempSync(join(tmpdir(), "boby-executor-empty-project-")));
+  try {
+    const empty = join(root, "vide");
+    mkdirSync(empty);
+    assert.equal(initEmptyProjectRepo(empty), true);
+    const head = spawnSync("git", ["rev-parse", "HEAD"], { cwd: empty, encoding: "utf8" });
+    assert.equal(head.status, 0, head.stderr);
+    assert.equal(initEmptyProjectRepo(empty), false, "déjà un dépôt");
+
+    const filled = join(root, "rempli");
+    mkdirSync(filled);
+    writeFileSync(join(filled, "notes.txt"), "à moi\n");
+    assert.equal(initEmptyProjectRepo(filled), false);
+    assert.equal(existsSync(join(filled, ".git")), false, "un dossier rempli n'est jamais transformé en dépôt");
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test("le mode n'est pas disponible là où le daemon dédié est exigé", () => {
+  assert.equal(hostWorktreeAvailable({}), true);
+  assert.equal(hostWorktreeAvailable({ BOBY_DOCKER_REQUIRE_DEDICATED: "1" }), false);
 });

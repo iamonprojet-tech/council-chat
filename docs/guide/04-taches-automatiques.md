@@ -47,7 +47,8 @@ Disponible. Le chemin le plus contrôlé pour faire modifier un dépôt :
 
 ### Sans cage : copie isolée sur abonnement
 
-**OFF par défaut**, à activer côté serveur avec `BOBY_EXECUTOR_HOST_WORKTREE=1`. La cage exige
+**OFF par défaut.** Réglages → IA → « Utiliser mes abonnements, sans cage Docker » (ou
+`BOBY_EXECUTOR_HOST_WORKTREE=1` côté serveur). Un dossier cible vide est initialisé en dépôt Git. La cage exige
 une clé API (`ANTHROPIC_API_KEY` ou `OPENAI_API_KEY`). Ce mode fait tourner Claude Code ou Codex
 sur la machine, avec votre abonnement, dans le même worktree jetable ; le diff attend toujours
 votre accord avant fusion.
