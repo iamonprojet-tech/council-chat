@@ -298,13 +298,15 @@ test("résidu sandbox au boot : runtime dégradé audité, le service reste insp
   assert.match(outcome.stdout, /"msg":"backend prêt"/);
 });
 
-test("frontière daemon dédié absente : crash fatal tracé puis arrêt code 1", async () => {
+// Daemon dédié exigé mais frontière incomplète (VPS mal configuré) : toujours fatal. Sans
+// l'exigence, le serveur démarre sans cage (index_boot_absent.test.ts).
+test("frontière daemon dédié incomplète : crash fatal tracé puis arrêt code 1", async () => {
   const { dir, env } = bootRoot();
-  const { BOBY_DOCKER_REQUIRE_DEDICATED: _omitted, ...withoutBoundary } = env;
+  const { DOCKER_HOST: _omitted, ...withoutBoundary } = env;
   const outcome = await bootServer(withoutBoundary, { readyMarker: '"msg":"shutdown"' });
   assert.equal(outcome.code, 1);
   assert.match(outcome.stderr, /process\.uncaughtException/);
-  assert.match(outcome.stderr, /daemon Docker dédié non exigé/);
+  assert.match(outcome.stderr, /frontière daemon dédié incomplète/);
   assert.match(outcome.stdout, /"signal":"fatal:uncaughtException"/);
   assert.match(readFileSync(join(dir, "audit.jsonl"), "utf8"), /process\.crash/);
 });
