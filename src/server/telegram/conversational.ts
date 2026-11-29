@@ -15,6 +15,7 @@
 // Coût : ~$0.001 par message (1 appel claude --print, prompt court).
 // Latence : ~2-5s pour la 1ère réponse (claude --print pas streamed).
 
+import { cliBin } from "../cli_bins.ts";
 import { spawn } from "node:child_process";
 import { createJob } from "../jobs/store.ts";
 import { safeEnv, ENV_PROFILES } from "../connectors/process.ts";
@@ -28,7 +29,6 @@ import {
   type ChatHistoryEntry,
 } from "./history.ts";
 
-const DEFAULT_CLAUDE_BIN = "/home/ubuntu/.local/bin/claude";
 const DEFAULT_CLASSIFIER_TIMEOUT_MS = 60_000;
 const TELEGRAM_MAX_MESSAGE_LEN = 3800; // sous la limite 4096, marge confortable
 
@@ -98,7 +98,7 @@ export async function classifyMessage(
   userText: string,
   history: readonly ChatHistoryEntry[] = [],
 ): Promise<ClassifierResult> {
-  const claudeBin = process.env.BOBY_CLAUDE_BIN ?? DEFAULT_CLAUDE_BIN;
+  const claudeBin = cliBin("claude");
   const timeoutMs =
     Number(process.env.BOBY_CHAT_TIMEOUT_MS) || DEFAULT_CLASSIFIER_TIMEOUT_MS;
   const prompt = buildSystemPrompt(history) + userText;
