@@ -77,6 +77,17 @@ const inferenceProbes = new Map<string, Promise<HealthStatus>>();
 const SETTING_SANTE_INFERENCE = "connector_inference_health";
 
 /**
+ * Une IA déconnectée de son compte le reste jusqu'à ce que l'utilisateur la reconnecte : ce
+ * n'est pas un incident transitoire. Sans persistance, chaque redémarrage la croyait de
+ * nouveau « disponible » et lui envoyait la première demande (carte d'erreur garantie pour un
+ * CLI sans contrôle de connexion peu coûteux, comme Kimi ou Grok). Levé par une réponse
+ * réussie, par « Tester », ou par un changement de configuration.
+ */
+function estDeconnexionConstatee(health: HealthStatus): boolean {
+  return health.needsLogin === true && health.inference_tested === true && typeof health.tested_at === "string";
+}
+
+/**
  * Empreinte de la CONFIGURATION fournisseur du processus.
  *
  * Sépare deux choses que la persistance confondait : le cache de DISPONIBILITÉ
@@ -153,7 +164,7 @@ function lirePersisté(): Record<string, HealthStatus> {
     if (!byId.has(id)) continue;
     if (!value || typeof value !== "object" || Array.isArray(value)) continue;
     const health = value as HealthStatus;
-    if (health.ok !== true || typeof health.tested_at !== "string") continue;
+    if (!estDeconnexionConstatee(health) && (health.ok !== true || typeof health.tested_at !== "string")) continue;
     out[id] = health;
   }
   return out;
@@ -210,7 +221,7 @@ function persistInferenceHealthDansTransaction(): void {
     // Seuls les succès datés méritent d'être rechargés : un échec est
     // re-constaté au prochain préflight, et le persister figerait un incident
     // transitoire au-delà de sa durée réelle.
-    if (health.ok === true && typeof health.tested_at === "string") {
+    if ((health.ok === true && typeof health.tested_at === "string") || estDeconnexionConstatee(health)) {
       // La disponibilité mesurée n'a de sens que sous la configuration qui l'a
       // produite : on la scelle avec son empreinte.
       serialisable[id] = { ...health, config_fingerprint: health.config_fingerprint ?? connectorConfigFingerprint(id) };
@@ -268,7 +279,8 @@ export function loadPersistedInferenceHealth(): number {
     const health = value as HealthStatus;
     // Le TTL s'applique au rechargement comme à la lecture : on ne ressuscite
     // jamais une validation périmée.
-    if (health.ok !== true || !isFreshSuccessfulInference(health)) continue;
+    // Une déconnexion constatée n'a pas de TTL : seule une reconnexion la lève.
+    if (!estDeconnexionConstatee(health) && (health.ok !== true || !isFreshSuccessfulInference(health))) continue;
     // Cache de disponibilité invalidé si la configuration fournisseur a changé
     // depuis la mesure (clé retirée, CLI déplacé, bascule tier 2).
     if (health.config_fingerprint !== connectorConfigFingerprint(id)) continue;
@@ -606,6 +618,9 @@ async function runConnectorInferenceProbe(
     if (superseded()) return latestHealth();
     const health = { ...failedInference(preflight, error, timedOut), reason: explainConnectorError(c, timedOut ? new Error("timeout") : error) };
     inferenceHealth.set(c.id, health);
+    // Comme pour un échec en conversation : le succès persisté est retiré, et une
+    // déconnexion constatée par « Tester » survit au redémarrage.
+    persistInferenceHealth();
     return health;
   } finally {
     if (timer) clearTimeout(timer);

@@ -810,6 +810,8 @@ async function execute(
     if (logLines.length > 240) logLines.shift();
   };
 
+  // Sans cage, ne pas appeler « Sandbox » ce qui n'est qu'une copie de travail.
+  const zone = hostWorktree ? "Copie isolée" : "Sandbox";
   let sandbox: SandboxBranch | null = null;
   let cwd = wo.project_path;
   let cageController: AbortController | null = null;
@@ -836,7 +838,7 @@ async function execute(
         cancel: () => controller.abort(new Error("annulation WorkOrder")),
       });
     } catch (error) {
-      emitLog("sys", `Sandbox impossible : ${String(error)}`);
+      emitLog("sys", `${zone} impossible : ${String(error)}`);
       updateRun(run.id, { status: "error", finished_at: now() });
       emit({ type: "executor.status", runId: run.id, status: "error", exitCode: null });
       return;
@@ -847,7 +849,7 @@ async function execute(
   // Spec 008 — pont hooks CLI : null tant que `cli_hooks.enabled` est OFF (argv/env inchangés).
   let hooks: CliRunHandle | null = null;
   try {
-    if (sandbox) emitLog("sys", `Sandbox : worktree isolé sur la branche ${sandbox.name}`);
+    if (sandbox) emitLog("sys", `${zone} : worktree isolé sur la branche ${sandbox.name}`);
     if (hostWorktree) emitLog("sys", "Copie isolée sans conteneur : l'IA tourne sur cette machine avec votre abonnement, fichiers seulement.");
     emitLog("sys", `Exécution via ${wo.executor} dans ${cwd}`);
 
@@ -975,7 +977,7 @@ async function execute(
         const cleanup = cleanupSandboxWorktree(wo.project_path, sandbox, sandbox.baseSha);
         if (!cleanup.cleaned) throw new Error(cleanup.error ?? "nettoyage sandbox non prouvé");
         updateRun(run.id, { sandbox_json: null });
-        emitLog("sys", "Sandbox : résultat non fiable rejeté, worktree nettoyé.");
+        emitLog("sys", `${zone} : résultat non fiable rejeté, worktree nettoyé.`);
       } else {
         const headSha = autoCommitWorktree(sandbox, `sandbox: ${wo.goal}`) ??
           captureHeadSha(sandbox.worktreePath);
@@ -986,7 +988,7 @@ async function execute(
           const cleanup = cleanupSandboxWorktree(wo.project_path, sandbox, headSha ?? sandbox.baseSha);
           if (!cleanup.cleaned) throw new Error(cleanup.error ?? "nettoyage sandbox non prouvé");
           updateRun(run.id, { sandbox_json: null });
-          emitLog("sys", "Sandbox : aucun changement produit, worktree nettoyé.");
+          emitLog("sys", `${zone} : aucun changement produit, worktree nettoyé.`);
         } else {
           status = "review";
           sandboxReviewPath = sandbox.worktreePath;
@@ -1004,7 +1006,7 @@ async function execute(
           });
           emitLog(
             "sys",
-            `Sandbox : ${stats.filesChanged} fichier(s), +${stats.additions}/-${stats.deletions} — ` +
+            `${zone} : ${stats.filesChanged} fichier(s), +${stats.additions}/-${stats.deletions} — ` +
               "en attente de ta décision (appliquer ou jeter).",
           );
         }
@@ -1030,7 +1032,7 @@ async function execute(
           quarantineReason: `${reason}; ${cleanup.error ?? "nettoyage non prouvé"}`,
         } satisfies SandboxRunState),
       });
-      emitLog("sys", `Sandbox : capture refusée — ${reason}`);
+      emitLog("sys", `${zone} : capture refusée — ${reason}`);
       status = "error";
     }
   }
