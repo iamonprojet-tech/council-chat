@@ -3,7 +3,7 @@
 // Les 4 reviewers sont dispo en CLI sur l'hôte (vérifié live) :
 //   claude=Anthropic, codex=OpenAI, gemini=Google, kimi=Moonshot.
 
-import { cliBin } from "../cli_bins.ts";
+import { cliBin, cliInstalled } from "../cli_bins.ts";
 import { existsSync } from "node:fs";
 import { getSetting } from "../db.ts";
 import type { CouncilAgent } from "./council-runner.ts";
@@ -96,7 +96,7 @@ export function availableReviewers(exists: (p: string) => boolean = existsSync):
   return ALL_AGENTS.filter((a) => {
     if (getSetting(`killswitch:${a}`) === "1") return false;
     try {
-      return exists(bins[a]);
+      return cliInstalled(bins[a], exists);
     } catch {
       return false;
     }

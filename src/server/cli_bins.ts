@@ -18,3 +18,17 @@ export function cliBin(
 ): string {
   return env[`BOBY_${id.toUpperCase()}_BIN`] || (exists(VPS_BIN[id]) ? VPS_BIN[id] : id);
 }
+
+/**
+ * Vrai si la commande est installée : chemin absolu existant, ou nom trouvé dans le PATH.
+ * `existsSync("claude")` est toujours faux : hors VPS, aucune IA relectrice n'était jugée
+ * installée et la revue croisée sortait en ERROR sans vote.
+ */
+export function cliInstalled(
+  bin: string,
+  exists: (path: string) => boolean = existsSync,
+  env: NodeJS.ProcessEnv = process.env,
+): boolean {
+  if (bin.includes("/")) return exists(bin);
+  return (env.PATH ?? "").split(":").filter(Boolean).some((dir) => exists(`${dir}/${bin}`));
+}
