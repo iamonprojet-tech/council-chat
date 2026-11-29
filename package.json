@@ -89,7 +89,7 @@
       "shell-quote": "1.11.0"
     },
     "e2b": {
-      "undici8": "npm:undici@8.10.2"
+      "undici8": "npm:undici@8.12.2"
     }
   },
   "allowScripts": {

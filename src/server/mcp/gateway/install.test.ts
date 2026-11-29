@@ -1,7 +1,11 @@
 // PR-OMEGA PR-1 — install workflow tests.
 // Pas d'exec npm/pip réelle ici (BOBY_GATEWAY_AUTO_INSTALL_ENABLED désactivé).
-import { test, beforeEach } from "node:test";
+import { test, beforeEach, mock } from "node:test";
 import assert from "node:assert/strict";
+
+// Horloge figée : le catalogue porte des dates fixes, sinon l'avertissement
+// « dernier commit > 6 mois » fait échouer ces tests avec le temps qui passe.
+mock.timers.enable({ apis: ["Date"], now: Date.parse("2026-06-01T00:00:00Z") });
 
 process.env.BOBY_DB_PATH = process.env.BOBY_DB_PATH ?? "/tmp/boby-gateway-test.sqlite";
 delete process.env.BOBY_GATEWAY_AUTO_INSTALL_ENABLED;
