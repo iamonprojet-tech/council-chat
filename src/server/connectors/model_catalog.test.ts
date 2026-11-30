@@ -78,3 +78,14 @@ test("un modèle réglé sur le serveur est aussi accepté à l'envoi", () => {
     if (avant === undefined) delete process.env.CODEX_CLI_MODEL; else process.env.CODEX_CLI_MODEL = avant;
   }
 });
+
+test("catalogue du 30 novembre 2026 : les modèles récents sont proposés, et Grok se choisit", () => {
+  for (const [ia, id] of [["claude", "fable"], ["codex", "gpt-6.2-astra"], ["codex", "gpt-6.2-sol"], ["gemini", "gemini-4-neon-low"], ["gemini", "gemini-4-carbon-high"], ["gemini", "gemini-4-hydrogen-medium"], ["grok_api", "grok-4.7"], ["grok_api", "grok-4.5"]]) {
+    assert.equal(hasModel(ia, id), true, `${ia} ${id}`);
+  }
+  assert.equal(catalogFor("grok_api", {})?.default, "grok-4.7");
+  assert.equal(resolveModel("grok_api", "grok-4.5", "grok-4.7"), "grok-4.5");
+  assert.equal(resolveModel("grok_api", "--dangerous", "grok-4.7"), "grok-4.7"); // la liste reste fermée
+  // Les modèles par défaut de Claude, Codex et Gemini ne changent pas : c'est un choix de coût, laissé à l'utilisateur.
+  assert.deepEqual(["claude", "codex", "gemini"].map((ia) => catalogFor(ia, {})?.default), ["opus", "gpt-6-astra", "gemini-3.8-flash-low"]);
+});

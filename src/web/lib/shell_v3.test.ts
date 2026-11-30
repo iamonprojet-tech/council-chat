@@ -2,7 +2,7 @@ import { strict as assert } from "node:assert";
 import { test } from "node:test";
 
 import { SPACES } from "./shell_v2.ts";
-import { filterByTitle, simpleCost, spaceLabel, spaceTabs, v3Entries, v3Heading, requestTitle } from "./shell_v3.ts";
+import { commaCodeOf, filterByTitle, isStopShortcut, simpleCost, spaceLabel, spaceTabs, v3Entries, v3Heading, requestTitle } from "./shell_v3.ts";
 
 const travaux = SPACES.find((s) => s.id === "travaux")!;
 
@@ -58,4 +58,15 @@ test("requestTitle : la première ligne de la demande, jamais « Conseil 16:13 �
   const long = requestTitle("Préparer un devis détaillé pour la cuisine de Madame Garnier avec trois variantes de bois");
   assert.ok(long.length <= 61 && long.endsWith("…"));
   assert.equal(long, "Préparer un devis détaillé pour la cuisine de Madame…");
+});
+
+test("raccourcis : la virgule et le point suivent le clavier (AZERTY comme QWERTY)", () => {
+  assert.equal(commaCodeOf(new Map([["KeyM", ","], ["Comma", ";"], ["Period", ":"]])), "KeyM"); // clavier français
+  assert.equal(commaCodeOf(new Map([["Comma", ","], ["Period", "."]])), "Comma");
+  assert.equal(commaCodeOf(null), "Comma"); // navigateur sans carte du clavier
+  const k = { metaKey: true, ctrlKey: false, shiftKey: true };
+  assert.equal(isStopShortcut({ ...k, code: "Period", key: ">" }), true); // QWERTY
+  assert.equal(isStopShortcut({ ...k, code: "Comma", key: "." }), true); // AZERTY : Maj + « ; »
+  assert.equal(isStopShortcut({ ...k, code: "Comma", key: "<" }), false);
+  assert.equal(isStopShortcut({ ...k, shiftKey: false, code: "Period", key: "." }), false);
 });

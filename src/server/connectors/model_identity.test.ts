@@ -32,7 +32,7 @@ test("le conseil utilise uniquement les modèles frontier retenus le 2026-09-08"
   assert.match(await identityOf(new ClaudeCliConnector()), /claude-opus-5-5/);
   assert.match(await identityOf(new CodexCliConnector()), /gpt-6-astra/);
   assert.match(await identityOf(new KimiCliConnector()), /Kimi K3/);
-  assert.match(await identityOf(new GrokApiConnector()), /grok-4\.6/);
+  assert.match(await identityOf(new GrokApiConnector()), /grok-4\.7/); // Grok : défaut passé à 4.7 le 2026-11-30 (défaut de son CLI)
   assert.equal(DEFAULT_DEEPSEEK_DIRECT_MODEL, "deepseek-v4-pro");
   assert.equal(DEFAULT_DEEPSEEK_OPENROUTER_MODEL, "deepseek/deepseek-v4-pro-0813");
   assert.equal(DEFAULT_GLM_DIRECT_MODEL, "glm-5.1");
@@ -43,10 +43,10 @@ test("le conseil utilise uniquement les modèles frontier retenus le 2026-09-08"
   assert.ok(!ids.includes("minimax"));
 });
 
-test("Grok 4.6 est le défaut épinglé et argv respecte l'override documenté", () => {
+test("Grok 4.7 est le défaut épinglé et argv respecte l'override documenté", () => {
   const args = buildGrokCliArgs("/tmp/prompt.txt");
   const modelIndex = args.indexOf("--model");
   assert.ok(modelIndex >= 0);
-  assert.equal(DEFAULT_GROK_MODEL, "grok-4.6");
+  assert.equal(DEFAULT_GROK_MODEL, "grok-4.7");
   assert.equal(args[modelIndex + 1], process.env.GROK_CLI_MODEL || DEFAULT_GROK_MODEL);
 });

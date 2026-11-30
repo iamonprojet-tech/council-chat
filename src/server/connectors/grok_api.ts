@@ -21,10 +21,11 @@ import type {
 } from "./types.ts";
 import { cliAvailable, ENV_PROFILES, runCliStream, safeEnv } from "./process.ts";
 import { flattenPrompt } from "./prompt.ts";
+import { resolveModel } from "./model_catalog.ts";
 import { cliMissingDetail } from "./user_messages.ts";
 
 const CLI = process.env.GROK_CLI || "grok";
-export const DEFAULT_GROK_MODEL = "grok-4.6";
+export const DEFAULT_GROK_MODEL = "grok-4.7";
 const CLI_MODEL = process.env.GROK_CLI_MODEL || DEFAULT_GROK_MODEL;
 // Effort de raisonnement explicite pour le council. Override possible via
 // GROK_REASONING_EFFORT si une mission exige un autre compromis.
@@ -38,10 +39,10 @@ const REASONING = process.env.GROK_REASONING_EFFORT || "high";
  */
 const NO_TOOLS_ARGS = ["--tools", "todo_write", "--disallowed-tools", "search_tool,use_tool", "--disable-web-search", "--no-subagents"];
 
-export function buildGrokCliArgs(promptPath: string, noTools = false): string[] {
+export function buildGrokCliArgs(promptPath: string, noTools = false, model = CLI_MODEL): string[] {
   return [
     "--prompt-file", promptPath,
-    "--model", CLI_MODEL,
+    "--model", model,
     "--reasoning-effort", REASONING,
     "--no-alt-screen",
     ...(noTools ? NO_TOOLS_ARGS : []),
@@ -98,15 +99,17 @@ export class GrokApiConnector implements Connector {
   }
 
   async sendMessage(req: AskRequest): Promise<ReplyHandle> {
+    const model = resolveModel(this.id, req.model, CLI_MODEL);
     return {
       connectorId: this.id,
       internal: {
         prompt: flattenPrompt(req, {
           name: this.displayName,
-          model: `${CLI_MODEL} (Grok CLI xAI, reasoning ${REASONING})`,
+          model: `${model} (Grok CLI xAI, reasoning ${REASONING})`,
         }),
         signal: req.signal,
         noTools: req.noTools === true,
+        model,
       },
     };
   }
@@ -119,7 +122,7 @@ export class GrokApiConnector implements Connector {
       // échoue avec ENXIO sur /dev/stdin quand Node lui fournit un pipe.
       for await (const chunk of runCliStream(
         CLI,
-        buildGrokCliArgs(promptPath, (handle.internal as { noTools?: boolean }).noTools === true),
+        buildGrokCliArgs(promptPath, (handle.internal as { noTools?: boolean }).noTools === true, (handle.internal as { model?: string }).model),
         {
           cwd: tmpdir(),
           timeoutMs: 120_000,
