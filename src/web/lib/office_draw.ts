@@ -306,7 +306,7 @@ function halloween(R: R): void {
     for (let i = 3; i < 12; i += 4) for (let j = 0; j <= i; j++) R(x + fx * j, y + fy * (i - j), 1, 1, "rgba(255,255,255,.75)");
   };
   web(7, 33, 1, 1); web(514, 33, -1, 1); web(385, 185, 1, 1);
-  for (let x = 12; x < 516; x += 10) { R(x, 6 + (x % 20 ? 1 : 0), 6, 1, "#5a3d55"); const c = (x / 10) % 2 ? "#e07b2a" : "#5a3d55"; R(x + 1, 7, 4, 3, c); R(x + 2, 10, 2, 1, c); }
+  for (let x = 12; x < W - 12; x += 10) { R(x, 6 + (x % 20 ? 1 : 0), 6, 1, "#5a3d55"); const c = (x / 10) % 2 ? "#e07b2a" : "#5a3d55"; R(x + 1, 7, 4, 3, c); R(x + 2, 10, 2, 1, c); }
 }
 
 /** Noël : sapin près de l'entrée, paquets, fil de la guirlande, houx sur les portes. */
@@ -320,7 +320,7 @@ function noel(R: R): void {
   tree(212, 312); tree(486, 214);
   const gift = (x: number, y: number, c: string): void => { R(x, y, 9, 7, c); R(x + 4, y, 1, 7, "#efe3cf"); R(x, y + 3, 9, 1, "#efe3cf"); R(x + 3, y - 2, 3, 2, "#efe3cf"); };
   gift(234, 340, "#b5512f"); gift(200, 342, "#2f8077"); gift(126, 140, "#4f6d8f");
-  for (let x = 12, i = 0; x < 516; x += 12, i++) R(x, 6 + (i % 2), 10, 1, "#2f4a32");
+  for (let x = 12, i = 0; x < W - 12; x += 12, i++) R(x, 6 + (i % 2), 10, 1, "#2f4a32");
   const holly = (x: number, y: number): void => { R(x, y, 5, 3, "#3b7a45"); R(x + 6, y, 5, 3, "#3b7a45"); R(x + 4, y + 2, 3, 3, "#b5512f"); };
   holly(106, 162); holly(246, 162); holly(410, 162);
 }
@@ -328,7 +328,7 @@ function noel(R: R): void {
 /** Ampoules de la guirlande de Noël, qui changent de couleur toutes les 600 ms. */
 function garland(R: R, on: number): void {
   const bulbs = ["#e6c07a", "#b5512f", "#7fb685", "#a9c3d6"];
-  for (let x = 12, i = 0; x < 516; x += 12, i++) R(x + 4, 8, 3, 3, bulbs[(i + on) % 4]);
+  for (let x = 12, i = 0; x < W - 12; x += 12, i++) R(x + 4, 8, 3, 3, bulbs[(i + on) % 4]);
 }
 
 /** Mini-personnage d'un stagiaire : le dessin 18 × 27 de son IA, réduit. */
