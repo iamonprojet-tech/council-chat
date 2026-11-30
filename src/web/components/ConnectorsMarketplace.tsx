@@ -132,7 +132,7 @@ export function ConnectorsMarketplace({ onOpenConnectors }: { onOpenConnectors: 
   });
   const { available, unavailable } = splitCatalogue(filtered);
 
-  if (loading) return <div className="p-8 text-muted">Chargement du marketplace…</div>;
+  if (loading) return <div className="p-8 text-muted">Chargement du catalogue…</div>;
 
   return (
     <div className="connectors-marketplace p-6 max-w-6xl mx-auto space-y-8 overflow-y-auto h-full">

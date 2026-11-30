@@ -34,7 +34,7 @@ describe("lot2c isolé", () => {
       const alert = await page.getByRole("alert").innerText();
       assert.match(alert.trim(), /marketplace boom/);
       const body = await page.locator("body").innerText();
-      assert.equal(body.includes("Chargement du marketplace"), false);
+      assert.equal(body.includes("Chargement du catalogue"), false);
       assert.equal(body.includes("Catalogue vide"), false);
     } finally {
       await ctx.close();

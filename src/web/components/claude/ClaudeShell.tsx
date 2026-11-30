@@ -20,7 +20,7 @@ import { ChatThread } from "../ChatThread.tsx";
 import { PixelAvatarsContext } from "../PixelAvatar.tsx";
 import { ThreadV2, type RelaunchChoice } from "./ThreadV2.tsx";
 import { V2Me, V2SettingsButton, V2SideNav, V2StatusBar, V2Toolbar, useNewRequestShortcut, useShellStatus } from "./ShellV2.tsx";
-import { chatMeta, conversationTitle, groupRecents, projectLine, sidebarConversations } from "../../lib/shell_v2.ts";
+import { chatMeta, conversationTitle, formatUsd, groupRecents, projectLine, sidebarConversations } from "../../lib/shell_v2.ts";
 import { V3ConvSearch, V3ModeSwitch, V3SideNav, V3SpaceTabs, HALT_ALL, V3FootMenu, V3HaltBanner, haltAll, useHaltShortcut } from "./ShellV3.tsx";
 import { filterByTitle, v3Heading } from "../../lib/shell_v3.ts";
 import { EmptyState } from "../ui/empty-state.tsx";
@@ -823,8 +823,8 @@ export function ClaudeShell(props: ClaudeShellProps): React.ReactElement {
               onClick={props.onSetBudget}
               aria-label="Modifier le budget quotidien"
             >
-              <span>Budget quotidien (USD)</span>
-              <strong>${props.dailyBudget.toFixed(2)}</strong>
+              <span>Budget quotidien</span>
+              <strong>{formatUsd(props.dailyBudget)}</strong>
             </button>
           </div>
         </aside>
