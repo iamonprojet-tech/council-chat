@@ -93,7 +93,7 @@ interface Props {
 
 const COMMANDS: Array<{ id: string; name: string; desc: string; icon: LucideIcon }> = [
   { id: "wo", name: "/wo", desc: "Générer un Work Order (ex: /wo corriger le bug)", icon: Settings2 },
-  { id: "search", name: "/search", desc: "Recherche web Perplexity (ex: /search prix BTC)", icon: Search },
+  { id: "search", name: "/search", desc: "Chercher sur le web (ex. : /search prix du bitcoin)", icon: Search },
   { id: "clear", name: "/clear", desc: "Démarrer une conversation propre", icon: Eraser },
   { id: "verify", name: "/verify", desc: "Activer/désactiver l'auto-vérification", icon: FlaskConical },
   { id: "cost", name: "/cost", desc: "Estimer le coût cumulé de la conversation", icon: Coins },

@@ -1664,81 +1664,13 @@ export function App(): React.ReactElement {
     if (cmd === "search") {
       const rawQuery = (args ?? "").trim();
       if (!rawQuery) {
-        pushAlert("Usage : /search <requête> — ex: /search prix Bitcoin");
+        pushAlert("Écrivez votre recherche après /search, par exemple : /search prix du bitcoin");
         return;
       }
-      // Perplexity refuse > 2000 chars côté serveur (cf. mcp/perplexity.ts).
-      // On tronque ici pour éviter un blocage policy + alerte cohérente.
-      const query = rawQuery.length > 2000 ? rawQuery.slice(0, 2000) : rawQuery;
-      pushActivity({ kind: "system", text: `recherche web : ${query.slice(0, 80)}` });
-      pushAlert(`🔍 Perplexity : « ${query.slice(0, 60)} »…`);
-      try {
-        const r = await api.mcpCall(
-          "perplexity",
-          "ask",
-          { query, maxTokens: 600 },
-          0.005,
-        );
-        if (!r.ok) {
-          const isPolicyBlock =
-            typeof r.error === "string" &&
-            /policy|refus|budget|cooldown|bloqu|injection|trop longue/i.test(r.error);
-          const label = isPolicyBlock ? "bloquée par la policy" : "erreur";
-          pushAlert(`Recherche ${label} : ${r.error ?? "raison inconnue"}`);
-          pushActivity({
-            kind: "error",
-            text: `search ${label}: ${r.error ?? "raison inconnue"}`,
-          });
-          return;
-        }
-        // Le serveur renvoie content: unknown (Perplexity = string ou
-        // { answer, citations? }). Normaliser en string pour le markdown.
-        const content = r.content;
-        const text =
-          typeof content === "string"
-            ? content
-            : content && typeof content === "object"
-              ? ((content as { answer?: string; text?: string; content?: string }).answer
-                  ?? (content as { text?: string }).text
-                  ?? (content as { content?: string }).content
-                  ?? JSON.stringify(content, null, 2))
-              : "";
-        const safeText = text || "_(réponse vide)_";
-        if (!conversationId) {
-          pushAlert(safeText.slice(0, 240));
-        } else {
-          const previewLine = safeText.split("\n")[0]?.slice(0, 80) ?? safeText.slice(0, 80);
-          pushActivity({
-            kind: "msg",
-            actor: "perplexity",
-            text: previewLine,
-          });
-          const newId =
-            (globalThis.crypto?.randomUUID?.() ?? `search-${Date.now()}-${Math.random().toString(36).slice(2, 9)}`);
-          setMessages((m) => [
-            ...m,
-            {
-              id: newId,
-              conversation_id: conversationId,
-              role: "assistant",
-              author_id: "perplexity",
-              author_name: "Perplexity",
-              tier: 1,
-              round: 0,
-              content: `**🔍 Recherche web : « ${query} »**\n\n${safeText}`,
-              status: "done",
-              // Affichée sans être enregistrée : la barre d'actions n'offre que Copier.
-              meta: { local: true },
-              thinking: null,
-              created_at: new Date().toISOString(),
-            } as Message,
-          ]);
-          playSuccessSound();
-        }
-      } catch (e) {
-        pushAlert(`Recherche échouée : ${String(e)}`);
-        pushActivity({ kind: "error", text: `search exception: ${String(e)}` });
-      }
+      // Avant : appel direct à Perplexity, qui exige une clé absente de la plupart des installations
+      // (« PERPLEXITY_API_KEY absente »). La recherche part maintenant comme une demande aux IA choisies,
+      // dont Claude et Codex savent chercher sur le web.
+      await send(`Cherche sur le web et cite tes sources : ${rawQuery.slice(0, 2000)}`);
       return;
     }
 
