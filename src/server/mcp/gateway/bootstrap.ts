@@ -39,6 +39,7 @@ function loadStoredCredential(serviceName: string, fieldName = "api_key"): strin
 
 const SERVER_CATEGORY: Record<string, ToolCategory> = {
   tavily: "search",
+  web: "search",
   filesystem: "dev",
   github: "dev",
   gmail: "comms",
@@ -58,6 +59,7 @@ const SERVER_CATEGORY: Record<string, ToolCategory> = {
 
 const SERVER_RISK: Record<string, "low" | "medium" | "high"> = {
   tavily: "low",
+  web: "low",
   filesystem: "medium",
   github: "high",
   gmail: "high",
@@ -78,6 +80,7 @@ const SERVER_RISK: Record<string, "low" | "medium" | "high"> = {
 
 const SERVER_TAGS: Record<string, string[]> = {
   tavily: ["search", "web", "research"],
+  web: ["search", "web", "research"],
   filesystem: ["files", "fs", "io"],
   github: ["github", "code", "vcs", "issues", "pr"],
   gmail: ["gmail", "email", "inbox", "communication", "google"],
@@ -255,6 +258,8 @@ const CONNECT_PROVES_CALLABLE = new Set<McpServerId>([
   // Spec 025 — connect() rend ok si et seulement si broker.enabled.
   "broker",
   "github_read",
+  // Recherche web : connect() rend ok si et seulement si Codex, qui cherche, est installé.
+  "web",
 ]);
 
 export function demoteBuiltinServerEntries(sid: McpServerId): number {

@@ -35,6 +35,7 @@ const PASSING: Record<string, string[]> = {
   broker: ["broker.propose_pr_comment", "broker.propose_ci_rerun", "broker.effect_status"], // propositions : seul le courtier exécute
   github_read: ["github_read.pr_view", "github_read.pr_checks", "github_read.run_view", "github_read.run_log_excerpt"], // jeton de lecture
   tavily: ["tavily.search"], perplexity: ["perplexity.search"], // recherche, aucun credential d'écriture
+  web: ["web.search"], // recherche par Codex en lecture seule dans un dossier vide, aucun credential d'écriture
   boby_local: ["boby_local.chat"], ask_human: ["ask_human"], // inférence locale ; question posée à l'humain
   skills_local: ["skills.list", "skills.view", "skills.create", "skills.edit"], // bibliothèque locale, écritures en brouillon
   filesystem: ["filesystem.read_text_file", "filesystem.list_directory", "filesystem.search_files"], // écritures classées external_write

@@ -15,6 +15,8 @@ import type { AuthoritativeContext } from "../../broker/broker.ts";
 // Brief 1 v0.90.0 — perplexity + boby_local ajoutés (boby_local n'est plus casté).
 export type McpServerId =
   | "tavily"
+  // Recherche web sans clé, confiée à Codex (adapters/web_search.ts).
+  | "web"
   | "filesystem"
   | "github"
   | "gmail"

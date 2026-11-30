@@ -87,6 +87,7 @@ function userCredentialSpec(serviceName: string): ReturnType<typeof getIntegrati
 function isMcpServerId(s: unknown): s is McpServerId {
   return (
     s === "tavily" ||
+    s === "web" ||
     s === "filesystem" ||
     s === "github" ||
     s === "gmail" ||
