@@ -69,7 +69,7 @@ test("L13 : file unique, réponse et décisions persistées avec les vrais servi
     await nav(page, /^À valider/);
     assert.equal(await page.locator("[data-slot=list-row]").count(), 0);
     await page.getByText("Décisions de test", { exact: true }).first().click();
-    await page.getByText(/Workflow rejeté/).waitFor();
-    await page.getByText(/Workflow exécuté avec succès/).waitFor();
+    await page.getByText(/Action refusée/).waitFor();
+    await page.getByText(/Action exécutée/).waitFor();
   } catch (e) { if (process.env.L13_CAPTURES) await page.screenshot({ path: join(process.env.L13_CAPTURES, "failure.png") }); throw e; } finally { await ctx.close(); }
 });

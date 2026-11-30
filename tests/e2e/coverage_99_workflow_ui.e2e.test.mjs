@@ -64,9 +64,9 @@ describe("gate 99 — validation humaine d'un workflow dans le chat", () => {
       assert.match(await banner.innerText(), /action sensible/i);
       await banner.getByRole("button", { name: /Détails/ }).click();
       assert.match(await banner.innerText(), /fs\.write/);
-      await page.getByText(/workflow introuvable/i).waitFor();
+      await page.getByText(/action introuvable/i).waitFor();
       await banner.getByRole("button", { name: /Refuser/ }).click();
-      await page.getByText(/Workflow rejeté/i).waitFor();
+      await page.getByText(/Action refusée/i).waitFor();
     } finally {
       await ctx.close();
     }

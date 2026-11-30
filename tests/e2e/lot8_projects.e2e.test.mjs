@@ -660,7 +660,7 @@ describe("lot8 — bandeau d'approbation de workflow", () => {
       assert.equal(approvals.length, 1);
       assert.equal(approvals[0].decision, "approved");
       assert.equal(approvals[0].confirm_id, "cfm-42");
-      await detail.getByText("▶ Workflow en cours", { exact: true }).waitFor({ timeout: 15_000 });
+      await detail.getByText("▶ Action en cours", { exact: true }).waitFor({ timeout: 15_000 });
       const beforePoll = lifecycleReads;
       projectName = "Projet actualisé après approbation";
       await detail.getByRole("heading", { name: projectName, exact: true }).waitFor({ timeout: 10000 });
