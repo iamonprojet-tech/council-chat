@@ -71,4 +71,4 @@ export function bureauActions(now = Date.now()): Array<{ event: ServerEvent; age
 }
 
 /** Sous-tâches ouvertes avec leur âge (ms), de la plus ancienne à la plus récente. */
-export const bureauTasks = (now = Date.now()): Array<{ event: ServerEvent; ageMs: number }> => [...tasks.values()].map(({ e, at }) => ({ event: e, ageMs: now - at }));
+export const bureauTasks = (now = Date.now()): Array<{ event: ServerEvent; ageMs: number; bg?: true }> => [...tasks.values()].map(({ e, at, bg }) => ({ event: e, ageMs: now - at, ...(bg ? { bg: true as const } : {}) }));

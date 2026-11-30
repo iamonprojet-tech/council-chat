@@ -123,6 +123,8 @@ test("sceneContent : un état inconnu ou au repos n'affiche rien (pas de texte c
 test("sceneContent : fin d'action « a terminé, à relire » ; « livré » et garde-fou gardent leur priorité", () => {
   assert.deepEqual(sceneContent(view({}), live("termine"), undefined), { text: "a terminé, à relire", icon: "livrer" });
   assert.deepEqual(sceneContent(view({}), live("termine"), sig({ cheer: 5 })), { text: "livré", icon: "livrer" });
+  assert.deepEqual(sceneContent(view({}), live("termine"), undefined, false, 2), { text: "suit 2 sous-agents", icon: "attendre" }, "réponse finie, sous-agents encore au travail");
+  assert.deepEqual(sceneContent(view({}), live("termine"), undefined, false, 1), { text: "suit 1 sous-agent", icon: "attendre" });
   assert.equal(sceneContent(view({}), live("lire", "devis.pdf"), sig({ glyph: "arret" }))?.text, "garde-fou : travail arrêté");
 });
 

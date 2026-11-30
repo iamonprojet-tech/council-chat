@@ -129,12 +129,14 @@ export const guardText = (sg: AgentSignals | undefined): string | null => (sg?.g
  * cours (dont « a terminé, à relire »), l'état relu. Au repos ou d'état inconnu, rien (un texte creux n'apprend rien ;
  * la liste le dit). `named` : plusieurs IA attendent, chaque attente porte le nom de son IA.
  */
-export function sceneContent(a: AgentView, act: LiveAction | undefined, sg: AgentSignals | undefined, named = false): BubbleContent | null {
+export function sceneContent(a: AgentView, act: LiveAction | undefined, sg: AgentSignals | undefined, named = false, subs = 0): BubbleContent | null {
   const wait = sceneWait(a, act);
   const who = (text: string): string => (wait && named ? `${a.name} ${text}` : text);
   if (!wait && sg?.cheer != null) return { text: "livré", icon: "livrer" };
   const guard = wait ? null : guardText(sg);
   if (guard) return { text: guard, icon: null };
+  // Sa réponse est finie mais ses sous-agents travaillent encore : « a terminé » serait faux.
+  if (act?.verb === "termine" && subs > 0) return { text: `suit ${subs} sous-agent${subs > 1 ? "s" : ""}`, icon: "attendre" };
   if (act) return { text: who(actionText(act)), icon: actionIcon(act) };
   return a.status === "idle" || a.status === "unknown" ? null : { text: who(a.bubble), icon: null };
 }

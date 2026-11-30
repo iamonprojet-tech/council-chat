@@ -155,9 +155,14 @@ function useBureauData(connectorList: ConnectorInfo[], chosen: string | null): {
         if (!runs.has((event as { runId: string }).runId)) { dispatchAct({ type: "bureau.replay", event, at }); dispatchSig(event); }
       }
       const tasks = seq === hydrations ? parseBureauActions({ events: (snapshot as { tasks?: unknown } | null)?.tasks }, requestedAt) : [];
+      const rawTasks = (snapshot as { tasks?: Array<{ event?: { toolUseId?: string }; bg?: boolean }> } | null)?.tasks;
+      const background = new Set((Array.isArray(rawTasks) ? rawTasks : []).filter((x) => x?.bg === true).map((x) => x.event?.toolUseId));
       for (const { event, at } of tasks) {
         const { runId, toolUseId } = event as { runId: string; toolUseId?: string };
-        if (!ends.has(`${runId}\n`) && !ends.has(`${runId}\n${toolUseId}`)) dispatchIntern({ type: "bureau.replay", event, at });
+        if (ends.has(`${runId}\n`) || ends.has(`${runId}\n${toolUseId}`)) continue;
+        dispatchIntern({ type: "bureau.replay", event, at });
+        // Lancé en arrière-plan : il doit survivre à la fin de la réponse de son IA, comme en direct.
+        if (background.has(toolUseId)) dispatchIntern({ type: "bureau.replay", event: { ...event, event: "PostToolUse", background: true } as ServerEvent, at });
       }
       if (moved === runs) moved = null;
       if (gone === ends) gone = null;
@@ -459,7 +464,7 @@ function OfficeScene(props: SceneProps): React.ReactElement {
     const agent = (props.interns[key] as { agent: string }).agent;
     const look = LOOKS[looks.get(agent) as LookKey];
     const lk = looks.get(agent) as LookKey;
-    return { key, agent, x: INTERN_SPOTS[d].x + 1, y: INTERN_SPOTS[d].y + 1, color: look.color, id: lk, sprite: (po: Pose, fr: Frame) => sprite(lk, po, fr) };
+    return { key, agent, x: INTERN_SPOTS[d].x, y: INTERN_SPOTS[d].y - 1, color: look.color, dots: !props.interns[key]?.name, id: lk, sprite: (po: Pose, fr: Frame) => sprite(lk, po, fr) };
   });
   const internsAt = useRef(interns);
   const more = useRef<HTMLSpanElement>(null);
@@ -639,7 +644,7 @@ function OfficeScene(props: SceneProps): React.ReactElement {
     });
     place("vous", chef.x, chef.y, spriteBox(CHEF_SPOT, chef).below);
     for (const k of anchors.current.keys()) if (k.startsWith("intern:")) anchors.current.delete(k);
-    for (const i of internsAt.current) anchors.current.set(`intern:${i.key}`, { x: i.x + 7, y: i.y - 1, floor: i.y - 1 });
+    for (const i of internsAt.current) anchors.current.set(`intern:${i.key}`, { x: i.x + 8, y: i.y - 1, floor: i.y - 1 });
     layoutBubbles();
     const envelopes = t === null ? [] : flying.current.map((e) => envelopeAt(e, t));
     flying.current = flying.current.filter((_, i) => envelopes[i] !== null);
@@ -762,7 +767,7 @@ function OfficeScene(props: SceneProps): React.ReactElement {
         {onScene.map((a) => (
           <span key={a.key}>
             <SceneBubble key={props.project ?? ""}
-              content={sceneContent(a, props.actions.get(a.key), props.signals.get(a.key), waiters > 1)}
+              content={sceneContent(a, props.actions.get(a.key), props.signals.get(a.key), waiters > 1, counts.get(a.key) ?? 0)}
               live={props.actions.has(a.key) || props.signals.get(a.key)?.cheer != null || guardText(props.signals.get(a.key)) !== null}
               wait={sceneWait(a, props.actions.get(a.key))}
               instant={props.frozen}
@@ -795,9 +800,10 @@ function OfficeScene(props: SceneProps): React.ReactElement {
             </span>
           </span>
         ))}
+        {/* Un sous-agent anonyme n'a pas de bulle (trois « travaille » côte à côte se masquaient) : il tape, trois points au-dessus de lui. */}
         {interns.map((i) => (
           <span key={`intern:${i.key}`} data-intern={i.agent}>
-            <SceneBubble content={props.interns[i.key]?.name ? { text: props.interns[i.key].name as string, icon: INTERN_BUBBLE.icon } : INTERN_BUBBLE} live wait={false} instant={props.frozen} bubRef={ref(`intern:${i.key}`, "bub")} onLayout={layoutBubbles} />
+            <SceneBubble content={props.interns[i.key]?.name ? { text: props.interns[i.key].name as string, icon: INTERN_BUBBLE.icon } : null} live wait={false} instant={props.frozen} bubRef={ref(`intern:${i.key}`, "bub")} onLayout={layoutBubbles} />
           </span>
         ))}
         {seated.more > 0 && <span ref={more} className="v2-obub v2-obub--more" style={pct(597, 348)}>+{seated.more} sous-tâche{seated.more > 1 ? "s" : ""}</span>}
@@ -924,7 +930,7 @@ function Roster(props: RosterProps): React.ReactElement {
                 <b>{a.name}<span>{PLACE_LABEL[a.place]}{props.projectNames && projectsOf(a).length > 0 && ` · ${projectsOf(a).map((id) => projectName(props.projectNames as ReadonlyMap<string, string>, id)).join(", ")}`}</span></b>
                 {/* La ligne relue (« Aucune tâche suivie… », pause, attente reprise) ne contredit pas l'action en cours (point de contrôle 1). */}
                 {!superseded(a, props.actions.get(a.key)) && <span className="v2-rrow__line">{a.line}</span>}
-                {props.actions.has(a.key) && <span className="v2-rrow__now">{rosterAction(props.actions.get(a.key) as LiveAction)}</span>}
+                {props.actions.has(a.key) && !(props.subtasks.has(a.key) && props.actions.get(a.key)?.verb === "termine") && <span className="v2-rrow__now">{rosterAction(props.actions.get(a.key) as LiveAction)}</span>}
                 {props.subtasks.has(a.key) && <span className="v2-rrow__now">{subtasksText(props.subtasks.get(a.key) as number)}</span>}
                 {guardText(props.signals.get(a.key)) && <span className="v2-rrow__now">{(guardText(props.signals.get(a.key)) as string).replace("g", "G")}</span>}
               </span>

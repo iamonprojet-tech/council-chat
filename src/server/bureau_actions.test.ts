@@ -112,4 +112,9 @@ test("sous-tâches ouvertes gardées à part, sans péremption, jusqu'à leur fi
   assert.equal(open().length, 50);
   assert.equal(open()[0], "x10");
   noteBureauAction(state("v", "ended"), T);
+  // Arrière-plan : l'instantané le dit, pour qu'une page ouverte après coup le garde à la fin de la réponse.
+  noteBureauAction(task("w", "PreToolUse", "G"), T);
+  noteBureauAction(task("w", "PostToolUse", "G", { background: true }), T);
+  assert.deepEqual(bureauTasks(T).map((x) => x.bg), [true]);
+  noteBureauAction(state("w", "ended"), T);
 });

@@ -90,7 +90,7 @@ export interface SceneConfig {
   printing: number | null;
   agents: DrawAgent[];
   /** Stagiaires (sous-tâches ouvertes, PR 12) : coin haut-gauche et couleur de leur IA. */
-  interns?: Array<{ x: number; y: number; color: string; hair?: string; hairS?: string; skin?: string; id?: string; sprite?: (pose: Pose, frame: Frame) => Grid }>;
+  interns?: Array<{ x: number; y: number; color: string; hair?: string; hairS?: string; skin?: string; id?: string; dots?: boolean; sprite?: (pose: Pose, frame: Frame) => Grid }>;
   /** Enveloppes en vol (liens réels), par-dessus tout. */
   envelopes?: EnvelopeFrame[];
 }
@@ -162,6 +162,8 @@ export function drawScene(ctx: Ctx, cfg: SceneConfig, t: number | null, cache: S
     const g = s.sprite("back", f);
     ctx.imageSmoothingEnabled = false;
     ctx.drawImage(stamp(cache, `mini|${s.id}|${f}`, SPRITE_W, 27, (r) => blit(r, g, 0, 2, 25)), s.x, s.y, MINI_W, MINI_H);
+    // Trois points qui défilent au-dessus de sa tête : il travaille (rien quand les animations sont en pause).
+    if (s.dots && t !== null) { const k = Math.floor((t + i * 130) / 320) % 3; R(s.x, s.y - 8, 16, 6, "#2a2320"); R(s.x + 1, s.y - 7, 14, 4, "#fbf7ef"); for (let j = 0; j < 3; j++) R(s.x + 3 + j * 4, s.y - 6, 2, 2, j === k ? s.color : "#c9bfb0"); }
   });
   for (const s of (cfg.interns ?? []).filter((q) => !q.sprite)) ctx.drawImage(stamp(cache, `intern${s.color}${s.hair ?? ""}`, INTERN_W, INTERN_H, (r) => intern(r, s.color, s.hair, s.hairS, s.skin)), s.x, s.y);
   // ---------- personnages, du fond vers l'avant ----------
@@ -330,8 +332,8 @@ function garland(R: R, on: number): void {
 }
 
 /** Mini-personnage d'un stagiaire : le dessin 18 × 27 de son IA, réduit. */
-export const MINI_W = 14;
-export const MINI_H = 21;
+export const MINI_W = 16;
+export const MINI_H = 24;
 export const INTERN_W = 10;
 export const INTERN_H = 11;
 /**
