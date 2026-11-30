@@ -110,7 +110,7 @@ export function ConnectorsAdmin(): React.ReactElement {
   const [showConfigLegacy, setShowConfigLegacy] = useState<string | null>(null);
   const [expandedServer, setExpandedServer] = useState<string | null>(null);
 
-  // Form states — HTTP only : le serveur refuse stdio en production.
+  // Form states — HTTP only : le serveur refuse stdio et les adresses locales, dans tous les cas.
   const [newMcp, setNewMcp] = useState({ name: "", transport: "http" as const, endpoint: "", auth_token: "" });
   const [addMcpError, setAddMcpError] = useState<string | null>(null);
   const [legacyFields, setLegacyFields] = useState<Record<string, string>>({});
@@ -191,7 +191,7 @@ export function ConnectorsAdmin(): React.ReactElement {
   const handleAddMcp = async () => {
     setAddMcpError(null);
     if (!mcpTransportAllowed(newMcp.transport)) {
-      setAddMcpError("transport stdio refusé (le serveur le refuse en production)");
+      setAddMcpError("Seule une adresse web est acceptée.");
       return;
     }
     const rejected = mcpEndpointRejectedReason(newMcp.endpoint);
@@ -233,7 +233,7 @@ export function ConnectorsAdmin(): React.ReactElement {
         setToast(
           <span className="inline-flex items-center gap-1.5">
             <XCircle size={14} style={{ color: "var(--danger)" }} />
-            0 outil — PENDING / NOT_SUPPORTED
+            Aucun outil trouvé : ce serveur n'est pas utilisable pour l'instant
           </span>,
         );
       } else {
@@ -279,7 +279,7 @@ export function ConnectorsAdmin(): React.ReactElement {
             : <XCircle size={14} style={{ color: "var(--danger)" }} />}
           {toolsCount > 0
             ? `Actualisation vérifiée : ${toolsCount} outil(s)`
-            : "0 outil — PENDING / NOT_SUPPORTED"}
+            : "Aucun outil trouvé : ce serveur n'est pas utilisable pour l'instant"}
         </span>,
       );
       await fetchData();
@@ -309,7 +309,7 @@ export function ConnectorsAdmin(): React.ReactElement {
             <XCircle size={14} style={{ color: "var(--danger)" }} />
             {!res.ok
               ? formatApiError(`Reconnexion de ${id}`, res)
-              : "0 outil — PENDING / NOT_SUPPORTED"}
+              : "Aucun outil trouvé : ce serveur n'est pas utilisable pour l'instant"}
           </span>,
         );
         fetchData();
@@ -424,7 +424,7 @@ export function ConnectorsAdmin(): React.ReactElement {
       setToast(
         <span className="inline-flex items-center gap-1.5">
           <CheckCircle2 size={14} style={{ color: "var(--fg-muted)" }} />
-          Identifiants révoqués. Le service est maintenant PENDING.
+          Identifiants supprimés. Le service n'est plus connecté.
         </span>,
       );
       await fetchData();
@@ -737,7 +737,7 @@ export function ConnectorsAdmin(): React.ReactElement {
                         setToast(
                           <span className="inline-flex items-center gap-1.5">
                             <XCircle size={14} style={{ color: "var(--danger)" }} />
-                            PENDING — {res.detail ?? "clé seule, pas de sonde"}
+                            Pas encore vérifié : {res.detail ?? "clé enregistrée, mais aucun vrai test du service"}
                           </span>,
                         );
                       } else {
@@ -783,7 +783,7 @@ export function ConnectorsAdmin(): React.ReactElement {
       <AppDialog
         open={showAddMcp}
         title="Ajouter un serveur MCP"
-        description="Ajoute un endpoint HTTP public. Boby vérifiera réellement les outils avant de le déclarer prêt."
+        description="Collez l'adresse web d'un serveur d'outils. Boby vérifiera réellement les outils avant de le déclarer prêt."
         confirmLabel="Ajouter"
         busy={busy}
         confirmDisabled={!newMcp.name.trim() || !newMcp.endpoint.trim()}
@@ -804,12 +804,12 @@ export function ConnectorsAdmin(): React.ReactElement {
               </div>
 
               <div className="space-y-1">
-                <label className="text-xs font-bold text-muted uppercase">Transport</label>
-                <p className="text-sm text-muted">HTTP uniquement — stdio et localhost sont refusés en production.</p>
+                <label className="text-xs font-bold text-muted uppercase">Type d'adresse</label>
+                <p className="text-sm text-muted">Adresse web publique uniquement. Une adresse locale, comme localhost, n'est jamais acceptée, y compris sur ce Mac.</p>
               </div>
 
               <div className="space-y-1">
-                <label className="text-xs font-bold text-muted uppercase">Endpoint HTTP public</label>
+                <label className="text-xs font-bold text-muted uppercase">Adresse web du serveur</label>
                 <input
                   className="w-full bg-cc-bg-deep border border-border rounded-lg p-2 text-sm"
                   value={newMcp.endpoint}
@@ -820,7 +820,7 @@ export function ConnectorsAdmin(): React.ReactElement {
               </div>
 
               <div className="space-y-1">
-                <label className="text-xs font-bold text-muted uppercase">Token d'auth (optionnel)</label>
+                <label className="text-xs font-bold text-muted uppercase">Jeton d'accès (facultatif)</label>
                 <input
                   type="password"
                   className="w-full bg-cc-bg-deep border border-border rounded-lg p-2 text-sm"
@@ -879,7 +879,7 @@ export function ConnectorsAdmin(): React.ReactElement {
         open={revokeTarget !== null}
         title="Révoquer ces identifiants ?"
         description={revokeTarget
-          ? `Les identifiants ${serviceLabel(revokeTarget)} seront supprimés localement et le service repassera PENDING. Aucun fournisseur ne sera contacté.`
+          ? `Les identifiants ${serviceLabel(revokeTarget)} seront supprimés de ce Mac et le service ne sera plus connecté. Le fournisseur n'est pas prévenu.`
           : undefined}
         confirmLabel="Révoquer"
         danger
