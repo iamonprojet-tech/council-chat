@@ -301,3 +301,11 @@ test("consigne : la description d'un outil de serveur distant n'y entre pas, cel
   assert.match(distant, /mcp:demo\.lire .*serveur ajouté par l'utilisateur/);
   assert.match(formatToolLine({ ...base, tool_id: "filesystem.list_directory", server_id: "filesystem", description: "Liste un dossier" }), /Liste un dossier/);
 });
+
+test("consigne : les paramètres connus d'un outil sont nommés, et les outils sont présentés comme ceux de boby", () => {
+  const base = { category: "search", capabilities: [], tags: [], source: "builtin", risk_level: "low", requires_confirm: false, install_status: "ready", required_scopes: [] } as never as Parameters<typeof formatToolLine>[0];
+  assert.match(formatToolLine({ ...base, tool_id: "web.search", server_id: "web", description: "Recherche" }), / — args : query\*$/);
+  assert.doesNotMatch(formatToolLine({ ...base, tool_id: "test.sans.schema", server_id: "test", description: "Rien" }), /args/);
+  _invalidateAgencyCache();
+  assert.match(buildAgencySection(), /pas tes outils natifs/);
+});

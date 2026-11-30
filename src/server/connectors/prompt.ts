@@ -5,6 +5,8 @@ import { resolve } from "node:path";
 import type { AskRequest } from "./types.ts";
 import { listAll, type ToolRegistryEntry } from "../mcp/gateway/tools_registry.ts";
 import { isToolSelectableForAgents } from "../mcp/external/callable.ts";
+import { curatedSchemaFor } from "../agentic/curated_tool_schemas.ts";
+import { externalSchemaFor } from "../mcp/external/tool_schemas.ts";
 
 // Constitution boby — chargée une fois au démarrage, préfixée à chaque
 // prompt envoyé à n'importe quel connecteur. Bibi peut éditer le fichier
@@ -123,7 +125,16 @@ export function formatToolLine(e: ToolRegistryEntry): string {
   const flags: string[] = [e.category];
   flags.push(`${e.risk_level} risk`);
   if (e.requires_confirm) flags.push("requires_confirm");
-  return `- ${e.tool_id} [${flags.join(", ")}] : ${desc}`;
+  return `- ${e.tool_id} [${flags.join(", ")}] : ${desc}${argsHint(e)}`;
+}
+
+/** Noms des paramètres connus d'un outil (« * » = obligatoire) : sans eux l'IA devait les deviner. */
+function argsHint(e: ToolRegistryEntry): string {
+  const schema = curatedSchemaFor(e.tool_id) ?? (e.server_id.startsWith("mcp:") ? externalSchemaFor(e.tool_id) : null);
+  const names = Object.keys((schema?.properties as Record<string, unknown> | undefined) ?? {}).slice(0, 8);
+  if (names.length === 0) return "";
+  const required = new Set(Array.isArray(schema?.required) ? (schema.required as string[]) : []);
+  return ` — args : ${names.map((n) => (required.has(n) ? `${n}*` : n)).join(", ")}`;
 }
 
 export function buildAgencySection(hints?: string[]): string {
@@ -207,9 +218,9 @@ export function buildAgencySection(hints?: string[]): string {
 
   const text = `## Agency — tu peux AGIR via workflows
 
-Tu as accès à des tools réels via le workflow engine de boby. Si la demande de Bibi requiert UNE ACTION (créer, supprimer, envoyer, déployer, lire un fichier, exécuter une commande, etc.), tu DOIS proposer un workflow exécutable au lieu d'expliquer la procédure à Bibi.
+Les tools ci-dessous sont ceux de boby, pas tes outils natifs : ils n'apparaissent pas dans ta propre liste d'outils, et c'est normal. Ils sont branchés et prêts. Tu t'en sers en écrivant le bloc workflow décrit plus bas ; boby l'exécute après l'accord de Bibi. Ne réponds jamais qu'un tool de cette liste est absent ou non connecté. Si la demande de Bibi requiert UNE ACTION (créer, supprimer, envoyer, déployer, lire un fichier, exécuter une commande, etc.) ou nomme un de ces tools, tu DOIS proposer un workflow exécutable au lieu d'expliquer la procédure à Bibi.
 
-Tools disponibles (extrait, ${shown.length}/${entries.length} listés) :
+Tools disponibles (extrait, ${shown.length}/${entries.length} listés ; « args » = noms des paramètres, * = obligatoire) :
 ${toolsBlock}
 
 ### Format de réponse quand une action est requise
@@ -235,7 +246,7 @@ Règles strictes :
 - Ne tague PAS toi-même \`requires_confirm\` : le serveur le calcule depuis le registry.
 - Bibi recevra un bouton [Approuver] et c'est lui qui décide. Tu ne déclenches rien tout seul.
 
-Si la demande est purement informative (question, conseil, explication), réponds normalement SANS bloc workflow.`;
+Si la demande est purement informative (question, conseil, explication) et ne demande aucun de ces tools, réponds normalement SANS bloc workflow.`;
 
   // Ne mémoïse QUE la variante sans hints (le cache global est partagé par tous
   // les appels ; une variante hintée le corromprait pour les appels sans hints).
