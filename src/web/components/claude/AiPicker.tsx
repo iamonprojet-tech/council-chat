@@ -83,7 +83,7 @@ export function AiPicker(p: AiPickerProps): ReactElement {
       onClick={() => choose(it)}
     >
       {body}
-      {on && <Check aria-hidden="true" className="ml-auto size-4 text-ink-1" />}
+      {on && <Check aria-hidden="true" className="ml-auto! size-4 shrink-0 text-ink-1" />}
     </button>
   );
   const nameOf = (id: string): string => p.connectors.find((c) => c.id === id)?.displayName ?? id;
@@ -91,7 +91,7 @@ export function AiPicker(p: AiPickerProps): ReactElement {
     <Popover open={p.open} onOpenChange={p.onOpenChange}>
       {/* Déclencheur Radix : à la fermeture (Échap, choix), le focus revient au récapitulatif. */}
       <PopoverTrigger asChild>{p.children}</PopoverTrigger>
-      <PopoverContent side="top" align="start" className="w-80 p-1!" aria-label="Choisir les IA">
+      <PopoverContent side="top" align="start" className="w-[28rem] max-w-[calc(100vw-2rem)] p-1!" aria-label="Choisir les IA">
         <input
           autoFocus
           value={query}
@@ -126,7 +126,7 @@ export function AiPicker(p: AiPickerProps): ReactElement {
           {items.length === 0 && g.toConnect.length === 0 && <p className="px-2! py-2! text-ui text-ink-3">Aucune IA ni équipe pour « {query.trim()} ».</p>}
         </div>
         {p.showModels !== false && <div className="px-2! pb-1!"><ModelChoices connectors={p.connectors} selected={p.selected} /></div>}
-        <div className="mt-1 flex items-center gap-2 border-t border-line pt-1!">
+        <div className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-1 border-t border-line pt-1!">
           {naming === null ? (
             <>
               <Button variant="quiet" size="sm" disabled={p.selected.length === 0} onClick={() => setNaming("")}>Enregistrer cette équipe</Button>

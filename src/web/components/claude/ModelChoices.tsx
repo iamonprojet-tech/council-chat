@@ -18,14 +18,14 @@ export function ModelChoices({ connectors, selected, full }: { connectors: Conne
         const options = all ? m.options : m.options.filter((o) => o.id === m.recommended || o.id === current);
         return (
           <label key={c.id} className="v2-models__row">
-            <span>{c.displayName}</span>
+            <span className="v2-models__name">{c.displayName}</span>
             <select
               aria-label={`Modèle de ${c.displayName}`}
               value={current}
               disabled={options.length < 2}
               onChange={(e) => setModel(c.id, e.target.value === m.default ? null : e.target.value)}
             >
-              {options.map((o) => <option key={o.id} value={o.id}>{o.label}{o.id === m.recommended ? " — recommandé" : ""}</option>)}
+              {options.map((o) => <option key={o.id} value={o.id}>{o.label}{o.id === m.recommended ? " · recommandé" : ""}</option>)}
             </select>
           </label>
         );
