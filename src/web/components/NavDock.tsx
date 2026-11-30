@@ -18,6 +18,7 @@ export type NavId =
   | "classroom"
   | "memory"
   | "routines"
+  | "assistants"
   | "day"
   | "packs"
   /** Interface v2 : « À valider », le bloc homonyme de « Ma journée ». */

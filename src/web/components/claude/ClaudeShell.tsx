@@ -94,6 +94,8 @@ const MODE_ICON: Record<Mode, LucideIcon> = {
 const CHAT_NAVS = new Set<NavId>(["chats"]);
 
 export interface ClaudeShellProps {
+  /** Conversation d'un assistant personnel : son nom et son IA, montrés dans la zone de saisie. */
+  assistantLabel?: string | null;
   activeNav: NavId;
   /** Interface v2 (réglage `ui.v2.enabled`). Éteinte : rendu inchangé. */
   uiV2?: boolean;
@@ -342,6 +344,7 @@ export function ClaudeShell(props: ClaudeShellProps): React.ReactElement {
     const ask = v3 && props.onAskNew && (home || props.conversationId === null) ? props.onAskNew : null;
     return (
       <Composer
+        assistantLabel={props.assistantLabel}
         connectors={props.connectors}
         selected={props.selected}
         mode={props.mode}

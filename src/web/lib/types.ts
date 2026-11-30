@@ -13,6 +13,7 @@ export interface Conversation {
   created_at: string;
   updated_at: string;
   archived_at?: string | null;
+  assistant_id?: string | null;
 }
 
 export interface Project {

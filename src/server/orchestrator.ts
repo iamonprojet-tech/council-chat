@@ -32,6 +32,7 @@ import {
   markConnectorInferenceSuccess,
   setCooldown,
 } from "./connectors/registry.ts";
+import { assistantBlock, assistantOfConversation } from "./assistants/store.ts";
 import { explainConnectorError, pauseDetectedNote, pausedUntilNote } from "./connectors/user_messages.ts";
 import {
   CooldownError,
@@ -236,13 +237,17 @@ async function runConnector(
   // prompt. Ordre final = [BOBY_CONTEXT] + [MEMORY_V1] + [MEMORY_V2] + [USER_SYSTEM].
   // No-op si settings("boby_context.enabled")=false.
   req = { ...req, system: withBobyContextPrefix(req.system ?? "") };
+  // Assistant personnel : son rôle et son carnet en tête de consigne.
+  // shortcut: injecté ici seulement, car runTurn force le mode direct pour ces conversations ; à reporter dans la chaîne agentique si un assistant doit un jour tourner dans un autre mode.
+  const assistant = assistantOfConversation(conversationId);
+  if (assistant) req = { ...req, system: [assistantBlock(assistant), req.system].filter(Boolean).join("\n\n") };
   const provenance: ReplyProvenance = { chosenModel: req.model ?? null, sentModel: null, returnedModel: null, source: null, usage: null, providerEstimatedUsd: null, measuredCostUsd: null };
   const msg = insertMessage({
     meta: { provenance },
     conversation_id: conversationId,
     role,
     author_id: c.id,
-    author_name: role === "judge" ? `${c.displayName} (juge)` : c.displayName,
+    author_name: role === "judge" ? `${c.displayName} (juge)` : assistant?.name ?? c.displayName,
     tier: c.tier,
     round,
     content: "",
@@ -678,6 +683,9 @@ async function resolveParticipants(ids: string[], emit: Emit, signal?: AbortSign
 
 /** Point d'entrée : exécute un tour de conversation selon le mode choisi. */
 export async function runTurn(input: SendCommand, emit: Emit, signal?: AbortSignal): Promise<void> {
+  // Conversation d'un assistant personnel : son IA, en direct, quoi que demande le client.
+  const assistant = assistantOfConversation(input.conversationId);
+  if (assistant) input = { ...input, mode: "direct", participantIds: [assistant.connector_id], judgeId: undefined };
   // Spec 009 — les jetons `$nom` ne proviennent QUE du texte de Bibi : posés ici
   // pour tout le tour, lus par withSkillsPrefix (jamais depuis une sortie de modèle).
   return runWithSkillInvocations(input.text, () => runWithTurnModels(input.models, () => attachmentTurn.run({ files: false }, () => runTurnInner(input, emit, signal))));
@@ -793,9 +801,12 @@ async function runTurnInner(input: SendCommand, emit: Emit, signal?: AbortSignal
     // indiscernables dans la sidebar (audit UI 2026-08-10, P1 #10).
     if (isFirstUserTurn && !conv.title.endsWith(VARIANT_SUFFIX)) {
       const derived = deriveConversationTitle(text);
-      if (derived && derived !== conv.title) {
-        updateConversation(conversationId, { title: derived });
-        emit({ type: "conversation.renamed", conversationId, title: derived });
+      // Une conversation d'assistant garde son nom en tête, pour la retrouver dans la liste.
+      const owner = assistantOfConversation(conversationId);
+      const title = derived && owner ? `${owner.name} · ${derived}` : derived;
+      if (title && title !== conv.title) {
+        updateConversation(conversationId, { title });
+        emit({ type: "conversation.renamed", conversationId, title });
       }
     }
 

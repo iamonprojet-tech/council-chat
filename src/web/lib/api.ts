@@ -42,6 +42,14 @@ export const AUTONOMY_HALT_TIMEOUT_MS = 8_000;
 /** Lectures de l'accueil : une source lente ne doit pas figer le tableau de bord. */
 export const DASHBOARD_TIMEOUT_MS = 8_000;
 
+export interface Assistant {
+  id: string;
+  name: string;
+  role: string;
+  connector_id: string;
+  notes: string;
+}
+
 export interface MissionDeliveryInfo {
   patchId: string; status: string; verification: string; applied: boolean;
   councilVerdict: string | null; lines: number;
@@ -359,6 +367,14 @@ export const api = {
     jpost<{ ok: boolean; path?: string; error?: string }>(`/api/projects/${encodeURIComponent(projectId)}/reveal`, {}),
   setEngineEnabled: (enabled: boolean) =>
     jpost<{ ok: boolean; engineEnabled: boolean }>("/api/settings/engine", { enabled }),
+  listAssistants: () => jget<{ assistants: Assistant[] }>("/api/assistants"),
+  createAssistant: (fields: { name: string; role: string; connectorId: string }) =>
+    jpost<{ ok: boolean; assistant?: Assistant; error?: string }>("/api/assistants", fields),
+  updateAssistant: (id: string, fields: { role?: string; notes?: string }) =>
+    jpatch<{ ok: boolean; assistant?: Assistant; error?: string }>(`/api/assistants/${encodeURIComponent(id)}`, fields),
+  deleteAssistant: (id: string) => jdel<{ ok: boolean; error?: string }>(`/api/assistants/${encodeURIComponent(id)}`),
+  /** Nouvelle conversation liée à l'assistant : le serveur y impose son IA, son rôle et son carnet. */
+  talkToAssistant: (id: string) => jpost<Conversation>(`/api/assistants/${encodeURIComponent(id)}/conversations`, {}),
   rejectPatch: (patchId: string) =>
     jpost<{ ok: boolean; error?: string }>(`/api/patches/${patchId}/reject`, { reason: "rejet UI" }, newIdemKey()),
   quarantineWorktree: (jobId: string) =>

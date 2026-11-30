@@ -1,6 +1,6 @@
 import { MoneyProvider } from "./lib/useMoney.tsx";
 import { lazy, Suspense, useEffect, useMemo, useRef, useState } from "react";
-import { api, type GenerateResult, type Settings } from "./lib/api.ts";
+import { api, type Assistant, type GenerateResult, type Settings } from "./lib/api.ts";
 import { errorMessage } from "./lib/api_error.ts";
 import { connectWs, onServerEvent, type WsClient } from "./lib/ws.ts";
 import {
@@ -42,6 +42,7 @@ const ProjectDashboard = lazy(() => import("./components/ProjectDashboard.tsx").
 const ConnectorsMarketplace = lazy(() => import("./components/ConnectorsMarketplace.tsx").then((m) => ({ default: m.ConnectorsMarketplace })));
 const ConnectorsAdmin = lazy(() => import("./components/ConnectorsAdmin.tsx").then((m) => ({ default: m.ConnectorsAdmin })));
 const RoutinesPanel = lazy(() => import("./components/RoutinesPanel.tsx").then((m) => ({ default: m.RoutinesPanel })));
+const AssistantsPanel = lazy(() => import("./components/AssistantsPanel.tsx").then((m) => ({ default: m.AssistantsPanel })));
 const MyDay = lazy(() => import("./components/MyDay.tsx").then((m) => ({ default: m.MyDay })));
 const AValiderV2 = lazy(() => import("./components/claude/AValiderV2.tsx").then((m) => ({ default: m.AValiderV2 })));
 const HomeDashboard = lazy(() => import("./components/HomeDashboard.tsx").then((m) => ({ default: m.HomeDashboard })));
@@ -154,6 +155,10 @@ export function App(): React.ReactElement {
   }, [isCommandPaletteOpen]);
   const hydrateUiPrefs = useUIStore((s) => s.hydrateUiPrefs);
   const [conversations, setConversations] = useState<Conversation[]>([]);
+  // Assistants personnels : lus au démarrage, relus quand leur écran les modifie.
+  const [assistants, setAssistants] = useState<Assistant[]>([]);
+  const reloadAssistants = (): void => { void api.listAssistants().then((r) => setAssistants(r.assistants), () => undefined); };
+  useEffect(reloadAssistants, []);
   const [archivedConversations, setArchivedConversations] = useState<Conversation[]>([]);
   const [showNewProjForm, setShowNewProjForm] = useState(false);
   const [newProjName, setNewProjName] = useState("");
@@ -190,6 +195,11 @@ export function App(): React.ReactElement {
 
   // --- Command Center state ---
   const [activeNav, setActiveNav] = useState<NavId>("chats");
+  const openAssistant = assistants.find((a) => a.id === conversations.find((c) => c.id === conversationId)?.assistant_id);
+  // Seulement dans la conversation : l'accueil et « Nouvelle demande » ouvrent une autre discussion.
+  const assistantLabel = openAssistant && activeNav === "chats"
+    ? `${openAssistant.name} · ${connectors.find((c) => c.id === openAssistant.connector_id)?.displayName ?? openAssistant.connector_id}`
+    : null;
   // Spec 019 — « Ma journée » n'apparaît que gate `day.screen.enabled` allumée ;
   // relue en quittant Réglages, où elle se bascule.
   const [dayEnabled, setDayEnabled] = useState(false);
@@ -1912,6 +1922,15 @@ export function App(): React.ReactElement {
         )
       : activeNav === "proposals" ? <Suspense fallback={<LazyFallback />}><AValiderV2 onOpen={openDayTarget} /></Suspense>
       : activeNav === "routines" ? <Suspense fallback={<LazyFallback />}><RoutinesPanel onClose={() => setActiveNav("chats")} /></Suspense>
+      : activeNav === "assistants" ? (
+          <Suspense fallback={<LazyFallback />}>
+            <AssistantsPanel
+              connectors={connectors}
+              onChanged={reloadAssistants}
+              onTalk={(cid) => { void reloadConversations().then(() => handleSelectConversation(cid)).then(() => setActiveNav("chats")); }}
+            />
+          </Suspense>
+        )
       // Interface v2 : « Accueil » ouvre « Ma journée » même gate éteinte, et
       // « À valider » son bloc homonyme.
       : activeNav === "day" && (dayEnabled || uiV2) ? <Suspense fallback={<LazyFallback />}><MyDay onOpen={openDayTarget} inbox={uiV2} /></Suspense>
@@ -1956,6 +1975,7 @@ export function App(): React.ReactElement {
     return (
       <MoneyProvider>
         <ClaudeShell
+          assistantLabel={assistantLabel}
           activeNav={activeNav}
           uiV2={uiV2}
           uiV3={uiV3}
@@ -2297,6 +2317,7 @@ export function App(): React.ReactElement {
             <ChatThread messages={messages} />
           )}
           <Composer
+            assistantLabel={assistantLabel}
             connectors={connectors}
             selected={selected}
             mode={mode}
