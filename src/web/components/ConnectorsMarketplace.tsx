@@ -3,6 +3,7 @@ import { api } from "../lib/api.ts";
 import { errorMessage, formatApiError } from "../lib/api_error.ts";
 import { legacyCredentialFields, serverManagedServiceNote } from "../lib/legacy_credential_fields.ts";
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from "./ui/dialog.tsx";
+import { splitCatalogue } from "../lib/catalogue.ts";
 import {
   Search,
   ExternalLink,
@@ -32,6 +33,7 @@ export interface MarketplaceEntry {
   tools_preview: string[];
   free_tier: boolean;
   status: "ready" | "pending" | "not_installed" | "disabled";
+  connectable?: boolean;
   coming_soon?: boolean;
   notes?: string;
   install_unavailable?: string;
@@ -128,6 +130,7 @@ export function ConnectorsMarketplace({ onOpenConnectors }: { onOpenConnectors: 
                          item.description.toLowerCase().includes(search.toLowerCase());
     return matchesFilter && matchesSearch;
   });
+  const { available, unavailable } = splitCatalogue(filtered);
 
   if (loading) return <div className="p-8 text-muted">Chargement du marketplace…</div>;
 
@@ -138,7 +141,7 @@ export function ConnectorsMarketplace({ onOpenConnectors }: { onOpenConnectors: 
           <h1 className="text-2xl font-bold flex items-center gap-2 text-text">
             <Globe className="text-accent" /> Catalogue de connecteurs
           </h1>
-          <p className="text-muted text-sm">Découvre et connecte des services pour étendre les capacités de ton conseil.</p>
+          <p className="text-muted text-sm">Ce que boby sait brancher aujourd'hui. Les services seulement annoncés sont listés en bas, sans bouton.</p>
         </div>
 
         <div className="flex gap-2">
@@ -182,13 +185,37 @@ export function ConnectorsMarketplace({ onOpenConnectors }: { onOpenConnectors: 
           Catalogue vide.
         </div>
       )}
+      {!listError && marketplace.length > 0 && filtered.length > 0 && available.length === 0 && (
+        <div className="border border-dashed border-border rounded-xl p-10 text-center text-muted" role="status">
+          Aucun de ces services ne se branche depuis cet écran pour l'instant.
+        </div>
+      )}
       {!listError && marketplace.length > 0 && filtered.length === 0 && (
         <div className="border border-dashed border-border rounded-xl p-10 text-center text-muted" role="status">
           Aucun résultat pour cette recherche.
         </div>
       )}
       <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
-        {filtered.map(item => (
+        {filter === "all" && search === "" && (
+          <button
+            type="button"
+            onClick={onOpenConnectors}
+            className="group bg-panel border border-border rounded-2xl p-5 hover:border-accent/50 transition-all cursor-pointer flex flex-col justify-between text-left"
+          >
+            <div className="space-y-4">
+              <div className="w-12 h-12 bg-cc-bg-deep rounded-xl flex items-center justify-center text-2xl shadow-inner border border-border-soft"><Globe size={22} /></div>
+              <div>
+                <h3 className="font-bold text-lg group-hover:text-accent transition-colors text-text">Un outil par son adresse web</h3>
+                <p className="text-xs text-muted mt-1">Collez l'adresse d'un serveur d'outils : boby le vérifie, puis vos IA peuvent s'en servir après votre accord.</p>
+              </div>
+            </div>
+            <div className="mt-6 flex items-center justify-between">
+              <span className="text-[10px] uppercase font-bold text-muted-dim tracking-widest">Services connectés</span>
+              <div className="text-accent group-hover:translate-x-1 transition-transform"><PlusCircle size={18} /></div>
+            </div>
+          </button>
+        )}
+        {available.map(item => (
           <button
             key={item.id}
             type="button"
@@ -241,6 +268,18 @@ export function ConnectorsMarketplace({ onOpenConnectors }: { onOpenConnectors: 
           </button>
         ))}
       </div>
+
+      {unavailable.length > 0 && (
+        <details className="border border-border-soft rounded-xl px-4 py-3">
+          <summary className="cursor-pointer text-sm font-bold text-muted">Pas encore disponible ({unavailable.length})</summary>
+          <p className="text-xs text-muted mt-2">Ces services sont prévus, mais ne peuvent pas être branchés depuis cet écran pour l'instant.</p>
+          <ul className="flex flex-wrap gap-2 mt-3 list-none p-0">
+            {unavailable.map(item => (
+              <li key={item.id} className="text-xs bg-cc-bg-deep border border-border-soft rounded px-2 py-1 text-muted">{item.name}</li>
+            ))}
+          </ul>
+        </details>
+      )}
 
       {selected && (
         <Dialog open onOpenChange={(open) => { if (!open) closeDetail(); }}>

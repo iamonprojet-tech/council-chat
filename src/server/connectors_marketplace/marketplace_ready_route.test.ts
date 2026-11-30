@@ -162,3 +162,21 @@ test("GET marketplace ne compte pas un credential vide ou illisible comme prése
     db.prepare("DELETE FROM tools_registry WHERE server_id=?").run("e2b_sandbox");
   }
 });
+
+test("catalogue : `connectable` n'est vrai que pour les services qui se branchent depuis l'écran", async () => {
+  const app = Fastify();
+  registerMarketplaceRoutes(app);
+  await app.ready();
+  try {
+    const res = await app.inject({ method: "GET", url: "/api/connectors/marketplace" });
+    const items = res.json().marketplace as Array<{ id: string; connectable?: boolean; coming_soon?: boolean; install_unavailable?: string }>;
+    const connectable = items.filter((i) => i.connectable === true).map((i) => i.id).sort();
+    assert.deepEqual(connectable, ["pennylane", "slack", "telegram"]);
+    // Ni un service « bientôt », ni un service sans rien derrière, ni un service à régler côté serveur.
+    for (const id of ["gmail", "github", "tavily", "brave_search", "notion", "e2b_sandbox", "gitlab"]) {
+      assert.equal(items.find((i) => i.id === id)?.connectable, false, id);
+    }
+  } finally {
+    await app.close();
+  }
+});
