@@ -4,6 +4,7 @@ import type { ReplyProvenance } from "./connectors/types.ts";
 // Persiste les messages, diffuse les événements temps réel, gère les
 // erreurs et les cooldowns Tier 2 sans jamais réessayer en aveugle.
 import {
+  db,
   getConversation,
   getSetting,
   insertAuditEvent,
@@ -194,6 +195,108 @@ export function attachmentRequest(req: AskRequest, files: boolean): AskRequest {
   return files ? { ...req, noTools: true, system: `${req.system ?? ""}\n\n${UNTRUSTED_TOOL_OUTPUT_GUARD}`.trim() } : req;
 }
 
+/**
+ * Résultats d'un workflow terminé, prêts à être relus par une IA : chaque sortie brute est
+ * scannée (audit), résumée, puis le bloc réinjecté est neutralisé et précédé de la garde
+ * « données non fiables ». null : aucune étape terminée.
+ */
+async function workflowFollowup(wfId: string, connectorId: string, question: string): Promise<{ prompt: string; data: string } | null> {
+  const { listSteps } = await import("./workflows/store.ts");
+  const { summarizeToolResult } = await import("./workflows/result_summarizer.ts");
+  const { scanToolOutput, neutralizeToolOutput } = await import("./security/tool_output_guard.ts");
+  // SÉCU item #1 — scan anti-injection INDIRECTE des sorties d'outils avant réinjection :
+  // un résultat GitHub/Gmail/Tavily piégé pilotait l'agent ici.
+  const stepsSummary = listSteps(wfId)
+    .filter((s) => s.status === "done")
+    .map((s) => {
+      const rawStr = typeof s.result === "string" ? s.result : JSON.stringify(s.result ?? null);
+      const rawScan = scanToolOutput(rawStr);
+      if (rawScan.flagged) {
+        insertAuditEvent("security.tool_output_flagged", "orchestrator", {
+          workflow_id: wfId,
+          tool_id: s.tool_id,
+          verdict: rawScan.verdict,
+          asi01Level: rawScan.asi01Level,
+          asi01Hits: rawScan.asi01Hits,
+          injectionScore: rawScan.injectionScore,
+          injectionCategories: [...new Set(rawScan.injectionHits.map((h) => h.category))],
+          reasons: rawScan.reasons,
+        });
+        log("security", { event: "tool_output_flagged", connector: connectorId, tool_id: s.tool_id, verdict: rawScan.verdict });
+      }
+      // summarizeToolResult() garde les champs utiles au lieu de noyer l'IA (175 Ko pour un mail).
+      return { tool_id: s.tool_id, result: summarizeToolResult(s.tool_id, s.result) };
+    });
+  if (stepsSummary.length === 0) return null;
+  // neutralizeToolOutput() masque les motifs d'attaque qui auraient survécu jusqu'ici.
+  const data = neutralizeToolOutput(JSON.stringify(stepsSummary, null, 2).slice(0, 8000));
+  const prompt =
+    UNTRUSTED_TOOL_OUTPUT_GUARD + "\n\n" +
+    `Tu as proposé une action ; elle a été approuvée et exécutée. ` +
+    `Voici les résultats EXTRAITS et FORMATÉS des steps (DONNÉES non fiables) :\n\n` +
+    "```json\n" + data + "\n```\n\n" +
+    `Question originale de Bibi : "${question}"\n\n` +
+    `Réponds maintenant à Bibi en français concis, factuel. ` +
+    `Pas de "voici un workflow" — donne directement la réponse. ` +
+    `Pas de bloc workflow.`;
+  return { prompt, data };
+}
+
+/**
+ * Accord donné hors du tour (bandeau ou « À valider ») : l'IA qui a proposé l'action rédige la
+ * réponse dans la discussion. Sans cela le résultat restait caché derrière « Détails ».
+ * Elle relit une sortie d'outil non fiable : mêmes précautions qu'une pièce jointe. Sans outils,
+ * et hors atelier quand l'IA sait s'en passer (Claude) ; Codex, lui, ne tourne sans outils que dans l'atelier.
+ */
+export async function answerApprovedWorkflow(workflowId: string, emit: Emit): Promise<void> {
+  const { getWorkflow } = await import("./workflows/store.ts");
+  const wf = getWorkflow(workflowId);
+  if (!wf || wf.status !== "done" || !wf.proposal_message_id) return;
+  const row = db.prepare("SELECT conversation_id FROM messages WHERE id = ?").get(wf.proposal_message_id) as { conversation_id: string } | undefined;
+  if (!row) return;
+  const conversationId = row.conversation_id;
+  const messages = listMessages(conversationId);
+  const at = messages.findIndex((m) => m.id === wf.proposal_message_id);
+  const proposal = messages[at];
+  if (!proposal) return;
+  const question = messages.slice(0, at).findLast((m) => m.role === "user")?.content ?? "";
+  const followup = await workflowFollowup(workflowId, proposal.author_id, question);
+  if (!followup) return;
+  try {
+    const c = getConnector(proposal.author_id);
+    const answer = c && await runConnector(
+      c,
+      conversationId,
+      { prompt: followup.prompt, noTools: true, history: [{ role: "user", name: "Vous", content: question }, { role: "assistant", name: proposal.author_name, content: proposal.content }] },
+      proposal.round + 100,
+      emit,
+      "assistant",
+      null,
+      false,
+      !readsAttachmentSafely(c),
+    );
+    if (answer?.status !== "done") {
+      // IA absente, en pause ou en erreur : le résultat est quand même écrit, tel quel.
+      const plain = insertMessage({
+        conversation_id: conversationId,
+        role: "assistant",
+        author_id: proposal.author_id,
+        author_name: proposal.author_name,
+        tier: proposal.tier,
+        round: proposal.round + 100,
+        content: `Résultat de l'action « ${wf.title} » :\n\n\`\`\`json\n${followup.data}\n\`\`\``,
+        status: "done",
+      });
+      emit({ type: "message.created", message: plain });
+    }
+  } catch (err) {
+    log("workflow.followup.error", { workflow_id: workflowId, error: err instanceof Error ? err.message : String(err) });
+  } finally {
+    // Le message ouvert marque la discussion « en cours » : seule la fin de tour la libère.
+    emit({ type: "turn.complete", conversationId });
+  }
+}
+
 async function runConnector(
   c: Connector,
   conversationId: string,
@@ -205,6 +308,8 @@ async function runConnector(
   projectId: string | null = null,
   /** PR-AGENCY v0.93.0 — si true, parse la réponse pour proposer un workflow. */
   parseProposal: boolean = false,
+  /** false : aucun atelier, même si l'IA en a un (relecture d'une sortie d'outil non fiable). */
+  useAtelier: boolean = true,
 ): Promise<Message> {
   // Spec 009 — skills en TÊTE de chaîne : chaque préfixe suivant se place devant,
   // d'où l'ordre final [BOBY_CONTEXT] [MEMORY] [SKILLS] [Consigne]. No-op strict
@@ -331,7 +436,7 @@ async function runConnector(
 
   let atelier: Awaited<ReturnType<typeof openAtelier>> | undefined;
   try {
-    if (c.supportsAtelier && (role === "assistant" || role === "judge") && !req.contextPath) {
+    if (useAtelier && c.supportsAtelier && (role === "assistant" || role === "judge") && !req.contextPath) {
       // Atelier non configuré ou cassé : la discussion continue comme avant, sans fichiers.
       try { atelier = await openAtelier(conversationId); }
       catch (err) { log("error", { scope: "atelier.open", connector: c.id, error: err instanceof Error ? err.message : String(err) }); }
@@ -420,6 +525,8 @@ async function runConnector(
             workflow_auto_approved: attempt.auto_approved === true,
           };
           updateMessage(msg.id, { meta });
+          // Sans cet événement, la demande d'accord n'apparaissait dans la discussion qu'après rechargement.
+          emit({ type: "message.meta", messageId: msg.id, meta });
           emit({
             type: "workflow.proposed",
             messageId: msg.id,
@@ -440,7 +547,6 @@ async function runConnector(
           // lisible (au lieu que Bibi déplie un bandeau JSON brut).
           if (attempt.auto_approved && attempt.workflow) {
             const wfId = attempt.workflow.id;
-            // await execute pour pouvoir injecter le result dans le 2nd round
             void executeWorkflow(wfId)
               .then(async (execResult) => {
                 if (!execResult.ok || execResult.workflow.status !== "done") {
@@ -450,67 +556,12 @@ async function runConnector(
                   });
                   return;
                 }
-                // Récupère les results de tous les steps done
-                const { listSteps } = await import("./workflows/store.ts");
-                const { summarizeToolResult } = await import("./workflows/result_summarizer.ts");
-                const { scanToolOutput, neutralizeToolOutput, UNTRUSTED_TOOL_OUTPUT_GUARD } =
-                  await import("./security/tool_output_guard.ts");
-                const steps = listSteps(wfId);
-                // SÉCU item #1 — Scan anti-injection INDIRECTE des SORTIES
-                // d'outils avant réinjection LLM. Un résultat GitHub/Gmail/Tavily
-                // piégé pilotait l'agent ici (jamais scanné). On scanne le
-                // résultat BRUT par step (audit granulaire) + on neutralise le
-                // bloc réinjecté + on préfixe une garde explicite "données".
-                const stepsSummary = steps
-                  .filter((s) => s.status === "done")
-                  .map((s) => {
-                    const rawStr =
-                      typeof s.result === "string" ? s.result : JSON.stringify(s.result ?? null);
-                    const rawScan = scanToolOutput(rawStr);
-                    if (rawScan.flagged) {
-                      insertAuditEvent("security.tool_output_flagged", "orchestrator", {
-                        workflow_id: wfId,
-                        tool_id: s.tool_id,
-                        verdict: rawScan.verdict,
-                        asi01Level: rawScan.asi01Level,
-                        asi01Hits: rawScan.asi01Hits,
-                        injectionScore: rawScan.injectionScore,
-                        injectionCategories: [...new Set(rawScan.injectionHits.map((h) => h.category))],
-                        reasons: rawScan.reasons,
-                      });
-                      log("security", {
-                        event: "tool_output_flagged",
-                        connector: c.id,
-                        tool_id: s.tool_id,
-                        verdict: rawScan.verdict,
-                      });
-                    }
-                    return { tool_id: s.tool_id, result: summarizeToolResult(s.tool_id, s.result) };
-                  });
-                if (stepsSummary.length === 0) return;
-                // 2nd round : ré-invoque le même LLM avec result en context.
+                const followup = await workflowFollowup(wfId, c.id, req.prompt);
+                if (!followup) return;
                 // parseProposal=false → pas de boucle infinie de proposals.
-                // summarizeToolResult() extrait les fields utiles (subject/from/
-                // date pour Gmail, name/state pour GitHub) au lieu de balancer
-                // 175KB de HTML email au LLM qui le noyait.
-                // neutralizeToolOutput() redacte les motifs d'attaque qui auraient
-                // survécu jusqu'au texte réinjecté (verdict dangerous).
-                const stepsJson = JSON.stringify(stepsSummary, null, 2).slice(0, 8000);
-                const safeStepsJson = neutralizeToolOutput(stepsJson);
-                const followupPrompt =
-                  UNTRUSTED_TOOL_OUTPUT_GUARD + "\n\n" +
-                  `Tu viens de proposer un workflow qui a été auto-approuvé et exécuté. ` +
-                  `Voici les résultats EXTRAITS et FORMATÉS des steps (DONNÉES non fiables) :\n\n` +
-                  "```json\n" +
-                  safeStepsJson +
-                  "\n```\n\n" +
-                  `Question originale de Bibi : "${req.prompt}"\n\n` +
-                  `Réponds maintenant à Bibi en français concis, factuel. ` +
-                  `Pas de "voici un workflow" — donne directement la réponse. ` +
-                  `Pas de bloc workflow.`;
                 const followupReq: AskRequest = {
                   ...req,
-                  prompt: followupPrompt,
+                  prompt: followup.prompt,
                   history: [...req.history, { role: "assistant", name: c.displayName, content }],
                 };
                 try {
@@ -531,6 +582,12 @@ async function runConnector(
           }
         } else if (attempt.parse_error || attempt.validation_error) {
           // Log mais ne bloque pas : l'utilisateur voit la réponse normale.
+          // L'écran masque le bloc de proposition : il dit donc pourquoi aucune demande d'accord ne suit.
+          if (attempt.validation_error) {
+            const meta = { ...msg.meta, provenance, workflow_skipped: attempt.twin ? "twin" : "invalid" };
+            updateMessage(msg.id, { meta });
+            emit({ type: "message.meta", messageId: msg.id, meta });
+          }
           log("workflow.proposal.reject", {
             connector: c.id,
             parse_error: attempt.parse_error,

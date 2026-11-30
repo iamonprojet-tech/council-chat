@@ -181,7 +181,7 @@ import {
   setKilled,
   isKilled,
 } from "./connectors/registry.ts";
-import { messagesToHistoryTurns, runTurn } from "./orchestrator.ts";
+import { answerApprovedWorkflow, messagesToHistoryTurns, runTurn } from "./orchestrator.ts";
 import { summarizeTurns, windowForMode } from "./council/history_window.ts";
 
 /** Modes dont le plafond de contexte est exposé à l'UI (#48). */
@@ -2756,7 +2756,7 @@ export async function buildApp(opts: BuildAppOptions = {}): Promise<BuiltApp> {
   // v0.97 — OAuth natif providers utiles (GitHub/Slack/Notion), PKCE + refresh chiffré.
   registerOAuthRoutes(app);
   // PR-OMEGA PR-4 v0.89.0 — Agentic workflows (custom TS, planner heuristic, executor + checkpoints + discovery)
-  registerWorkflowsRoutes(app);
+  registerWorkflowsRoutes(app, { onApprovedDone: (id) => void answerApprovedWorkflow(id, broadcast) });
   // P1 v1 (frontier) — Boucle agentique self-healing (native function-calling).
   // Gated par setting "agentic.loop.enabled" (défaut OFF) ; test_mode = dry-run.
   registerAgenticRoutes(app);

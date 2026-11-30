@@ -160,6 +160,8 @@ export type ServerEvent =
   | { type: "message.chunk.batch"; messageId: string; delta: string }
   | { type: "message.thinking"; messageId: string; delta: string }
   | { type: "message.done"; messageId: string; status: MsgStatus; thinking?: string | null; meta?: Record<string, unknown>; content?: string }
+  /** Métadonnées d'un message complétées après sa fin (demande d'accord créée ou écartée). */
+  | { type: "message.meta"; messageId: string; meta: Record<string, unknown> }
   /** `links` (bureau v3) : réponses abouties transmises au début du tour, de leur auteur à qui les reçoit. */
   | { type: "round.start"; round: number; label: string; totalAgents?: number; links?: Array<{ from: string; to: string }> }
   | {

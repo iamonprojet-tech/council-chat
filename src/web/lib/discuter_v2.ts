@@ -109,6 +109,8 @@ export function councilRound(round: number): string {
   if (round === 1) return "1er tour — chacun répond";
   if (round === 2) return "2e tour — chacun relit les autres";
   if (round === 3) return "Synthèse";
+  // Le serveur range à +100 la réponse rédigée après l'exécution d'une action approuvée.
+  if (round >= 100) return "Résultat de l’action";
   return `${round}e tour`;
 }
 

@@ -228,5 +228,6 @@ test("councilRound : les tours dits simplement", () => {
   assert.equal(councilRound(1), "1er tour — chacun répond");
   assert.equal(councilRound(2), "2e tour — chacun relit les autres");
   assert.equal(councilRound(3), "Synthèse");
+  assert.equal(councilRound(100), "Résultat de l’action");
   assert.equal(councilRound(4), "4e tour");
 });

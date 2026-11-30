@@ -17,6 +17,7 @@ import { useThrottledValue } from "../hooks/useThrottledValue.ts";
 import { AIAvatar } from "./PixelAvatar.tsx";
 import { ErrorBoundary } from "./ErrorBoundary.tsx";
 import { WorkflowApprovalBanner } from "./WorkflowApprovalBanner.tsx";
+import { hideProposalBlock, skippedProposalNote } from "../lib/proposal_block.ts";
 import { QuestionBanner } from "./QuestionBanner.tsx";
 import { renderSafeHighlight } from "../lib/safe_highlight.ts";
 import { MessageFiles, MessageFilesProvider } from "./MessageFiles.tsx";
@@ -281,7 +282,9 @@ function MessageBubbleComponent({
   // P2.2 — Throttle ReactMarkdown pendant le streaming (pas debounce).
   // On limite le re-render Markdown à 50ms pour économiser du CPU sur les longs threads.
   const throttledContent = useThrottledValue(m.content, m.status === "streaming" ? 50 : 0);
-  const displayContent = m.status === "streaming" ? throttledContent : m.content;
+  const proposed = typeof (m.meta as { workflow_id?: unknown } | null)?.workflow_id === "string";
+  const displayContent = hideProposalBlock(m.status === "streaming" ? throttledContent : m.content, proposed);
+  const skippedNote = skippedProposalNote((m.meta as { workflow_skipped?: unknown } | null)?.workflow_skipped);
 
   return (
     <div
@@ -371,6 +374,7 @@ function MessageBubbleComponent({
           )}
           {!isUser && <MessageFiles message={m} />}
           {m.status === "streaming" && <span className="msg__cursor">▍</span>}
+          {skippedNote && <p className="msg__note">{skippedNote}</p>}
           {m.status === "streaming" && !m.content && <span className="msg__waiting" role="status"> réfléchit…</span>}
         </div>
         {/* Spec 005 — variante qui reprend le fil jusqu'ici ; jamais sur un message en cours. */}
@@ -397,6 +401,7 @@ const MessageBubble = memo(MessageBubbleComponent, (prev, next) => {
     prev.m.id === next.m.id &&
     prev.m.content === next.m.content &&
     prev.m.status === next.m.status &&
+    prev.m.meta === next.m.meta && // la demande d'accord arrive par les métadonnées, après la fin du message
     prev.m.thinking === next.m.thinking &&
     prev.showThinking === next.showThinking &&
     prev.onFork === next.onFork

@@ -25,6 +25,8 @@ export interface ProposalAttempt {
   workflow?: WorkflowRow;
   parse_error?: string;
   validation_error?: string;
+  /** La même action attend déjà un accord à ce tour : aucune nouvelle demande. */
+  twin?: boolean;
   /** Session nuit 28-mai — true si le workflow a été créé en status="planned"
    * directement (auto-approve tier read-only). Le caller doit fire execute(). */
   auto_approved?: boolean;
@@ -106,7 +108,7 @@ export function tryCreateProposalFromMessage(opts: {
   const twin = sameTurn.some((row) => {
     try { return (JSON.parse(row.dag_json) as WorkflowStepSpec[]).map((s) => s.tool_id).join("\n") === tools; } catch { return false; }
   });
-  if (twin) return { ok: false, validation_error: "même action déjà proposée à ce tour, en attente d'accord" };
+  if (twin) return { ok: false, twin: true, validation_error: "même action déjà proposée à ce tour, en attente d'accord" };
 
   // Session nuit 28-mai — auto-approve tier (read-only). Si activé ET tous
   // les steps sont safe, on crée le workflow direct en status="planned" (pas
