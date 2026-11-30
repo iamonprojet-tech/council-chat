@@ -530,3 +530,16 @@ test("question : projet de sa conversation conservé ; demande non attribuable d
   const v = deriveBureau(base({ day, convProjects: { ca: "A", cb: "B" }, project: "A" }));
   assert.deepEqual([v.waitingHere, v.waitingElsewhere, v.waitingUnknown], [1, 1, 1]);
 });
+
+import { botsAtWork, parseConvBots, EMPTY_LIVE as EMPTY_LIVE_BOTS } from "./bureau_state.ts";
+
+test("assistants au travail : une discussion d'assistant où une IA parle, sous le nom de l'assistant", () => {
+  const bots = parseConvBots({ conversations: [{ id: "c1", assistant_id: "a1" }, { id: "c2", assistant_id: null }, { id: "c3", assistant_id: "inconnu" }] }, { assistants: [{ id: "a1", name: "Léa" }] });
+  assert.deepEqual(bots, { c1: "Léa" });
+  const live = { ...EMPTY_LIVE_BOTS, convs: { c1: { at: 5, authors: { claude: { round: 0, at: 5, active: true } } }, c2: { at: 6, authors: { codex: { round: 0, at: 6, active: true } } } } };
+  assert.deepEqual(botsAtWork(live, bots), [{ key: "bot\nc1", agent: "claude", name: "Léa", at: 5 }]);
+  assert.deepEqual(botsAtWork({ ...live, convs: { c1: { at: 5, authors: { claude: { round: 0, at: 5, active: false } } } } }, bots), [], "elle a fini de répondre");
+  assert.deepEqual(botsAtWork(live, null), []);
+  assert.equal(parseConvBots({ error: "x" }, { assistants: [] }), null);
+});
+
