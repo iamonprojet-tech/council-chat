@@ -73,3 +73,14 @@ export function requestTitle(text: string): string {
   const space = cut.lastIndexOf(" ");
   return `${(space > 30 ? cut.slice(0, space) : cut).trimEnd()}…`;
 }
+
+/** Touche qui porte la virgule sur ce clavier : « Comma » en QWERTY, « KeyM » en AZERTY. */
+export function commaCodeOf(layout: Iterable<[string, string]> | null | undefined): string {
+  for (const [code, key] of layout ?? []) if (key === ",") return code;
+  return "Comma";
+}
+
+/** ⌘⇧. — en AZERTY le point se tape avec Maj sur une autre touche que celle du QWERTY : on accepte aussi le caractère. */
+export function isStopShortcut(e: { metaKey: boolean; ctrlKey: boolean; shiftKey: boolean; code: string; key: string }): boolean {
+  return (e.metaKey || e.ctrlKey) && e.shiftKey && (e.code === "Period" || e.key === ".");
+}
