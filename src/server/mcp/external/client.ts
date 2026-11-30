@@ -23,6 +23,9 @@ export interface MCPExternalClientOptions {
   allowHostStdioForTest?: boolean;
 }
 
+const MAX_TOOL_PAGES = 20;
+const MAX_TOOLS = 500;
+
 export interface MCPToolDefinition {
   name: string;
   description?: string;
@@ -244,13 +247,21 @@ export class MCPExternalClient {
     return this.connected;
   }
 
+  /**
+   * Liste complète : un serveur peut répondre par pages (`nextCursor`). Sans les suivre, un gros
+   * serveur perdait une partie de ses outils tout en s'affichant « prêt ». Bornée en pages et en outils.
+   */
   async list_tools(): Promise<MCPToolDefinition[]> {
-    const result = await this.request("tools/list", {});
-    const tools = (result as { tools?: unknown })?.tools;
-    if (!Array.isArray(tools)) {
-      throw new Error("MCP tools/list response missing tools[]");
+    const all: MCPToolDefinition[] = [];
+    let cursor: string | undefined;
+    for (let page = 0; page < MAX_TOOL_PAGES && all.length < MAX_TOOLS; page++) {
+      const result = await this.request("tools/list", cursor ? { cursor } : {}) as { tools?: unknown; nextCursor?: unknown };
+      if (!Array.isArray(result?.tools)) throw new Error("MCP tools/list response missing tools[]");
+      all.push(...result.tools.filter(isMcpToolDefinition));
+      if (typeof result.nextCursor !== "string" || result.nextCursor === "" || result.nextCursor === cursor) break;
+      cursor = result.nextCursor;
     }
-    return tools.filter(isMcpToolDefinition);
+    return all.slice(0, MAX_TOOLS);
   }
 
   async call_tool(name: string, args: Record<string, unknown> = {}): Promise<unknown> {

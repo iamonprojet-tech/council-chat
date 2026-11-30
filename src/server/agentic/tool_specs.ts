@@ -17,6 +17,7 @@ import { listAll, type ToolRegistryEntry } from "../mcp/gateway/tools_registry.t
 import { isToolSelectableForAgents } from "../mcp/external/callable.ts";
 import type { OpenAITool } from "../connectors/openrouter_base.ts";
 import { curatedSchemaFor } from "./curated_tool_schemas.ts";
+import { externalSchemaFor } from "../mcp/external/tool_schemas.ts";
 
 /** Cap par défaut du nombre d'outils exposés (budget tokens du system prompt). */
 export const DEFAULT_TOOL_CAP = 60;
@@ -139,7 +140,8 @@ export function buildToolSpecsFromEntries(ready: ToolRegistryEntry[]): ToolSpecB
     reverseMap.set(name, e.tool_id);
 
     // L1.1 — schéma curé (args à plat) si dispo, sinon générique `{ args }`.
-    const curated = curatedSchemaFor(e.tool_id);
+    // Outil d'un serveur ajouté : les paramètres relevés à sa découverte, réduits à leur structure.
+    const curated = curatedSchemaFor(e.tool_id) ?? (e.server_id.startsWith("mcp:") ? externalSchemaFor(e.tool_id) : null);
     if (curated) flatFns.add(name);
     specs.push({
       type: "function",
