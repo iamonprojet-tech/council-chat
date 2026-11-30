@@ -15,6 +15,7 @@ import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { WebSocket } from "ws";
+import { ptyDisponible } from "./test_helpers/pty_disponible.ts";
 
 const TMP = mkdtempSync(join(tmpdir(), "boby-ws-revoke-"));
 process.env.BOBY_DB_PATH = join(TMP, "test.sqlite");
@@ -123,7 +124,7 @@ test("le contrôle périodique ne fait pas glisser le TTL de la session", async 
 // /ws/terminal est une SECONDE WebSocket qui ne vérifie la session qu'à
 // l'upgrade. La fermer aussi, sinon la révocation reste contournable : il
 // suffit d'ouvrir un terminal au lieu du canal principal.
-test("la révocation ferme aussi la WebSocket du terminal", async () => {
+test("la révocation ferme aussi la WebSocket du terminal", ptyDisponible(), async () => {
   const { app } = await buildApp({ port: 0 });
   await app.listen({ port: 0, host: "127.0.0.1" });
   const addr = app.server.address();

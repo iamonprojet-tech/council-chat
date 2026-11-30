@@ -33,10 +33,11 @@ test("concurrent forced children preserve every result, including the final fail
       return path;
     });
     for (const [forced, fail, leak] of [[false, false, false], [true, false, false], [true, true, false], [true, false, true]]) {
+      // Hors TTY, Node ≥ 23 imprime « spec » par défaut : le résumé `# tests N` exige TAP explicite.
       const env = { ...process.env, TRANSPORT_FAIL: fail ? "1" : "0", TRANSPORT_LEAK: leak ? "1" : "0" };
       delete env.NODE_TEST_CONTEXT;
       const run = spawnSync(process.execPath, ["--test", "--test-concurrency=4", "--test-timeout=15000",
-        ...(forced ? ["--test-force-exit", `--import=${preload}`, `--test-reporter=${reporter}`] : []), ...files],
+        ...(forced ? ["--test-force-exit", `--import=${preload}`, `--test-reporter=${reporter}`] : ["--test-reporter=tap"]), ...files],
       { cwd: dir, env, encoding: "utf8", timeout: 20000, maxBuffer: 4000000 });
       assert.equal(run.error, undefined, run.stderr);
       assert.equal(run.status, fail ? 1 : 0, run.stderr);

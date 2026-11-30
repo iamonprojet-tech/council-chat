@@ -15,6 +15,7 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, before, describe, it } from "node:test";
+import { ptyDisponible } from "./test_helpers/pty_disponible.ts";
 
 const TMP = mkdtempSync(join(tmpdir(), "boby-audit-sid-"));
 process.env.BOBY_DB_PATH = join(TMP, "test.sqlite");
@@ -64,7 +65,7 @@ function auditDump(): string {
 }
 
 describe("audit_events — aucun sid en clair", () => {
-  it("l'ouverture d'un terminal ne journalise que l'empreinte du sid", async () => {
+  it("l'ouverture d'un terminal ne journalise que l'empreinte du sid", ptyDisponible(), async () => {
     const sid = await loginSid();
     const res = await app.inject({
       method: "POST",

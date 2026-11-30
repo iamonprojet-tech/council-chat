@@ -10,6 +10,7 @@ import { mkdirSync, rmSync } from "node:fs";
 import { resolve } from "node:path";
 import Fastify from "fastify";
 import { Worker } from "node:worker_threads";
+import { linuxOnly } from "../test_helpers/linux_only.ts";
 
 // DB et racine de projets jetables AVANT tout import de db.ts ; aucun driver
 // agentique réel disponible (openrouter sans clé).
@@ -617,7 +618,7 @@ test("finalisation Continuity engagée par un autre processus pendant un arrêt 
   assert.equal(writerState(run2.id), "ACTIVE");
 });
 
-test("writer Continuity d'un autre processus vivant : arrêt non confirmé (202), son aborted jamais écrasé (constat Codex P1)", async () => {
+test("writer Continuity d'un autre processus vivant : arrêt non confirmé (202), son aborted jamais écrasé (constat Codex P1)", linuxOnly("/proc/<pid>/stat — identité de processus du bail continuity"), async () => {
   const { captureWorkerProcessIdentity } = await import("../continuity/lease.ts");
   const other = captureWorkerProcessIdentity(process.ppid);
   const conv = createConversation("writer ailleurs", "projet", null);
