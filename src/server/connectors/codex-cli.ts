@@ -3,6 +3,7 @@
 // modification du système de fichiers. (L'usage de Codex pour exécuter
 // un work order réel est géré séparément par src/server/executor.ts.)
 import { tmpdir } from "node:os";
+import { getSetting } from "../db.ts";
 import type {
   AskRequest,
   Connector,
@@ -36,8 +37,14 @@ export function codexConnectionConfig(): { model: string; effort: string } {
   return { model: CLI_MODEL, effort: REASONING };
 }
 
-export function buildCodexCliArgs(cwd: string, model = CLI_MODEL, atelier = false): string[] {
+/**
+ * `webSearch` : recherche web native de Codex (`--search`, option globale placée avant `exec`),
+ * comprise dans l'abonnement. Jamais avec une pièce jointe ni en atelier : un contenu non fiable
+ * ne doit pas pouvoir faire partir une requête vers l'extérieur.
+ */
+export function buildCodexCliArgs(cwd: string, model = CLI_MODEL, atelier = false, webSearch = false): string[] {
   return [
+    ...(webSearch && !atelier ? ["--search"] : []),
     "exec",
     "-c", `model=${model}`,
     "-c", `model_reasoning_effort=${REASONING}`,
@@ -100,7 +107,7 @@ async function runCodexReply(handle: ReplyHandle): Promise<ReplyChunk> {
   const cwd = atelierPath ?? contextPath ?? tmpdir();
   const r = await runCli(
     CLI,
-    buildCodexCliArgs(cwd, model, !!atelierPath),
+    buildCodexCliArgs(cwd, model, !!atelierPath, !noTools && getSetting("answer.search_grounding.enabled") === "true"),
     // Brief 1 v0.89.4 — bump 30→60s : codex exec --json peut bloquer
     // 25-45s sur prompts riches. PR-V099 — bump 60→120s cohérence CLI.
     {

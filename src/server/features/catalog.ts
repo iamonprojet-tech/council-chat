@@ -80,7 +80,7 @@ const DEFS: readonly FeatureDef[] = [
     key: "answer.search_grounding.enabled",
     label: "Recherche web avant de répondre",
     description:
-      "Quand ta question demande des informations récentes, boby cherche d'abord sur le web et donne les sources aux IA : réponses sourcées.",
+      "Les IA qui savent chercher sur le web le font quand la question le demande, sans clé ni coût en plus : Codex avec sa recherche intégrée, Claude de lui-même. Les autres IA répondent sans chercher.",
     group: "essentiel",
     restart_required: false,
     requires: null,
