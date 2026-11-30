@@ -117,7 +117,7 @@ test("toRoleMessages: section AGENCY présente dans le system message", () => {
 // PR-AGENTS-INJECT — règles cross-IA AGENTS.md §1+§2 dans le system prompt
 test("toRoleMessages: AGENTS.md §1+§2 injecté dans le system message", () => {
   _invalidateAgentsRulesCache();
-  const msgs = toRoleMessages(buildReq([]));
+  const msgs = toRoleMessages({ ...buildReq([]), contextPath: "/un/dossier/de/code" });
   const systemMsg = msgs.find((m) => m.role === "system");
   assert.ok(systemMsg, "expected a system message");
   const content = systemMsg!.content;
@@ -135,12 +135,23 @@ test("toRoleMessages: AGENTS.md §1+§2 injecté dans le system message", () => 
 
 test("flattenPrompt: AGENTS.md §1+§2 injecté dans le prompt aplati", () => {
   _invalidateAgentsRulesCache();
-  const out = flattenPrompt(buildReq([]));
+  const out = flattenPrompt({ ...buildReq([]), contextPath: "/un/dossier/de/code" });
   assert.match(out, /\[AGENTS\.md — règles cross-IA non négociables\]/);
   assert.match(out, /## 1\. Conventions de code/);
   assert.match(out, /## 2\. Règles sécurité/);
   // Pattern de clé live explicitement listé en §2 :
   assert.match(out, /sk_live_/);
+});
+
+test("discussion ordinaire (sans dossier de code) : les conventions de code ne sont pas envoyées, la constitution si", () => {
+  _invalidateAgentsRulesCache();
+  const plain = flattenPrompt(buildReq([]));
+  assert.doesNotMatch(plain, /AGENTS\.md|Conventions de code|timingSafeEqual/);
+  assert.match(plain, /\[Constitution boby\]/);
+  const withCode = flattenPrompt({ ...buildReq([]), contextPath: "/un/dossier/de/code" });
+  assert.ok(plain.length < withCode.length - 2000, `gain attendu > 2000 caractères, mesuré ${withCode.length - plain.length}`);
+  const system = toRoleMessages(buildReq([])).find((m) => m.role === "system")!.content;
+  assert.doesNotMatch(system, /AGENTS\.md|Conventions de code/);
 });
 
 // Session nuit 28-mai — anti-halluc tool_id explicitement présent

@@ -70,6 +70,15 @@ function loadAgentsRules(): string {
   return cachedAgentsRules;
 }
 
+/**
+ * Les conventions de code d'AGENTS.md ne partent qu'avec un tour lié à un dossier de code
+ * (`contextPath`). Dans une discussion ordinaire, elles pesaient ~3 700 caractères par IA et par
+ * tour pour rien : des règles de tests, de journaux et de SQL sur une question de tous les jours.
+ */
+function codeRulesFor(req: AskRequest): string {
+  return req.contextPath ? loadAgentsRules() : "";
+}
+
 // Test helper : invalider le cache AGENTS (utile pour tests qui touchent au fichier)
 export function _invalidateAgentsRulesCache(): void {
   cachedAgentsRules = null;
@@ -263,7 +272,7 @@ export function flattenPrompt(req: AskRequest, identity?: ConnectorIdentity): st
   if (identityBlock) parts.push(identityBlock);
   const constitution = loadConstitution();
   if (constitution) parts.push(`[Constitution boby]\n${constitution}`);
-  const agentsRules = loadAgentsRules();
+  const agentsRules = codeRulesFor(req);
   if (agentsRules) {
     parts.push(`[AGENTS.md — règles cross-IA non négociables]\n${agentsRules}`);
   }
@@ -293,7 +302,7 @@ export function toRoleMessages(req: AskRequest, identity?: ConnectorIdentity): R
   const identityBlock = buildIdentityBlock(identity);
   if (identityBlock) systemParts.push(identityBlock);
   if (constitution) systemParts.push(`[Constitution boby]\n${constitution}`);
-  const agentsRules = loadAgentsRules();
+  const agentsRules = codeRulesFor(req);
   if (agentsRules) {
     systemParts.push(`[AGENTS.md — règles cross-IA non négociables]\n${agentsRules}`);
   }
