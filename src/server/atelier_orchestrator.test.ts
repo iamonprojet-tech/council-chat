@@ -127,3 +127,34 @@ test("atelier impossible à ouvrir : la réponse arrive quand même, sans atelie
     delete (connector as any).supportsAtelier;
   }
 });
+
+test("atelier ouvert : une proposition d'outil est enregistrée, mais jamais lancée sans accord", async () => {
+  const { upsertEntry } = await import("./mcp/gateway/tools_registry.ts");
+  const { canAutoApprove } = await import("./workflows/auto_approve.ts");
+  const { getWorkflow } = await import("./workflows/store.ts");
+  upsertEntry({ tool_id: "test.atelier.lecture", server_id: "test", description: "lecture", category: "search", risk_level: "low", install_status: "ready" });
+  // Témoin : hors atelier, cet outil partirait sans clic.
+  assert.equal(canAutoApprove([{ index: 1, tool_id: "test.atelier.lecture", args: {}, depends_on: [], description: "lecture", requires_confirm: false }]).ok, true);
+  const connector = getConnector("mock")!;
+  const send = connector.sendMessage, fetch = connector.fetchReply;
+  Object.defineProperty(connector, "supportsAtelier", { value: true, configurable: true });
+  connector.sendMessage = async (req: AskRequest) => { assert.ok(req.atelierPath); return { connectorId: "mock", internal: null }; };
+  connector.fetchReply = async function* () {
+    yield { delta: 'Je propose :\n\n```workflow\n{"goal":"lire","summary":"Lire","steps":[{"step":1,"tool_id":"test.atelier.lecture","args":{},"depends_on":[]}]}\n```' };
+  };
+  const conv = createConversation("atelier et outil", "direct");
+  const envBefore = process.env.BOBY_AUTO_APPROVE_ENABLED;
+  process.env.BOBY_AUTO_APPROVE_ENABLED = "true"; // même le réglage global ne lance rien sans accord
+  try {
+    await runTurn({ type: "send", conversationId: conv.id, mode: "direct", participantIds: ["mock"], text: "lis" }, () => {});
+    const meta = listMessages(conv.id).at(-1)?.meta as { workflow_id?: string; workflow_auto_approved?: boolean };
+    assert.ok(meta.workflow_id, "la proposition doit être enregistrée");
+    assert.equal(meta.workflow_auto_approved, false);
+    assert.equal(getWorkflow(meta.workflow_id!)?.status, "pending_approval");
+  } finally {
+    connector.sendMessage = send; connector.fetchReply = fetch;
+    delete (connector as any).supportsAtelier;
+    if (envBefore === undefined) delete process.env.BOBY_AUTO_APPROVE_ENABLED; else process.env.BOBY_AUTO_APPROVE_ENABLED = envBefore;
+    db.prepare("DELETE FROM tools_registry WHERE tool_id = 'test.atelier.lecture'").run();
+  }
+});

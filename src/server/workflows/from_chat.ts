@@ -18,6 +18,7 @@ import type { WorkflowRow, WorkflowStepSpec } from "./types.ts";
 import { appendAudit } from "./audit_log.ts";
 import { canAutoApprove, type AutoApproveDecision } from "./auto_approve.ts";
 import { isToolSelectableForAgents } from "../mcp/external/callable.ts";
+import { db } from "../db.ts";
 
 export interface ProposalAttempt {
   ok: boolean;
@@ -94,6 +95,19 @@ export function tryCreateProposalFromMessage(opts: {
     };
   }
 
+  // Quand plusieurs IA répondent au même message, elles proposent souvent la même action :
+  // une seule demande d'accord par tour pour une même suite d'outils.
+  const tools = dag.map((s) => s.tool_id).join("\n");
+  const sameTurn = db.prepare(
+    `SELECT w.dag_json FROM workflows w JOIN messages m ON m.id = w.proposal_message_id
+     WHERE m.conversation_id = ? AND w.status = 'pending_approval'
+       AND m.rowid > COALESCE((SELECT MAX(rowid) FROM messages WHERE conversation_id = ? AND role = 'user'), 0)`, // ordre d'insertion : deux messages peuvent partager la même milliseconde
+  ).all(opts.conversation_id, opts.conversation_id) as unknown as Array<{ dag_json: string }>;
+  const twin = sameTurn.some((row) => {
+    try { return (JSON.parse(row.dag_json) as WorkflowStepSpec[]).map((s) => s.tool_id).join("\n") === tools; } catch { return false; }
+  });
+  if (twin) return { ok: false, validation_error: "même action déjà proposée à ce tour, en attente d'accord" };
+
   // Session nuit 28-mai — auto-approve tier (read-only). Si activé ET tous
   // les steps sont safe, on crée le workflow direct en status="planned" (pas
   // de TTL pending_approval, pas d'expires_at). Sinon : flow historique.
@@ -102,9 +116,8 @@ export function tryCreateProposalFromMessage(opts: {
   //   - explicite : opts.enable_auto_approve === true (orchestrator session nuit)
   //   - global env : BOBY_AUTO_APPROVE_ENABLED === "true" (deployment toggle main)
   // Le merge des 2 patterns rend les 2 styles supportés.
-  const autoApproveEnabled =
-    opts.enable_auto_approve === true ||
-    process.env.BOBY_AUTO_APPROVE_ENABLED === "true";
+  // Un choix explicite de l'appelant l'emporte : `false` interdit le lancement sans accord, même si le réglage global est allumé.
+  const autoApproveEnabled = opts.enable_auto_approve ?? process.env.BOBY_AUTO_APPROVE_ENABLED === "true";
   const aaDecision = autoApproveEnabled
     ? canAutoApprove(dag)
     : { ok: false, reason: "feature disabled (no param, no env)" };
