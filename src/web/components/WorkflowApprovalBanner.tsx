@@ -69,6 +69,9 @@ const POLL_INTERVAL_MS = 2_000;
 
 const TERMINAL = new Set(["done", "failed", "cancelled", "expired"]);
 
+/** États d'une étape, dits en français. */
+const STEP_STATUS: Record<string, string> = { pending: "en attente", running: "en cours", done: "fait", failed: "échec", skipped: "ignorée" };
+
 export function WorkflowApprovalBanner(props: {
   meta: Record<string, unknown>;
   onUpdated?: () => void | Promise<void>;
@@ -93,7 +96,7 @@ export function WorkflowApprovalBanner(props: {
         setSteps(j.steps);
         setErrMsg(null);
       } else {
-        setErrMsg(j.error ?? "workflow introuvable");
+        setErrMsg(j.error ?? "action introuvable");
       }
     } catch (err) {
       setErrMsg(errorMessage(err));
@@ -145,14 +148,14 @@ export function WorkflowApprovalBanner(props: {
   if (loading && !wf) {
     return (
       <div className="wf-banner wf-banner--loading">
-        <span>chargement workflow…</span>
+        <span>chargement…</span>
       </div>
     );
   }
   if (!wf) {
     return (
       <div className="wf-banner wf-banner--error">
-        <span>workflow introuvable{errMsg ? ` (${errMsg})` : ""}</span>
+        <span>action introuvable{errMsg ? ` (${errMsg})` : ""}</span>
       </div>
     );
   }
@@ -173,28 +176,28 @@ export function WorkflowApprovalBanner(props: {
     ? steps.find((step) => step.step_index === wf.current_step) ?? null
     : null;
   if (status === "pending_approval") {
-    header = "⚡ Workflow proposé — en attente d'approbation";
+    header = "⚡ Action proposée — votre accord est demandé";
     tone = "pending";
   } else if (awaitingCheckpoint) {
     header = "⚖ Validation humaine requise";
     tone = "pending";
   } else if (status === "running" || status === "paused" || status === "planned") {
-    header = "▶ Workflow en cours";
+    header = "▶ Action en cours";
     tone = "running";
   } else if (status === "done") {
-    header = "✅ Workflow exécuté avec succès";
+    header = "✅ Action exécutée";
     tone = "done";
   } else if (status === "failed") {
-    header = "❌ Workflow échoué";
+    header = "❌ Action échouée";
     tone = "failed";
   } else if (status === "cancelled") {
-    header = "🚫 Workflow rejeté";
+    header = "🚫 Action refusée";
     tone = "failed";
   } else if (status === "expired") {
-    header = "⌛ Workflow expiré (TTL dépassé)";
+    header = "⌛ Proposition expirée";
     tone = "failed";
   } else {
-    header = `Workflow (${status})`;
+    header = `Action (${status})`;
   }
 
   const nSteps = steps.length || wfMeta.workflow_n_steps || 0;
@@ -225,7 +228,7 @@ export function WorkflowApprovalBanner(props: {
       </div>
 
       {errMsg && <div className="wf-banner__err">{errMsg}</div>}
-      {wf.error && tone === "failed" && <div className="wf-banner__err">{wf.error}</div>}
+      {wf.error && tone === "failed" && <div className="wf-banner__err">{wf.error === "rejected by user" ? "Vous avez refusé cette action." : wf.error}</div>}
       {checkpointStep && (
         <div className="wf-banner__checkpoint">
           <strong>Action à juger :</strong>{" "}
@@ -269,7 +272,7 @@ export function WorkflowApprovalBanner(props: {
             <div key={s.step_index} className={`wf-step wf-step--${s.status}`}>
               <span className="wf-step__idx">{s.step_index}</span>
               <span className="wf-step__tool">{s.tool_id}</span>
-              <span className="wf-step__status">{s.status}</span>
+              <span className="wf-step__status">{STEP_STATUS[s.status] ?? s.status}</span>
               {s.depends_on.length > 0 && (
                 <span className="wf-step__deps">← {s.depends_on.join(",")}</span>
               )}
@@ -277,7 +280,7 @@ export function WorkflowApprovalBanner(props: {
               {s.error && <div className="wf-step__err">{s.error}</div>}
               {s.status === "done" && s.result !== null && s.result !== undefined && (
                 <details className="wf-step__result" open>
-                  <summary>Résultat brut (JSON)</summary>
+                  <summary>Résultat brut</summary>
                   <pre className="wf-step__result-body">{JSON.stringify(s.result, null, 2).slice(0, 2000)}</pre>
                 </details>
               )}
