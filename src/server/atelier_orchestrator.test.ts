@@ -143,6 +143,8 @@ test("atelier ouvert : une proposition d'outil est enregistrée, mais jamais lan
     yield { delta: 'Je propose :\n\n```workflow\n{"goal":"lire","summary":"Lire","steps":[{"step":1,"tool_id":"test.atelier.lecture","args":{},"depends_on":[]}]}\n```' };
   };
   const conv = createConversation("atelier et outil", "direct");
+  const envBefore = process.env.BOBY_AUTO_APPROVE_ENABLED;
+  process.env.BOBY_AUTO_APPROVE_ENABLED = "true"; // même le réglage global ne lance rien sans accord
   try {
     await runTurn({ type: "send", conversationId: conv.id, mode: "direct", participantIds: ["mock"], text: "lis" }, () => {});
     const meta = listMessages(conv.id).at(-1)?.meta as { workflow_id?: string; workflow_auto_approved?: boolean };
@@ -152,6 +154,7 @@ test("atelier ouvert : une proposition d'outil est enregistrée, mais jamais lan
   } finally {
     connector.sendMessage = send; connector.fetchReply = fetch;
     delete (connector as any).supportsAtelier;
+    if (envBefore === undefined) delete process.env.BOBY_AUTO_APPROVE_ENABLED; else process.env.BOBY_AUTO_APPROVE_ENABLED = envBefore;
     db.prepare("DELETE FROM tools_registry WHERE tool_id = 'test.atelier.lecture'").run();
   }
 });

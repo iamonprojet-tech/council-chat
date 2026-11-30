@@ -472,3 +472,22 @@ test("cohérence fiche ↔ auto-approve : un outil au canal sortant n'est jamais
     cleanupTestTools();
   }
 });
+
+test("plusieurs IA proposent la même action au même tour : une seule demande d'accord", async () => {
+  const { createConversation, insertMessage } = await import("../db.ts");
+  cleanupTestTools();
+  upsertEntry({ tool_id: `${TEST_PREFIX}search`, server_id: "test", description: "Read-only", risk_level: "low", requires_confirm: true, install_status: "ready" });
+  const block = (q: string) => "```workflow\n" + JSON.stringify({ goal: "g", summary: "s", steps: [{ step: 1, tool_id: `${TEST_PREFIX}search`, args: { q }, depends_on: [] }] }) + "\n```";
+  const conv = createConversation("doublons", "direct").id;
+  const say = (role: "user" | "assistant", content: string) => insertMessage({ conversation_id: conv, role, author_id: role, author_name: role, content }).id;
+  const propose = (content: string) => tryCreateProposalFromMessage({ user_id: "bibi", content, message_id: say("assistant", content), conversation_id: conv });
+  say("user", "question 1");
+  const first = propose(block("a"));
+  assert.equal(first.ok, true);
+  const second = propose(block("b")); // autre IA, mêmes outils, autres mots
+  assert.equal(second.ok, false);
+  assert.match(second.validation_error ?? "", /déjà proposée/);
+  say("user", "question 2"); // nouveau tour : une nouvelle proposition est admise
+  assert.equal(propose(block("c")).ok, true);
+  cleanupTestTools();
+});
