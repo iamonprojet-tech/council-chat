@@ -15,6 +15,7 @@ import { existsSync, mkdirSync, realpathSync } from "node:fs";
 import { resolve } from "node:path";
 import { promisify } from "node:util";
 import { createProject, getProject, getProjectBySlug } from "../db.ts";
+import { deriveConversationTitle } from "../conversation_title.ts";
 import {
   assertUnderProjectsRoot,
   PROJECTS_ROOT,
@@ -161,7 +162,8 @@ export async function ensureEngineWorkspace(opts: {
   const isolated = await cloneWorkspaceForRun(targetRepoPath, opts.runId);
   if (created) {
     projectId = createProject(
-      `Engine — ${opts.goal.slice(0, 60)}`,
+      // Nom lisible : le début de la demande, coupé au mot, sans préfixe technique.
+      deriveConversationTitle(opts.goal) ?? "Projet sans titre",
       null,
       "#7c9cff",
       slug,

@@ -18,7 +18,7 @@ test("previewAsk : au-delà du seuil, la phrase du composer", () => {
 
 test("previewAsk : le mode Projet confirme toujours, avec sa cible", () => {
   const p = previewAsk("Refaire le site", { ...direct, mode: "projet", projectName: "Garnier" });
-  assert.match(p.confirm ?? "", /^La planification du projet/);
+  assert.match(p.confirm ?? "", /préparer un plan/);
   assert.ok(p.confirm?.endsWith(describeEngineTarget("Garnier")));
 });
 

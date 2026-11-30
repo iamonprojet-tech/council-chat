@@ -51,10 +51,11 @@ test("le mode Projet annonce exactement les appels du planner council", () => {
   assert.equal(callsForTurn("projet", 2, 1), 3);
   assert.equal(callsForTurn("projet", 3, 1), 4);
   assert.equal(callsForTurn("projet", 7, 1), 4);
-  assert.match(
-    describeEstimate({ calls: 4, usd: 0.42 }, "projet"),
-    /exécution agentique et la revue ajouteront/i,
-  );
+  const projet = describeEstimate({ calls: 4, usd: 0.42 }, "projet");
+  assert.match(projet, /préparer un plan \(4 réponses\).*réalisera le travail.*reliront/);
+  assert.match(projet, /environ 0,42/);
+  assert.doesNotMatch(projet, /appels? de modèle|quota|agentique|moteur/i, "aucun mot technique dans la confirmation");
+  assert.match(describeEstimate({ calls: 1, usd: null, subscription: true }, "projet"), /Une IA va d'abord préparer un plan.*abonnements, le coût exact n'est pas connu/);
 });
 
 test("sans participant, il n'y a rien à estimer", () => {
@@ -99,7 +100,7 @@ test("un simple bonjour en direct ne demande pas confirmation", () => {
 
 test("la confirmation Projet nomme la cible ou annonce l'auto-création", () => {
   assert.match(describeEngineTarget("Ancien smoke test"), /projet existant.*Ancien smoke test/);
-  assert.match(describeEngineTarget(null), /nouveau projet créé automatiquement/);
+  assert.match(describeEngineTarget(null), /nouveau projet sera créé.*Aucun projet existant ne sera touché/);
 });
 
 test("la confirmation de coût parle français : devise à la française, mode en clair", () => {
