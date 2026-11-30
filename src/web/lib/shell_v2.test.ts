@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { NavId } from "../components/NavDock.tsx";
 import {
-  SPACES, aiAvailability, chatMeta, conversationTitle, formatUsd, groupRecents, inboxBadge, keepKnown, navWithoutV2,
+  SPACES, aiAvailability, sidebarConversations, chatMeta, conversationTitle, formatUsd, groupRecents, inboxBadge, keepKnown, navWithoutV2,
   dayStatus, projectLine, screenHeading, settingsButton, spaceEntries, spaceOf, statusLine,
 } from "./shell_v2.ts";
 
@@ -168,4 +168,13 @@ test("réponse de /api/day validée avant usage", () => {
   assert.equal(spaceOf("proposals"), spaceOf("inbox"));
   const ctx = { conversationTitle: null, modeLabel: "", inboxTotal: 2, inboxOldestAt: null, now: new Date() };
   assert.deepEqual(screenHeading("proposals", ctx), screenHeading("inbox", ctx));
+});
+
+test("barre latérale v2 : toutes les discussions restent visibles quand on en ouvre une liée à un projet", () => {
+  const all = [{ id: "a", project_id: null }, { id: "b", project_id: "p1" }, { id: "c", project_id: "p2" }];
+  assert.deepEqual(sidebarConversations(all, "p1", true).map((c) => c.id), ["a", "b", "c"]);
+  assert.deepEqual(sidebarConversations(all, null, true).map((c) => c.id), ["a", "b", "c"]);
+  // Ancienne interface : filtre par projet inchangé.
+  assert.deepEqual(sidebarConversations(all, "p1", false).map((c) => c.id), ["b"]);
+  assert.deepEqual(sidebarConversations(all, null, false).map((c) => c.id), ["a"]);
 });

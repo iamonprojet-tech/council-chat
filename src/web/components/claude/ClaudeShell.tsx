@@ -20,7 +20,7 @@ import { ChatThread } from "../ChatThread.tsx";
 import { PixelAvatarsContext } from "../PixelAvatar.tsx";
 import { ThreadV2, type RelaunchChoice } from "./ThreadV2.tsx";
 import { V2Me, V2SettingsButton, V2SideNav, V2StatusBar, V2Toolbar, useNewRequestShortcut, useShellStatus } from "./ShellV2.tsx";
-import { chatMeta, conversationTitle, groupRecents, projectLine } from "../../lib/shell_v2.ts";
+import { chatMeta, conversationTitle, groupRecents, projectLine, sidebarConversations } from "../../lib/shell_v2.ts";
 import { V3ConvSearch, V3ModeSwitch, V3SideNav, V3SpaceTabs, HALT_ALL, V3FootMenu, V3HaltBanner, haltAll, useHaltShortcut } from "./ShellV3.tsx";
 import { filterByTitle, v3Heading } from "../../lib/shell_v3.ts";
 import { EmptyState } from "../ui/empty-state.tsx";
@@ -284,12 +284,12 @@ export function ClaudeShell(props: ClaudeShellProps): React.ReactElement {
   }, [sysOpenV2]);
 
   const convForProject = useMemo(
-    () => props.conversations.filter((c) => c.project_id === (props.currentProject?.id ?? null)),
-    [props.conversations, props.currentProject],
+    () => sidebarConversations(props.conversations, props.currentProject?.id ?? null, v2),
+    [props.conversations, props.currentProject, v2],
   );
   const archivedForProject = useMemo(
-    () => props.archivedConversations.filter((c) => c.project_id === (props.currentProject?.id ?? null)),
-    [props.archivedConversations, props.currentProject],
+    () => sidebarConversations(props.archivedConversations, props.currentProject?.id ?? null, v2),
+    [props.archivedConversations, props.currentProject, v2],
   );
   const shellStatus = useShellStatus(v2, props.activeNav);
   const newRequest = (): void => { setSideOpen(false); props.onCreateConversation(); };

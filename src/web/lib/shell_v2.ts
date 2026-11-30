@@ -203,3 +203,13 @@ export function projectLine(project: { name: string } | null): { name: string; l
   const name = project ? project.name : "Sans projet";
   return { name, label: `Changer de projet (actuel : ${name})` };
 }
+
+/**
+ * Discussions de la barre latérale. Interface v2/v3 : toutes, quel que soit le projet de celle
+ * qui est ouverte. Les filtrer par projet vidait la liste dès qu'on ouvrait une discussion liée
+ * à un projet (après une mission, par exemple) : on croyait les autres perdues. L'ancienne
+ * interface garde son filtre par projet.
+ */
+export function sidebarConversations<T extends { project_id: string | null }>(all: T[], currentProjectId: string | null, v2: boolean): T[] {
+  return v2 ? all : all.filter((c) => c.project_id === currentProjectId);
+}
