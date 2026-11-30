@@ -296,7 +296,9 @@ export type ServerEvent =
   | { type: "workflow.update"; workflowId: string; status: string; agentIds?: string[] }
   | { type: "engine.run"; runId: string; status: string }
   | { type: "routine.run"; routineId: string; runId: string; status: string }
-  | { type: "to_validate.changed" };
+  | { type: "to_validate.changed" }
+  /** L'état des IA vient d'être revérifié : l'écran relit la liste (sinon il gardait celui du lancement). */
+  | { type: "connectors.changed" };
 
 export type { ProviderQuota, QuotaWindow, UsageQuotas } from "../../server/usage/quotas.ts";
 

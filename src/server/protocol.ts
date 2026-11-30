@@ -157,7 +157,9 @@ export type ServerEvent =
   | { type: "workflow.update"; workflowId: string; status: string; agentIds?: string[] }
   | { type: "engine.run"; runId: string; status: string }
   | { type: "routine.run"; routineId: string; runId: string; status: string }
-  | { type: "to_validate.changed" };
+  | { type: "to_validate.changed" }
+  /** L'état des IA vient d'être revérifié : l'écran relit la liste (sinon il gardait celui du lancement). */
+  | { type: "connectors.changed" };
 
 /** Spec 008 — qui a lancé le CLI (policy lecture seule pour council/chat/reviewer). */
 export type CliRunKind = "executor" | "job" | "reviewer" | "council" | "chat" | "agentic" | "atelier";
