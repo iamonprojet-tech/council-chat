@@ -73,7 +73,8 @@ export function reconcileDiscoveredTools(
 
 export async function discoverTools(
   server_id: string,
-  opts: { allowInternalEndpoint?: boolean } = {},
+  /** `keepOnFailure` : revérification de fond — un échec ne retire ni les outils ni l'état « prêt ». */
+  opts: { allowInternalEndpoint?: boolean; keepOnFailure?: boolean } = {},
 ): Promise<DiscoverToolsResult> {
   if (!mcpExternalRoutesEnabled()) {
     throw new Error(mcpExternalDisabledError());
@@ -110,6 +111,7 @@ export async function discoverTools(
     const tools = await client.list_tools();
     return reconcileDiscoveredTools(shortId, tools);
   } catch (err) {
+    if (opts.keepOnFailure) throw err;
     deleteMcpExternalServerTools(shortId);
     setMcpExternalServerStatus(shortId, "failed", {
       tools_count: 0,

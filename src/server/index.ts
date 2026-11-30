@@ -765,6 +765,14 @@ try {
   log("event", { msg: "health.monitor.bootstrap.failed", err: String(err).slice(0, 200) });
 }
 
+// Les serveurs d'outils ajoutés par l'utilisateur sont revérifiés avant leur échéance de 24 h.
+try {
+  const { startExternalKeepAlive } = await import("./mcp/external/keep_alive.ts");
+  startExternalKeepAlive();
+} catch (err) {
+  log("event", { msg: "mcp.external.keep_alive.bootstrap.failed", err: String(err).slice(0, 200) });
+}
+
 // Test réel et borné de chaque IA (état « répond » / « ne répond pas »), pas seulement « CLI présent ».
 try {
   const { startConnectorProbes } = await import("./connectors/periodic_probe.ts");
