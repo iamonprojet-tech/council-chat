@@ -97,7 +97,7 @@ export interface SceneConfig {
 
 type R = (x: number, y: number, w: number, h: number, c: string) => void;
 
-const LAMPS: ReadonlyArray<readonly [number, number]> = [[100, 128], [252, 100], [470, 104], [96, 254], [206, 254], [316, 254], [448, 250]];
+const LAMPS: ReadonlyArray<readonly [number, number]> = [[100, 128], [252, 100], [470, 104], [96, 254], [206, 254], [316, 254], [448, 250], [598, 110], [598, 262]];
 
 const rects = (ctx: Ctx): R => (x, y, w, h, c) => { ctx.fillStyle = c; ctx.fillRect(Math.round(x), Math.round(y), Math.round(w), Math.round(h)); };
 

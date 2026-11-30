@@ -14,7 +14,7 @@ import { AIAvatar } from "../PixelAvatar.tsx";
 import { LOOKS, lookFor, runs, type Grid, type LookKey } from "../../lib/pixel_avatars.ts";
 import { PORTRAIT_H, SPRITE_H, SPRITE_W, portrait, sprite } from "../../lib/pixel_composer.ts";
 import { avatarFigure, avatarPortrait, loadAvatar, randomAvatar, saveAvatar, HAIRS, SKINS, STYLES, TOPS, YOU_COLOR, type UserAvatar } from "../../lib/user_avatar.ts";
-import { CHEF_SPOT, DESKS, GRID, NOEL_GRID, SEASON_LABEL, PRINT_MS, assignSpots, deskSpot, prints as prints_, pct, seasonOf, spriteBounds, spriteBox, SCENE_H, SCENE_W, type Place, type Spot } from "../../lib/office_scene.ts";
+import { CHEF_SPOT, GRID, INTERN_SPOTS, NOEL_GRID, SEASON_LABEL, PRINT_MS, assignSpots, prints as prints_, pct, seasonOf, spriteBounds, spriteBox, SCENE_H, SCENE_W, type Place, type Spot } from "../../lib/office_scene.ts";
 import { isWalking, moveTo, poseAt, type Motion } from "../../lib/bureau_actor.ts";
 import { drawScene, pixelScale, sceneCache, sceneFps, type DrawAgent, type MakeLayer, type SceneCache, type SceneConfig } from "../../lib/office_draw.ts";
 import {
@@ -450,16 +450,15 @@ function OfficeScene(props: SceneProps): React.ReactElement {
     return () => { off(); clearTimeout(timer); };
   }, []);
   const onScene = props.view.agents.filter((a) => a.look !== null);
-  // Stagiaires : sur la chaise d'un poste dont l'IA n'est pas à son bureau ; au-delà, « +n ». Apparition immédiate.
+  // Stagiaires (sous-agents et assistants) : chacun à un poste du bureau des stagiaires ; au-delà, « +n ». Apparition immédiate.
   const seats = useRef(new Map<string, number>());
-  const atDesk = new Set(onScene.map((a) => (a.place === "desk" ? deskSpot(a.look as LookKey).desk : undefined)));
   const looks = new Map(onScene.map((a) => [a.key, a.look as LookKey]));
-  const seated = seatInterns(Object.values(props.interns).filter((i) => looks.has(i.agent)), DESKS.map((_, d) => d).filter((d) => !atDesk.has(d)), seats.current);
+  const seated = seatInterns(Object.values(props.interns).filter((i) => looks.has(i.agent)), INTERN_SPOTS.map((_, d) => d), seats.current);
   seats.current = seated.seats;
   const interns = [...seated.seats].map(([key, d]) => {
     const agent = (props.interns[key] as { agent: string }).agent;
     const look = LOOKS[looks.get(agent) as LookKey];
-    return { key, agent, x: DESKS[d][0] + 21 + (d % 2 ? 6 : -4), y: DESKS[d][1] + 24, color: look.color, hair: look.hair, hairS: look.hairS, skin: look.skin };
+    return { key, agent, x: INTERN_SPOTS[d].x + 3, y: INTERN_SPOTS[d].y + 10, color: look.color, hair: look.hair, hairS: look.hairS, skin: look.skin };
   });
   const internsAt = useRef(interns);
   const more = useRef<HTMLSpanElement>(null);
@@ -800,7 +799,7 @@ function OfficeScene(props: SceneProps): React.ReactElement {
             <SceneBubble content={props.interns[i.key]?.name ? { text: props.interns[i.key].name as string, icon: INTERN_BUBBLE.icon } : INTERN_BUBBLE} live wait={false} instant={props.frozen} bubRef={ref(`intern:${i.key}`, "bub")} onLayout={layoutBubbles} />
           </span>
         ))}
-        {seated.more > 0 && <span ref={more} className="v2-obub v2-obub--more" style={pct(320, 348)}>+{seated.more} sous-tâche{seated.more > 1 ? "s" : ""}</span>}
+        {seated.more > 0 && <span ref={more} className="v2-obub v2-obub--more" style={pct(597, 348)}>+{seated.more} sous-tâche{seated.more > 1 ? "s" : ""}</span>}
         <span ref={ref("vous", "tag")} className="v2-otag-at">
           <button type="button" className="v2-otag v2-otag--you" onClick={props.onChef} aria-label="Vous, à votre bureau : modifier mon avatar">Vous</button>
         </span>

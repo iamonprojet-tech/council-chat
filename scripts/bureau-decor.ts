@@ -10,7 +10,8 @@ import { crc32, deflateSync } from "node:zlib";
 import { ATLAS_COLS, ATLAS_ROWS, PACKED, paintAtlas } from "../src/web/lib/office_atlas.ts";
 
 const DIR = new URL("../src/web/lib/", import.meta.url);
-const COLS = 33, ROWS = 23;
+// Les 9 colonnes de droite (33 à 41) sont le bureau des stagiaires.
+const COLS = 42, ROWS = 23, W = COLS * 16;
 
 /** Pixels RGBA de l'atlas, sans compression (aussi relus par le test qui prouve l'origine de l'image). */
 export function atlasPixels(): Buffer {
@@ -50,13 +51,14 @@ const sol = grid(), murs = grid(), cloisons = grid();
 const set = (g: number[], c: number, r: number, name: string): void => { g[r * COLS + c] = gid(name); };
 for (let r = 0; r < ROWS; r++) for (let c = 0; c < COLS; c++) {
   const parquet = `sol-parquet-${"abc"[(c * 2 + r) % 3]}`;
-  if (r < 10) set(sol, c, r, c < 9 ? parquet : c < 22 ? "sol-moquette" : (c * 7 + r * 3) % 5 ? "sol-tomette-a" : "sol-tomette-b");
+  if (c >= 33) set(sol, c, r, "sol-moquette");
+  else if (r < 10) set(sol, c, r, c < 9 ? parquet : c < 22 ? "sol-moquette" : (c * 7 + r * 3) % 5 ? "sol-tomette-a" : "sol-tomette-b");
   else set(sol, c, r, c >= 24 && r >= 11 ? parquet : (c + r) % 2 ? "sol-pierre-a" : "sol-pierre-b");
 }
 for (let c = 0; c < COLS; c++) {
   set(murs, c, 0, "mur-haut-0"); set(murs, c, 1, "mur-haut-1");
   // Portes : vers le bureau du chef, la salle de réunion, la cuisine.
-  if (![6, 7, 15, 16, 25, 26].includes(c)) { set(murs, c, 10, "mur-h-0"); set(murs, c, 11, "mur-h-1"); }
+  if (c < 33 && ![6, 7, 15, 16, 25, 26].includes(c)) { set(murs, c, 10, "mur-h-0"); set(murs, c, 11, "mur-h-1"); }
 }
 for (let r = 0; r < ROWS; r++) {
   set(cloisons, 0, r, r === ROWS - 1 ? "bord-bg" : "bord-g");
@@ -64,11 +66,15 @@ for (let r = 0; r < ROWS; r++) {
   if (r < 10) { set(cloisons, 9, r, r ? "mur-v-g" : "mur-v-g-haut"); set(cloisons, 22, r, r ? "mur-v-g" : "mur-v-g-haut"); }
   // Cloison de la bibliothèque, porte sur les rangées 16 et 17.
   if (r >= 10 && r !== 16 && r !== 17) set(cloisons, 23, r, r === ROWS - 1 ? "mur-v-d-bas" : "mur-v-d");
+  // Cloison du bureau des stagiaires, porte sur les rangées 16 et 17.
+  if (r >= 2 && r !== 16 && r !== 17) set(cloisons, 32, r, r === ROWS - 1 ? "mur-v-d-bas" : "mur-v-d");
 }
-for (let c = 1; c < COLS - 1; c++) if (c !== 23) set(cloisons, c, ROWS - 1, "bord-b");
+for (let c = 1; c < COLS - 1; c++) if (c !== 23 && c !== 32) set(cloisons, c, ROWS - 1, "bord-b");
 
 // ── Mobilier : [bloc, x, y] coin haut-gauche en px de scène, dans l'ordre de dessin ──
 const DESKS = [[40, 206], [150, 206], [260, 206], [40, 282], [150, 282], [260, 282]];
+// Postes du bureau des stagiaires (sous-agents et assistants) : hors de DESKS, qui reste aux IA.
+const INTERN_DESKS = [56, 132, 208, 300].flatMap((y) => [[538, y], [604, y]]);
 const PLACED: Array<[string, number, number]> = [
   ["tapis-chef", 26, 92], ["tapis-biblio", 396, 262],
   ["cadre", 20, 10], ["horloge", 108, 10], ["credence-chef", 60, 58], ["bureau-chef", 34, 68], ["chaise-visiteur", 60, 108],
@@ -80,6 +86,8 @@ const PLACED: Array<[string, number, number]> = [
   ["plante-a", 12, 186], ["porte-manteau", 16, 226], ["fontaine", 350, 186], ["imprimante", 330, 232], ["armoire", 336, 296],
   ["rayonnage", 40, 330], ["plante-b", 100, 324], ["plante-c", 126, 338], ["banc", 160, 344], ["corbeille", 224, 346], ["cartons", 300, 332],
   ["plante-a", 12, 336], ["plante-a", 352, 336],
+  ...INTERN_DESKS.map(([x, y]): [string, number, number] => ["poste", x - 1, y - 9]),
+  ["tableau-blanc", 572, 7], ["plante-a", 532, 336], ["plante-a", 650, 336],
   ["plante-b", 386, 330], ["etagere", 436, 164], ["etagere", 480, 164], ["chariot", 494, 232], ["lampadaire", 464, 272], ["fauteuil", 486, 296],
   ["table-basse", 424, 322], ["pouf", 468, 318], ["pile-livres", 404, 318], ["plante-a", 504, 338],
 ];
@@ -101,7 +109,7 @@ for (const [name, x, y] of PLACED) {
 
 // Murs : bordure, mur du haut, cloisons et murs des portes (mêmes ouvertures que les calques).
 const WALLS: Array<[number, number, number, number]> = [
-  [0, 0, 528, 32], [0, 0, 6, 368], [522, 0, 6, 368], [0, 360, 528, 8],
+  [0, 0, W, 32], [0, 0, 6, 368], [W - 6, 0, 6, 368], [0, 360, W, 8], [520, 0, 8, 256], [520, 288, 8, 80],
   [144, 0, 8, 160], [352, 0, 8, 160], [376, 160, 8, 96], [376, 288, 8, 72],
   [6, 160, 90, 24], [128, 160, 112, 24], [272, 160, 128, 24], [432, 160, 90, 24],
 ];
@@ -117,6 +125,7 @@ const place = (type: string, x: number, y: number, props: Props) => ({
 const places = [
   place("chef", 64, 62, { room: "chef", pose: "front", seated: true, crop: 15, tagBelow: 40 }),
   ...DESKS.map(([x, y], i) => place("poste", x + 18, y + 14, { room: "open", pose: "back", seated: true, desk: i })),
+  ...INTERN_DESKS.map(([x, y]) => place("stagiaire", x + 18, y + 14, { room: "interns", pose: "back", seated: true })),
   place("bibliotheque", 440, 290, { room: "library", pose: "front", seated: false }),
   ...[206, 236, 266, 290].map((x) => place("reunion", x, 67, { room: "meeting", pose: "front", seated: true, crop: 15 })),
   ...[206, 236, 266, 290].map((x) => place("reunion", x, 104, { room: "meeting", pose: "back", seated: true, south: x })),
@@ -126,7 +135,7 @@ const places = [
   // Les premières places séparent les figures et les plaques à 390 px ; les deux dernières restent intercalées.
   ...[184, 28, 264, 336, 144, 224].map((x) => place("attente", x, 168, { room: "open", pose: "front", seated: false, hourglass: true })),
 ];
-const zones = ([["chef", [6, 32, 138, 128]], ["meeting", [152, 32, 200, 128]], ["kitchen", [360, 32, 162, 128]], ["open", [6, 160, 370, 200]], ["library", [384, 184, 138, 176]]] as const)
+const zones = ([["chef", [6, 32, 138, 128]], ["meeting", [152, 32, 200, 128]], ["kitchen", [360, 32, 162, 128]], ["open", [6, 160, 370, 200]], ["library", [384, 184, 138, 176]], ["interns", [528, 32, 138, 328]]] as const)
   .map(([n, r]) => rectObj(n, r));
 
 const tileLayer = (id: number, name: string, data: number[]) => ({ id, name, type: "tilelayer", x: 0, y: 0, width: COLS, height: ROWS, opacity: 1, visible: true, data });
