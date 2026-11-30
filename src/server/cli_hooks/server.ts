@@ -460,6 +460,8 @@ export class HookBridgeServer {
         ...(hook.event === "PreToolUse" || decision.verdict !== "allow" ? { decision: wsDecision } : {}),
         ...(decision.reason ? { reason: redactText(decision.reason) } : {}),
         ...this.objectOf(hook),
+        // Sous-agent lancé en arrière-plan : l'outil rend la main tout de suite, le travail continue jusqu'à `SubagentStop`.
+        ...(hook.event === "PostToolUse" && (hook.raw as { tool_response?: { isAsync?: unknown } } | null)?.tool_response?.isAsync === true ? { background: true as const } : {}),
       });
     } else {
       ctx.dropped += 1;

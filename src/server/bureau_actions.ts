@@ -22,7 +22,7 @@ const open = new Map<string, { e: ServerEvent; at: number }>();
  */
 const TASK_TOOLS = new Set(["Task", "Agent"]);
 const MAX_TASKS = 50;
-const tasks = new Map<string, { e: ServerEvent; at: number }>();
+const tasks = new Map<string, { e: ServerEvent; at: number; bg?: boolean }>();
 
 function put(key: string, e: ServerEvent, now: number): void {
   open.delete(key);
@@ -37,9 +37,14 @@ export function noteBureauAction(e: ServerEvent, now = Date.now()): void {
     if (e.event === "PreToolUse" && e.decision !== "deny" && TASK_TOOLS.has(e.toolName ?? "")) {
       if (!tasks.has(key)) tasks.set(key, { e, at: now });
       if (tasks.size > MAX_TASKS) tasks.delete(tasks.keys().next().value as string);
-    } else if (e.event === "PostToolUse" || e.event === "PostToolUseFailure") tasks.delete(key);
+    } else if (e.event === "PostToolUse" && e.background) { const t = tasks.get(key); if (t) t.bg = true; }
+    else if (e.event === "PostToolUse" || e.event === "PostToolUseFailure") tasks.delete(key);
+  } else if (e.type === "cli.hook" && e.event === "SubagentStop") {
+    // shortcut: le plus ancien du run s'en va (l'événement ne dit pas lequel) ; le compte reste juste. À préciser si les stagiaires portent un jour un nom.
+    for (const [key, { e: x }] of tasks) if ((x as { runId: string }).runId === e.runId) { tasks.delete(key); break; }
   } else if (e.type === "cli.state" && (e.state === "ended" || e.state === "stopped")) {
-    for (const [key, { e: x }] of tasks) if ((x as { runId: string }).runId === e.runId) tasks.delete(key);
+    // « stopped » = l'IA a fini sa réponse ; ses sous-agents en arrière-plan travaillent encore jusqu'à la fin du run.
+    for (const [key, { e: x, bg }] of tasks) if ((x as { runId: string }).runId === e.runId && !(bg && e.state === "stopped")) tasks.delete(key);
   }
   if (e.type === "cli.hook" && e.agent) {
     const kept = open.get(`cli:${e.runId}`)?.e;
