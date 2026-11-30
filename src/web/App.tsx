@@ -1,6 +1,7 @@
 import { MoneyProvider } from "./lib/useMoney.tsx";
 import { lazy, Suspense, useEffect, useMemo, useRef, useState } from "react";
 import { api, type Assistant, type GenerateResult, type Settings } from "./lib/api.ts";
+import { confirm as askConfirm } from "./lib/confirm.ts";
 import { errorMessage } from "./lib/api_error.ts";
 import { connectWs, onServerEvent, type WsClient } from "./lib/ws.ts";
 import {
@@ -276,12 +277,28 @@ export function App(): React.ReactElement {
   const creatingNew = useRef(false);
   const [creatingNewShown, setCreatingNewShown] = useState(false);
   // `hold` : la demande attend dans le composer au lieu de partir (coût à confirmer, app Mac).
+  // Mode Projet éteint (réglage par défaut) : le serveur refuserait le tour après coup. On le dit avant
+  // d'envoyer et on propose de l'allumer ; un refus laisse la demande dans la zone de saisie.
+  const projectModeReady = async (): Promise<boolean> => {
+    if (mode !== "projet" || !settings || settings.engineEnabled) return true;
+    return askConfirm({
+      title: "Allumer le mode Projet ?",
+      description: "Il est éteint dans vos réglages. En mode Projet, plusieurs IA préparent, réalisent et relisent le travail, et écrivent de vrais fichiers dans le dossier du projet. Vous pourrez l'éteindre dans Réglages, Avancé.",
+      confirmLabel: "Allumer et envoyer", doneLabel: "Allumé",
+      onConfirm: async () => {
+        const r = await api.setEngineEnabled(true);
+        if (r.engineEnabled !== true) throw new Error("Le mode Projet n'a pas pu être allumé.");
+        setSettings((s0) => (s0 ? { ...s0, engineEnabled: true } : s0));
+      },
+    });
+  };
   const askInNew = async (text: string, cancelled: () => boolean, hold = false): Promise<{ conversationId: string; sent: boolean } | null> => {
     // Comme le composer : pas de second tour pendant qu'un autre tourne (état et Stop non séparés par conversation).
     if (busy) {
       pushAlert("Un tour est en cours : attendez sa fin ou arrêtez-le dans Discuter.");
       return null;
     }
+    if (!(await projectModeReady())) return null;
     // Une création à la fois, quel que soit le composer qui l'a lancée (il peut avoir été remplacé entre-temps) ;
     // les composers restent verrouillés jusqu'au départ de la demande.
     if (creatingNew.current) return null;
@@ -1056,6 +1073,7 @@ export function App(): React.ReactElement {
 
   // --- Actions ---
   const send = async (text: string, binding?: ComposerSendBinding): Promise<boolean> => {
+    if (!(await projectModeReady())) return false;
     return conversationId ? sendFiles(conversationId, text, binding) : false;
   };
   const sendFiles = async (target: string, text: string, binding?: ComposerSendBinding): Promise<boolean> => {

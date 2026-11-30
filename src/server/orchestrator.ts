@@ -1072,7 +1072,7 @@ async function runTurnInner(input: SendCommand, emit: Emit, signal?: AbortSignal
       } else {
         emit({
           type: "error",
-          message: "Mode Projet (moteur builder) désactivé (engine.enabled=false).",
+          message: "Le mode Projet est éteint. Pour l'utiliser, allumez « Mode Projet (plusieurs IA) » dans Réglages, Avancé.",
         });
       }
     } else if (mode === "direct") {
