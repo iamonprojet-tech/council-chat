@@ -9,7 +9,7 @@
 import type { Emit } from "../protocol.ts";
 import type { MsgStatus } from "../db.ts";
 import { insertMessage, updateMessage } from "../db.ts";
-import { runAgenticLoop, type LoopDispatchFn } from "./loop.ts";
+import { runAgenticLoop, type AgenticResult, type AgenticToolEvent, type LoopDispatchFn } from "./loop.ts";
 import type { ToolDriver } from "./driver.ts";
 import { createRun } from "./store.ts";
 import { enableAgenticToolServers } from "./enable_servers.ts";
@@ -29,6 +29,52 @@ export interface AgenticDirectDeps {
   driver: ToolDriver;
   dispatch?: LoopDispatchFn;
   maxIterations?: number;
+}
+
+/** Une ligne par outil appelé pendant un passage de la boucle. */
+function toolLine(e: AgenticToolEvent): string {
+  const verdict = e.blocked_by_safety ? "🛡️ bloqué (ASI01)" : e.ok ? "✓" : e.error === "needs_confirm" ? "⏸️ attend votre accord" : `✗ ${(e.error ?? "").slice(0, 120)}`;
+  return `\n🔧 ${e.tool_id ?? e.fn_name} ${verdict}`;
+}
+
+/** Fin d'un passage de la boucle, dite en clair : commune au premier passage et à la reprise après accord. */
+export function agenticOutcome(result: AgenticResult): { text: string; status: MsgStatus } {
+  switch (result.status) {
+    case "done":
+      return { text: result.final_text ?? "(aucune réponse)", status: "done" };
+    case "needs_confirm":
+      return {
+        text: `⏸️ J'ai besoin de votre accord pour utiliser l'outil \`${result.needs_confirm?.tool_id}\`. ` +
+          "Ouvrez « À valider » pour approuver ou refuser : je reprends tout seul ensuite.",
+        status: "done",
+      };
+    case "aborted":
+      return { text: "⏹️ Interrompu.", status: "done" };
+    case "max_iterations":
+      return { text: "⚠️ J'ai atteint ma limite d'étapes sans arriver à une conclusion.", status: "done" };
+    default:
+      return { text: `⚠️ La tâche s'est arrêtée sur une erreur : ${result.error ?? "inconnue"}`, status: "error" };
+  }
+}
+
+/**
+ * Reprise après un accord donné dans « À valider » : cette route n'a aucun flux vers la
+ * discussion, donc le résultat y est écrit comme un nouveau message. Sans cela, le travail se
+ * terminait mais la discussion restait sur « en attente d'approbation ».
+ */
+export function recordAgenticResume(conversationId: string, model: string, result: AgenticResult): void {
+  const tools = result.tool_events.map(toolLine).join("");
+  const outcome = agenticOutcome(result);
+  insertMessage({
+    conversation_id: conversationId,
+    role: "assistant",
+    author_id: "agent",
+    author_name: `Agent (${model})`,
+    tier: 1,
+    round: 0,
+    content: `${tools}${tools ? "\n\n" : ""}${outcome.text}`.trim(),
+    status: outcome.status,
+  });
 }
 
 /**
@@ -91,36 +137,12 @@ export async function runAgenticDirectTurn(
     signal: input.signal,
     context: { system: input.system ?? "", history: input.history ?? [] },
     recorder: dbRecorder(run.id),
-    onToolEvent: (e) => {
-      const label = e.tool_id ?? e.fn_name;
-      const verdict = e.blocked_by_safety
-        ? "🛡️ bloqué (ASI01)"
-        : e.ok
-          ? "✓"
-          : `✗ ${(e.error ?? "").slice(0, 120)}`;
-      pushLine(`\n🔧 ${label} ${verdict}`);
-    },
+    onToolEvent: (e) => pushLine(toolLine(e)),
   });
 
-  let status: MsgStatus = "done";
-  if (result.status === "done") {
-    if (content) pushLine("\n\n");
-    pushLine(result.final_text ?? "(aucune réponse)");
-  } else if (result.status === "needs_confirm") {
-    pushLine(
-      `\n\n⏸️ Action en attente d'approbation : \`${result.needs_confirm?.tool_id}\`. ` +
-        `Approuve (ou refuse) depuis le panneau **🤖 Agentic Runs** — ` +
-        `la boucle REPREND automatiquement après ta décision ` +
-        `(POST /api/agentic/runs/${run.id}/approve).`,
-    );
-  } else if (result.status === "aborted") {
-    pushLine("\n\n⏹️ Interrompu.");
-  } else if (result.status === "max_iterations") {
-    pushLine("\n\n⚠️ Plafond d'itérations atteint sans conclusion.");
-  } else {
-    status = "error";
-    pushLine(`\n\n⚠️ Erreur boucle agentique : ${result.error ?? "inconnue"}`);
-  }
+  const outcome = agenticOutcome(result);
+  const status = outcome.status;
+  pushLine(`${content ? "\n\n" : ""}${outcome.text}`);
 
   updateMessage(msg.id, { content, status });
   emit({ type: "message.done", messageId: msg.id, status });

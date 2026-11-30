@@ -41,6 +41,7 @@ import {
   type AgenticRunRow,
 } from "./store.ts";
 import { dbRecorder } from "./run_recorder.ts";
+import { recordAgenticResume } from "./orchestrator_glue.ts";
 import { getGuardSettings } from "../guard/config.ts";
 import { confirmActionSha256, decideConfirm, getPendingConfirm, isConfirmReissuable, reissueExpiredConfirm, revokeConfirm } from "../mcp/gateway/human_confirm.ts";
 import { normalizeApprovalDecision } from "../approval_decision.ts";
@@ -400,6 +401,8 @@ export function registerAgenticRoutes(app: FastifyInstance): void {
     if (result.status !== "needs_confirm") {
       updateRun(run.id, { status: result.status, confirm_id: null, pending: null, pending_tool_id: null });
     }
+    // La suite du travail (réponse finale, nouvelle demande d'accord ou arrêt) rejoint la discussion.
+    if (getConversation(run.conversation_id)) recordAgenticResume(run.conversation_id, run.model, result);
 
     return reply.send({
       ...result,

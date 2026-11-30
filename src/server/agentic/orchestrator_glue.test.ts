@@ -119,9 +119,10 @@ describe("runAgenticDirectTurn", () => {
       .filter((e) => e.type === "message.chunk.batch")
       .map((e) => e.delta as string)
       .join("");
-    assert.match(chunks, /approbation/);
-    // L1.2 — le message pointe vers la reprise (panneau + endpoint /approve).
-    assert.match(chunks, /Agentic Runs|\/approve|REPREND/);
+    assert.match(chunks, /votre accord/);
+    // Le message renvoie à l'écran « À valider », sans adresse technique.
+    assert.match(chunks, /À valider/);
+    assert.doesNotMatch(chunks, /POST |\/api\//, "aucune adresse technique montrée à l'utilisateur");
     assert.match(chunks, /danger\.delete/);
     const done = events.find((e) => e.type === "message.done")!;
     assert.equal(done.status, "done");
@@ -201,5 +202,34 @@ describe("runAgenticDirectTurn", () => {
       setAutonomyHalt(false, "coverage-test");
       await app.close();
     }
+  });
+});
+
+describe("reprise après accord : la suite rejoint la discussion", () => {
+  it("écrit un nouveau message avec les outils appelés et la réponse finale", async () => {
+    const { recordAgenticResume } = await import("./orchestrator_glue.ts");
+    const { listMessages } = await import("../db.ts");
+    const conv = createConversation("reprise", "agentique");
+    recordAgenticResume(conv.id, "opus", {
+      ok: true, status: "done", final_text: "Voici le résultat.", iterations: 2,
+      tool_events: [{ iteration: 1, fn_name: "read", tool_id: "mcp:docs.read", args: {}, ok: true }],
+    });
+    const [msg] = listMessages(conv.id);
+    assert.equal(msg!.role, "assistant");
+    assert.equal(msg!.author_name, "Agent (opus)");
+    assert.equal(msg!.status, "done");
+    assert.match(msg!.content, /🔧 mcp:docs\.read ✓/);
+    assert.match(msg!.content, /Voici le résultat\.$/);
+  });
+
+  it("dit chaque issue en clair, sans adresse technique", async () => {
+    const { agenticOutcome } = await import("./orchestrator_glue.ts");
+    const base = { ok: false, final_text: null, iterations: 1, tool_events: [] };
+    const pause = agenticOutcome({ ...base, status: "needs_confirm", needs_confirm: { confirm_id: "c1", tool_id: "mcp:docs.read", reason: "r" } });
+    assert.match(pause.text, /À valider/);
+    assert.doesNotMatch(pause.text, /POST |\/api\//);
+    assert.equal(agenticOutcome({ ...base, status: "error", error: "panne" }).status, "error");
+    assert.match(agenticOutcome({ ...base, status: "error", error: "panne" }).text, /panne/);
+    assert.equal(agenticOutcome({ ...base, ok: true, status: "done", final_text: null }).text, "(aucune réponse)");
   });
 });
