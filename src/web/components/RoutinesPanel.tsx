@@ -10,6 +10,7 @@ import { ROUTINE_DAYS, routineCron, describeRoutineSchedule, formatRoutineDate a
 const TIME_ZONE = "Europe/Paris";
 
 function describeAction(a: RoutineAction): string {
+  if (a.kind === "assistant_prompt") return `Assistant : ${a.prompt}`;
   return a.kind === "notify" ? `Message : ${a.text}` : `Council (${a.agents.join(" + ")}) : ${a.prompt}`;
 }
 
@@ -26,7 +27,7 @@ export function RoutinesPanel({ onClose }: { onClose: () => void }): React.React
   const [day, setDay] = useState("1");
   const [time, setTime] = useState("08:00");
   const cron = routineCron(day, time);
-  const [kind, setKind] = useState<RoutineAction["kind"]>("council_prompt");
+  const [kind, setKind] = useState<"council_prompt" | "notify">("council_prompt");
   const [text, setText] = useState("");
   const [agents, setAgents] = useState<Array<"claude" | "codex">>(["claude", "codex"]);
   const [deliverTelegram, setDeliverTelegram] = useState(true);
@@ -200,7 +201,7 @@ export function RoutinesPanel({ onClose }: { onClose: () => void }): React.React
         {!preview && <span style={{ color: "var(--fg-muted)", fontSize: 12 }}>Vérifiez les trois prochaines dates avant de créer la routine.</span>}
         <label style={{ display: "grid", gap: 4 }}>
           Action
-          <select value={kind} onChange={(e) => setKind(e.target.value as RoutineAction["kind"])}>
+          <select value={kind} onChange={(e) => setKind(e.target.value as "council_prompt" | "notify")}>
             <option value="council_prompt">Poser une question au council</option>
             <option value="notify">Envoyer un texte fixe</option>
           </select>

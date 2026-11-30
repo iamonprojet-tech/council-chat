@@ -2,12 +2,13 @@
 //   GET    /api/assistants                    → liste ;
 //   POST   /api/assistants {name, role, connectorId}
 //   PATCH  /api/assistants/:id {name?, role?, connectorId?, notes?}
-//   DELETE /api/assistants/:id                → ses conversations restent, sans lien ;
+//   DELETE /api/assistants/:id                → ses conversations restent, sans lien ; ses horaires sont supprimés ;
 //   POST   /api/assistants/:id/conversations  → nouvelle conversation liée à l'assistant.
 
 import type { FastifyInstance } from "fastify";
 import { getConnector } from "../connectors/registry.ts";
 import { createConversation } from "../db.ts";
+import { deleteRoutine, listRoutines } from "../routines/store.ts";
 import { NAME_MAX, NOTES_MAX, ROLE_MAX, createAssistant, deleteAssistant, getAssistant, listAssistants, updateAssistant } from "./store.ts";
 
 type Fields = { name?: string; role?: string; connectorId?: string; notes?: string };
@@ -52,8 +53,13 @@ export function registerAssistantRoutes(app: FastifyInstance): void {
     return assistant ? { ok: true, assistant } : reply.code(404).send({ ok: false, error: "assistant introuvable" });
   });
 
-  app.delete("/api/assistants/:id", async (req, reply) =>
-    deleteAssistant((req.params as { id: string }).id) ? { ok: true } : reply.code(404).send({ ok: false, error: "assistant introuvable" }));
+  app.delete("/api/assistants/:id", async (req, reply) => {
+    const { id } = req.params as { id: string };
+    if (!deleteAssistant(id)) return reply.code(404).send({ ok: false, error: "assistant introuvable" });
+    // Ses horaires partent avec lui : sans assistant, ils échoueraient à chaque passage.
+    for (const r of listRoutines()) if (r.action.kind === "assistant_prompt" && r.action.assistantId === id) deleteRoutine(r.id);
+    return { ok: true };
+  });
 
   app.post("/api/assistants/:id/conversations", async (req, reply) => {
     const assistant = getAssistant((req.params as { id: string }).id);

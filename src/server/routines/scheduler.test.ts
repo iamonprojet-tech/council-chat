@@ -37,6 +37,7 @@ function makeDeps(over: Partial<SchedulerDeps> = {}): { deps: SchedulerDeps; spy
         answers: agents.map((agent) => ({ agent, text: `avis de ${agent}`, durationMs: 1000 })),
       };
     },
+    runAssistant: async () => ({ text: "réponse de l'assistant", usd: 0.01 }),
     assertWithinBudget: () => {},
     recordAgentCall: (agent) => {
       spy.recorded.push(agent);
@@ -127,6 +128,32 @@ test("scheduler: council_prompt → budget comptabilisé par agent répondant, s
   assert.match(run.output ?? "", /🧠 CLAUDE \(1\.5s\)\n\nça avance/);
   assert.equal(spy.push.length, 0, "push désactivé sur cette routine");
   assert.equal(spy.telegram.length, 1);
+});
+
+test("scheduler: assistant_prompt → la réponse de l'assistant devient la sortie, coût estimé, livraison", async () => {
+  sched.setRoutinesEnabled(true);
+  const r = notifyRoutine({ action: { kind: "assistant_prompt", assistantId: "a1", prompt: "Le point du matin ?" } });
+  const seen: string[] = [];
+  const { deps, spy } = makeDeps({
+    runAssistant: async (routine, action) => { seen.push(`${routine.id}:${action.assistantId}:${action.prompt}`); return { text: "Rien à signaler.", usd: 0.01 }; },
+  });
+  const run = await sched.runRoutine(r, "manual", deps);
+  assert.equal(run.status, "ok");
+  assert.deepEqual(seen, [`${r.id}:a1:Le point du matin ?`]);
+  assert.equal(run.output, "Rien à signaler.");
+  assert.deepEqual([run.costUsd, run.costKind], [0.01, "estimated"]);
+  assert.equal(spy.councilCalls, 0, "aucun council pour une routine d'assistant");
+  assert.equal(spy.telegram.length, 1);
+});
+
+test("scheduler: assistant_prompt en échec → run error, rien livré", async () => {
+  sched.setRoutinesEnabled(true);
+  const r = notifyRoutine({ action: { kind: "assistant_prompt", assistantId: "a1", prompt: "?" } });
+  const { deps, spy } = makeDeps({ runAssistant: async () => { throw new Error("assistant supprimé"); } });
+  const run = await sched.runRoutine(r, "manual", deps);
+  assert.equal(run.status, "error");
+  assert.match(run.error ?? "", /assistant supprimé/);
+  assert.equal(spy.telegram.length + spy.push.length, 0);
 });
 
 test("scheduler: budget dépassé → run error, rien livré", async () => {

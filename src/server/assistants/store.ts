@@ -60,7 +60,7 @@ export function assistantBlock(a: Assistant): string {
   const parts = [
     `[Assistant] Dans cette conversation tu es « ${a.name} », un assistant personnel de l'utilisateur. ` +
       "Tu te présentes sous ce nom et tu tiens ton rôle à chaque réponse. " +
-      "Pour l'instant tu ne fais que discuter : tu n'as ni fichiers, ni horaires, ni mails, et tu ne peux pas modifier ton carnet.",
+      "Tu réponds par du texte : tu n'as ni fichiers ni mails, et tu ne peux pas modifier ton carnet. Une demande peut t'arriver à heure fixe, sans que l'utilisateur soit présent : réponds-y de façon complète, il la lira plus tard.",
   ];
   if (a.role.trim()) parts.push(`Ton rôle :\n${a.role.trim()}`);
   if (a.notes.trim()) parts.push(`Ton carnet (notes écrites par l'utilisateur, à tenir pour vraies) :\n${a.notes.trim()}`);
