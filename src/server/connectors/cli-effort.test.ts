@@ -162,3 +162,10 @@ test("Kimi Code refuse un argument trop long en octets ; l'ancien CLI conserve s
   assert.ok(!buildKimiCliArgs("/tmp", "kimi-code/k3", prompt, "legacy").includes(prompt));
   assert.doesNotThrow(() => buildKimiCliArgs("/tmp", "kimi-code/k3", "é".repeat(32 * 1024), "code"));
 });
+
+test("Codex : la recherche web native se place avant « exec », jamais en atelier, et reste éteinte par défaut", () => {
+  assert.equal(buildCodexCliArgs("/tmp").includes("--search"), false);
+  const withSearch = buildCodexCliArgs("/tmp", undefined, false, true);
+  assert.deepEqual(withSearch.slice(0, 2), ["--search", "exec"]);
+  assert.equal(buildCodexCliArgs("/tmp", undefined, true, true).includes("--search"), false, "atelier : contenu non fiable, pas de recherche");
+});
