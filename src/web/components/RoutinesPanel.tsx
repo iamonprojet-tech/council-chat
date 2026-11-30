@@ -5,6 +5,7 @@ import React, { useCallback, useEffect, useRef, useState } from "react";
 import { Clock, Play, Trash2, RefreshCw, X, Power, History } from "lucide-react";
 import { api, type Routine, type RoutineRun, type RoutineAction } from "../lib/api.ts";
 import { SkeletonList } from "./Skeleton.tsx";
+import { confirm } from "../lib/confirm.ts";
 import { ROUTINE_DAYS, routineCron, describeRoutineSchedule, formatRoutineDate as fmtDate } from "../lib/routineSchedule.ts";
 
 const TIME_ZONE = "Europe/Paris";
@@ -75,6 +76,17 @@ export function RoutinesPanel({ onClose }: { onClose: () => void }): React.React
     },
     [load],
   );
+  // Une routine supprimée ne revient pas : même demande d'accord que pour un assistant.
+  const removeRoutine = (r: Routine): Promise<boolean> => confirm({
+    title: `Supprimer la routine « ${r.name} » ?`,
+    description: "Elle ne se lancera plus. Cette suppression est définitive.",
+    confirmLabel: "Supprimer", doneLabel: "Supprimée", destructive: true,
+    onConfirm: async () => {
+      const result = await api.routines.remove(r.id);
+      if (result.ok !== true) throw new Error(result.error ?? "La routine n'a pas été supprimée.");
+      await load(true);
+    },
+  });
 
   const previewCron = useCallback(async () => {
     if (!cron) return;
@@ -192,7 +204,7 @@ export function RoutinesPanel({ onClose }: { onClose: () => void }): React.React
         </label>
         {cron && <strong>{describeRoutineSchedule(cron)}</strong>}
         <span style={{ color: "var(--fg-muted)", fontSize: 12 }}>Fuseau : {TIME_ZONE} — l'heure locale est conservée aux changements d'heure.</span>
-        <button type="button" className="ring-primary" disabled={!cron || previewBusy} onClick={() => void previewCron()}>
+        <button type="button" className="wf-banner__btn-reject ring-primary" style={{ justifySelf: "start" }} disabled={!cron || previewBusy} onClick={() => void previewCron()}>
           {previewBusy ? "Calcul en cours…" : "Aperçu"}
         </button>
         {preview?.cron === cron && preview && (
@@ -285,7 +297,7 @@ export function RoutinesPanel({ onClose }: { onClose: () => void }): React.React
               <button
                 className="wf-banner__btn-reject"
                 disabled={busy === r.id}
-                onClick={() => void act(r.id, () => api.routines.remove(r.id))}
+                onClick={() => void removeRoutine(r)}
                 style={{ display: "inline-flex", alignItems: "center", gap: 6 }}
               >
                 <Trash2 size={14} aria-hidden="true" /> Supprimer
