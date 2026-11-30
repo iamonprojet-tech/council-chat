@@ -29,3 +29,9 @@ test("le plafond Discussion annonce des prises de parole totales", () => {
   assert.match(source, /Prises de parole max\s*:/u);
   assert.doesNotMatch(source, /Tours auto\s*:/u);
 });
+
+test("supprimer une routine passe par une demande d'accord, jamais par un clic direct", () => {
+  const source = readFileSync(new URL("../components/RoutinesPanel.tsx", import.meta.url), "utf8");
+  assert.equal(source.match(/api\.routines\.remove\(/g)?.length, 1);
+  assert.match(source, /confirm\(\{[^]*?destructive: true[^]*?api\.routines\.remove\(/);
+});
