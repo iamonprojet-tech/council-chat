@@ -200,7 +200,7 @@ export function attachmentRequest(req: AskRequest, files: boolean): AskRequest {
  * scannée (audit), résumée, puis le bloc réinjecté est neutralisé et précédé de la garde
  * « données non fiables ». null : aucune étape terminée.
  */
-async function workflowFollowup(wfId: string, connectorId: string, question: string): Promise<{ prompt: string; data: string } | null> {
+async function workflowFollowup(wfId: string, connectorId: string, question: string): Promise<{ prompt: string; plain: string } | null> {
   const { listSteps } = await import("./workflows/store.ts");
   const { summarizeToolResult } = await import("./workflows/result_summarizer.ts");
   const { scanToolOutput, neutralizeToolOutput } = await import("./security/tool_output_guard.ts");
@@ -239,7 +239,13 @@ async function workflowFollowup(wfId: string, connectorId: string, question: str
     `Réponds maintenant à Bibi en français concis, factuel. ` +
     `Pas de "voici un workflow" — donne directement la réponse. ` +
     `Pas de bloc workflow.`;
-  return { prompt, data };
+  // Version à afficher telle quelle : du texte lisible dans un bloc inerte (aucun lien ni image
+  // venu de l'outil n'est rendu), ses ``` remplacés pour ne pas sortir du bloc.
+  const plain = stepsSummary
+    .map((s) => neutralizeToolOutput((typeof s.result === "string" ? s.result : JSON.stringify(s.result, null, 2)).slice(0, 4000)).replaceAll("```", "~~~"))
+    .map((text) => "```text\n" + text.trim() + "\n```")
+    .join("\n\n");
+  return { prompt, plain };
 }
 
 /**
@@ -289,7 +295,7 @@ export async function answerApprovedWorkflow(workflowId: string, emit: Emit): Pr
         author_name: proposal.author_name,
         tier: proposal.tier,
         round: proposal.round + 100,
-        content: `Résultat de l'action « ${wf.title} » :\n\n\`\`\`json\n${followup.data}\n\`\`\``,
+        content: `Résultat de l'action « ${wf.title} » :\n\n${followup.plain}`,
         status: "done",
       });
       emit({ type: "message.created", message: plain });
@@ -330,6 +336,7 @@ async function runConnector(
   }
   // Jamais d'outil proposé depuis une pièce jointe, ni depuis un historique qui la reprend.
   if (files) parseProposal = false;
+  req = { ...req, agency: parseProposal };
   // PR4 — injection mémoire projet V1 (no-op si pas de projectId ou pas
   // d'items active). Touch last_used_at sur les items inclus.
   if (projectId) {

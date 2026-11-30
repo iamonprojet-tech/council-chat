@@ -231,14 +231,16 @@ export function registerWorkflowsRoutes(app: FastifyInstance, deps: WorkflowsRou
           payload: { user_id, hash: currentHash.slice(0, 8) },
         });
         const decidedAt = new Date().toISOString();
-        let exec = await execute(id);
+        const only = wf.dag.length === 1 ? wf.dag[0] : undefined;
+        const bound = only !== undefined && b.payload_sha256 === currentHash;
+        // Lié à l'empreinte d'une action d'une étape : la demande d'accord de l'étape sera approuvée
+        // aussitôt, inutile de la notifier.
+        let exec = await execute(id, { quietCheckpoint: bound });
         // Action d'une seule étape : l'accord qui vient d'être donné portait sur cet outil et ces
         // arguments exacts (empreinte vérifiée). Redemander le même accord n'apportait rien.
         // Plusieurs étapes : chaque étape sensible garde son propre accord, ses arguments
         // pouvant dépendre des résultats précédents.
-        // shortcut: la notification « Confirmation demandée » de l'étape part quand même ; à couper dans evaluateCheckpoint si elle gêne.
-        const only = wf.dag.length === 1 ? wf.dag[0] : undefined;
-        const asked = exec.needs_human && only && b.payload_sha256 === currentHash ? getPendingConfirm(exec.needs_human.confirm_id) : null;
+        const asked = exec.needs_human && bound ? getPendingConfirm(exec.needs_human.confirm_id) : null;
         if (asked && only && asked.status === "pending" && asked.tool_id === only.tool_id
           && canonicalJson(JSON.parse(asked.args_json)) === canonicalJson(only.args)
           && decideConfirm(asked.id, user_id, "approved").ok) {

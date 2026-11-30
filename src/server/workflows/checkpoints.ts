@@ -23,6 +23,8 @@ export function evaluateCheckpoint(
   step: WorkflowStepSpec,
   test_mode: boolean,
   context?: { server: string; conversationId: string },
+  /** false : aucune notification, l'accord vient d'être donné et va être appliqué aussitôt. */
+  notify = true,
 ): CheckpointResult {
   if (!step.requires_confirm) {
     return { needs_human: false, approved: true, confirm_id: null, reason: "no checkpoint required" };
@@ -45,7 +47,7 @@ export function evaluateCheckpoint(
     conversationId: context?.conversationId,
     risk_level: "high",
     reason: `workflow step ${step.index} : ${step.description}`,
-  });
+  }, notify);
   appendAudit({
     ts: new Date().toISOString(),
     workflow_id,

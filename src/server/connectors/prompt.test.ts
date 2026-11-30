@@ -309,3 +309,10 @@ test("consigne : les paramètres connus d'un outil sont nommés, et les outils s
   _invalidateAgencyCache();
   assert.match(buildAgencySection(), /pas tes outils natifs/);
 });
+
+test("tour où les propositions ne sont pas lues : la consigne des outils n'est pas envoyée", () => {
+  const base = { prompt: "résume", history: [] };
+  assert.match(flattenPrompt(base), /\[Agency\]/);
+  assert.doesNotMatch(flattenPrompt({ ...base, agency: false }), /\[Agency\]/);
+  assert.doesNotMatch(toRoleMessages({ ...base, agency: false }).map((m) => m.content).join("\n"), /bloc workflow/);
+});
