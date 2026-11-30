@@ -157,7 +157,8 @@ export function App(): React.ReactElement {
   const [conversations, setConversations] = useState<Conversation[]>([]);
   // Assistants personnels : lus au démarrage, relus quand leur écran les modifie.
   const [assistants, setAssistants] = useState<Assistant[]>([]);
-  const reloadAssistants = (): void => { void api.listAssistants().then((r) => setAssistants(r.assistants), () => undefined); };
+  // Session expirée : la réponse 401 n'a pas de liste, et `undefined` faisait planter l'écran avant la page de connexion.
+  const reloadAssistants = (): void => { void api.listAssistants().then((r) => setAssistants(r.assistants ?? []), () => undefined); };
   useEffect(reloadAssistants, []);
   const [archivedConversations, setArchivedConversations] = useState<Conversation[]>([]);
   const [showNewProjForm, setShowNewProjForm] = useState(false);
