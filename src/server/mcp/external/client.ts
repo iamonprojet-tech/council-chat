@@ -565,8 +565,18 @@ function sameOrigin(a: string, b: string): boolean {
   }
 }
 
+/**
+ * Nom d'outil acceptable d'un serveur distant : lettres, chiffres, `_`, `-`, `.`, 128 au plus
+ * (forme recommandée par MCP). Ce nom rejoint l'identifiant de l'outil, donc les consignes des
+ * IA et l'écran : un nom contenant des espaces ou des sauts de ligne y injecterait du texte.
+ */
+export function isSafeMcpToolName(name: unknown): name is string {
+  return typeof name === "string" && /^[A-Za-z0-9_.-]{1,128}$/.test(name);
+}
+
 function isMcpToolDefinition(value: unknown): value is MCPToolDefinition {
-  return typeof value === "object" && value !== null && typeof (value as { name?: unknown }).name === "string";
+  // Un outil au nom non conforme est ignoré : il ne peut pas être appelé sous un autre nom.
+  return typeof value === "object" && value !== null && isSafeMcpToolName((value as { name?: unknown }).name);
 }
 
 export function parseCommandLine(command: string): string[] {

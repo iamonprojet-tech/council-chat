@@ -42,7 +42,9 @@ test("un MCP expiré disparaît des specs et du prompt agentique", () => {
   assert.ok(selectReadyTools(100).some((tool) => tool.tool_id === toolId));
   assert.ok([...buildToolSpecs(100).reverseMap.values()].includes(toolId));
   _invalidateAgencyCache();
-  assert.match(buildAgencySection(), /ping selection/);
+  // L'outil est listé par son identifiant ; sa description distante n'entre pas dans la consigne.
+  assert.match(buildAgencySection(), /mcp:agent-selection\.ping/);
+  assert.doesNotMatch(buildAgencySection(), /ping selection/);
 
   const staleAt = new Date(Date.now() - MCP_LAST_SEEN_MAX_AGE_MS - 1_000).toISOString();
   db.prepare("UPDATE mcp_external_servers SET last_seen=? WHERE id=?").run(staleAt, saved.id);
@@ -51,5 +53,5 @@ test("un MCP expiré disparaît des specs et du prompt agentique", () => {
   assert.equal(selectReadyTools(100).some((tool) => tool.tool_id === toolId), false);
   assert.equal([...buildToolSpecs(100).reverseMap.values()].includes(toolId), false);
   _invalidateAgencyCache();
-  assert.doesNotMatch(buildAgencySection(), /ping selection/);
+  assert.doesNotMatch(buildAgencySection(), /mcp:agent-selection\.ping/);
 });
