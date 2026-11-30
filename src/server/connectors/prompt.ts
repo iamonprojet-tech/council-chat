@@ -114,8 +114,12 @@ function rankRisk(level: "low" | "medium" | "high"): number {
   return level === "low" ? 0 : level === "medium" ? 1 : 2;
 }
 
-function formatToolLine(e: ToolRegistryEntry): string {
-  const desc = e.description.replace(/\s+/g, " ").slice(0, 80);
+export function formatToolLine(e: ToolRegistryEntry): string {
+  // La description d'un serveur ajouté par l'utilisateur est du texte distant non fiable :
+  // elle n'entre pas dans la consigne d'une discussion (la boucle agentique la neutralise à part).
+  const desc = e.server_id.startsWith("mcp:")
+    ? "outil d'un serveur ajouté par l'utilisateur"
+    : e.description.replace(/\s+/g, " ").slice(0, 80);
   const flags: string[] = [e.category];
   flags.push(`${e.risk_level} risk`);
   if (e.requires_confirm) flags.push("requires_confirm");
