@@ -655,12 +655,12 @@ describe("lot8 — bandeau d'approbation de workflow", () => {
 
       // Approuver : le corps envoyé porte le confirm_id lu sur le workflow,
       // et le parent est notifié (le détail se rafraîchit).
-      await detail.getByRole("button", { name: "✅ Approuver" }).click();
+      await detail.getByRole("button", { name: "Approuver" }).click();
       await page.waitForTimeout(1500);
       assert.equal(approvals.length, 1);
       assert.equal(approvals[0].decision, "approved");
       assert.equal(approvals[0].confirm_id, "cfm-42");
-      await detail.getByText("▶ Action en cours", { exact: true }).waitFor({ timeout: 15_000 });
+      await detail.getByText("Action en cours", { exact: true }).waitFor({ timeout: 15_000 });
       const beforePoll = lifecycleReads;
       projectName = "Projet actualisé après approbation";
       await detail.getByRole("heading", { name: projectName, exact: true }).waitFor({ timeout: 10000 });
@@ -708,7 +708,7 @@ describe("lot8 — bandeau d'approbation de workflow", () => {
       // Pas d'étape correspondante → aucun encart « Action à juger » inventé,
       // mais l'approbation reste offerte à l'humain.
       assert.equal(await detail.locator(".wf-banner__checkpoint").count(), 0);
-      assert.equal(await detail.getByRole("button", { name: "✅ Approuver" }).count(), 1);
+      assert.equal(await detail.getByRole("button", { name: "Approuver" }).count(), 1);
       // payload_sha256 nul → hash vide, jamais un faux identifiant.
       assert.equal(await detail.locator(".wf-banner__hash").textContent(), "#");
     } finally {

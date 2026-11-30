@@ -177,25 +177,25 @@ export function WorkflowApprovalBanner(props: {
     ? steps.find((step) => step.step_index === wf.current_step) ?? null
     : null;
   if (status === "pending_approval") {
-    header = "⚡ Action proposée — votre accord est demandé";
+    header = "Action proposée : votre accord est demandé";
     tone = "pending";
   } else if (awaitingCheckpoint) {
-    header = "⚖ Validation humaine requise";
+    header = "Validation humaine requise";
     tone = "pending";
   } else if (status === "running" || status === "paused" || status === "planned") {
-    header = "▶ Action en cours";
+    header = "Action en cours";
     tone = "running";
   } else if (status === "done") {
-    header = "✅ Action exécutée";
+    header = "Action exécutée";
     tone = "done";
   } else if (status === "failed") {
-    header = "❌ Action échouée";
+    header = "Action échouée";
     tone = "failed";
   } else if (status === "cancelled") {
-    header = "🚫 Action refusée";
+    header = "Action refusée";
     tone = "failed";
   } else if (status === "expired") {
-    header = "⌛ Proposition expirée";
+    header = "Proposition expirée";
     tone = "failed";
   } else {
     header = `Action (${status})`;
@@ -210,7 +210,7 @@ export function WorkflowApprovalBanner(props: {
       <div className="wf-banner__head">
         <span className="wf-banner__title">{header}</span>
         {hasHighRiskStep && awaitingHuman && (
-          <span className="wf-banner__warn">⚠ contient action sensible</span>
+          <span className="wf-banner__warn">Contient une action sensible</span>
         )}
       </div>
       <div className="wf-banner__meta">
@@ -253,14 +253,14 @@ export function WorkflowApprovalBanner(props: {
               disabled={submitting !== null}
               onClick={() => decide("approved")}
             >
-              {submitting === "approve" ? "…" : "✅ Approuver"}
+              {submitting === "approve" ? "…" : "Approuver"}
             </button>
             <button
               className="wf-banner__btn-reject"
               disabled={submitting !== null}
               onClick={() => decide("denied")}
             >
-              {submitting === "reject" ? "…" : "❌ Refuser"}
+              {submitting === "reject" ? "…" : "Refuser"}
             </button>
           </>
         )}
