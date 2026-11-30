@@ -172,6 +172,7 @@ test("accord donné après coup : l'IA rédige la réponse dans la discussion, s
   connector.fetchReply = async function* () {
     yield { delta: 'Je propose :\n\n```workflow\n{"goal":"lire","summary":"Lire","steps":[{"step":1,"tool_id":"test.atelier.lecture","args":{},"depends_on":[]}]}\n```' };
   };
+  const kind = connector.kind;
   executor._setDispatchForTest(() => Promise.resolve({ ok: true, data: { reponse: "le code est 4271" } }));
   const conv = createConversation("accord après coup", "direct");
   const events: string[] = [];
@@ -201,9 +202,21 @@ test("accord donné après coup : l'IA rédige la réponse dans la discussion, s
     await answerApprovedWorkflow(id, () => {});
     assert.match(listMessages(conv.id).at(-1)!.content, /Résultat de l'action « Lire »[\s\S]*le code est 4271/);
     assert.equal(getWorkflow(id)?.status, "done");
+
+    // IA qui garde ses outils hors atelier (comme Gemini ou Grok) : elle ne relit pas la sortie.
+    delete (connector as any).supportsAtelier;
+    Object.defineProperty(connector, "kind", { value: "cli", configurable: true, writable: true, enumerable: true });
+    let called = false;
+    connector.sendMessage = async () => { called = true; return { connectorId: "mock", internal: null }; };
+    const before = listMessages(conv.id).length;
+    await answerApprovedWorkflow(id, () => {});
+    assert.equal(called, false);
+    assert.equal(listMessages(conv.id).length, before + 1);
+    assert.match(listMessages(conv.id).at(-1)!.content, /Résultat de l'action « Lire »/);
   } finally {
     executor._setDispatchForTest(null);
     connector.sendMessage = send; connector.fetchReply = fetch;
+    Object.defineProperty(connector, "kind", { value: kind, configurable: true, writable: true, enumerable: true });
     delete (connector as any).supportsAtelier;
     db.prepare("DELETE FROM tools_registry WHERE tool_id = 'test.atelier.lecture'").run();
   }

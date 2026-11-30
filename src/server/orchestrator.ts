@@ -247,6 +247,7 @@ async function workflowFollowup(wfId: string, connectorId: string, question: str
  * réponse dans la discussion. Sans cela le résultat restait caché derrière « Détails ».
  * Elle relit une sortie d'outil non fiable : mêmes précautions qu'une pièce jointe. Sans outils,
  * et hors atelier quand l'IA sait s'en passer (Claude) ; Codex, lui, ne tourne sans outils que dans l'atelier.
+ * Si l'auteur ne sait pas couper ses outils, une autre IA de la discussion rédige à sa place.
  */
 export async function answerApprovedWorkflow(workflowId: string, emit: Emit): Promise<void> {
   const { getWorkflow } = await import("./workflows/store.ts");
@@ -263,7 +264,11 @@ export async function answerApprovedWorkflow(workflowId: string, emit: Emit): Pr
   const followup = await workflowFollowup(workflowId, proposal.author_id, question);
   if (!followup) return;
   try {
-    const c = getConnector(proposal.author_id);
+    // Même règle que pour une pièce jointe : jamais une IA qui garde ses outils (Gemini, Grok).
+    // L'auteur de la proposition d'abord, sinon une autre IA du même tour ; à défaut, le résultat tel quel.
+    const c = [proposal.author_id, ...messages.slice(at + 1).map((m) => m.author_id), ...messages.slice(0, at).reverse().map((m) => m.author_id)]
+      .map((id) => getConnector(id))
+      .find((x) => x && isEnabled(x) && (readsAttachmentSafely(x) || x.supportsAtelier));
     const answer = c && await runConnector(
       c,
       conversationId,

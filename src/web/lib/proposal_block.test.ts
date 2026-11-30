@@ -25,4 +25,6 @@ test("une proposition écartée est dite en clair", () => {
   assert.match(skippedProposalNote("twin") ?? "", /une seule demande d'accord/);
   assert.match(skippedProposalNote("invalid") ?? "", /ne peut pas lancer/);
   assert.equal(skippedProposalNote(undefined), null);
+  // Bloc masqué sans rien du serveur (débat, pièce jointe, bloc illisible) : jamais un silence.
+  assert.match(skippedProposalNote(undefined, true) ?? "", /aucune demande d'accord/);
 });

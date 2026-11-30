@@ -18,9 +18,13 @@ export function hideProposalBlock(content: string, proposed: boolean): string {
   return out.replace(EXPLICIT, "").replace(UNFINISHED, "").trimEnd();
 }
 
-/** Proposition écartée par le serveur (`meta.workflow_skipped`) : dite en clair, puisque le bloc est masqué. */
-export function skippedProposalNote(skipped: unknown): string | null {
+/**
+ * Proposition sans demande d'accord : dite en clair, puisque le bloc est masqué. `skipped` vient du
+ * serveur (`meta.workflow_skipped`) ; `hidden` : un bloc a été masqué sans que le serveur en dise rien
+ * (débat, pièce jointe, bloc illisible, ancien message).
+ */
+export function skippedProposalNote(skipped: unknown, hidden = false): string | null {
   if (skipped === "twin") return "Même action que celle déjà proposée dans ce tour : une seule demande d'accord.";
   if (skipped === "invalid") return "Cette IA a proposé une action que boby ne peut pas lancer (outil inconnu ou indisponible).";
-  return null;
+  return hidden ? "Cette IA a proposé une action, mais aucune demande d'accord n'a été créée." : null;
 }

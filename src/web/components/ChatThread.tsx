@@ -284,7 +284,8 @@ function MessageBubbleComponent({
   const throttledContent = useThrottledValue(m.content, m.status === "streaming" ? 50 : 0);
   const proposed = typeof (m.meta as { workflow_id?: unknown } | null)?.workflow_id === "string";
   const displayContent = hideProposalBlock(m.status === "streaming" ? throttledContent : m.content, proposed);
-  const skippedNote = skippedProposalNote((m.meta as { workflow_skipped?: unknown } | null)?.workflow_skipped);
+  const skippedNote = skippedProposalNote((m.meta as { workflow_skipped?: unknown } | null)?.workflow_skipped,
+    m.status === "done" && !proposed && displayContent !== m.content.trimEnd());
 
   return (
     <div
