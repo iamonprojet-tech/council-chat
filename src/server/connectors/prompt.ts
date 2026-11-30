@@ -7,6 +7,7 @@ import { listAll, type ToolRegistryEntry } from "../mcp/gateway/tools_registry.t
 import { isToolSelectableForAgents } from "../mcp/external/callable.ts";
 import { curatedSchemaFor } from "../agentic/curated_tool_schemas.ts";
 import { externalSchemaFor } from "../mcp/external/tool_schemas.ts";
+import { getSetting } from "../db.ts";
 
 // Constitution boby — chargée une fois au démarrage, préfixée à chaque
 // prompt envoyé à n'importe quel connecteur. Bibi peut éditer le fichier
@@ -162,8 +163,12 @@ export function buildAgencySection(hints?: string[]): string {
   // avec 11 tools genre gmail bouffent toute la quota, ou pire, sont absents
   // si triés en fin par risk=high). Pattern : top 3 tools par server, jusqu'à
   // un cap global de 60 tools — assure couverture + reste sous budget tokens.
+  // Recherche web éteinte : `web.search` échouerait à chaque appel, donc une discussion ne le propose pas
+  // (sinon l'IA le propose et l'utilisateur voit « Action échouée »).
+  const webOff = getSetting("answer.search_grounding.enabled") !== "true";
   const allReady = entries
     .filter(isToolSelectableForAgents)
+    .filter((e) => !(webOff && e.tool_id === "web.search"))
     .sort((a, b) => {
       const r = rankRisk(a.risk_level) - rankRisk(b.risk_level);
       if (r !== 0) return r;
