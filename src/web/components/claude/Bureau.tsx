@@ -11,15 +11,15 @@ import { api } from "../../lib/api.ts";
 import { onServerEvent, onServerReconnect } from "../../lib/ws.ts";
 import { coalesce, liveTopic } from "../../lib/live_refresh.ts";
 import { AIAvatar } from "../PixelAvatar.tsx";
-import { LOOKS, runs, type Grid, type LookKey } from "../../lib/pixel_avatars.ts";
+import { LOOKS, lookFor, runs, type Grid, type LookKey } from "../../lib/pixel_avatars.ts";
 import { PORTRAIT_H, SPRITE_H, SPRITE_W, portrait, sprite } from "../../lib/pixel_composer.ts";
 import { avatarFigure, avatarPortrait, loadAvatar, randomAvatar, saveAvatar, HAIRS, SKINS, STYLES, TOPS, YOU_COLOR, type UserAvatar } from "../../lib/user_avatar.ts";
 import { CHEF_SPOT, DESKS, GRID, NOEL_GRID, SEASON_LABEL, PRINT_MS, assignSpots, deskSpot, prints as prints_, pct, seasonOf, spriteBounds, spriteBox, SCENE_H, SCENE_W, type Place, type Spot } from "../../lib/office_scene.ts";
 import { isWalking, moveTo, poseAt, type Motion } from "../../lib/bureau_actor.ts";
 import { drawScene, pixelScale, sceneCache, sceneFps, type DrawAgent, type MakeLayer, type SceneCache, type SceneConfig } from "../../lib/office_draw.ts";
 import {
-  EMPTY_LIVE, activeProject, bindConvProject, deriveBureau, mergeConvProjects, liveMessages, missingRuns, parseAgentic, parseAgenticOne, parseConnectors, parseConvProjects, parseDay, parseEngine, parseProjects, parseQuotas, parseWorkflows,
-  recentConversations, reduceLive, unknownConversation, type AgentView, type BureauView, type ProjectLite, type Sources, type Task,
+  EMPTY_LIVE, activeProject, bindConvProject, botsAtWork, parseConvBots, deriveBureau, mergeConvProjects, liveMessages, missingRuns, parseAgentic, parseAgenticOne, parseConnectors, parseConvProjects, parseDay, parseEngine, parseProjects, parseQuotas, parseWorkflows,
+  recentConversations, reduceLive, unknownConversation, type AgentView, type BureauView, type ConvBots, type ProjectLite, type Sources, type Task,
 } from "../../lib/bureau_state.ts";
 import { EMPTY_BUREAU_LIVE, actionIcon, actionText, currentAction, latestAction, movesAction, nextChange, nextStale, parseBureauActions, projectMessages, reduceBureauLive, runIn, shownAction, taskRuns, waitingRuns, VERBS, type BureauLive, type LiveAction } from "../../lib/bureau_live.ts";
 import { HIDDEN_BUBBLE, bubbleBusy, bubbleFloor, bubbleText, bubbleTo, clampRect, guardText, placeBubbles, sceneContent, sceneWait, stepBubble, WAIT_VERBS, type BubbleAsk, type BubbleContent, type Rect } from "../../lib/bureau_bubbles.ts";
@@ -103,6 +103,7 @@ function useBureauData(connectorList: ConnectorInfo[], chosen: string | null): {
   const [polledAt, setPolledAt] = useState(0);
   const [snap, setSnap] = useState<Omit<Sources, "live" | "now" | "connectors" | "project">>({ agentic: null, engine: null, workflows: null, day: null, quotas: null, convProjects: null });
   const [projects, setProjects] = useState<ProjectLite[] | null>(null);
+  const [bots, setBots] = useState<ConvBots | null>(null);
   const convs = useRef(snap.convProjects ?? null);
   // Rattachements reçus en direct (`conversation.project_bound`).
   const bound = useRef<Record<string, string>>({});
@@ -200,6 +201,7 @@ function useBureauData(connectorList: ConnectorInfo[], chosen: string | null): {
     const load = async (): Promise<void> => {
       const seq = ++started;
       const asked = Date.now();
+      void Promise.all([api.listConversations("active").catch(() => null), api.listAssistants().catch(() => null)]).then(([c, a]) => { const b = parseConvBots(c, a); if (alive && b) setBots(b); });
       const [agentic, engine, workflows, day, convProjects, projectList] = await Promise.all([
         // Seuls les runs actifs comptent : filtrés côté serveur, aucun n'est caché par l'historique.
         Promise.all([settle(api.bureau.agenticRuns("running"), parseAgentic), settle(api.bureau.agenticRuns("needs_confirm"), parseAgentic)])
@@ -287,8 +289,10 @@ function useBureauData(connectorList: ConnectorInfo[], chosen: string | null): {
   }));
   const actions = useMemo(() => shown(currentAction), [view, acts, now, polledAt, snap.engine, runsOf]);
   const doingNow = useMemo(() => shown(latestAction), [view, acts, now, polledAt, snap.engine, runsOf]);
-  const shownInterns = useMemo(() => (project === null ? interns
-    : Object.fromEntries(Object.entries(interns).filter(([key, i]) => inView(i.agent, key.split("\n")[0], i.parent)))), [interns, runsOf, project]);
+  // Assistants (bots) qui répondent : au bureau des stagiaires, avec les sous-agents, sous leur nom.
+  const withBots = useMemo((): Interns => ({ ...interns, ...Object.fromEntries(botsAtWork(live, bots).map((b) => [b.key, { key: b.key, agent: lookFor(b.agent) ?? b.agent, at: b.at, name: b.name }])) }), [interns, live, bots]);
+  const shownInterns = useMemo(() => (project === null ? withBots
+    : Object.fromEntries(Object.entries(withBots).filter(([key, i]) => i.name !== undefined || inView(i.agent, key.split("\n")[0], i.parent)))), [withBots, runsOf, project]);
   const signals = useMemo(() => new Map(view.agents.map((a) => [a.key, agentSignals(a, doingNow.get(a.key), sig, snap, now, project)])), [view, doingNow, sig, snap, now, project]);
   // Arrêt par le garde-fou montré : retenu au-delà de la fin du run (la relecture ne le montre plus).
   useEffect(() => {
@@ -454,7 +458,8 @@ function OfficeScene(props: SceneProps): React.ReactElement {
   seats.current = seated.seats;
   const interns = [...seated.seats].map(([key, d]) => {
     const agent = (props.interns[key] as { agent: string }).agent;
-    return { key, agent, x: DESKS[d][0] + 21 + (d % 2 ? 6 : -4), y: DESKS[d][1] + 24, color: LOOKS[looks.get(agent) as LookKey].color };
+    const look = LOOKS[looks.get(agent) as LookKey];
+    return { key, agent, x: DESKS[d][0] + 21 + (d % 2 ? 6 : -4), y: DESKS[d][1] + 24, color: look.color, hair: look.hair, hairS: look.hairS, skin: look.skin };
   });
   const internsAt = useRef(interns);
   const more = useRef<HTMLSpanElement>(null);
@@ -792,7 +797,7 @@ function OfficeScene(props: SceneProps): React.ReactElement {
         ))}
         {interns.map((i) => (
           <span key={`intern:${i.key}`} data-intern={i.agent}>
-            <SceneBubble content={INTERN_BUBBLE} live wait={false} instant={props.frozen} bubRef={ref(`intern:${i.key}`, "bub")} onLayout={layoutBubbles} />
+            <SceneBubble content={props.interns[i.key]?.name ? { text: props.interns[i.key].name as string, icon: INTERN_BUBBLE.icon } : INTERN_BUBBLE} live wait={false} instant={props.frozen} bubRef={ref(`intern:${i.key}`, "bub")} onLayout={layoutBubbles} />
           </span>
         ))}
         {seated.more > 0 && <span ref={more} className="v2-obub v2-obub--more" style={pct(320, 348)}>+{seated.more} sous-tâche{seated.more > 1 ? "s" : ""}</span>}

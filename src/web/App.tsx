@@ -1894,6 +1894,13 @@ export function App(): React.ReactElement {
       : activeNav === "day" && (dayEnabled || uiV2) ? <Suspense fallback={<LazyFallback />}><MyDay onOpen={openDayTarget} inbox={uiV2} /></Suspense>
       : activeNav === "home" && uiV2 ? (
           <Suspense fallback={<LazyFallback />}>
+            {/* v3 : le bureau vivant ouvre l'accueil (qui travaille, sur quoi, à l'instant), le tableau de bord suit. */}
+            {uiV3 && (
+              <section className="v3-home-bureau" aria-label="Votre bureau, en direct">
+                <h2 className="v3-home-bureau__title">Votre bureau, en direct</h2>
+                <Bureau connectors={connectors} onOpen={openDayTarget} onInbox={() => setActiveNav("inbox")} />
+              </section>
+            )}
             <HomeDashboard event={homeEvent} onAsk={askFromHome} askSettings={{ models: modelsForEstimate(selectedModels, connectors, selected), mode, participantIds: selected, maxRounds, projectName: currentProject?.name ?? null }} onNav={setActiveNav} onOpenTask={openTask} onOpenDay={openDayTarget} />
           </Suspense>
         )
