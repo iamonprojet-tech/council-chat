@@ -11,7 +11,7 @@ export function ModelChoices({ connectors, selected, full }: { connectors: Conne
   const all = full === true || expert;
   return (
     <div className="v2-models" role="group" aria-label="Modèle de chaque IA">
-      <p className="v2-adv__label">Modèle de chaque IA</p>
+      <p className="v2-adv__label">Modèle de chaque IA <span className="v2-muted">★ recommandé</span></p>
       {rows.map((c) => {
         const m = c.models!;
         const current = models[c.id] && m.options.some((o) => o.id === models[c.id]) ? models[c.id] : m.default;
@@ -25,7 +25,7 @@ export function ModelChoices({ connectors, selected, full }: { connectors: Conne
               disabled={options.length < 2}
               onChange={(e) => setModel(c.id, e.target.value === m.default ? null : e.target.value)}
             >
-              {options.map((o) => <option key={o.id} value={o.id}>{o.label}{o.id === m.recommended ? " · recommandé" : ""}</option>)}
+              {options.map((o) => <option key={o.id} value={o.id}>{o.label}{o.id === m.recommended ? " ★" : ""}</option>)}
             </select>
           </label>
         );
