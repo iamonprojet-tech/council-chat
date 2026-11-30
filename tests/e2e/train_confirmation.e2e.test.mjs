@@ -13,7 +13,7 @@ test("Accueil : l’équipe disponible en mode Boby envoie sans confirmation de 
     await page.reload({ waitUntil: "networkidle" });
     await page.getByRole("navigation", { name: "Espaces" }).getByRole("button", { name: "Accueil", exact: true }).click();
     const composer = page.locator(".v3-home-ask");
-    assert.match(await composer.locator(".v2-route").getAttribute("aria-label"), /boby aiguille/i);
+    assert.match(await composer.locator(".v2-route").getAttribute("aria-label"), /boby choisit/i);
     assert.match(await composer.locator(".v2-route").getAttribute("aria-label"), /coût inconnu/);
     await composer.locator("textarea").fill("Comparer les devis");
     await composer.getByRole("button", { name: "Envoyer", exact: true }).click();

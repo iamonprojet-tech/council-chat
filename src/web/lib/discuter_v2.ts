@@ -175,7 +175,7 @@ export function recordedCast(
 
 /** Libellé du bouton d'aiguillage : le mode, et combien d'IA il fait parler. */
 export function routeLabel(mode: Mode, participants: number): string {
-  return `${mode === "boby" ? "boby aiguille" : MODE_LABEL[mode]}, ${participants} IA`;
+  return `${MODE_LABEL[mode]}, ${participants} IA`;
 }
 
 /**

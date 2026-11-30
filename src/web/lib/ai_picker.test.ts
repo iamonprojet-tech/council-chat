@@ -10,7 +10,7 @@ test("teamNames / recapLabel : mode · IA · coût, en clair", () => {
   assert.equal(teamNames(["Claude", "Gemini", "Kimi"]), "3 IA");
   assert.equal(recapLabel("debate", ["Claude", "Gemini", "Kimi"], "environ 0,08 $"), "Débat · 3 IA · environ 0,08 $");
   assert.equal(recapLabel("direct", ["Claude"], null), "Chacun répond · Claude");
-  assert.equal(recapLabel("boby", ["Claude"], null), "boby aiguille · Claude");
+  assert.equal(recapLabel("boby", ["Claude"], null), "boby choisit · Claude");
 });
 
 test("parseTeams / saveTeam : stockage relu prudemment, même nom remplacé, en tête", () => {
