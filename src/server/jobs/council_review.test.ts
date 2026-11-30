@@ -54,6 +54,20 @@ describe("availableReviewers", () => {
     const only = availableReviewers((p: string) => p.endsWith("claude") || p.endsWith("codex"));
     assert.deepEqual(only.sort(), ["claude", "codex"]);
   });
+  it("un reviewer installé mais déconnecté de son compte n'est pas retenu, et revient après une réponse réussie", async () => {
+    const r = await import("../connectors/registry.ts");
+    const kimi = r.getConnector("kimi")!;
+    assert.ok(availableReviewers(() => true).includes("kimi"), "santé inconnue : retenu");
+    r.markConnectorInferenceFailure(kimi, new Error("kimi CLI : not logged in."));
+    try {
+      const available = availableReviewers(() => true);
+      assert.ok(!available.includes("kimi"));
+      assert.ok(available.includes("claude") && available.includes("codex"));
+    } finally {
+      r.markConnectorInferenceSuccess(kimi);
+    }
+    assert.ok(availableReviewers(() => true).includes("kimi"));
+  });
   it("aucun bin → liste vide", () => {
     assert.deepEqual(availableReviewers(() => false), []);
   });

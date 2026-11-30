@@ -1162,7 +1162,7 @@ export function App(): React.ReactElement {
   const selectCoreCouncil = (): void => {
     const core = resolveCoreCouncilIds(connectors);
     if (core.length === 0) {
-      pushAlert("Claude, Codex et Kimi sont indisponibles pour le moment.");
+      pushAlert("Aucune IA de l'équipe n'est prête pour le moment.");
       return;
     }
     setSelected(core);
