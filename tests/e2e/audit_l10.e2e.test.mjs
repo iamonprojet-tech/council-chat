@@ -21,7 +21,7 @@ test('L10 : destinations françaises et gates de la palette', { timeout: 120000 
      await page.screenshot({ path: `${process.env.L10_CAPTURES}/${theme}-${width}.png` });
     }
     if (process.env.L10_BEFORE || process.env.L10_VISUAL) continue;
-    for (const label of ['Accueil','Ma journée','Décisions','Discussions','Projets','Le bureau','Tâches autonomes','Routines','Catalogue','Services connectés','Ce que boby a appris','Réglages']) {
+    for (const label of ['Accueil','Ma journée','À valider','Discussions','Projets','Le bureau','Tâches autonomes','Routines','Catalogue','Services connectés','Ce que boby a appris','Réglages']) {
      await palette.getByRole('textbox').fill(label);
      await palette.getByRole('button', { name: new RegExp(`^↗ ${label} `) }).click();
      await palette.waitFor({ state: 'hidden' });

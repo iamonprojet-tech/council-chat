@@ -23,7 +23,7 @@ export interface Space {
 
 export const SPACES: readonly Space[] = [
   { id: "accueil", label: "Accueil", entries: [{ nav: "home", label: "Tableau de bord" }, { nav: "day", label: "Ma journée" }] },
-  { id: "a-valider", label: "À valider", entries: [{ nav: "inbox", label: "Décisions" }] },
+  { id: "a-valider", label: "À valider", entries: [{ nav: "inbox", label: "À valider" }] },
   { id: "discuter", label: "Discuter", entries: [{ nav: "chats", label: "Discussions" }, { nav: "assistants", label: "Assistants" }] },
   {
     id: "travaux",

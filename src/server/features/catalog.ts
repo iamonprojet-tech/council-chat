@@ -70,7 +70,7 @@ const DEFS: readonly FeatureDef[] = [
     key: "brain.router.enabled",
     label: "Aiguillage par IA",
     description:
-      "Une IA lit ta demande et choisit les bons experts et outils, au lieu d'une simple détection par mots-clés.",
+      "Une IA lit votre demande et choisit les bons experts et outils, au lieu d'une simple détection par mots-clés.",
     group: "essentiel",
     restart_required: false,
     requires: null,
@@ -90,7 +90,7 @@ const DEFS: readonly FeatureDef[] = [
     key: "engine.plan_approval.enabled",
     label: "Valider le plan avant d'agir",
     description:
-      "En Mode Projet, boby te montre son plan et attend ton accord avant de toucher aux fichiers.",
+      "En Mode Projet, boby vous montre son plan et attend votre accord avant de toucher aux fichiers.",
     group: "essentiel",
     restart_required: false,
     requires: "engine.enabled",
@@ -100,7 +100,7 @@ const DEFS: readonly FeatureDef[] = [
     key: "engine.telegram.enabled",
     label: "Projets depuis Telegram",
     description:
-      "Une tâche envoyée à boby sur Telegram est confiée au Mode Projet, et tu reçois un compte rendu à la fin.",
+      "Une tâche envoyée à boby sur Telegram est confiée au Mode Projet, et vous recevez un compte rendu à la fin.",
     group: "essentiel",
     restart_required: false,
     requires: "engine.enabled",
@@ -120,7 +120,7 @@ const DEFS: readonly FeatureDef[] = [
     key: "workorder.policy.enabled",
     label: "Avis de la politique de sécurité",
     description:
-      "Quand tu approuves un ordre de travail, boby le compare à sa politique de sécurité et note l'avis dans le journal. Ne bloque rien : ta décision reste celle qui compte.",
+      "Quand vous approuvez un ordre de travail, boby le compare à sa politique de sécurité et note l'avis dans le journal. Ne bloque rien : votre décision reste celle qui compte.",
     group: "essentiel",
     restart_required: false,
     requires: null,
@@ -212,7 +212,7 @@ const DEFS: readonly FeatureDef[] = [
     key: "autonomy.daemon.enabled",
     label: "Surveillance autonome",
     description:
-      "En arrière-plan, boby inspecte régulièrement sa santé, ses journaux et ses PR, puis te propose des actions à valider.",
+      "En arrière-plan, boby inspecte régulièrement sa santé, ses journaux et ses PR, puis vous propose des actions à valider.",
     group: "avance",
     restart_required: true,
     requires: null,
@@ -242,7 +242,7 @@ const DEFS: readonly FeatureDef[] = [
     key: "cyber_mode.enabled",
     label: "Mode cyber",
     description:
-      "Les IA raisonnent en experts sécurité (attaque et défense) pour auditer tes propres systèmes. À n'allumer que pour ce travail.",
+      "Les IA raisonnent en experts sécurité (attaque et défense) pour auditer vos propres systèmes. À n'allumer que pour ce travail.",
     group: "avance",
     restart_required: false,
     requires: null,
