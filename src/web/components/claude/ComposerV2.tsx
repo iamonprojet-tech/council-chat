@@ -6,7 +6,7 @@ import { estimateTurnCost, MODEL_PRICE_DATE, MODEL_PRICE_SOURCE } from "../../li
 // page et le panneau des réglages qu'affichaient les cartes et les pastilles.
 
 import { useEffect, useId, useLayoutEffect, useRef, useState, type DragEvent, type ReactNode } from "react";
-import { ArrowUp, Check, ChevronDown, Mic, MicOff, Paperclip, Square, Users, X } from "lucide-react";
+import { ArrowUp, Check, ChevronDown, Hammer, Mic, MicOff, Paperclip, Square, Users, X } from "lucide-react";
 import type { ConnectorInfo, Mode } from "../../lib/types.ts";
 import { MODES, MODE_INFO } from "../../lib/modes.ts";
 import { isConnectorSelectable, selectableConnectorIds } from "../../lib/connector_selection.ts";
@@ -26,6 +26,8 @@ export type ComposerV2Variant = "start" | "reply";
 export interface ComposerV2Props {
   /** Conversation d'un assistant personnel : son nom et son IA, à la place du choix des IA. */
   assistantLabel?: string | null;
+  /** L'assistant peut construire : bouton « Construire », qui bascule entre discussion et mode Projet. */
+  assistantCanBuild?: boolean;
   variant: ComposerV2Variant;
   dragActive: boolean;
   onDrag: (e: DragEvent) => void;
@@ -196,7 +198,21 @@ export function ComposerV2(p: ComposerV2Props): React.ReactElement {
           )}
           {p.hint && <span className="v3-hint" aria-hidden="true">{p.hint}</span>}
           {p.assistantLabel ? (
-            <span className="v3-hint">{p.assistantLabel}</span>
+            <>
+              {p.assistantCanBuild && (
+                <button
+                  type="button"
+                  className="v2-quiet"
+                  aria-pressed={p.mode === "projet"}
+                  aria-label={p.mode === "projet" ? "Revenir à la discussion" : "Lui faire construire des fichiers"}
+                  onClick={() => p.onSwitchMode(p.mode === "projet" ? "direct" : "projet")}
+                >
+                  <Hammer aria-hidden="true" />
+                  <span>{p.mode === "projet" ? "Construction : activée" : "Construire"}</span>
+                </button>
+              )}
+              <span className="v3-hint">{p.assistantLabel}</span>
+            </>
           ) : p.onSetTeam ? (
             <AiPicker
               open={picking}

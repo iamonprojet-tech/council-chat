@@ -273,10 +273,13 @@ db.exec(`
     role         TEXT NOT NULL DEFAULT '',
     connector_id TEXT NOT NULL,
     notes        TEXT NOT NULL DEFAULT '',
+    can_build    INTEGER NOT NULL DEFAULT 0,
     created_at   TEXT NOT NULL,
     updated_at   TEXT NOT NULL
   );
 `);
+// Bases créées avant la permission « construire » : la colonne est ajoutée, éteinte.
+try { db.exec("ALTER TABLE assistants ADD COLUMN can_build INTEGER NOT NULL DEFAULT 0"); } catch { /* déjà là */ }
 try { db.exec("ALTER TABLE conversations ADD COLUMN assistant_id TEXT REFERENCES assistants(id) ON DELETE SET NULL"); } catch { /* déjà là */ }
 
 // --- PR2 : project workspace (slug + repo_path + patch_proposals) ---------

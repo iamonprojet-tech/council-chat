@@ -32,7 +32,7 @@ import {
   markConnectorInferenceSuccess,
   setCooldown,
 } from "./connectors/registry.ts";
-import { assistantBlock, assistantOfConversation } from "./assistants/store.ts";
+import { assistantBlock, assistantOfConversation, assistantTurn } from "./assistants/store.ts";
 import { explainConnectorError, pauseDetectedNote, pausedUntilNote } from "./connectors/user_messages.ts";
 import {
   CooldownError,
@@ -683,9 +683,9 @@ async function resolveParticipants(ids: string[], emit: Emit, signal?: AbortSign
 
 /** Point d'entrée : exécute un tour de conversation selon le mode choisi. */
 export async function runTurn(input: SendCommand, emit: Emit, signal?: AbortSignal): Promise<void> {
-  // Conversation d'un assistant personnel : son IA, en direct, quoi que demande le client.
+  // Conversation d'un assistant personnel : son IA et son mode, quoi que demande le client.
   const assistant = assistantOfConversation(input.conversationId);
-  if (assistant) input = { ...input, mode: "direct", participantIds: [assistant.connector_id], judgeId: undefined };
+  if (assistant) input = assistantTurn(input, assistant);
   // Spec 009 — les jetons `$nom` ne proviennent QUE du texte de Bibi : posés ici
   // pour tout le tour, lus par withSkillsPrefix (jamais depuis une sortie de modèle).
   return runWithSkillInvocations(input.text, () => runWithTurnModels(input.models, () => attachmentTurn.run({ files: false }, () => runTurnInner(input, emit, signal))));

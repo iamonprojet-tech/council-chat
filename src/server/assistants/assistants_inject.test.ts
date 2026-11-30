@@ -144,3 +144,25 @@ test("horaires : la routine d'un assistant écrit dans sa conversation, la repre
     mock.fetchReply = originalFetch;
   }
 });
+
+test("construire : seulement avec la permission, son IA en tête, les autres gardées pour la critique", async () => {
+  const { assistantTurn, assistantBuildBrief, getAssistant } = await import("./store.ts");
+  const created = (await call("POST", "/api/assistants", { name: "Bâti", role: "Tu fais des sites sobres.", connectorId: "codex" })).json().assistant;
+  assert.equal(created.can_build, 0, "permission éteinte à la création");
+  const ask = { mode: "projet", participantIds: ["claude", "codex", "gemini"], judgeId: "claude" };
+
+  // Sans permission : une demande de construction retombe en discussion.
+  assert.deepEqual(assistantTurn(ask, getAssistant(created.id)!), { mode: "direct", participantIds: ["codex"], judgeId: undefined });
+
+  assert.equal((await call("PATCH", `/api/assistants/${created.id}`, { canBuild: "oui" })).statusCode, 400);
+  assert.equal((await call("PATCH", `/api/assistants/${created.id}`, { canBuild: true })).json().assistant.can_build, 1);
+  const allowed = getAssistant(created.id)!;
+  assert.deepEqual(assistantTurn(ask, allowed), { mode: "projet", participantIds: ["codex", "claude", "gemini"], judgeId: undefined });
+  // Hors mode Projet, la permission ne change rien : aucun autre mode n'est ouvert.
+  assert.deepEqual(assistantTurn({ ...ask, mode: "agentique" }, allowed), { mode: "direct", participantIds: ["codex"], judgeId: undefined });
+
+  db.prepare("UPDATE assistants SET notes=? WHERE id=?").run("Couleur de la marque : vert sapin.", created.id);
+  const brief = assistantBuildBrief(getAssistant(created.id)!);
+  assert.match(brief, /« Bâti »/);
+  assert.ok(brief.includes("Tu fais des sites sobres.") && brief.includes("vert sapin"));
+});

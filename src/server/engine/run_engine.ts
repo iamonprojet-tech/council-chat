@@ -101,6 +101,7 @@ import { goalFingerprint } from "../audit_goal.ts";
 import { assertEngineAdmissionsOpen, beginEngineExecution, isEngineShuttingDown } from "./runtime.ts";
 import { missionCostLevel, runCostLedger, type GuardLevel } from "../guard/run_guard.ts";
 import { getGuardSettings } from "../guard/config.ts";
+import { assistantBuildBrief, assistantOfConversation } from "../assistants/store.ts";
 
 export interface RunEngineOptions {
   goal: string;
@@ -740,6 +741,10 @@ async function runEngineInternal(
     //    déjà approuvé et fourni via opts.approvedPlan). ──
     let planText = opts.approvedPlan ?? "";
     const conns = opts.participants ?? [];
+    // Mission lancée dans la conversation d'un assistant personnel : son IA mène le plan, son
+    // rôle et son carnet accompagnent le plan puis l'exécution. Relu ici : vrai aussi à la reprise.
+    const assistant = assistantOfConversation(opts.conversationId);
+    const brief = assistant ? assistantBuildBrief(assistant) : "";
     if (continuityGuardEnabled && !opts.resumeRunId && !opts.testMode
         && conns.length > 0 && !opts.signal?.aborted) {
       // Les connecteurs council (dont les CLI) ne sont pas couverts par une
@@ -755,7 +760,7 @@ async function runEngineInternal(
       opts.emit({ type: "engine.phase", runId: run.id, phase: "plan", status: "started" });
       push("🧠 Le council planifie…");
       try {
-        const planned = await runEnginePlan({ goal: opts.goal, participants: conns, signal: opts.signal, onProgress: (l) => push(l), onCast: safeAgents });
+        const planned = await runEnginePlan({ goal: brief ? `${brief}\n\n[Demande]\n${opts.goal}` : opts.goal, participants: conns, chefId: assistant?.connector_id, signal: opts.signal, onProgress: (l) => push(l), onCast: safeAgents });
         // Bureau v3 : IA dont le plan est transmis à l'exécutant (aucune si le plan est écarté).
         let planners: string[] = [];
         // ASI01 sur le plan produit (un plan peut contenir des directives cachées).
@@ -1079,7 +1084,7 @@ async function runEngineInternal(
       if (parts.length > 0) ctxBlock = `\n\n[Contexte boby — préférences & mémoire]\n${parts.join("\n\n")}`;
     }
     const planBlock = planText ? `\n\n[Plan validé par le council — suis-le]\n${planText}` : "";
-    const wsGoal = `${buildWorkspaceSystemPrefix(ws)}${ctxBlock}${planBlock}\n\n[Objectif]\n${opts.goal}`;
+    const wsGoal = `${buildWorkspaceSystemPrefix(ws)}${ctxBlock}${planBlock}${brief ? `\n\n${brief}` : ""}\n\n[Objectif]\n${opts.goal}`;
     const result = await runAgenticLoop({
       goal: wsGoal,
       user_id: "bibi",
