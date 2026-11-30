@@ -200,6 +200,25 @@ export function parseConvProjects(res: unknown): ConvProjects | null {
   return rows ? Object.fromEntries(rows.filter((c) => isStr(c.id)).map((c) => [c.id, isStr(c.project_id) ? c.project_id : null])) : null;
 }
 
+/** Assistant d'une discussion (conversation → nom), d'après la liste des discussions et celle des assistants. */
+export type ConvBots = Record<string, string>;
+export function parseConvBots(convRes: unknown, assistantsRes: unknown): ConvBots | null {
+  const rows = list(convRes, "conversations");
+  const bots = list(assistantsRes, "assistants");
+  if (!rows || !bots) return null;
+  const names = new Map(bots.filter((b) => isStr(b.id) && isStr(b.name)).map((b) => [b.id as string, b.name as string]));
+  return Object.fromEntries(rows.flatMap((c) => (isStr(c.id) && isStr(c.assistant_id) && names.has(c.assistant_id) ? [[c.id, names.get(c.assistant_id) as string]] : [])));
+}
+
+/** Assistants en train de répondre : une discussion d'assistant où une IA parle en ce moment. `agent` = l'IA qui le fait tourner. */
+export function botsAtWork(live: LiveState, bots: ConvBots | null): Array<{ key: string; agent: string; name: string; at: number }> {
+  if (!bots) return [];
+  return Object.entries(live.convs).flatMap(([conv, c]) => {
+    const author = Object.entries(c.authors).find(([, a]) => a.active)?.[0];
+    return author && bots[conv] ? [{ key: `bot\n${conv}`, agent: author, name: bots[conv], at: c.at }] : [];
+  });
+}
+
 /** Table relue fusionnée : rattachements déjà connus, puis la relecture, puis ceux reçus en direct (jamais écrasés par une relecture plus ancienne). */
 export function mergeConvProjects(prev: ConvProjects | null, fresh: ConvProjects | null, bound: ConvProjects): ConvProjects | null {
   return fresh ? { ...prev, ...fresh, ...bound } : prev;

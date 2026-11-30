@@ -9,7 +9,7 @@ import type { ServerEvent } from "./types.ts";
 const TASK_TOOLS = new Set(["Task", "Agent"]);
 
 /** `key` : run et identifiant de l'outil ; `agent` : clé de l'IA (personnage, sinon connecteur) ; `at` : ouverture (ms) ; `parent` : run agentique piloté. */
-export interface Intern { key: string; agent: string; at: number; parent?: string }
+export interface Intern { key: string; agent: string; at: number; parent?: string; /** Assistant (bot) qui répond : son nom s'affiche à la place de « travaille ». */ name?: string }
 export type Interns = Readonly<Record<string, Intern>>;
 
 const keyOf = (runId: string, toolUseId: string): string => `${runId}\n${toolUseId}`;
@@ -44,7 +44,7 @@ export function internEnds(e: ServerEvent): string | null {
 /** Nombre de sous-tâches ouvertes par IA. */
 export function subtasks(s: Interns): Map<string, number> {
   const n = new Map<string, number>();
-  for (const i of Object.values(s)) n.set(i.agent, (n.get(i.agent) ?? 0) + 1);
+  for (const i of Object.values(s)) if (!i.name) n.set(i.agent, (n.get(i.agent) ?? 0) + 1);
   return n;
 }
 
