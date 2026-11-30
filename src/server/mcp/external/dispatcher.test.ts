@@ -99,3 +99,16 @@ test("le mock de dispatch externe est impossible hors NODE_ENV=test", () => {
     else process.env.NODE_ENV = previous;
   }
 });
+
+test("un résultat MCP marqué isError est un échec, avec le texte de l'outil", async () => {
+  const { externalToolOutcome } = await import("./dispatcher.ts");
+  assert.deepEqual(externalToolOutcome({ content: [{ type: "text", text: "ok" }] }), { ok: true, data: { content: [{ type: "text", text: "ok" }] } });
+  assert.deepEqual(externalToolOutcome({ isError: false, content: [] }), { ok: true, data: { isError: false, content: [] } });
+  const failed = externalToolOutcome({ isError: true, content: [{ type: "text", text: "dépôt introuvable" }, { type: "image" }] });
+  assert.equal(failed.ok, false);
+  assert.match((failed as { error: string }).error, /signalé une erreur : dépôt introuvable/);
+  assert.match((externalToolOutcome({ isError: true }) as { error: string }).error, /sans détail/);
+  // Le détail d'un serveur distant est borné.
+  assert.ok((externalToolOutcome({ isError: true, content: [{ text: "x".repeat(5000) }] }) as { error: string }).error.length < 400);
+  assert.deepEqual(externalToolOutcome("texte brut"), { ok: true, data: "texte brut" });
+});
