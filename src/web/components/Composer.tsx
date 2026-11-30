@@ -27,6 +27,7 @@ import { draftStoreKey, loadDraft, saveDraft } from "../lib/draft_store.ts";
 import { ComposerV2, type ComposerV2Variant } from "./claude/ComposerV2.tsx";
 import { uploadConversationFile } from "../lib/send_with_files.ts";
 import { reconcilePendingFiles, uploadRefusal, usePendingFiles } from "../lib/pending_files.ts";
+import { coreCouncilLabel } from "../lib/council_preset.ts";
 
 export interface ComposerSendBinding {
   conversationId: string;
@@ -731,14 +732,16 @@ export function Composer(props: Props): React.ReactElement {
       {overlays}
 
       <div className="participants">
-        <button
-          type="button"
-          className="chip chip--team"
-          onClick={props.onSelectCoreCouncil}
-          title="Sélectionner Claude, Codex et Kimi puis ouvrir le mode Discussion"
-        >
-          <Users size={13} aria-hidden="true" /> Équipe Claude · Codex · Kimi
-        </button>
+        {coreCouncilLabel(connectors) && (
+          <button
+            type="button"
+            className="chip chip--team"
+            onClick={props.onSelectCoreCouncil}
+            title="Sélectionner cette équipe puis ouvrir le mode Discussion"
+          >
+            <Users size={13} aria-hidden="true" /> {coreCouncilLabel(connectors)}
+          </button>
+        )}
         <button
           className={`chip chip--all ${allOn ? "chip--on" : ""}`}
           onClick={props.onSelectAll}

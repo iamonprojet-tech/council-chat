@@ -19,6 +19,7 @@ import { AppDialog } from "../AppDialog.tsx";
 import { AiPicker } from "./AiPicker.tsx";
 import { ModelChoices } from "./ModelChoices.tsx";
 import { recapLabel } from "../../lib/ai_picker.ts";
+import { coreCouncilLabel } from "../../lib/council_preset.ts";
 
 /** `start` : conversation vide ; `reply` : barre de réponse sous le fil. */
 export type ComposerV2Variant = "start" | "reply";
@@ -286,9 +287,11 @@ export function ComposerV2(p: ComposerV2Props): React.ReactElement {
               IA participantes <span className="v2-muted">{chosen} sélectionnée{chosen > 1 ? "s" : ""} sur {selectable.length} disponible{selectable.length > 1 ? "s" : ""}</span>
             </p>
             <div className="v2-adv__quick">
-              <button type="button" className="v2-btn" onClick={p.onSelectCoreCouncil} title="Sélectionner Claude, Codex et Kimi puis ouvrir le mode Discussion">
-                <Users aria-hidden="true" /> Équipe Claude · Codex · Kimi
-              </button>
+              {coreCouncilLabel(p.connectors) && (
+                <button type="button" className="v2-btn" onClick={p.onSelectCoreCouncil} title="Sélectionner cette équipe puis ouvrir le mode Discussion">
+                  <Users aria-hidden="true" /> {coreCouncilLabel(p.connectors)}
+                </button>
+              )}
               <button type="button" className="v2-btn" aria-pressed={p.allOn} onClick={p.onSelectAll}>@Tous</button>
             </div>
             <div className="v2-adv__ais" role="group" aria-label="IA participantes">

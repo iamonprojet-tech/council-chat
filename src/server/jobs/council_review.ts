@@ -6,6 +6,7 @@
 import { cliBin, cliInstalled } from "../cli_bins.ts";
 import { existsSync } from "node:fs";
 import { getSetting } from "../db.ts";
+import { connectorKnownDisconnected } from "../connectors/registry.ts";
 import type { CouncilAgent } from "./council-runner.ts";
 
 /** Lignée (famille d'entraînement) de chaque reviewer. */
@@ -82,7 +83,7 @@ export function resolveReviewers(opts: {
 }
 
 /**
- * Reviewers réellement INSTALLÉS (CLI présent). Évite d'« injecter » une lignée
+ * Reviewers réellement INSTALLÉS (CLI présent) et non déconnectés de leur compte. Évite d'« injecter » une lignée
  * disjointe via un binaire absent qui ne ferait qu'ERROR (audit Codex MEDIUM).
  * `exists` injectable pour les tests.
  */
@@ -95,6 +96,8 @@ export function availableReviewers(exists: (p: string) => boolean = existsSync):
   };
   return ALL_AGENTS.filter((a) => {
     if (getSetting(`killswitch:${a}`) === "1") return false;
+    // Installé mais déconnecté de son compte (abonnement arrêté) : il ne rendrait qu'une erreur.
+    if (connectorKnownDisconnected(a)) return false;
     try {
       return cliInstalled(bins[a], exists);
     } catch {

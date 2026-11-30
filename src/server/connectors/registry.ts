@@ -552,6 +552,12 @@ function currentInferenceHealth(id: string): HealthStatus | undefined {
   return health;
 }
 
+/** Vrai seulement si une déconnexion du compte a été constatée ; une santé inconnue ne compte pas. */
+export function connectorKnownDisconnected(id: string): boolean {
+  const health = currentInferenceHealth(id);
+  return health !== undefined && estDeconnexionConstatee(health);
+}
+
 /**
  * Sonde unique, bornée et représentative du vrai chemin d'un participant.
  * Aucune sortie fournisseur brute n'est renvoyée à l'UI.
