@@ -1,10 +1,11 @@
 // Assistants personnels : un nom, un rôle, l'IA qui le fait tourner et un carnet que vous
 // tenez. « Lui parler » ouvre une conversation où le serveur impose son IA, son rôle et son carnet.
 import { useEffect, useState } from "react";
-import { MessageSquare, Trash2 } from "lucide-react";
-import { api, type Assistant } from "../lib/api.ts";
+import { Clock, MessageSquare, Play, Trash2 } from "lucide-react";
+import { api, type Assistant, type Routine } from "../lib/api.ts";
 import { confirm } from "../lib/confirm.ts";
 import { isConnectorSelectable } from "../lib/connector_selection.ts";
+import { ROUTINE_DAYS, describeRoutineSchedule, formatRoutineDate, routineCron } from "../lib/routineSchedule.ts";
 import type { ConnectorInfo } from "../lib/types.ts";
 import { Button } from "./ui/button.tsx";
 import { controlVariants } from "./ui/control.ts";
@@ -23,6 +24,9 @@ export function AssistantsPanel({ connectors, onTalk, onChanged }: Props): React
   // Même règle que le chat : seulement les IA activées et prêtes à répondre.
   const usable = connectors.filter((c) => c.enabled && isConnectorSelectable(c));
   const [list, setList] = useState<Assistant[] | null>(null);
+  // Horaires : les routines de type « assistant », et l'interrupteur général des routines.
+  const [routines, setRoutines] = useState<Routine[]>([]);
+  const [schedulesOn, setSchedulesOn] = useState(true);
   const [err, setErr] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [name, setName] = useState("");
@@ -32,7 +36,11 @@ export function AssistantsPanel({ connectors, onTalk, onChanged }: Props): React
   const aiName = (id: string): string => connectors.find((c) => c.id === id)?.displayName ?? id;
 
   const load = async (): Promise<void> => {
-    try { setList((await api.listAssistants()).assistants); setErr(null); }
+    try {
+      setList((await api.listAssistants()).assistants); setErr(null);
+      const r = await api.routines.list();
+      if (r.ok) { setRoutines(r.routines); setSchedulesOn(r.enabled); }
+    }
     catch (e) { setErr(e instanceof Error ? e.message : "Lecture impossible."); }
   };
   useEffect(() => { void load(); }, []);
@@ -74,8 +82,8 @@ export function AssistantsPanel({ connectors, onTalk, onChanged }: Props): React
       <header className="grid gap-1">
         <h2 className="text-lg font-medium text-ink-1">Assistants</h2>
         <p className="text-ui text-ink-2">
-          Un assistant a un nom, un rôle et un carnet que vous tenez. Pour l'instant il ne fait que discuter :
-          les fichiers, les horaires et les mails viendront ensuite.
+          Un assistant a un nom, un rôle, un carnet que vous tenez, et des horaires où il travaille seul.
+          Pour l'instant il discute et répond : les fichiers et les mails viendront ensuite.
         </p>
       </header>
 
@@ -101,6 +109,13 @@ export function AssistantsPanel({ connectors, onTalk, onChanged }: Props): React
         : list.length === 0 ? <p className="text-ui text-ink-3">Aucun assistant pour l'instant.</p>
         : list.map((a) => (
           <AssistantCard key={a.id} a={a} aiName={aiName(a.connector_id)} busy={busy}
+            routines={routines.filter((r) => r.action.kind === "assistant_prompt" && r.action.assistantId === a.id)}
+            schedulesOn={schedulesOn}
+            onEnableSchedules={() => act(() => api.routines.setEnabled(true))}
+            onAddSchedule={(cron, prompt) => act(() => api.routines.create({ name: prompt.slice(0, 60), cron, action: { kind: "assistant_prompt", assistantId: a.id, prompt } }))}
+            onRunSchedule={(id) => act(() => api.routines.run(id))}
+            onRemoveSchedule={(id) => act(() => api.routines.remove(id))}
+            onOpen={onTalk}
             onTalk={() => void talk(a)}
             onSave={(fields) => act(() => api.updateAssistant(a.id, fields))}
             onDelete={() => void remove(a)}
@@ -110,7 +125,27 @@ export function AssistantsPanel({ connectors, onTalk, onChanged }: Props): React
   );
 }
 
-function AssistantCard(p: { a: Assistant; aiName: string; busy: boolean; onTalk: () => void; onSave: (f: { role: string; notes: string }) => Promise<boolean>; onDelete: () => void }): React.ReactElement {
+interface CardProps {
+  a: Assistant;
+  aiName: string;
+  busy: boolean;
+  onTalk: () => void;
+  onSave: (f: { role: string; notes: string }) => Promise<boolean>;
+  onDelete: () => void;
+  routines: Routine[];
+  schedulesOn: boolean;
+  onEnableSchedules: () => Promise<boolean>;
+  onAddSchedule: (cron: string, prompt: string) => Promise<boolean>;
+  onRunSchedule: (id: string) => Promise<boolean>;
+  onRemoveSchedule: (id: string) => Promise<boolean>;
+  onOpen: (conversationId: string) => void;
+}
+
+function AssistantCard(p: CardProps): React.ReactElement {
+  const [day, setDay] = useState<string>("*");
+  const [time, setTime] = useState("08:00");
+  const [ask, setAsk] = useState("");
+  const cron = routineCron(day, time);
   const [role, setRole] = useState(p.a.role);
   const [notes, setNotes] = useState(p.a.notes);
   const dirty = role !== p.a.role || notes !== p.a.notes;
@@ -131,6 +166,37 @@ function AssistantCard(p: { a: Assistant; aiName: string; busy: boolean; onTalk:
         <Textarea value={notes} rows={4} maxLength={8000} placeholder="Exemple : mon client principal est Dupont, je facture en fin de mois." onChange={(e) => setNotes(e.target.value)} />
       </label>
       {dirty && <div><Button size="sm" disabled={p.busy} onClick={() => void p.onSave({ role, notes })}>Enregistrer</Button></div>}
+
+      <div className="grid gap-2 border-t border-line-strong pt-3!">
+        <strong className="flex items-center gap-1.5 text-ui text-ink-1"><Clock size={14} aria-hidden="true" /> Ses horaires</strong>
+        {!p.schedulesOn && (
+          <p className="flex flex-wrap items-center gap-2 text-meta text-ink-2">
+            Les horaires sont éteints : rien ne tourne tout seul pour l'instant.
+            <Button size="sm" disabled={p.busy} onClick={() => void p.onEnableSchedules()}>Activer les horaires</Button>
+          </p>
+        )}
+        {p.routines.map((r) => r.action.kind === "assistant_prompt" && (
+          <div key={r.id} className="grid gap-1 rounded-md bg-fill-hover p-2!">
+            <span className="text-ui text-ink-1">{describeRoutineSchedule(r.cron)} : {r.action.prompt}</span>
+            <span className="text-meta text-ink-3">Prochain passage : {r.enabled && p.schedulesOn ? formatRoutineDate(r.nextRunAt, r.tz) : "aucun"}</span>
+            <span className="flex flex-wrap gap-2">
+              <Button size="sm" disabled={p.busy || !p.schedulesOn} onClick={() => void p.onRunSchedule(r.id)}><Play aria-hidden="true" /> Lancer maintenant</Button>
+              {r.action.conversationId && <Button size="sm" variant="quiet" onClick={() => p.onOpen((r.action as { conversationId: string }).conversationId)}>Voir ses réponses</Button>}
+              <Button size="sm" variant="danger" disabled={p.busy} aria-label="Supprimer cet horaire" onClick={() => void p.onRemoveSchedule(r.id)}><Trash2 aria-hidden="true" /></Button>
+            </span>
+          </div>
+        ))}
+        <form className="grid gap-2" onSubmit={(e) => { e.preventDefault(); if (cron) void p.onAddSchedule(cron, ask.trim()).then((ok) => { if (ok) setAsk(""); }); }}>
+          <div className="flex flex-wrap gap-2">
+            <select aria-label="Jours" className={`${controlVariants()} h-9 w-auto!`} value={day} onChange={(e) => setDay(e.target.value)}>
+              {ROUTINE_DAYS.map(([value, label]) => <option key={value} value={value}>{label}</option>)}
+            </select>
+            <input aria-label="Heure" type="time" className={`${controlVariants()} h-9 w-auto!`} value={time} onChange={(e) => setTime(e.target.value)} />
+          </div>
+          <Textarea aria-label="Ce qu'il doit faire à cette heure" value={ask} rows={2} maxLength={4000} placeholder="Exemple : fais-moi le point sur les devis à relancer cette semaine." onChange={(e) => setAsk(e.target.value)} />
+          <div><Button type="submit" size="sm" disabled={p.busy || !cron || ask.trim() === ""}>Ajouter cet horaire</Button></div>
+        </form>
+      </div>
     </section>
   );
 }

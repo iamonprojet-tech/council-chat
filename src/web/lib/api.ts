@@ -134,7 +134,9 @@ function newIdemKey(): string {
 // Spec 002 — Routines planifiées.
 export type RoutineAction =
   | { kind: "council_prompt"; prompt: string; agents: Array<"claude" | "codex"> }
-  | { kind: "notify"; text: string };
+  | { kind: "notify"; text: string }
+  /** Demande posée à un assistant personnel ; `conversationId` est posé par le serveur au premier passage. */
+  | { kind: "assistant_prompt"; assistantId: string; prompt: string; conversationId?: string };
 export interface Routine {
   id: string;
   name: string;

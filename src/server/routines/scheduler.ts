@@ -32,6 +32,8 @@ export interface SchedulerDeps {
   now: () => Date;
   isHalted: () => boolean;
   runCouncil: (prompt: string, agents: CouncilAgent[]) => Promise<CouncilResult>;
+  /** Pose la demande à l'assistant dans sa conversation ; rend sa réponse et le forfait compté. */
+  runAssistant: (routine: Routine, action: Extract<RoutineAction, { kind: "assistant_prompt" }>) => Promise<{ text: string; usd: number }>;
   assertWithinBudget: (estimatedUsd: number) => void;
   recordAgentCall: (agent: CouncilAgent, estimatedUsd: number) => void;
   estimateCost: (agent: CouncilAgent) => number;
@@ -44,6 +46,8 @@ export const defaultDeps: SchedulerDeps = {
   now: () => new Date(),
   isHalted: isAutonomyHalted,
   runCouncil: (prompt, agents) => runChatCouncil(prompt, [], agents),
+  // Import différé : l'orchestrateur du chat n'est chargé que si une routine d'assistant tourne.
+  runAssistant: async (routine, action) => (await import("../assistants/scheduled.ts")).runAssistantRoutine(routine, action),
   assertWithinBudget,
   recordAgentCall: (agent, usd) => recordAgentCall(agent, "council", usd),
   estimateCost: (agent) => estimateCallCostUsd(agent, "council"),
@@ -125,8 +129,14 @@ export function computeNextRun(cron: string, tz: string, from: Date): string | n
   return nextRun(parseCron(cron), from, tz)?.toISOString() ?? null;
 }
 
-async function executeAction(action: RoutineAction, deps: SchedulerDeps, runId: string): Promise<string> {
+async function executeAction(routine: Routine, deps: SchedulerDeps, runId: string): Promise<string> {
+  const action = routine.action;
   if (action.kind === "notify") return action.text;
+  if (action.kind === "assistant_prompt") {
+    const { text, usd } = await deps.runAssistant(routine, action);
+    setRunCost(runId, usd, "estimated");
+    return text;
+  }
   // Budget vérifié AVANT le spawn sur la SOMME des estimations (un council à
   // deux agents coûte les deux ; finding Codex P2), puis comptabilisé pour les
   // agents qui ont répondu.
@@ -185,7 +195,7 @@ export async function runRoutine(routine: Routine, trigger: RunTrigger, deps: Sc
       finishRun(run.id, "skipped", null, ROUTINE_GUARD_SKIP_REASON);
       insertAuditEvent("routine.run.skipped", "system", { routine_id: routine.id, run_id: run.id, trigger, reason: "guard" });
     } else {
-      const output = await executeAction(routine.action, deps, run.id);
+      const output = await executeAction(routine, deps, run.id);
       await deliver(routine, output, deps);
       finishRun(run.id, "ok", output, null);
       insertAuditEvent("routine.run.ok", "system", { routine_id: routine.id, run_id: run.id, trigger, chars: output.length });

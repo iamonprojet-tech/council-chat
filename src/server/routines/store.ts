@@ -40,7 +40,9 @@ migrateAddColumn("ALTER TABLE routine_runs ADD COLUMN cost_kind TEXT", "cost_kin
 
 export type RoutineAction =
   | { kind: "council_prompt"; prompt: string; agents: CouncilAgent[] }
-  | { kind: "notify"; text: string };
+  | { kind: "notify"; text: string }
+  /** Demande posée à un assistant personnel, dans sa conversation (créée au premier passage). */
+  | { kind: "assistant_prompt"; assistantId: string; prompt: string; conversationId?: string };
 
 export interface Routine {
   id: string;

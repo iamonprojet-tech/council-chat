@@ -4,6 +4,7 @@ import type { FastifyInstance, FastifyReply } from "fastify";
 import { insertAuditEvent } from "../db.ts";
 import type { CouncilAgent } from "../telegram/council.ts";
 import { CronError, parseCron, nextRuns, isValidTimeZone } from "./cron.ts";
+import { getAssistant } from "../assistants/store.ts";
 import {
   createRoutine,
   updateRoutine,
@@ -61,7 +62,13 @@ function parseAction(v: unknown): RoutineAction {
     }
     return { kind: "council_prompt", prompt, agents };
   }
-  throw new ValidationError("action.kind : « council_prompt » ou « notify »");
+  if (a.kind === "assistant_prompt") {
+    const assistantId = str(a.assistantId, "action.assistantId", 64);
+    if (!getAssistant(assistantId)) throw new ValidationError("action.assistantId : assistant inconnu");
+    // La conversation est choisie par le serveur au premier passage, jamais par le client.
+    return { kind: "assistant_prompt", assistantId, prompt: str(a.prompt, "action.prompt", MAX_TEXT) };
+  }
+  throw new ValidationError("action.kind : « council_prompt », « notify » ou « assistant_prompt »");
 }
 
 function parseCronField(v: unknown): string {

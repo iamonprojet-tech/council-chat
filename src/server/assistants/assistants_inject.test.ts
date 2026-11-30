@@ -104,3 +104,43 @@ test("une conversation ordinaire n'est pas touchée", async () => {
     mock.fetchReply = originalFetch;
   }
 });
+
+test("horaires : la routine d'un assistant écrit dans sa conversation, la reprend ensuite, et part avec lui", async () => {
+  const { runAssistantRoutine } = await import("./scheduled.ts");
+  const { createRoutine, getRoutine } = await import("../routines/store.ts");
+  const mock = getConnector("mock")!;
+  const originalSend = mock.sendMessage;
+  const originalFetch = mock.fetchReply;
+  const captured: AskRequest[] = [];
+  mock.sendMessage = async (req: AskRequest): Promise<ReplyHandle> => { captured.push(req); return { connectorId: mock.id, internal: req }; };
+  mock.fetchReply = async function* (): AsyncGenerator<ReplyChunk> { yield { delta: "point du matin : rien à signaler" }; };
+  try {
+    // La route refuse un assistant inconnu et n'accepte pas de conversation choisie par le client.
+    const body = (action: unknown) => ({ name: "Point du matin", cron: "0 8 * * *", action });
+    assert.equal((await call("POST", "/api/routines", body({ kind: "assistant_prompt", assistantId: "inconnu", prompt: "?" }))).statusCode, 400);
+    const assistant = createAssistant({ name: "Zoé", role: "Tu fais le point.", connectorId: "mock" });
+    const created = (await call("POST", "/api/routines", body({ kind: "assistant_prompt", assistantId: assistant.id, prompt: "Fais le point.", conversationId: "forcée" }))).json().routine;
+    assert.deepEqual(created.action, { kind: "assistant_prompt", assistantId: assistant.id, prompt: "Fais le point." });
+
+    const first = await runAssistantRoutine(created, created.action);
+    assert.equal(first.text, "point du matin : rien à signaler");
+    const bound = getRoutine(created.id)!.action as { conversationId?: string };
+    const conv = getConversation(bound.conversationId!)!;
+    assert.equal(conv.assistant_id, assistant.id);
+    assert.ok((captured[0]!.system ?? "").includes("Tu fais le point."), "même chemin qu'un tour de chat : rôle dans la consigne");
+    assert.deepEqual(listMessages(conv.id).map((m) => m.role), ["user", "assistant"]);
+
+    // Deuxième passage : même conversation, qui s'allonge.
+    await runAssistantRoutine(getRoutine(created.id)!, getRoutine(created.id)!.action as never);
+    assert.equal((getRoutine(created.id)!.action as { conversationId?: string }).conversationId, conv.id);
+    assert.equal(listMessages(conv.id).length, 4);
+
+    // Supprimer l'assistant supprime ses horaires ; un horaire orphelin échoue clairement.
+    assert.equal((await call("DELETE", `/api/assistants/${assistant.id}`)).statusCode, 200);
+    assert.equal(getRoutine(created.id), null);
+    await assert.rejects(runAssistantRoutine(created, created.action), /assistant supprimé/);
+  } finally {
+    mock.sendMessage = originalSend;
+    mock.fetchReply = originalFetch;
+  }
+});

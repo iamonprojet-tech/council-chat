@@ -33,6 +33,7 @@ function makeDeps(behaviour: { fail: boolean }): { deps: SchedulerDeps; spy: Spy
       if (behaviour.fail) throw new Error("council KO");
       return { question: prompt, totalDurationMs: 1, answers: agents.map((agent) => ({ agent, text: `avis de ${agent}`, durationMs: 1 })) };
     },
+    runAssistant: async () => ({ text: "ok", usd: 0 }),
     assertWithinBudget: () => {},
     recordAgentCall: () => {},
     estimateCost: () => 0.03,
