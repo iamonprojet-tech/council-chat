@@ -252,9 +252,8 @@ export function PushNotificationsPanel(): React.ReactElement {
 
       {state.status === "denied" && (
         <div className="note note--warn">
-          Permission refusée par le navigateur. Va dans les réglages
-          (iOS : Réglages → Safari → boby ; macOS : Réglages → Notifications)
-          pour réactiver.
+          Les notifications de boby sont refusées sur cet appareil. Pour les réactiver, ouvrez
+          les réglages de notifications de votre système (sur Mac : Réglages Système → Notifications → boby).
         </div>
       )}
 
@@ -342,12 +341,14 @@ export function PushNotificationsPanel(): React.ReactElement {
 
       {triggersEnabled !== null && (
         <label className="field" style={{ marginTop: 16, display: "flex", gap: 8, alignItems: "center" }}>
+          {/* `.field input` étire tout champ sur la largeur : une case à cocher se retrouvait loin de son libellé. */}
           <input
             type="checkbox"
+            style={{ width: "auto", flex: "none" }}
             checked={triggersEnabled}
             onChange={(e) => void toggleTriggers(e.target.checked)}
           />
-          Notifier les approbations, confirmations et fins de run
+          Me prévenir des demandes d’accord et des fins de tâche
         </label>
       )}
     </div>

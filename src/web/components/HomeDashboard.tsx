@@ -477,7 +477,7 @@ function NightSection({ night, onOpen }: { night: DashboardData["night"]; onOpen
   return (
     <section className="v2h-sec" aria-labelledby="v2h-night-h">
       <div className="v2h-sec__head">
-        <h2 id="v2h-night-h">Fini cette nuit</h2>
+        <h2 id="v2h-night-h">Terminé depuis hier soir</h2>
         <span className="v2h-muted">depuis 20 h hier</span>
       </div>
       {!night && <p className="v2h-muted">Lecture de la journée impossible pour le moment.</p>}

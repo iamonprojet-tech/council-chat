@@ -63,7 +63,8 @@ export function Council(props: Props): React.ReactElement {
 
   return (
     <div className="space-y-6">
-      <div className="flex items-center justify-between">
+      {/* Colonne étroite : les boutons passent sous le titre au lieu de l'écraser. */}
+      <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
           <h2 className="text-xl font-semibold tracking-tight text-[var(--fg)]">
             Membres du Conseil ({members.length} IA)
@@ -77,7 +78,7 @@ export function Council(props: Props): React.ReactElement {
         <button
           onClick={handleTestAll}
           disabled={testingAll}
-          className="flex items-center gap-2 px-3 py-1.5 text-xs font-medium rounded-md border bg-[var(--bg-card)] hover:bg-[var(--bg-hover)] text-[var(--fg)] transition lift"
+          className="flex shrink-0 items-center gap-2 whitespace-nowrap px-3 py-1.5 text-xs font-medium rounded-md border bg-[var(--bg-card)] hover:bg-[var(--bg-hover)] text-[var(--fg)] transition lift"
           style={{ borderColor: "var(--border)" }}
         >
           {testingAll ? (

@@ -24,7 +24,7 @@ describe("lot2b isolé", () => {
       const body = await page.locator("body").innerText();
       assert.equal(body.includes("Catalogue de connecteurs"), true);
       assert.equal(body.includes("GitHub"), true);
-      assert.equal(body.includes("Chargement du marketplace"), false);
+      assert.equal(body.includes("Chargement du catalogue"), false);
       assert.equal(body.includes("PR77"), false);
     } finally {
       await ctx.close();
