@@ -312,8 +312,11 @@
 
 /* ── Interface v3 : coquille (liste des discussions) ─────────────────────── */
 /* Lignes de 30 px, colonne de marque de 24 px réservée même vide (SYSTEME v3 §4, §5.10). */
-.v3 .bclaude--v2 .bclaude__conv { height: 30px; padding-left: 0; }
-.v3-conv__mark { flex: none; width: 24px; display: grid; place-items: center; }
+/* Deux repères dans toute la colonne : icônes et marques centrées à 26 px, textes à 44 px. */
+.v3 .bclaude--v2 .bclaude__conv { height: 30px; padding-left: 4px; }
+.v3-conv__mark { flex: none; width: 24px; margin-right: 6px; display: grid; place-items: center; }
+/* Marge sans !important : la fenêtre Mac doit pouvoir la remplacer pour ses trois boutons. */
+.v3 .bclaude--v2 .v3-side__top { padding: 0 8px; }
 .v3 .bclaude--v2 .bclaude__side-foot { flex-wrap: wrap; }
 .v3 .bclaude--v2 .bclaude__side-foot > [data-slot="segmented-control"] { flex-basis: 100%; margin-bottom: 4px; }
 /* Onglets qui débordent au téléphone : fondu à droite. */

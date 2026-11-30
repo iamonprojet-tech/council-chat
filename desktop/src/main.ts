@@ -101,12 +101,12 @@ function hardenSession(): void {
 
 // Barre de titre intégrée : les feux macOS flottent sur la page ; on réserve leur place
 // et on rend déplaçables la barre d'outils et le haut de la barre latérale (jamais leurs
-// boutons). shortcut: suit les classes de l'interface (v2-side__top, bclaude__top,
+// boutons). shortcut: suit les classes de l'interface (v2-side__top, v3-side__top, bclaude__top,
 // login-cl) ; si elles changent, la fenêtre se déplace encore par ses bords mais plus par le haut.
 const TITLEBAR_CSS = `
-.v2-side__top, .bclaude__brand { padding-left: 76px !important; -webkit-app-region: drag; }
+.v2-side__top, .v3-side__top, .bclaude__brand { padding-left: 76px !important; -webkit-app-region: drag; }
 .bclaude__top, .login-cl { -webkit-app-region: drag; }
-:is(.bclaude__top, .login-cl, .v2-side__top) :is(button, a, input, select, textarea, label, [role="button"], [tabindex]) { -webkit-app-region: no-drag; }
+:is(.bclaude__top, .login-cl, .v2-side__top, .v3-side__top) :is(button, a, input, select, textarea, label, [role="button"], [tabindex]) { -webkit-app-region: no-drag; }
 `;
 
 function createMainWindow(): BrowserWindow {

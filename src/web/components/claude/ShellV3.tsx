@@ -6,7 +6,7 @@
 // s'affichent dans cette coquille sans changer.
 
 import { useEffect, useRef, type ComponentType } from "react";
-import { Briefcase, Ellipsis, House, Inbox, Library, MessageSquare, OctagonX, Search, SquarePen, type LucideProps } from "lucide-react";
+import { Briefcase, ChevronRight, Ellipsis, House, Inbox, Library, MessageSquare, OctagonX, Search, SquarePen, type LucideProps } from "lucide-react";
 import type { NavId } from "../NavDock.tsx";
 import { Button, IconButton } from "../ui/button.tsx";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuShortcut, DropdownMenuTrigger } from "../ui/dropdown-menu.tsx";
@@ -58,7 +58,8 @@ export function V3SideNav(props: SideNavProps): React.ReactElement {
   const badge = inboxBadge(props.inboxTotal);
   return (
     <>
-      <div className="flex h-12 flex-none items-center gap-2 px-1!">
+      {/* v3-side__top : repère de la fenêtre Mac, qui y réserve la place de ses trois boutons (desktop/src/main.ts). */}
+      <div className="v3-side__top flex h-12 flex-none items-center gap-1.5">
         <img src="/favicon.svg" alt="" width={20} height={20} className="rounded-sm" />
         <b className="font-serif text-[18px] leading-none font-medium">boby</b>
       </div>
@@ -98,8 +99,10 @@ export function V3SideNav(props: SideNavProps): React.ReactElement {
           );
         })}
       </nav>
-      <details className="mt-3 font-ui text-meta text-ink-3">
-        <summary className="cursor-pointer">Raccourcis web</summary>
+      <details className="group mt-3 font-ui text-meta text-ink-3 [&>p]:px-2!">
+        <summary className="flex h-6 cursor-pointer list-none items-center gap-2.5 px-2! [&::-webkit-details-marker]:hidden">
+          <ChevronRight aria-hidden="true" className="size-4 shrink-0 group-open:rotate-90" />Raccourcis web
+        </summary>
         <p>⌘ / Ctrl + ⇧ + Entrée : nouvelle demande</p>
         <p>⌘ / Ctrl + Alt + 1…5 : espaces</p>
         <p>⌘ / Ctrl + Alt + virgule : réglages</p>
@@ -151,8 +154,8 @@ export function V3ConvSearch({ value, onChange }: { value: string; onChange: (q:
     return () => window.removeEventListener("keydown", onKey);
   }, []);
   return (
-    <label className={cn("mt-4 flex h-8 flex-none items-center gap-2 border-b border-transparent px-2! text-ink-3 focus-within:border-accent", !value && "opacity-50 focus-within:opacity-100")}>
-      <Search aria-hidden="true" className="size-3.5 shrink-0" />
+    <label className={cn("mt-4 flex h-8 flex-none items-center gap-2.5 border-b border-transparent px-2! text-ink-3 focus-within:border-accent", !value && "opacity-50 focus-within:opacity-100")}>
+      <Search aria-hidden="true" className="size-4 shrink-0" />
       <input
         ref={input}
         type="search"
