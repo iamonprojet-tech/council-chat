@@ -49,6 +49,8 @@ const CURATED: Record<string, ToolParametersSchema> = {
     ["question"],
   ),
 
+  "web.search": obj({ query: str("Ce qu'il faut chercher sur le web, en langage naturel.") }, ["query"]),
+
   "tavily.search": obj(
     {
       query: str("Requête de recherche web en langage naturel."),

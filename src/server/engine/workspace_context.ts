@@ -67,6 +67,7 @@ const ENGINE_TOOL_IDS: readonly string[] = [
   "gmail.GMAIL_LIST_LABELS",
   "gmail.GMAIL_GET_PROFILE",
   "tavily.search",
+  "web.search",
   "gh.create_pr",
   "gh.issue",
   "npm.test",

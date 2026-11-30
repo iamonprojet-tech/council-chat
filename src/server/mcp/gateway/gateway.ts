@@ -30,6 +30,7 @@ import {
   getOrCreateFilesystemAdapter,
 } from "./state.ts";
 import { TavilyAdapter } from "./adapters/tavily.ts";
+import { WebSearchAdapter } from "./adapters/web_search.ts";
 import { FilesystemAdapter } from "./adapters/filesystem.ts";
 import { ComposioGithubAdapter } from "./adapters/composio_github.ts";
 import { PlaywrightAdapter } from "./adapters/playwright.ts";
@@ -246,6 +247,7 @@ export function auditShadowGatewayComparison(
 // - PR-ISO : filesystem est désormais résolu PAR CONV via getOrCreateFilesystemAdapter().
 //           Le singleton ADAPTERS.get("filesystem") reste pour back-compat (convId absent).
 ADAPTERS.set("tavily", new TavilyAdapter());
+ADAPTERS.set("web", new WebSearchAdapter());
 ADAPTERS.set("filesystem", new FilesystemAdapter());
 ADAPTERS.set("github", new ComposioGithubAdapter());
 ADAPTERS.set("playwright", new PlaywrightAdapter());
