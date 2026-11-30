@@ -37,7 +37,10 @@ export function AssistantsPanel({ connectors, onTalk, onChanged }: Props): React
 
   const load = async (): Promise<void> => {
     try {
-      setList((await api.listAssistants()).assistants); setErr(null);
+      // Une réponse d'erreur (limite de débit, session expirée) n'a pas de liste : sans ce contrôle, tout l'écran plantait.
+      const lus = await api.listAssistants();
+      if (!Array.isArray(lus.assistants)) throw new Error((lus as { error?: string }).error ?? "Lecture impossible.");
+      setList(lus.assistants); setErr(null);
       const r = await api.routines.list();
       if (r.ok) { setRoutines(r.routines); setSchedulesOn(r.enabled); }
     }

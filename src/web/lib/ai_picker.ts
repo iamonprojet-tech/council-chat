@@ -15,7 +15,7 @@ export function teamNames(names: string[]): string {
 
 /** Récapitulatif cliquable du composer : mode, IA, coût estimé (absent s'il n'y a rien à estimer). */
 export function recapLabel(mode: Mode, names: string[], cost: string | null): string {
-  return [mode === "boby" ? "boby aiguille" : MODE_LABEL[mode], teamNames(names), cost].filter(Boolean).join(" · ");
+  return [MODE_LABEL[mode], teamNames(names), cost].filter(Boolean).join(" · ");
 }
 
 export interface Team {

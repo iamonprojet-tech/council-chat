@@ -112,8 +112,8 @@ test("messageTime : heure locale, minutes sur deux chiffres", () => {
   assert.equal(messageTime(d.toISOString()), "à 8 h 05");
 });
 
-test("routeLabel : boby aiguille, sinon le mode ; le nombre d'IA", () => {
-  assert.equal(routeLabel("boby", 3), "boby aiguille, 3 IA");
+test("routeLabel : le nom du mode ; le nombre d'IA", () => {
+  assert.equal(routeLabel("boby", 3), "boby choisit, 3 IA");
   assert.equal(routeLabel("debate", 2), "Débat, 2 IA");
 });
 
