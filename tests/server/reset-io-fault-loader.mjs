@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import * as fs from "node:fs";
 import { basename, dirname, join } from "node:path";
 import { mock } from "node:test";
+import { mockModuleOptions } from "../../src/server/test_helpers/mock_module_exports.ts";
 
 const root = dirname(process.env.BOBY_RESET_GATE_ROOT);
 const scenario = process.env.BOBY_RESET_IO_FAULT;
@@ -20,8 +21,7 @@ function injected() {
   return Object.assign(new Error("fixture I/O failure"), { code: "EIO" });
 }
 
-mock.module("node:fs", {
-  namedExports: {
+mock.module("node:fs", mockModuleOptions({
     ...fs,
     readdirSync(path, options) {
       const names = fs.readdirSync(path, options);
@@ -101,5 +101,4 @@ mock.module("node:fs", {
           basename(path).startsWith(".pending-")) throw injected();
       return fs.unlinkSync(path);
     },
-  },
-});
+  }));

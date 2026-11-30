@@ -76,7 +76,8 @@ describe("approvals.ensureApproval", () => {
         ...receipt,
         subject: undefined as unknown as string,
       }),
-      /cannot be bound to SQLite parameter/,
+      // Message selon la version de node:sqlite : undefined refusé au bind (22) ou lié NULL puis NOT NULL (26).
+      /cannot be bound to SQLite parameter|NOT NULL constraint failed: approvals\.subject/,
     );
     assert.equal(getApproval("deploy-job-3-g1"), null);
   });

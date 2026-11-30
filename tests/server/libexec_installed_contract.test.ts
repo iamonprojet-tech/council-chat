@@ -5,6 +5,7 @@ import { createHash, randomUUID } from "node:crypto";
 import * as fs from "node:fs";
 import { mock, test } from "node:test";
 import { fileURLToPath, pathToFileURL } from "node:url";
+import { mockModuleOptions } from "../../src/server/test_helpers/mock_module_exports.ts";
 
 const SCENARIO = process.env.BOBY_LIBEXEC_CONTRACT;
 const INVOCATION = "a".repeat(32);
@@ -83,8 +84,7 @@ if (SCENARIO) {
   mock.method(process.stdout, "write", (chunk: unknown) => { stdout += String(chunk); return true; });
   mock.method(process.stderr, "write", (chunk: unknown) => { stderr += String(chunk); return true; });
   if (SCENARIO === "ready-timeout-internal" || appClient) mock.method(Date, "now", () => { now += 10_000; return now; });
-  mock.module("node:fs", {
-    namedExports: {
+  mock.module("node:fs", mockModuleOptions({
       ...fs,
       existsSync(path: string) {
         assert.ok([root, "/run/boby-docker/epoch.ready", "/run/boby-docker-ready/attestation.json"].includes(path));
@@ -164,8 +164,7 @@ if (SCENARIO) {
         assert.ok([`/sys/fs/cgroup${group}`, "/proc", "/proc/4242/task"].includes(path));
         return names.map((name) => ({ name, isFile: () => name.startsWith("cgroup."), isDirectory: () => name === "4242" }));
       },
-    },
-  });
+    }));
   mock.module("node:child_process", {
     namedExports: {
       spawnSync(command: string, args: string[], options: { env: Record<string, string>; timeout: number }) {

@@ -8,6 +8,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { mock, test } from "node:test";
 import { fileURLToPath } from "node:url";
+import { mockModuleOptions } from "../../src/server/test_helpers/mock_module_exports.ts";
 import { deflateSync } from "node:zlib";
 
 const SCENARIO_ENV = "BOBY_COVERAGE_FAULT_SCENARIO";
@@ -18,9 +19,7 @@ function scratch(prefix: string): string {
 }
 
 async function loadReleaseModule(fsOverrides: Record<string, unknown>) {
-  mock.module("node:fs", {
-    namedExports: { ...realFs, ...fsOverrides },
-  });
+  mock.module("node:fs", mockModuleOptions({ ...realFs, ...fsOverrides }));
   return import("../../scripts/build-web-release.mjs");
 }
 
@@ -35,9 +34,7 @@ async function loadSealedModule(
   fsOverrides: Record<string, unknown>,
   childProcessOverrides: Record<string, unknown> = {},
 ) {
-  mock.module("node:fs", {
-    namedExports: { ...realFs, ...fsOverrides },
-  });
+  mock.module("node:fs", mockModuleOptions({ ...realFs, ...fsOverrides }));
   mock.module("node:child_process", {
     namedExports: { ...realChildProcess, ...childProcessOverrides },
   });
@@ -48,9 +45,7 @@ async function loadWorktreeModule(
   childProcessOverrides: Record<string, unknown>,
   fsOverrides: Record<string, unknown> = {},
 ) {
-  mock.module("node:fs", {
-    namedExports: { ...realFs, ...fsOverrides },
-  });
+  mock.module("node:fs", mockModuleOptions({ ...realFs, ...fsOverrides }));
   mock.module("node:child_process", {
     namedExports: { ...realChildProcess, ...childProcessOverrides },
   });
@@ -58,9 +53,7 @@ async function loadWorktreeModule(
 }
 
 async function loadSecurityModule(fsOverrides: Record<string, unknown>) {
-  mock.module("node:fs", {
-    namedExports: { ...realFs, ...fsOverrides },
-  });
+  mock.module("node:fs", mockModuleOptions({ ...realFs, ...fsOverrides }));
   return import("../../scripts/security-index-gate.mjs");
 }
 
@@ -1547,9 +1540,26 @@ if (scenario) {
     await runChildScenario(scenario);
   });
 } else {
-  test("les postconditions web détectent quatre mutations externes réelles et déterministes", () => {
+  const runScenarios = (names: string[]) => {
     const file = fileURLToPath(import.meta.url);
-    for (const name of [
+    for (const name of names) {
+      const child = spawnSync(process.execPath, [
+        "--experimental-test-module-mocks",
+        file,
+      ], {
+        cwd: process.cwd(),
+        encoding: "utf8",
+        env: { ...process.env, [SCENARIO_ENV]: name },
+      });
+      assert.equal(
+        child.status,
+        0,
+        `${name} a échoué\nstdout:\n${child.stdout}\nstderr:\n${child.stderr}`,
+      );
+    }
+  };
+  test("les postconditions web détectent quatre mutations externes réelles et déterministes", () => {
+    runScenarios([
       "copy-destination-corruption",
       "copy-source-toctou",
       "extraneous-recreated",
@@ -1559,12 +1569,6 @@ if (scenario) {
       "deploy-commit-identity-swap",
       "deploy-attributes-race",
       "deploy-receipt-attributes-race",
-      "sealed-index-race",
-      "sealed-symlink-replaced",
-      "sealed-size-changed",
-      "sealed-mode-changed",
-      "sealed-content-changed",
-      "sealed-deletion-recreated",
       "sealed-exclude-path-corrupted",
       "sealed-check-attr-arity-corrupted",
       "sealed-check-attr-empty-corrupted",
@@ -1573,12 +1577,7 @@ if (scenario) {
       "sealed-head-tree-corrupted",
       "sealed-head-tree-oid-width",
       "sealed-object-format-corrupted",
-      "sealed-numstat-path-fallback",
       "sealed-index-mode-corrupted",
-      "sealed-quarantine-record-corrupted",
-      "sealed-quarantine-mode-corrupted",
-      "sealed-quarantine-oid-corrupted",
-      "sealed-quarantine-path-self",
       "sealed-managed-alias-window",
       "sealed-object-fanout-race",
       "sealed-object-subdir-race",
@@ -1591,7 +1590,6 @@ if (scenario) {
       "sealed-archive-large-race",
       "sealed-artifact-root-race",
       "sealed-artifact-mode-race",
-      "sealed-identity-race",
       "worktree-pointer-empty-race",
       "worktree-pointer-oversized-race",
       "worktree-pointer-malformed-race",
@@ -1607,20 +1605,25 @@ if (scenario) {
       "git-sandbox-worktree-recreated",
       "diff-index-source-race",
       "security-sensitive-residue",
-    ]) {
-      const child = spawnSync(process.execPath, [
-        "--experimental-test-module-mocks",
-        file,
-      ], {
-        cwd: process.cwd(),
-        encoding: "utf8",
-        env: { ...process.env, [SCENARIO_ENV]: name },
-      });
-      assert.equal(
-        child.status,
-        0,
-        `${name} a échoué\nstdout:\n${child.stdout}\nstderr:\n${child.stderr}`,
-      );
-    }
+    ]);
+  });
+  // Le workspace scellé plafonne la taille des fichiers Git via /usr/bin/prlimit (util-linux, absent de macOS).
+  test("les postconditions du workspace scellé détectent leurs mutations externes réelles", {
+    skip: realFs.existsSync("/usr/bin/prlimit") ? false : "prlimit (util-linux) absent : plafond de taille fichier Git",
+  }, () => {
+    runScenarios([
+      "sealed-index-race",
+      "sealed-symlink-replaced",
+      "sealed-size-changed",
+      "sealed-mode-changed",
+      "sealed-content-changed",
+      "sealed-deletion-recreated",
+      "sealed-numstat-path-fallback",
+      "sealed-quarantine-record-corrupted",
+      "sealed-quarantine-mode-corrupted",
+      "sealed-quarantine-oid-corrupted",
+      "sealed-quarantine-path-self",
+      "sealed-identity-race",
+    ]);
   });
 }

@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import * as fs from "node:fs";
 import { basename, join } from "node:path";
 import { mock } from "node:test";
+import { mockModuleOptions } from "../../src/server/test_helpers/mock_module_exports.ts";
 
 const root = process.env.BOBY_DOCKER_READY_ROOT;
 const scenario = process.env.BOBY_READY_OBSERVATION_FAULT;
@@ -22,7 +23,7 @@ function failure(code) {
   observed();
   return Object.assign(new Error("fixture observation failure"), { code });
 }
-mock.module("node:fs", { namedExports: {
+mock.module("node:fs", mockModuleOptions({
   ...fs,
   openSync(path, ...rest) {
     if (scenario === "fragment-open" && path === join(root, "fixture-docker.service")) throw failure("ENOENT");
@@ -52,4 +53,4 @@ mock.module("node:fs", { namedExports: {
     }
     return stat;
   },
-} });
+}));
