@@ -2310,6 +2310,7 @@ export async function buildApp(opts: BuildAppOptions = {}): Promise<BuiltApp> {
       `${conv.title} — suite`,
       conv.mode as "direct" | "group" | "debate" | "discussion",
       conv.project_id ?? null,
+      conv.assistant_id ?? null, // la suite reste avec le même assistant
     );
     const amorce = insertMessage({
       conversation_id: suite.id,
@@ -2360,6 +2361,7 @@ export async function buildApp(opts: BuildAppOptions = {}): Promise<BuiltApp> {
       variantTitle(conv.title),
       conv.mode as "direct" | "group" | "debate" | "discussion",
       conv.project_id ?? null,
+      conv.assistant_id ?? null, // la suite reste avec le même assistant
     );
     if (conv.context_path) {
       updateConversation(variante.id, { contextPath: conv.context_path });

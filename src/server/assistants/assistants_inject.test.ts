@@ -75,6 +75,11 @@ test("un tour : le serveur impose l'IA et le mode de l'assistant, et place rôle
     const reply = listMessages(conv.id).find((m) => m.role === "assistant")!;
     assert.equal(reply.author_id, "mock");
     assert.equal(reply.author_name, "Léa");
+
+    // « Repartir d'ici » : la variante reste avec le même assistant.
+    const fork = (await call("POST", `/api/conversations/${conv.id}/fork`, { messageId: reply.id })).json();
+    assert.equal(fork.ok, true, JSON.stringify(fork));
+    assert.equal(getConversation(fork.conversation.id)?.assistant_id, assistant.id);
   } finally {
     mock.sendMessage = originalSend;
     mock.fetchReply = originalFetch;
