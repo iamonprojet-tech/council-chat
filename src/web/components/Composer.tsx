@@ -1,3 +1,4 @@
+import { connectorStatus } from "../lib/connector_status.ts";
 import { modelsForEstimate, useModelStore } from "../store/modelStore.ts";
 import { useState, useRef, useEffect } from "react";
 import { FileUp } from "lucide-react";
@@ -92,12 +93,12 @@ interface Props {
 }
 
 const COMMANDS: Array<{ id: string; name: string; desc: string; icon: LucideIcon }> = [
-  { id: "wo", name: "/wo", desc: "Générer un Work Order (ex: /wo corriger le bug)", icon: Settings2 },
+  { id: "wo", name: "/wo", desc: "Générer un ordre de travail (ex. : /wo corriger le bug)", icon: Settings2 },
   { id: "search", name: "/search", desc: "Recherche web Perplexity (ex: /search prix BTC)", icon: Search },
-  { id: "clear", name: "/clear", desc: "Démarrer une conversation propre", icon: Eraser },
-  { id: "verify", name: "/verify", desc: "Activer/désactiver l'auto-vérification", icon: FlaskConical },
-  { id: "cost", name: "/cost", desc: "Estimer le coût cumulé de la conversation", icon: Coins },
-  { id: "test-push", name: "/test-push", desc: "Tester les notifications push système", icon: Bell },
+  { id: "clear", name: "/clear", desc: "Démarrer une nouvelle discussion", icon: Eraser },
+  { id: "verify", name: "/verify", desc: "Activer ou désactiver la vérification automatique", icon: FlaskConical },
+  { id: "cost", name: "/cost", desc: "Estimer le coût de la discussion", icon: Coins },
+  { id: "test-push", name: "/test-push", desc: "Tester les notifications", icon: Bell },
 ];
 
 export function Composer(props: Props): React.ReactElement {
@@ -219,7 +220,7 @@ export function Composer(props: Props): React.ReactElement {
     ...connectors.map((c) => ({
       id: c.id,
       name: `@${c.displayName}`,
-      desc: c.health?.detail || "connecteur IA",
+      desc: connectorStatus(c).label,
       icon: Bot,
       connectorId: c.id,
     })),

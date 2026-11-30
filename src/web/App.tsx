@@ -54,7 +54,7 @@ import { CommandPalette } from "./components/CommandPalette.tsx";
 import { Topbar } from "./components/Topbar.tsx";
 import { NavDock, type NavId } from "./components/NavDock.tsx";
 import type { DayTarget } from "./lib/my_day.ts";
-import { navWithoutV2 } from "./lib/shell_v2.ts";
+import { formatUsd, navWithoutV2 } from "./lib/shell_v2.ts";
 import { SystemOverview } from "./components/SystemOverview.tsx";
 import { ActivityFeed, type ActivityEvent } from "./components/ActivityFeed.tsx";
 import { UsageChart } from "./components/UsageChart.tsx";
@@ -68,7 +68,7 @@ import { sendWithFiles, uploadConversationFile } from "./lib/send_with_files.ts"
 import { modelsForEstimate, modelsForSend, useModelStore } from "./store/modelStore.ts";
 import { ClaudeShell } from "./components/claude/ClaudeShell.tsx";
 import { HALT_ALL } from "./components/claude/ShellV3.tsx";
-import { requestTitle } from "./lib/shell_v3.ts";
+import { requestTitle, simpleCost } from "./lib/shell_v3.ts";
 import { draftStoreKey, loadDraft, saveDraft } from "./lib/draft_store.ts";
 import { EMPTY_HISTORY, markSeen, trackTurns, type LiveHistory } from "./lib/live_history.ts";
 import { classifyWhoami, resolveClassroomAuthGate, resolveV3AuthGate } from "./lib/v3_auth_gate.ts";
@@ -1765,8 +1765,8 @@ export function App(): React.ReactElement {
       const r = await api.setAutoVerify(!before);
       setSettings((s) => (s ? { ...s, autoVerify: r.autoVerify } : s));
       pushAlert(
-        `Auto-vérification désormais ${r.autoVerify ? "ACTIVÉE" : "DÉSACTIVÉE"}. ` +
-          `Tape /verify à nouveau pour annuler.`,
+        `Vérification automatique ${r.autoVerify ? "activée" : "désactivée"}. ` +
+          `Tapez /verify de nouveau pour annuler.`,
       );
     } else if (cmd === "cost") {
       // Avant : `messages.length * 0.002`, un nombre inventé qui ne pouvait pas
@@ -1775,15 +1775,17 @@ export function App(): React.ReactElement {
       // Même source pour les deux, désormais.
       const total = totalSessionCost(messages);
       const tokens = totalTokenCount(messages);
+      // Même écriture que l'en-tête de la discussion (« moins de 0,01 $ », « 0,83 $ »), pas « $0.0039 ».
+      const coutFr = (usd: number): string => simpleCost(usd) ?? formatUsd(0);
       const parAuteur = Object.entries(costsByAuthor(messages))
         .filter(([, c]) => c > 0)
         .sort((a, b) => b[1] - a[1])
-        .map(([id, c]) => `${id} ${formatEstimatedUsd(c)}`)
+        .map(([id, c]) => `${connectors.find((x) => x.id === id)?.displayName ?? id} ${coutFr(c)}`)
         .join(" · ");
       pushAlert(
-        `Coût estimé de la conversation : ${formatEstimatedUsd(total)} · ` +
-          `~${Math.round(tokens).toLocaleString("fr-FR")} tokens · ${messages.length} messages.` +
-          (parAuteur ? `\nPar agent : ${parAuteur}` : ""),
+        `Coût estimé de la discussion : ${coutFr(total)} · ` +
+          `environ ${Math.round(tokens).toLocaleString("fr-FR")} jetons · ${messages.length} messages.` +
+          (parAuteur ? `\nPar IA : ${parAuteur}` : ""),
       );
     } else if (cmd === "test-push") {
       if ("Notification" in window) {

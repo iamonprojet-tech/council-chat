@@ -42,7 +42,7 @@ describe("interface v3 : sélecteur d'IA", () => {
       await page.keyboard.press("ControlOrMeta+Shift+Enter");
       const recap = page.locator(".bclaude__dock .v2-route");
       await recap.waitFor();
-      assert.match(await recap.textContent(), /^boby aiguille · Claude/);
+      assert.match(await recap.textContent(), /^boby choisit · Claude/);
       // Le coût se lit en entier (jamais coupé) à 1440 px.
       const cost = page.locator(".bclaude__dock .v3-recap__cost");
       assert.match(await cost.textContent(), /\$/);
@@ -69,7 +69,7 @@ describe("interface v3 : sélecteur d'IA", () => {
       await recap.click();
       await page.getByRole("dialog", { name: "Choisir les IA" }).getByRole("option", { name: /Mon équipe devis/ }).click();
       await page.getByRole("dialog", { name: "Choisir les IA" }).waitFor({ state: "detached" });
-      assert.match(await recap.textContent(), /^boby aiguille · Claude/);
+      assert.match(await recap.textContent(), /^boby choisit · Claude/);
 
       // Au téléphone, dans une discussion, la zone de réponse garde sa place.
       await page.setViewportSize({ width: 390, height: 844 });
