@@ -32,8 +32,11 @@ test("sonde périodique : une IA répond, l'autre est signalée non connectée",
     grok.healthCheck = async () => ({ ok: true, available: true, authenticated: null, detail: "CLI présent" });
     grok.sendMessage = async () => ({ connectorId: "grok_api", internal: {} });
     grok.fetchReply = async function* () { throw new Error("grok a échoué : Not signed in"); };
+    const { addLiveEmit } = await import(${JSON.stringify(join(REPO, "src/server/live.ts"))});
+    const live = [];
+    addLiveEmit((e) => live.push(e.type));
     await probeConnectorsOnce();
-    const out = {};
+    const out = { __live: live };
     for (const id of ["claude", "grok_api", "gemini", "opencode"]) out[id] = (await reg.connectorInfo(reg.getConnector(id), false)).health;
     console.log(JSON.stringify(out));
     process.exit(0);`;
@@ -46,6 +49,8 @@ test("sonde périodique : une IA répond, l'autre est signalée non connectée",
   });
   assert.equal(r.status, 0, r.stderr);
   const h = JSON.parse(r.stdout.trim().split("\n").pop() as string);
+  // L'écran est prévenu : sinon il gardait l'état du lancement.
+  assert.ok((h.__live as string[]).includes("connectors.changed"));
   assert.equal(h.claude.ok, true);
   assert.equal(h.claude.inference_tested, true);
   assert.equal(h.grok_api.failed, true);

@@ -969,6 +969,8 @@ export function App(): React.ReactElement {
         connectorHealthDirtyRef.current = false;
         void reloadConnectors();
       }
+    } else if (e.type === "connectors.changed") {
+      scheduleConnectorHealthRefresh();
     } else if (e.type === "discussion.stopped") {
       setBusy(false);
       setTurnRunning(false);
