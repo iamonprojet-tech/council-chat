@@ -272,7 +272,10 @@ export async function answerApprovedWorkflow(workflowId: string, emit: Emit): Pr
   try {
     // Même règle que pour une pièce jointe : jamais une IA qui garde ses outils (Gemini, Grok).
     // L'auteur de la proposition d'abord, sinon une autre IA du même tour ; à défaut, le résultat tel quel.
-    const c = [proposal.author_id, ...messages.slice(at + 1).map((m) => m.author_id), ...messages.slice(0, at).reverse().map((m) => m.author_id)]
+    const start = messages.slice(0, at).findLastIndex((m) => m.role === "user") + 1;
+    const next = messages.findIndex((m, i) => i > at && m.role === "user");
+    const turn = messages.slice(start, next === -1 ? undefined : next); // jamais une IA d'un tour passé : vous ne l'avez pas choisie pour celui-ci
+    const c = [proposal.author_id, ...turn.map((m) => m.author_id)]
       .map((id) => getConnector(id))
       .find((x) => x && isEnabled(x) && (readsAttachmentSafely(x) || x.supportsAtelier));
     const answer = c && await runConnector(
