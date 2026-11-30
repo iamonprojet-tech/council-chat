@@ -93,8 +93,10 @@ test("ConnectorsAdmin n'offre plus stdio ni un placeholder localhost", () => {
   assert.match(src, /readConnectorList/);
   assert.match(src, /mcpEndpointRejectedReason/);
   assert.match(src, /formatApiError/);
-  assert.match(src, /0 outil — PENDING \/ NOT_SUPPORTED/);
-  assert.match(src, /PENDING — /);
+  // Les états sont dits en clair : zéro outil n'est jamais présenté comme un succès.
+  assert.match(src, /Aucun outil trouvé : ce serveur n'est pas utilisable pour l'instant/);
+  assert.match(src, /Pas encore vérifié : /);
+  assert.doesNotMatch(src, /PENDING|NOT_SUPPORTED|refusés? en production/);
   assert.match(src, /legacyCredentialFields/);
   assert.match(src, /isLegacyFieldRequired/);
   assert.match(src, /const refreshed = await handleRefreshMcp/);
