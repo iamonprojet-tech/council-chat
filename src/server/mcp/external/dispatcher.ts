@@ -100,12 +100,25 @@ export async function dispatchToMcpExternal(
     const lastPoint = externalWriteRefusal(serverId, tool_id, "mcp_external.dispatch");
     if (lastPoint) return { ok: false, error: lastPoint };
     ctx.onEffectStarted?.();
-    const result = await client.call_tool(rawName, args);
-    return { ok: true, data: result };
+    return externalToolOutcome(await client.call_tool(rawName, args));
   } catch (err) {
     return { ok: false, error: `MCP external dispatch failed: ${(err as Error).message}` };
   } finally {
     ctx.signal?.removeEventListener("abort", onAbort);
     await client.close();
   }
+}
+
+/**
+ * Un outil MCP signale son échec DANS un résultat par ailleurs valide (`isError: true`), pas
+ * par une erreur de protocole. Sans ce contrôle, l'échec remontait comme un succès et l'IA
+ * poursuivait comme si l'action avait eu lieu.
+ */
+export function externalToolOutcome(result: unknown): { ok: true; data: unknown } | { ok: false; error: string } {
+  const r = result as { isError?: unknown; content?: unknown } | null;
+  if (r === null || typeof r !== "object" || r.isError !== true) return { ok: true, data: result };
+  const detail = Array.isArray(r.content)
+    ? r.content.map((c) => (c && typeof c === "object" && typeof (c as { text?: unknown }).text === "string" ? (c as { text: string }).text : "")).filter(Boolean).join("\n")
+    : "";
+  return { ok: false, error: `l'outil a signalé une erreur : ${(detail || "sans détail").slice(0, 300)}` };
 }
