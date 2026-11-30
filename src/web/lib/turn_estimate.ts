@@ -115,8 +115,8 @@ export function needsCostConfirmation(estimate: TurnEstimate): boolean {
 /** Cible à confirmer avant qu'un mode Projet ne dépense le moindre appel council. */
 export function describeEngineTarget(projectName: string | null | undefined): string {
   return projectName
-    ? `Cible d'exécution : projet existant « ${projectName} ». Vérifiez que c'est bien le bon projet.`
-    : "Cible d'exécution : nouveau projet créé automatiquement. Aucun projet existant ne sera réutilisé.";
+    ? `Le travail se fera dans le projet existant « ${projectName} ». Vérifiez que c'est bien le bon.`
+    : "Un nouveau projet sera créé pour ce travail. Aucun projet existant ne sera touché.";
 }
 
 /** Phrase affichée dans la confirmation. */
@@ -124,11 +124,17 @@ export function describeEstimate(estimate: TurnEstimate, mode: Mode): string {
   const cost = estimate.usd === null ? "un coût inconnu" : `un repère API estimé à environ ${estimate.usd.toLocaleString("fr-FR", { minimumFractionDigits: 2, maximumFractionDigits: 2 })} $`;
   const billing = estimate.subscription ? " Abonnement/quota ou API : coût facturé inconnu." : "";
   if (mode === "projet") {
+    // Dit en clair : pas de « appels de modèle », de « quota » ni de « moteur ».
+    const plan = estimate.calls > 1
+      ? `Les IA vont d'abord préparer un plan (${estimate.calls} réponses)`
+      : "Une IA va d'abord préparer un plan";
+    const price = estimate.usd === null
+      ? (estimate.subscription ? "Avec vos abonnements, le coût exact n'est pas connu d'avance." : "Le coût n'est pas connu d'avance.")
+      : `Repère de coût du plan : ${cost.replace("un repère API estimé à ", "")}${estimate.subscription ? ", ou une part de vos abonnements" : ""}.`;
     return (
-      `La planification du projet va déclencher ${estimate.calls} appel${estimate.calls > 1 ? "s" : ""} ` +
-      `de modèle, pour ${cost}.${billing} ` +
-      `L'exécution agentique et la revue ajouteront ensuite des appels variables, plafonnés par le moteur.\n\n` +
-      `Envoyer quand même ?`
+      `${plan}, puis l'une d'elles réalisera le travail et les autres le reliront. ` +
+      `C'est le mode qui consomme le plus. ${price}\n\n` +
+      `Rien n'est écrit dans un projet sans votre accord. Lancer la construction ?`
     );
   }
   return (

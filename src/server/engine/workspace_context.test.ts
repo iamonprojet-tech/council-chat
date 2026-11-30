@@ -103,6 +103,8 @@ test("une auto-création réussie publie le Projet après avoir créé son clone
   assert.match(ws.slug, /^engine-auto-projet-succes-/u);
   assert.equal(projectRepoPath(ws.projectId), ws.targetRepoPath);
   assert.notEqual(ws.repoPath, ws.targetRepoPath);
+  // Nom lisible : le début de la demande, sans préfixe technique.
+  assert.equal((db.prepare("SELECT name FROM projects WHERE id = ?").get(ws.projectId) as { name: string }).name, "auto projet succès");
 });
 
 test("ensureEngineWorkspace clone repo_path même si le slug pointe ailleurs", async () => {
