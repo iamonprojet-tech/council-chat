@@ -230,6 +230,14 @@ test("stagiaires : un dessin recopié par sous-tâche, de la couleur de son IA, 
   assert.equal(frame(main, c, lab({ interns }), 1310), "", "rien ne change : rien n'est redessiné");
 });
 
+test("mini-personnages : le vrai dessin de l'IA, réduit, qui tape au clavier ; immobile hors du temps", () => {
+  const interns = [{ x: 539, y: 71, color: "#B8862E", id: "claude", sprite: (po: Parameters<typeof sprite>[1], fr: Parameters<typeof sprite>[2]) => sprite("claude", po, fr) }];
+  const draw = (t: number | null): string => frame(new Fake(), cache(), lab({ interns }), t);
+  assert.ok(/^I539,71\|/m.test(draw(1300)), "dessiné à sa place");
+  assert.notEqual(draw(1300), draw(1300 + 260), "il tape : l'image change");
+  assert.equal(draw(null), draw(null), "figé : toujours la même image");
+});
+
 test("signaux au poste : écran par famille d'outil, halo qui respire, glyphes et confettis par-dessus la lumière ; figés hors du temps", () => {
   const draw = (over: Partial<SceneConfig>, t: number | null, c = cache(), main = new Fake()): string => frame(main, c, cfg(over), t);
   // Écran sans outil connu : allumé, immobile (aucune image nouvelle) ; frappe et lecture : animés.

@@ -1898,7 +1898,7 @@ export function App(): React.ReactElement {
             {uiV3 && (
               <section className="v3-home-bureau" aria-label="Votre bureau, en direct">
                 <h2 className="v3-home-bureau__title">Votre bureau, en direct</h2>
-                <Bureau connectors={connectors} onOpen={openDayTarget} onInbox={() => setActiveNav("inbox")} />
+                <Bureau embedded connectors={connectors} onOpen={openDayTarget} onInbox={() => setActiveNav("inbox")} />
               </section>
             )}
             <HomeDashboard event={homeEvent} onAsk={askFromHome} askSettings={{ models: modelsForEstimate(selectedModels, connectors, selected), mode, participantIds: selected, maxRounds, projectName: currentProject?.name ?? null }} onNav={setActiveNav} onOpenTask={openTask} onOpenDay={openDayTarget} />

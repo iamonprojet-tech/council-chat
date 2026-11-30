@@ -11,7 +11,7 @@ import { api } from "../../lib/api.ts";
 import { onServerEvent, onServerReconnect } from "../../lib/ws.ts";
 import { coalesce, liveTopic } from "../../lib/live_refresh.ts";
 import { AIAvatar } from "../PixelAvatar.tsx";
-import { LOOKS, lookFor, runs, type Grid, type LookKey } from "../../lib/pixel_avatars.ts";
+import { LOOKS, lookFor, runs, type Frame, type Grid, type LookKey, type Pose } from "../../lib/pixel_avatars.ts";
 import { PORTRAIT_H, SPRITE_H, SPRITE_W, portrait, sprite } from "../../lib/pixel_composer.ts";
 import { avatarFigure, avatarPortrait, loadAvatar, randomAvatar, saveAvatar, HAIRS, SKINS, STYLES, TOPS, YOU_COLOR, type UserAvatar } from "../../lib/user_avatar.ts";
 import { CHEF_SPOT, GRID, INTERN_SPOTS, NOEL_GRID, SEASON_LABEL, PRINT_MS, assignSpots, prints as prints_, pct, seasonOf, spriteBounds, spriteBox, SCENE_H, SCENE_W, type Place, type Spot } from "../../lib/office_scene.ts";
@@ -458,7 +458,8 @@ function OfficeScene(props: SceneProps): React.ReactElement {
   const interns = [...seated.seats].map(([key, d]) => {
     const agent = (props.interns[key] as { agent: string }).agent;
     const look = LOOKS[looks.get(agent) as LookKey];
-    return { key, agent, x: INTERN_SPOTS[d].x + 3, y: INTERN_SPOTS[d].y + 10, color: look.color, hair: look.hair, hairS: look.hairS, skin: look.skin };
+    const lk = looks.get(agent) as LookKey;
+    return { key, agent, x: INTERN_SPOTS[d].x + 1, y: INTERN_SPOTS[d].y + 1, color: look.color, id: lk, sprite: (po: Pose, fr: Frame) => sprite(lk, po, fr) };
   });
   const internsAt = useRef(interns);
   const more = useRef<HTMLSpanElement>(null);
@@ -638,7 +639,7 @@ function OfficeScene(props: SceneProps): React.ReactElement {
     });
     place("vous", chef.x, chef.y, spriteBox(CHEF_SPOT, chef).below);
     for (const k of anchors.current.keys()) if (k.startsWith("intern:")) anchors.current.delete(k);
-    for (const i of internsAt.current) anchors.current.set(`intern:${i.key}`, { x: i.x + 5, y: i.y - 1, floor: i.y - 1 });
+    for (const i of internsAt.current) anchors.current.set(`intern:${i.key}`, { x: i.x + 7, y: i.y - 1, floor: i.y - 1 });
     layoutBubbles();
     const envelopes = t === null ? [] : flying.current.map((e) => envelopeAt(e, t));
     flying.current = flying.current.filter((_, i) => envelopes[i] !== null);
@@ -1027,9 +1028,11 @@ export interface BureauProps {
   connectors: ConnectorInfo[];
   onOpen: (t: DayTarget) => void;
   onInbox: () => void;
+  /** Posé dans une autre page (accueil) : la scène seule, sans la barre de réglages du bureau. */
+  embedded?: boolean;
 }
 
-export default function Bureau({ connectors, onOpen, onInbox }: BureauProps): React.ReactElement {
+export default function Bureau({ connectors, onOpen, onInbox, embedded }: BureauProps): React.ReactElement {
   const root = useRef<HTMLDivElement>(null);
   const [chosenProject, setChosenProject] = useState(() => readPref(PROJECT_KEY) || null);
   const { view, reload, actions: doing, doingNow, interns, signals, spent, settled, links, prints, projects, project } = useBureauData(connectors, chosenProject);
@@ -1100,7 +1103,7 @@ export default function Bureau({ connectors, onOpen, onInbox }: BureauProps): Re
 
   return (
     <div ref={root} className={`v2-bureau v2-bureau--${mode}`}>
-      {slot && !narrow ? createPortal(actions, slot) : actions}
+      {embedded ? null : slot && !narrow ? createPortal(actions, slot) : actions}
       <div className="v2-bureau__wrap">
         {mode === "scene" && (
           <div className="v2-bureau__scene">

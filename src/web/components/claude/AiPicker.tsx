@@ -91,7 +91,7 @@ export function AiPicker(p: AiPickerProps): ReactElement {
     <Popover open={p.open} onOpenChange={p.onOpenChange}>
       {/* Déclencheur Radix : à la fermeture (Échap, choix), le focus revient au récapitulatif. */}
       <PopoverTrigger asChild>{p.children}</PopoverTrigger>
-      <PopoverContent side="top" align="start" className="w-[28rem] max-w-[calc(100vw-2rem)] p-1!" aria-label="Choisir les IA">
+      <PopoverContent side="top" align="start" className="w-[30rem] max-w-[calc(100vw-2rem)] p-1!" aria-label="Choisir les IA">
         <input
           autoFocus
           value={query}
@@ -105,7 +105,7 @@ export function AiPicker(p: AiPickerProps): ReactElement {
           aria-activedescendant={items.length > 0 ? `v3-aipick-${active}` : undefined}
           className="mb-1 h-9 w-full border-0 border-b border-line bg-transparent px-2! font-ui! text-ui! text-ink-1 outline-none placeholder:text-ink-3"
         />
-        <div ref={list} id="v3-aipick-list" role="listbox" aria-multiselectable="true" aria-label="IA de la prochaine réponse" className="max-h-80 overflow-y-auto">
+        <div ref={list} id="v3-aipick-list" role="listbox" aria-multiselectable="true" aria-label="IA de la prochaine réponse" className="max-h-[26rem] overflow-y-auto">
           {g.teams.length > 0 && <p className="px-2! pt-1.5! pb-1! text-meta font-medium text-ink-3">vos équipes</p>}
           {g.teams.map((team, i) => row({ kind: "team", team }, i, (
             <><Users aria-hidden="true" className="size-4 shrink-0 text-ink-3" /><span className="truncate">{team.name}</span>

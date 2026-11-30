@@ -8,7 +8,7 @@
 // accessoires sont mis en cache ; chaque image ne redessine que ce qui vit.
 
 import { runs, type Frame, type Grid, type Pose } from "./pixel_avatars.ts";
-import { isSeated } from "./pixel_composer.ts";
+import { isSeated, SPRITE_W, TYPE } from "./pixel_composer.ts";
 import { ATLAS_COLS, ATLAS_ROWS, P, paintAtlas } from "./office_atlas.ts";
 import { ATLAS_COLUMNS, FURNITURE, TILE, TILE_LAYERS, type TileDraw } from "./office_map.ts";
 import { DESKS, parisParts, spriteBounds, SCENE_H as H, SCENE_W as W, type Season } from "./office_scene.ts";
@@ -90,7 +90,7 @@ export interface SceneConfig {
   printing: number | null;
   agents: DrawAgent[];
   /** Stagiaires (sous-tâches ouvertes, PR 12) : coin haut-gauche et couleur de leur IA. */
-  interns?: Array<{ x: number; y: number; color: string; hair?: string; hairS?: string; skin?: string }>;
+  interns?: Array<{ x: number; y: number; color: string; hair?: string; hairS?: string; skin?: string; id?: string; sprite?: (pose: Pose, frame: Frame) => Grid }>;
   /** Enveloppes en vol (liens réels), par-dessus tout. */
   envelopes?: EnvelopeFrame[];
 }
@@ -155,7 +155,15 @@ export function drawScene(ctx: Ctx, cfg: SceneConfig, t: number | null, cache: S
     const on = t === null ? 0 : Math.floor(t / 600) % 2;
     ctx.drawImage(stamp(cache, `garland${on}`, W, 12, (r) => garland(r, on)), 0, 0);
   }
-  for (const s of cfg.interns ?? []) ctx.drawImage(stamp(cache, `intern${s.color}${s.hair ?? ""}`, INTERN_W, INTERN_H, (r) => intern(r, s.color, s.hair, s.hairS, s.skin)), s.x, s.y);
+  (cfg.interns ?? []).forEach((s, i) => {
+    if (!s.sprite) return;
+    // Mini-personnage : le vrai dessin de son IA, assis de dos, réduit ; il tape au clavier, décalé de ses voisins.
+    const f: Frame = t === null ? 3 : TYPE[Math.floor((t + i * 90) / 260) % TYPE.length];
+    const g = s.sprite("back", f);
+    ctx.imageSmoothingEnabled = false;
+    ctx.drawImage(stamp(cache, `mini|${s.id}|${f}`, SPRITE_W, 27, (r) => blit(r, g, 0, 2, 25)), s.x, s.y, MINI_W, MINI_H);
+  });
+  for (const s of (cfg.interns ?? []).filter((q) => !q.sprite)) ctx.drawImage(stamp(cache, `intern${s.color}${s.hair ?? ""}`, INTERN_W, INTERN_H, (r) => intern(r, s.color, s.hair, s.hairS, s.skin)), s.x, s.y);
   // ---------- personnages, du fond vers l'avant ----------
   for (const a of [...cfg.agents].sort((p, q) => p.y - q.y)) drawAgent(ctx, R, cache, a, t);
   light(ctx, cfg, cache);
@@ -321,6 +329,9 @@ function garland(R: R, on: number): void {
   for (let x = 12, i = 0; x < 516; x += 12, i++) R(x + 4, 8, 3, 3, bulbs[(i + on) % 4]);
 }
 
+/** Mini-personnage d'un stagiaire : le dessin 18 × 27 de son IA, réduit. */
+export const MINI_W = 14;
+export const MINI_H = 21;
 export const INTERN_W = 10;
 export const INTERN_H = 11;
 /**
