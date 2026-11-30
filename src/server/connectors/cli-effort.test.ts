@@ -168,4 +168,8 @@ test("Codex : la recherche web native se place avant « exec », jamais en ateli
   const withSearch = buildCodexCliArgs("/tmp", undefined, false, true);
   assert.deepEqual(withSearch.slice(0, 2), ["--search", "exec"]);
   assert.equal(buildCodexCliArgs("/tmp", undefined, true, true).includes("--search"), false, "atelier : contenu non fiable, pas de recherche");
+  // Images de l'atelier : remises avec la demande, avant une autre option (`-i` est variadique), jamais hors atelier.
+  const withImage = buildCodexCliArgs("/tmp", undefined, true, false, ["/tmp/pieces/a.png"]);
+  assert.deepEqual(withImage.slice(withImage.indexOf("-i"), withImage.indexOf("-i") + 3), ["-i", "/tmp/pieces/a.png", "--skip-git-repo-check"]);
+  assert.equal(buildCodexCliArgs("/tmp", undefined, false, false, ["/tmp/pieces/a.png"]).includes("-i"), false);
 });

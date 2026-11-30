@@ -197,12 +197,14 @@ export async function storeConversationFile(convId: string, messageId: string | 
 }
 
 /** Les chemins de stockage restent internes au serveur. */
+/** Nom du fichier dans `pieces/` de l'atelier. Le nom de stockage ASCII reste borné, même pour 120 caractères multioctets. */
+const pieceName = (r: Pick<FileRow, "id" | "original_name" | "storage_name">): string =>
+  Buffer.byteLength(`${r.id}-${r.original_name}`) <= 255 ? `${r.id}-${r.original_name}` : `${r.id}-${r.storage_name}`;
+
 export function atelierInputs(convId: string) {
   return (db.prepare("SELECT * FROM conversation_files WHERE conversation_id = ? AND message_id IS NOT NULL").all(convId) as unknown as FileRow[])
     .map((r) => {
-      // Le nom de stockage ASCII reste borné, même pour 120 caractères multioctets.
-      const name = Buffer.byteLength(`${r.id}-${r.original_name}`) <= 255
-        ? `${r.id}-${r.original_name}` : `${r.id}-${r.storage_name}`;
+      const name = pieceName(r);
       return { name, originalName: r.original_name, path: join(conversationDir(convId), r.storage_name), size: r.size };
     });
 }
@@ -328,7 +330,9 @@ export function claimPendingFiles(conversationId: string, messageId: string, fil
     const name = neutralizeToolOutput(redact(r.original_name).text);
     const head = `- ${name} (${r.mime}, ${r.size} octets)`;
     const ext = r.storage_name.slice(r.storage_name.lastIndexOf(".") + 1);
-    if (!TEXT_EXTS.has(ext)) return `${head} : contenu non extrait.`;
+    // Image, PDF… : rien à citer ici, mais le fichier est dans l'atelier. Sans son chemin, une IA qui sait
+    // l'ouvrir répondait « je ne vois pas l'image » ; une IA sans atelier le cherchait en vain sur le disque.
+    if (!TEXT_EXTS.has(ext)) return `${head} : ${r.mime.startsWith("image/") ? "image" : "contenu"} non cité ici. Si tu as l'atelier, ouvre le fichier pieces/${neutralizeToolOutput(redact(pieceName(r)).text)} pour ${r.mime.startsWith("image/") ? "la voir" : "le lire"} ; sinon tu ne peux pas ${r.mime.startsWith("image/") ? "la voir" : "le lire"} : dis-le sans chercher.`;
     const max = Math.min(MAX_ANNOUNCED_TEXT_CHARS, budget);
     if (max === 0) return `${head} : contenu non inclus (limite du tour atteinte).`;
     let text: string;

@@ -232,6 +232,8 @@ test("annonce dans le tour : fichiers désignés seulement, rattachés au messag
     assert.ok(!prompts[0]!.includes(fakeSecret));
     assert.ok(prompts[0]!.includes("article;prix\nvis;3"));
     assert.match(prompts[0]!, /plan\.pdf \(application\/pdf, \d+ octets\)/);
+    // Le chemin dans l'atelier est donné : une IA qui sait ouvrir le fichier n'a plus à le deviner.
+    assert.match(prompts[0]!, /ouvre le fichier pieces\/\S+-plan\.pdf pour le lire/);
     assert.ok(!prompts[0]!.includes("brouillon.txt") && !prompts[0]!.includes("ailleurs.txt"));
     const userMsg = listMessages(conv.id).find((m) => m.role === "user")!;
     assert.equal(userMsg.content, "compare les prix");
