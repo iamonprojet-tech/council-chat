@@ -590,6 +590,8 @@ export function Composer(props: Props): React.ReactElement {
   const convId = props.conversationId ?? null;
   const filesOfConv = usePendingFiles((s) => (convId ? s.byConversation[convId] : undefined)) ?? [];
   const localFiles = usePendingFiles((s) => s.local[convId ?? ""]) ?? [];
+  const hasImage = [...filesOfConv, ...localFiles].some((f) => /\.(png|jpe?g|gif|webp|heic|bmp)$/i.test(f.name));
+  const blindToImages = hasImage ? selectedConnectors.filter((c) => c.reads_attachments !== false && c.reads_images === false).map((c) => c.displayName) : [];
   const fileInput = useRef<HTMLInputElement>(null);
   const [fileNote, setFileNote] = useState<string | null>(null);
   const pickFiles = async (list: FileList | null): Promise<void> => {
@@ -651,6 +653,11 @@ export function Composer(props: Props): React.ReactElement {
       {filesOfConv.length + localFiles.length > 0 && selectedConnectors.some((c) => c.reads_attachments === false) && (
         <div className="composer__hint" role="status">
           {selectedConnectors.filter((c) => c.reads_attachments === false).map((c) => c.displayName).join(", ")} {selectedConnectors.filter((c) => c.reads_attachments === false).length > 1 ? "ne lisent pas les fichiers joints et seront retirées" : "ne lit pas les fichiers joints et sera retirée"} de ce message. Pour qu'une IA lise le fichier, choisissez Claude, Codex, Grok ou une IA par clé API.
+        </div>
+      )}
+      {blindToImages.length > 0 && (
+        <div className="composer__hint" role="status">
+          {blindToImages.join(", ")} {blindToImages.length > 1 ? "ne voient pas les images : seul le nom du fichier leur est transmis" : "ne voit pas les images : seul le nom du fichier lui est transmis"}. Pour qu'une IA voie l'image, choisissez Claude ou Codex.
         </div>
       )}
       {fileNote && <div className="composer__hint" role="alert">{fileNote}</div>}

@@ -779,6 +779,8 @@ export async function connectorInfo(
     hideFromCouncil: c.hideFromCouncil === true,
     models: catalogFor(c.id),
     reads_attachments: readsAttachmentSafely(c) || c.supportsAtelier === true,
+    // Une image ne se lit que dans l'atelier (le fichier lui-même) : les autres IA n'en reçoivent que le nom.
+    reads_images: c.supportsAtelier === true,
     health,
   };
 }

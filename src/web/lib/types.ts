@@ -136,6 +136,8 @@ export interface ConnectorInfo {
   request_ready?: boolean;
   /** Modèles réellement proposés pour cette IA ; absent : un seul modèle. */
   reads_attachments?: boolean;
+  /** Voit les images jointes (le fichier lui-même, dans l'atelier). */
+  reads_images?: boolean;
   models?: { default: string; recommended: string; options: { id: string; label: string }[] };
   health: HealthStatus | null;
 }

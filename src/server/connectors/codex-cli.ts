@@ -2,6 +2,8 @@
 // Utilisé ici comme PARTICIPANT de chat : sandbox read-only, aucune
 // modification du système de fichiers. (L'usage de Codex pour exécuter
 // un work order réel est géré séparément par src/server/executor.ts.)
+import { readdirSync } from "node:fs";
+import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { getSetting } from "../db.ts";
 import type {
@@ -37,18 +39,28 @@ export function codexConnectionConfig(): { model: string; effort: string } {
   return { model: CLI_MODEL, effort: REASONING };
 }
 
+/** Images jointes de l'atelier (`pieces/`), au plus 4. shortcut: toutes celles de la discussion, à chaque tour ; n'envoyer que celles du message courant si le coût en jetons gêne. */
+export function atelierImages(atelierPath: string): string[] {
+  const dir = join(atelierPath, "pieces");
+  try { return readdirSync(dir).filter((n) => /\.(png|jpe?g|gif|webp)$/i.test(n)).sort().slice(-4).map((n) => join(dir, n)); }
+  catch { return []; }
+}
+
 /**
  * `webSearch` : recherche web native de Codex (`--search`, option globale placée avant `exec`),
  * comprise dans l'abonnement. Jamais avec une pièce jointe ni en atelier : un contenu non fiable
  * ne doit pas pouvoir faire partir une requête vers l'extérieur.
  */
-export function buildCodexCliArgs(cwd: string, model = CLI_MODEL, atelier = false, webSearch = false): string[] {
+export function buildCodexCliArgs(cwd: string, model = CLI_MODEL, atelier = false, webSearch = false, images: string[] = []): string[] {
   return [
     ...(webSearch && !atelier ? ["--search"] : []),
     "exec",
     "-c", `model=${model}`,
     "-c", `model_reasoning_effort=${REASONING}`,
     ...(atelier ? atelierCodexArgs(cwd) : ["--sandbox", "read-only"]),
+    // Images de l'atelier remises avec la demande : dans la cage, l'outil d'ouverture d'image de Codex
+    // ne peut pas se relancer lui-même (« fs sandbox helper failed »). Placé avant une autre option : `-i` est variadique.
+    ...(atelier ? images.flatMap((p) => ["-i", p]) : []),
     "--skip-git-repo-check",
     "-C", cwd,
     "--color", "never",
@@ -107,7 +119,7 @@ async function runCodexReply(handle: ReplyHandle): Promise<ReplyChunk> {
   const cwd = atelierPath ?? contextPath ?? tmpdir();
   const r = await runCli(
     CLI,
-    buildCodexCliArgs(cwd, model, !!atelierPath, !noTools && getSetting("answer.search_grounding.enabled") === "true"),
+    buildCodexCliArgs(cwd, model, !!atelierPath, !noTools && getSetting("answer.search_grounding.enabled") === "true", atelierPath ? atelierImages(atelierPath) : []),
     // Brief 1 v0.89.4 — bump 30→60s : codex exec --json peut bloquer
     // 25-45s sur prompts riches. PR-V099 — bump 60→120s cohérence CLI.
     {

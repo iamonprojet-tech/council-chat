@@ -178,6 +178,7 @@ export interface ConnectorInfo {
   /** Modèles réellement proposés pour cette IA (absent : un seul modèle, non modifiable). */
   /** Cette IA peut lire une pièce jointe sans outils ouverts (sinon le serveur la retire du tour). */
   reads_attachments?: boolean;
+  reads_images?: boolean;
   models?: { default: string; recommended: string; options: { id: string; label: string }[] };
   health: HealthStatus | null;
 }
