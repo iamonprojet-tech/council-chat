@@ -454,7 +454,8 @@ function OfficeScene(props: SceneProps): React.ReactElement {
   seats.current = seated.seats;
   const interns = [...seated.seats].map(([key, d]) => {
     const agent = (props.interns[key] as { agent: string }).agent;
-    return { key, agent, x: DESKS[d][0] + 21 + (d % 2 ? 6 : -4), y: DESKS[d][1] + 24, color: LOOKS[looks.get(agent) as LookKey].color };
+    const look = LOOKS[looks.get(agent) as LookKey];
+    return { key, agent, x: DESKS[d][0] + 21 + (d % 2 ? 6 : -4), y: DESKS[d][1] + 24, color: look.color, hair: look.hair, hairS: look.hairS, skin: look.skin };
   });
   const internsAt = useRef(interns);
   const more = useRef<HTMLSpanElement>(null);

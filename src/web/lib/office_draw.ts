@@ -90,7 +90,7 @@ export interface SceneConfig {
   printing: number | null;
   agents: DrawAgent[];
   /** Stagiaires (sous-tâches ouvertes, PR 12) : coin haut-gauche et couleur de leur IA. */
-  interns?: Array<{ x: number; y: number; color: string }>;
+  interns?: Array<{ x: number; y: number; color: string; hair?: string; hairS?: string; skin?: string }>;
   /** Enveloppes en vol (liens réels), par-dessus tout. */
   envelopes?: EnvelopeFrame[];
 }
@@ -155,7 +155,7 @@ export function drawScene(ctx: Ctx, cfg: SceneConfig, t: number | null, cache: S
     const on = t === null ? 0 : Math.floor(t / 600) % 2;
     ctx.drawImage(stamp(cache, `garland${on}`, W, 12, (r) => garland(r, on)), 0, 0);
   }
-  for (const s of cfg.interns ?? []) ctx.drawImage(stamp(cache, `intern${s.color}`, INTERN_W, INTERN_H, (r) => intern(r, s.color)), s.x, s.y);
+  for (const s of cfg.interns ?? []) ctx.drawImage(stamp(cache, `intern${s.color}${s.hair ?? ""}`, INTERN_W, INTERN_H, (r) => intern(r, s.color, s.hair, s.hairS, s.skin)), s.x, s.y);
   // ---------- personnages, du fond vers l'avant ----------
   for (const a of [...cfg.agents].sort((p, q) => p.y - q.y)) drawAgent(ctx, R, cache, a, t);
   light(ctx, cfg, cache);
@@ -327,9 +327,10 @@ export const INTERN_H = 11;
  * Stagiaire assis de dos sur la chaise d'un poste : petit assistant de la couleur de son IA. Dessin
  * provisoire du système actuel, à raccorder aux personnages v3 (pixel_composer) après leur fusion.
  */
-function intern(R: R, color: string): void {
-  R(1, 0, 8, 6, "#2a2320"); R(2, 1, 6, 4, "#5d4a3e"); R(3, 1, 3, 1, "#7a6150");
-  R(0, 5, 10, 6, "#2a2320"); R(1, 6, 8, 4, color); R(1, 9, 8, 1, "rgba(0,0,0,.25)"); R(4, 5, 2, 1, "#d9a27e");
+function intern(R: R, color: string, hair = "#5d4a3e", hairS = "#7a6150", skin = "#d9a27e"): void {
+  // Vu de dos : les cheveux et la peau sont ceux de son IA, pour qu'on reconnaisse à qui il appartient.
+  R(1, 0, 8, 6, "#2a2320"); R(2, 1, 6, 4, hair); R(3, 1, 3, 1, hairS);
+  R(0, 5, 10, 6, "#2a2320"); R(1, 6, 8, 4, color); R(1, 9, 8, 1, "rgba(0,0,0,.25)"); R(4, 5, 2, 1, skin);
 }
 
 /** Dessine une grille de pixels, ligne par ligne, au plus `h` lignes. */
