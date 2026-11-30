@@ -30,12 +30,21 @@ const CLI_MODEL = process.env.GROK_CLI_MODEL || DEFAULT_GROK_MODEL;
 // GROK_REASONING_EFFORT si une mission exige un autre compromis.
 const REASONING = process.env.GROK_REASONING_EFFORT || "high";
 
-export function buildGrokCliArgs(promptPath: string): string[] {
+/**
+ * Sans outils : `--tools ""` ne coupe rien (Grok lit quand même un fichier). On n'autorise donc
+ * qu'un outil inoffensif (sa liste de tâches) et on interdit les deux passerelles vers les autres.
+ * Essayé le 30 novembre 2026 avec Grok 1.0.13 : il ne lui reste que `todo_write`, et une lecture
+ * de fichier ou de page web forcée échoue.
+ */
+const NO_TOOLS_ARGS = ["--tools", "todo_write", "--disallowed-tools", "search_tool,use_tool", "--disable-web-search", "--no-subagents"];
+
+export function buildGrokCliArgs(promptPath: string, noTools = false): string[] {
   return [
     "--prompt-file", promptPath,
     "--model", CLI_MODEL,
     "--reasoning-effort", REASONING,
     "--no-alt-screen",
+    ...(noTools ? NO_TOOLS_ARGS : []),
   ];
 }
 
@@ -97,6 +106,7 @@ export class GrokApiConnector implements Connector {
           model: `${CLI_MODEL} (Grok CLI xAI, reasoning ${REASONING})`,
         }),
         signal: req.signal,
+        noTools: req.noTools === true,
       },
     };
   }
@@ -109,7 +119,7 @@ export class GrokApiConnector implements Connector {
       // échoue avec ENXIO sur /dev/stdin quand Node lui fournit un pipe.
       for await (const chunk of runCliStream(
         CLI,
-        buildGrokCliArgs(promptPath),
+        buildGrokCliArgs(promptPath, (handle.internal as { noTools?: boolean }).noTools === true),
         {
           cwd: tmpdir(),
           timeoutMs: 120_000,
