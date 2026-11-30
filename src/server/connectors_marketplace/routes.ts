@@ -1,5 +1,6 @@
 import type { FastifyInstance, FastifyRequest, FastifyReply } from "fastify";
 import { MARKETPLACE, type MarketplaceEntry } from "./catalog.ts";
+import { getIntegration } from "../integrations/catalog.ts";
 import { listAll as listAllTools } from "../mcp/gateway/tools_registry.ts";
 import { listMcpExternalServers, upsertMcpExternalServer, setMcpExternalServerStatus } from "../mcp/external/registry_table.ts";
 import { discoverTools } from "../mcp/external/discovery.ts";
@@ -114,6 +115,9 @@ export function registerMarketplaceRoutes(app: FastifyInstance): void {
       return {
         ...entry,
         status: unavailable ? "disabled" : status,
+        // Vrai seulement si la connexion se termine depuis l'écran : formulaire d'identifiants et
+        // vrai test du fournisseur (intégrations « live »). Tout le reste est annoncé, pas branchable.
+        connectable: !unavailable && getIntegration(entry.id)?.status === "live",
         install_unavailable: unavailable,
         installed_mcp_id: mcpServer?.id
       };
