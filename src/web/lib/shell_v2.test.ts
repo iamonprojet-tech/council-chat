@@ -164,7 +164,7 @@ test("réponse de /api/day validée avant usage", () => {
 });
 
  test("L13 : une seule file, ancienne destination conservée comme alias", () => {
-  assert.deepEqual(SPACES.find((s) => s.id === "a-valider")?.entries, [{ nav: "inbox", label: "Décisions" }]);
+  assert.deepEqual(SPACES.find((s) => s.id === "a-valider")?.entries, [{ nav: "inbox", label: "À valider" }]);
   assert.equal(spaceOf("proposals"), spaceOf("inbox"));
   const ctx = { conversationTitle: null, modeLabel: "", inboxTotal: 2, inboxOldestAt: null, now: new Date() };
   assert.deepEqual(screenHeading("proposals", ctx), screenHeading("inbox", ctx));
