@@ -13,7 +13,7 @@ test("Claude atelier : outils confinés, réseau fermé, aucun repli hors sandbo
   assert.equal(settings.sandbox.network.strictAllowlist, true);
   assert.deepEqual(settings.sandbox.network.allowedDomains, []);
   assert.equal(settings.permissions.blockReadsOutsideWorkingDirectories, true);
-  assert.ok(args.includes("Read,Write,Edit,Bash,Glob,Grep,WebSearch,WebFetch"));
+  assert.ok(args.includes("Read,Write,Edit,Bash,Glob,Grep,WebSearch,WebFetch,Agent"));
 });
 test("Codex atelier : lecture limitée et aucune approbation d'évasion", () => {
   const args = atelierCodexArgs("/private/tmp/atelier");

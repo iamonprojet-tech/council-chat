@@ -3,7 +3,9 @@ import { join } from "node:path";
 import { log } from "../logger.ts";
 import { runCli, safeEnv } from "./process.ts";
 
-const TOOLS = "Read,Write,Edit,Bash,Glob,Grep,WebSearch,WebFetch";
+// `Agent` : sous-agents (outil `Task` des anciennes versions). Ils héritent du même bac à sable et des mêmes outils ;
+// le Bureau les montre un par un (bureau_actions.ts).
+const TOOLS = "Read,Write,Edit,Bash,Glob,Grep,WebSearch,WebFetch,Agent";
 export const ATELIER_UNAVAILABLE = "Atelier indisponible sur ce serveur";
 /** Sans bac à sable, la réponse continue sans outils : un serveur mal préparé ne coupe pas les discussions. */
 export const ATELIER_FALLBACK_NOTE = `⚠️ ${ATELIER_UNAVAILABLE} : réponse sans création de fichiers.\n\n`;
