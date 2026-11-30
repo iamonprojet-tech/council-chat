@@ -5,7 +5,7 @@ import assert from "node:assert/strict";
 import { flattenPrompt, toRoleMessages, buildAgencySection, formatToolLine, _invalidateAgencyCache, _invalidateAgentsRulesCache } from "./prompt.ts";
 import type { AskRequest, ChatTurn } from "./types.ts";
 import { upsertEntry } from "../mcp/gateway/tools_registry.ts";
-import { db } from "../db.ts";
+import { db, getSetting, setSetting } from "../db.ts";
 
 function buildReq(history: ChatTurn[]): AskRequest {
   return {
@@ -86,6 +86,24 @@ test("buildAgencySection: liste les tools du registry (ready uniquement)", () =>
   assert.doesNotMatch(out, /test\.agency\.pending/);
   // cleanup
   db.prepare("DELETE FROM tools_registry WHERE tool_id LIKE 'test.agency.%'").run();
+});
+
+test("buildAgencySection: web.search n'est proposé que si la recherche web est allumée", () => {
+  const KEY = "answer.search_grounding.enabled";
+  const before = getSetting(KEY);
+  upsertEntry({ tool_id: "web.search", server_id: "web", description: "Recherche sur le web", risk_level: "low", install_status: "ready" });
+  try {
+    setSetting(KEY, "false");
+    _invalidateAgencyCache();
+    assert.doesNotMatch(buildAgencySection(), /web\.search/);
+    setSetting(KEY, "true");
+    _invalidateAgencyCache();
+    assert.match(buildAgencySection(), /web\.search/);
+  } finally {
+    setSetting(KEY, before ?? "false");
+    db.prepare("DELETE FROM tools_registry WHERE tool_id = 'web.search'").run();
+    _invalidateAgencyCache();
+  }
 });
 
 test("buildAgencySection: fallback gracieux si registry vide", () => {
