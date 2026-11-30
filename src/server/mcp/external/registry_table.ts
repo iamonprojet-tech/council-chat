@@ -3,6 +3,7 @@ import { db } from "../../db.ts";
 import { getOAuthProvider } from "../../oauth/providers.ts";
 import { decryptValue, encryptValue, type EncryptedField } from "../gateway/credentials.ts";
 import type { MCPExternalTransport } from "./client.ts";
+import { deleteToolSchemas } from "./tool_schemas.ts";
 
 export type MCPExternalInstallStatus = "ready" | "pending" | "failed" | "disabled";
 
@@ -208,6 +209,7 @@ export function deleteMcpExternalServer(idOrServerId: string): boolean {
 export function deleteMcpExternalServerTools(idOrServerId: string): number {
   const id = normalizeMcpExternalId(idOrServerId);
   const r = db.prepare("DELETE FROM tools_registry WHERE server_id=?").run(toMcpExternalServerId(id));
+  deleteToolSchemas(toMcpExternalServerId(id));
   return Number(r.changes);
 }
 

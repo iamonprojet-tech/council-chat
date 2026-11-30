@@ -488,3 +488,36 @@ test("nom d'outil distant : seuls les noms conformes sont acceptés", () => {
     assert.equal(isSafeMcpToolName(bad), false, String(bad));
   }
 });
+
+test("MCPExternalClient HTTP: tools/list suit la pagination jusqu'au bout", async () => {
+  const pages: Record<string, { tools: Array<{ name: string }>; nextCursor?: string }> = {
+    "": { tools: [{ name: "outil_1" }, { name: "outil_2" }], nextCursor: "page2" },
+    page2: { tools: [{ name: "outil_3" }], nextCursor: "page3" },
+    page3: { tools: [{ name: "outil_4" }, { name: "nom invalide" }] },
+  };
+  const seen: string[] = [];
+  const paged = createServer((req, res) => {
+    let body = "";
+    req.on("data", (c) => { body += c; });
+    req.on("end", () => {
+      const rpc = JSON.parse(body) as { id: number; method: string; params?: { cursor?: string } };
+      const cursor = rpc.params?.cursor ?? "";
+      if (rpc.method === "tools/list") seen.push(cursor);
+      res.writeHead(200, { "content-type": "application/json" });
+      res.end(JSON.stringify({ jsonrpc: "2.0", id: rpc.id, result: rpc.method === "tools/list" ? pages[cursor] : {} }));
+    });
+  });
+  await new Promise<void>((resolve) => { paged.listen(0, "127.0.0.1", resolve); });
+  try {
+    const address = paged.address();
+    assert.ok(address && typeof address === "object");
+    const client = new MCPExternalClient({ transport: "http", endpoint: `http://127.0.0.1:${address.port}/rpc`, allowInternalEndpoint: true });
+    await client.connect();
+    const tools = await client.list_tools();
+    assert.deepEqual(tools.map((t) => t.name), ["outil_1", "outil_2", "outil_3", "outil_4"]);
+    assert.deepEqual(seen, ["", "page2", "page3"]);
+    await client.close();
+  } finally {
+    await new Promise<void>((resolve) => { paged.close(() => resolve()); });
+  }
+});

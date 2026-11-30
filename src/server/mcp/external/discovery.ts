@@ -10,6 +10,7 @@ import {
 } from "./registry_table.ts";
 import { upsertEntry, type ToolCapability, type ToolCategory, type RiskLevel } from "../gateway/tools_registry.ts";
 import { mcpExternalDisabledError, mcpExternalRoutesEnabled } from "./kill_switch.ts";
+import { saveToolSchema } from "./tool_schemas.ts";
 
 /** Message d'échec de découverte, borné ; une erreur muette reste vide. */
 function discoveryErrorText(err: unknown): string {
@@ -53,6 +54,7 @@ export function reconcileDiscoveredTools(
       risk_level: riskForTool(tool, requiresConfirm),
       requires_confirm: requiresConfirm,
     });
+    saveToolSchema(toolId, mcpServerId, tool.inputSchema);
     toolIds.push(toolId);
   }
   if (toolIds.length === 0) {
