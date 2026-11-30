@@ -20,7 +20,7 @@ test("v3Entries : la machinerie seulement en Expert, sauf l'écran où l'on est"
 });
 
 test("spaceTabs : des onglets seulement pour un espace à plusieurs écrans", () => {
-  assert.deepEqual(spaceTabs("chats", false, false), []);
+  assert.deepEqual(spaceTabs("chats", false, false).map((e) => e.label), ["Discussions", "Assistants"]);
   assert.deepEqual(spaceTabs("settings", false, false), []);
   assert.deepEqual(spaceTabs("home", false, false).map((e) => e.label), ["Tableau de bord", "Ma journée"]);
   assert.equal(spaceTabs("marketplace", true, false).some((e) => e.nav === "packs"), true);

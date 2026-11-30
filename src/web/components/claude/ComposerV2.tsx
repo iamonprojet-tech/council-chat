@@ -24,6 +24,8 @@ import { recapLabel } from "../../lib/ai_picker.ts";
 export type ComposerV2Variant = "start" | "reply";
 
 export interface ComposerV2Props {
+  /** Conversation d'un assistant personnel : son nom et son IA, à la place du choix des IA. */
+  assistantLabel?: string | null;
   variant: ComposerV2Variant;
   dragActive: boolean;
   onDrag: (e: DragEvent) => void;
@@ -193,7 +195,9 @@ export function ComposerV2(p: ComposerV2Props): React.ReactElement {
             </button>
           )}
           {p.hint && <span className="v3-hint" aria-hidden="true">{p.hint}</span>}
-          {p.onSetTeam ? (
+          {p.assistantLabel ? (
+            <span className="v3-hint">{p.assistantLabel}</span>
+          ) : p.onSetTeam ? (
             <AiPicker
               open={picking}
               onOpenChange={setPicking}

@@ -8,7 +8,7 @@ import {
 
 const ALL: NavId[] = [
   "projects", "chats", "proposals", "agentic-runs", "engine-runs", "editor", "marketplace", "connectors",
-  "workorders", "classroom", "memory", "routines", "day", "packs", "inbox", "home", "bureau", "settings",
+  "workorders", "classroom", "memory", "routines", "assistants", "day", "packs", "inbox", "home", "bureau", "settings",
 ];
 
 test("chaque écran existant a sa place : un espace, ou le pied pour Réglages", () => {

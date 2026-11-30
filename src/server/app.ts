@@ -120,6 +120,7 @@ import { startRoutinesScheduler } from "./routines/scheduler.ts";
 import { registerQuestionsRoutes } from "./questions/routes.ts";
 import { registerDayRoutes } from "./day/routes.ts";
 import { registerTakeoverRoutes } from "./takeovers/routes.ts";
+import { registerAssistantRoutes } from "./assistants/routes.ts";
 import { registerBrokerRoutes } from "./broker/routes.ts";
 import { registerToolsCatalogRoutes } from "./tools_catalog/routes.ts";
 import { registerPacksRoutes } from "./packs/routes.ts";
@@ -2309,6 +2310,7 @@ export async function buildApp(opts: BuildAppOptions = {}): Promise<BuiltApp> {
       `${conv.title} — suite`,
       conv.mode as "direct" | "group" | "debate" | "discussion",
       conv.project_id ?? null,
+      conv.assistant_id ?? null, // la suite reste avec le même assistant
     );
     const amorce = insertMessage({
       conversation_id: suite.id,
@@ -2359,6 +2361,7 @@ export async function buildApp(opts: BuildAppOptions = {}): Promise<BuiltApp> {
       variantTitle(conv.title),
       conv.mode as "direct" | "group" | "debate" | "discussion",
       conv.project_id ?? null,
+      conv.assistant_id ?? null, // la suite reste avec le même assistant
     );
     if (conv.context_path) {
       updateConversation(variante.id, { contextPath: conv.context_path });
@@ -2795,6 +2798,7 @@ export async function buildApp(opts: BuildAppOptions = {}): Promise<BuiltApp> {
   registerDayRoutes(app);
   // « Je le fais moi-même » : la demande quitte la file de l'IA, prise en charge par l'utilisateur.
   registerTakeoverRoutes(app);
+  registerAssistantRoutes(app);
   // Spec 025 — approbation des effets du courtier (`broker.enabled`, défaut OFF : 404) ; Origin exacte et CSRF sur les décisions.
   registerBrokerRoutes(app, { originAllowed, sessionId: (req) => req.cookies?.[SESSION_COOKIE] });
   // Spec 019 — catalogue d'outils fusionné en lecture (`tools.catalog.enabled`, défaut OFF).

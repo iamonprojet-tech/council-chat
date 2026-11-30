@@ -265,6 +265,20 @@ db.exec(`
 try { db.exec("ALTER TABLE conversations ADD COLUMN project_id TEXT REFERENCES projects(id) ON DELETE SET NULL"); } catch { /* déjà là */ }
 try { db.exec("CREATE INDEX IF NOT EXISTS idx_conversations_project ON conversations(project_id, updated_at)"); } catch { /* déjà là */ }
 
+// Assistants personnels (src/server/assistants) : la table est créée ici, avant la colonne qui la référence.
+db.exec(`
+  CREATE TABLE IF NOT EXISTS assistants (
+    id           TEXT PRIMARY KEY,
+    name         TEXT NOT NULL,
+    role         TEXT NOT NULL DEFAULT '',
+    connector_id TEXT NOT NULL,
+    notes        TEXT NOT NULL DEFAULT '',
+    created_at   TEXT NOT NULL,
+    updated_at   TEXT NOT NULL
+  );
+`);
+try { db.exec("ALTER TABLE conversations ADD COLUMN assistant_id TEXT REFERENCES assistants(id) ON DELETE SET NULL"); } catch { /* déjà là */ }
+
 // --- PR2 : project workspace (slug + repo_path + patch_proposals) ---------
 // `slug` est un identifiant URL-safe stable, unique. Format imposé :
 //   ^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$   — voir projects/workspace.ts.
@@ -978,6 +992,8 @@ export interface Conversation {
   updated_at: string;
   /** Non-null = sortie de la liste (P1 #21). */
   archived_at?: string | null;
+  /** Non-null = conversation avec un assistant personnel : son IA, son rôle, son carnet. */
+  assistant_id?: string | null;
 }
 
 export interface Project {
@@ -1094,6 +1110,7 @@ export function createConversation(
   title: string,
   mode: Mode,
   projectId: string | null = null,
+  assistantId: string | null = null,
 ): Conversation {
   const c: Conversation = {
     id: randomUUID(),
@@ -1103,10 +1120,11 @@ export function createConversation(
     project_id: projectId,
     created_at: now(),
     updated_at: now(),
+    assistant_id: assistantId,
   };
   db.prepare(
-    "INSERT INTO conversations (id,title,mode,project_id,created_at,updated_at) VALUES (?,?,?,?,?,?)",
-  ).run(c.id, c.title, c.mode, c.project_id, c.created_at, c.updated_at);
+    "INSERT INTO conversations (id,title,mode,project_id,assistant_id,created_at,updated_at) VALUES (?,?,?,?,?,?,?)",
+  ).run(c.id, c.title, c.mode, c.project_id, assistantId, c.created_at, c.updated_at);
   return c;
 }
 
