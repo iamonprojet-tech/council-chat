@@ -16,7 +16,7 @@ import { cn } from "../../lib/cn.ts";
 import { confirm } from "../../lib/confirm.ts";
 import { useUIStore } from "../../store/uiStore.ts";
 import { SPACES, inboxBadge, spaceOf, type SpaceId } from "../../lib/shell_v2.ts";
-import { spaceLabel, spaceTabs, v3Entries } from "../../lib/shell_v3.ts";
+import { commaCodeOf, isStopShortcut, spaceLabel, spaceTabs, v3Entries } from "../../lib/shell_v3.ts";
 
 const SPACE_ICON: Record<SpaceId, ComponentType<LucideProps>> = {
   accueil: House,
@@ -43,11 +43,15 @@ interface SideNavProps {
 
 export function V3SideNav(props: SideNavProps): React.ReactElement {
   useEffect(() => {
+    // La virgule n'est pas à la même place sur tous les claviers : on demande au navigateur où elle est.
+    let commaCode = "Comma";
+    const keyboard = (navigator as Navigator & { keyboard?: { getLayoutMap?: () => Promise<Iterable<[string, string]>> } }).keyboard;
+    void keyboard?.getLayoutMap?.().then((layout) => { commaCode = commaCodeOf(layout); }).catch(() => {});
     const onKey = (e: KeyboardEvent): void => {
       if (!(e.metaKey || e.ctrlKey) || !e.altKey || e.shiftKey || e.isComposing) return;
       const index = /^Digit[1-5]$/.test(e.code) ? Number(e.code.slice(-1)) - 1 : -1;
       const space = SPACES[index];
-      if (!space && e.code !== "Comma") return;
+      if (!space && e.code !== commaCode) return;
       e.preventDefault();
       props.onSelectNav(space ? v3Entries(space, props.showPacks, props.expert, props.activeNav)[0].nav : "settings");
     };
@@ -222,7 +226,7 @@ export function useHaltShortcut(enabled: boolean, run: () => void): void {
   useEffect(() => {
     if (!enabled) return;
     const onKey = (e: KeyboardEvent): void => {
-      if ((e.metaKey || e.ctrlKey) && e.shiftKey && e.code === "Period") {
+      if (isStopShortcut(e)) {
         e.preventDefault();
         latest.current();
       }
