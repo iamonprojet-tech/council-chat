@@ -1,4 +1,5 @@
 import { ReplyProvenance } from "./ReplyProvenance.tsx";
+import { replyModel } from "../lib/model_label.ts";
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { ReactNode } from "react";
 import ReactMarkdown from "react-markdown";
@@ -308,6 +309,7 @@ function MessageBubbleComponent({
             <span className="msg__author" title={roleDesc ?? undefined}>
               {m.author_name}
             </span>
+            {replyModel(m.meta) && <span className="msg__model">{replyModel(m.meta)}</span>}
             <span className={`msg__badge ${m.tier === 0 ? "msg__badge--mock" : ""}`}>
               {m.tier === 0 ? "mock" : "CLI"}
             </span>
