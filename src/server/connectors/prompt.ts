@@ -291,7 +291,8 @@ export function flattenPrompt(req: AskRequest, identity?: ConnectorIdentity): st
   if (agentsRules) {
     parts.push(`[AGENTS.md — règles cross-IA non négociables]\n${agentsRules}`);
   }
-  parts.push(`[Agency]\n${buildAgencySection(req.toolHints)}`);
+  // Proposition jamais lue à ce tour : l'IA promettrait une action qui n'arrive pas, et la consigne coûte des jetons.
+  if (req.agency !== false) parts.push(`[Agency]\n${buildAgencySection(req.toolHints)}`);
   if (req.system) parts.push(`[Consigne]\n${req.system}`);
   const cleanHistory = filterHistory(req.history);
   if (cleanHistory.length > 0) {
@@ -321,7 +322,7 @@ export function toRoleMessages(req: AskRequest, identity?: ConnectorIdentity): R
   if (agentsRules) {
     systemParts.push(`[AGENTS.md — règles cross-IA non négociables]\n${agentsRules}`);
   }
-  systemParts.push(buildAgencySection(req.toolHints));
+  if (req.agency !== false) systemParts.push(buildAgencySection(req.toolHints));
   if (req.system) systemParts.push(req.system);
   if (systemParts.length > 0) {
     msgs.push({ role: "system", content: systemParts.join("\n\n") });

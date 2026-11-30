@@ -158,3 +158,66 @@ test("atelier ouvert : une proposition d'outil est enregistrée, mais jamais lan
     db.prepare("DELETE FROM tools_registry WHERE tool_id = 'test.atelier.lecture'").run();
   }
 });
+
+test("accord donné après coup : l'IA rédige la réponse dans la discussion, sans atelier ni outils", async () => {
+  const { upsertEntry } = await import("./mcp/gateway/tools_registry.ts");
+  const { getWorkflow, updateWorkflow } = await import("./workflows/store.ts");
+  const executor = await import("./workflows/executor.ts");
+  const { answerApprovedWorkflow } = await import("./orchestrator.ts");
+  upsertEntry({ tool_id: "test.atelier.lecture", server_id: "test", description: "lecture", category: "search", risk_level: "low", install_status: "ready" });
+  const connector = getConnector("mock")!;
+  const send = connector.sendMessage, fetch = connector.fetchReply;
+  Object.defineProperty(connector, "supportsAtelier", { value: true, configurable: true });
+  connector.sendMessage = async () => ({ connectorId: "mock", internal: null });
+  connector.fetchReply = async function* () {
+    yield { delta: 'Je propose :\n\n```workflow\n{"goal":"lire","summary":"Lire","steps":[{"step":1,"tool_id":"test.atelier.lecture","args":{},"depends_on":[]}]}\n```' };
+  };
+  const kind = connector.kind;
+  executor._setDispatchForTest(() => Promise.resolve({ ok: true, data: { reponse: "le code est 4271" } }));
+  const conv = createConversation("accord après coup", "direct");
+  const events: string[] = [];
+  try {
+    await runTurn({ type: "send", conversationId: conv.id, mode: "direct", participantIds: ["mock"], text: "quel est le code ?" }, (e) => events.push(e.type));
+    assert.ok(events.includes("message.meta"), "la demande d'accord arrive à l'écran sans rechargement");
+    const id = (listMessages(conv.id).at(-1)?.meta as { workflow_id: string }).workflow_id;
+    updateWorkflow(id, { status: "planned" }); // l'accord, donné par la route
+    assert.equal((await executor.execute(id)).workflow.status, "done");
+
+    let seen: AskRequest | undefined;
+    connector.sendMessage = async (req: AskRequest) => { seen = req; return { connectorId: "mock", internal: null }; };
+    connector.fetchReply = async function* () { yield { delta: "Le code est 4271." }; };
+    const after: string[] = [];
+    await answerApprovedWorkflow(id, (e) => after.push(e.type));
+    assert.equal(seen?.atelierPath, undefined, "aucun atelier pour relire une sortie d'outil");
+    assert.equal(seen?.noTools, true);
+    assert.match(seen?.prompt ?? "", /le code est 4271/);
+    assert.match(seen?.prompt ?? "", /quel est le code \?/);
+    const last = listMessages(conv.id).at(-1)!;
+    assert.equal(last.content, "Le code est 4271.");
+    assert.equal((last.meta as { workflow_id?: string } | null)?.workflow_id, undefined, "la réponse ne propose pas d'action à son tour");
+    assert.equal(after.at(-1), "turn.complete", "sinon la discussion resterait « en cours »");
+
+    // IA indisponible : le résultat est quand même écrit dans la discussion.
+    connector.sendMessage = async () => { throw new Error("IA en panne"); };
+    await answerApprovedWorkflow(id, () => {});
+    assert.match(listMessages(conv.id).at(-1)!.content, /Résultat de l'action « Lire »[\s\S]*le code est 4271/);
+    assert.equal(getWorkflow(id)?.status, "done");
+
+    // IA qui garde ses outils hors atelier (comme Gemini ou Grok) : elle ne relit pas la sortie.
+    delete (connector as any).supportsAtelier;
+    Object.defineProperty(connector, "kind", { value: "cli", configurable: true, writable: true, enumerable: true });
+    let called = false;
+    connector.sendMessage = async () => { called = true; return { connectorId: "mock", internal: null }; };
+    const before = listMessages(conv.id).length;
+    await answerApprovedWorkflow(id, () => {});
+    assert.equal(called, false);
+    assert.equal(listMessages(conv.id).length, before + 1);
+    assert.match(listMessages(conv.id).at(-1)!.content, /Résultat de l'action « Lire »/);
+  } finally {
+    executor._setDispatchForTest(null);
+    connector.sendMessage = send; connector.fetchReply = fetch;
+    Object.defineProperty(connector, "kind", { value: kind, configurable: true, writable: true, enumerable: true });
+    delete (connector as any).supportsAtelier;
+    db.prepare("DELETE FROM tools_registry WHERE tool_id = 'test.atelier.lecture'").run();
+  }
+});

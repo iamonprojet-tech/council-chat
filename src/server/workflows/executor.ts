@@ -294,12 +294,12 @@ async function invokeStepWithSafety(opts: {
   return { ok: false, error: lastError ?? "step failed" };
 }
 
-export function execute(workflow_id: string): Promise<ExecuteResult> {
+export function execute(workflow_id: string, opts: { quietCheckpoint?: boolean } = {}): Promise<ExecuteResult> {
   // Une exécution déjà en cours ici est rendue telle quelle : un 2e appel
   // (reprise après pause, double /execute) ne relance jamais une étape.
   const current = inFlight.get(workflow_id);
   if (current) return current;
-  const run = executeInner(workflow_id);
+  const run = executeInner(workflow_id, opts.quietCheckpoint === true);
   // Inscription synchrone, avant toute attente.
   inFlight.set(workflow_id, run);
   const done = (): void => { if (inFlight.get(workflow_id) === run) inFlight.delete(workflow_id); };
@@ -307,7 +307,8 @@ export function execute(workflow_id: string): Promise<ExecuteResult> {
   return run;
 }
 
-async function executeInner(workflow_id: string): Promise<ExecuteResult> {
+/** `quietCheckpoint` : la demande d'accord d'étape est créée sans notification (voir la route /approve). */
+async function executeInner(workflow_id: string, quietCheckpoint = false): Promise<ExecuteResult> {
   let wf = getWorkflow(workflow_id);
   if (!wf) return { ok: false, workflow: null as unknown as WorkflowRow, error: "workflow not found" };
   if (wf.status === "done") return { ok: true, workflow: wf };
@@ -579,6 +580,7 @@ async function executeInner(workflow_id: string): Promise<ExecuteResult> {
           { ...effectiveSpec, args: resolveArgs(effectiveSpec.args, priorResults) },
           wf.test_mode,
           { server: entry.server_id, conversationId: `workflow:${workflow_id}` },
+          !quietCheckpoint,
         );
         if (cp.needs_human) {
           updateStep(workflow_id, s.step_index, { status: "pending" });

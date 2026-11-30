@@ -129,7 +129,8 @@ export function WorkflowApprovalBanner(props: {
           }),
         });
         const j = await r.json();
-        if (!j.ok) setErrMsg(j.error ?? "échec de l'approbation");
+        // Une pause sur une étape à confirmer (needs_human) n'est pas un échec.
+        if (!j.ok && !j.needs_human) setErrMsg(j.error ?? "échec de l'approbation");
         await fetchWf();
         await onUpdated?.();
       } catch (err) {
@@ -234,12 +235,14 @@ export function WorkflowApprovalBanner(props: {
       )}
 
       <div className="wf-banner__actions">
-        <button
-          className="wf-banner__btn-details"
-          onClick={() => setExpanded((v) => !v)}
-        >
-          {expanded ? "Masquer détails ▴" : "Détails ▾"}
-        </button>
+        {!awaitingHuman && (
+          <button
+            className="wf-banner__btn-details"
+            onClick={() => setExpanded((v) => !v)}
+          >
+            {expanded ? "Masquer détails ▴" : "Détails ▾"}
+          </button>
+        )}
         {awaitingHuman && (
           <>
             <button
@@ -260,7 +263,8 @@ export function WorkflowApprovalBanner(props: {
         )}
       </div>
 
-      {expanded && (
+      {/* L'accord porte sur l'outil et ses arguments : visibles avant le bouton, pas derrière « Détails ». */}
+      {(expanded || awaitingHuman) && (
         <div className="wf-banner__details">
           <div className="wf-banner__goal">
             <strong>but :</strong> {wf.goal}

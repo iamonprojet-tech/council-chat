@@ -43,6 +43,8 @@ export interface AskRequest {
    * connecteurs capables n'ouvrent aucun outil.
    */
   noTools?: boolean;
+  /** false : les propositions d'outils ne sont pas lues à ce tour (débat, pièce jointe, relecture d'un résultat) ; leur consigne n'est pas envoyée. */
+  agency?: boolean;
   /** Modèle choisi pour ce tour (validé contre MODEL_CATALOG par le connecteur). */
   model?: string;
   /** Annulation coopérative. */

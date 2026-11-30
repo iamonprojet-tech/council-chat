@@ -909,6 +909,8 @@ export function App(): React.ReactElement {
         ),
       );
       if (e.status === "error") scheduleConnectorHealthRefresh();
+    } else if (e.type === "message.meta") {
+      setMessages((m) => m.map((x) => (x.id === e.messageId ? { ...x, meta: e.meta } : x)));
     } else if (e.type === "conversation.renamed") {
       // Le serveur a dérivé le titre du 1er message : on met la sidebar à
       // jour sans recharger toute la liste.

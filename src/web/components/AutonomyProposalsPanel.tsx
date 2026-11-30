@@ -21,6 +21,7 @@ import { SkeletonList } from "./Skeleton.tsx";
 
 interface WfStep {
   tool_id: string;
+  args?: unknown;
   requires_confirm?: boolean;
 }
 interface Wf {
@@ -158,6 +159,16 @@ export function AutonomyProposalsPanel({ onClose }: { onClose: () => void }): Re
                   {n} étape{n > 1 ? "s" : ""} · source {source}
                 </span>
                 <span className="wf-banner__ttl">expire dans {fmtExpiresIn(w.expires_at)}</span>
+              </div>
+              {/* L'accord porte sur l'outil et ses arguments : ils se lisent avant le bouton. */}
+              <div className="wf-banner__details">
+                {w.dag?.map((s, i) => (
+                  <div key={i} className="wf-step">
+                    <span className="wf-step__idx">{i + 1}</span>
+                    <span className="wf-step__tool">{s.tool_id}</span>
+                    <pre className="wf-step__args">{JSON.stringify(s.args ?? {}, null, 0)}</pre>
+                  </div>
+                ))}
               </div>
               {n === 0 && (
                 <div

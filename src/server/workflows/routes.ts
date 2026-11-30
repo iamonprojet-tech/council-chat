@@ -18,7 +18,7 @@ import { readFileSync, existsSync } from "node:fs";
 // Brief 2 v0.91.0 — endpoint /approve consomme le confirm_id existant via
 // la même API que /api/tools/confirm (decideConfirm).
 import { confirmActionSha256, decideConfirm, getPendingConfirm, isConfirmReissuable, reissueExpiredConfirm } from "../mcp/gateway/human_confirm.ts";
-import { hashSteps, type ProposedStep } from "./proposal.ts";
+import { canonicalJson, hashSteps, type ProposedStep } from "./proposal.ts";
 import { normalizeApprovalDecision } from "../approval_decision.ts";
 import { syncLinkedProjectsForWorkflow } from "../projects/lifecycle.ts";
 import { waitAtMost, type DoneAction, type StopReport } from "../stop_report.ts";
@@ -50,7 +50,15 @@ function userIdFromReq(req: FastifyRequest): string {
   return "bibi";
 }
 
-export function registerWorkflowsRoutes(app: FastifyInstance): void {
+export interface WorkflowsRoutesDeps {
+  /** Action proposée dans une discussion, approuvée puis terminée : l'appelant y fait rédiger la réponse. */
+  onApprovedDone?: (workflowId: string) => void;
+}
+
+export function registerWorkflowsRoutes(app: FastifyInstance, deps: WorkflowsRoutesDeps = {}): void {
+  const approvedDone = (wf: WorkflowRow | undefined): void => {
+    if (wf?.status === "done" && wf.proposal_message_id) deps.onApprovedDone?.(wf.id);
+  };
   // Plan + créé en DB (status=planned)
   app.post("/api/workflows/plan", async (req: FastifyRequest, reply: FastifyReply) => {
     const b = (req.body ?? {}) as { goal?: string; test_mode?: boolean };
@@ -223,8 +231,23 @@ export function registerWorkflowsRoutes(app: FastifyInstance): void {
           payload: { user_id, hash: currentHash.slice(0, 8) },
         });
         const decidedAt = new Date().toISOString();
-        const exec = await execute(id);
+        const only = wf.dag.length === 1 ? wf.dag[0] : undefined;
+        const bound = only !== undefined && b.payload_sha256 === currentHash;
+        // Lié à l'empreinte d'une action d'une étape : la demande d'accord de l'étape sera approuvée
+        // aussitôt, inutile de la notifier.
+        let exec = await execute(id, { quietCheckpoint: bound });
+        // Action d'une seule étape : l'accord qui vient d'être donné portait sur cet outil et ces
+        // arguments exacts (empreinte vérifiée). Redemander le même accord n'apportait rien.
+        // Plusieurs étapes : chaque étape sensible garde son propre accord, ses arguments
+        // pouvant dépendre des résultats précédents.
+        const asked = exec.needs_human && bound ? getPendingConfirm(exec.needs_human.confirm_id) : null;
+        if (asked && only && asked.status === "pending" && asked.tool_id === only.tool_id
+          && canonicalJson(JSON.parse(asked.args_json)) === canonicalJson(only.args)
+          && decideConfirm(asked.id, user_id, "approved").ok) {
+          exec = await execute(id);
+        }
         if (exec.workflow) syncLinkedProjectsForWorkflow(exec.workflow);
+        approvedDone(exec.workflow);
         return reply
           .code(exec.ok ? 200 : exec.needs_human ? 202 : 400)
           .send({ ok: exec.ok, workflow: exec.workflow, needs_human: exec.needs_human, error: exec.error,
@@ -285,6 +308,7 @@ export function registerWorkflowsRoutes(app: FastifyInstance): void {
       const decidedAt = new Date().toISOString();
       const exec = await execute(id);
       if (exec.workflow) syncLinkedProjectsForWorkflow(exec.workflow);
+      approvedDone(exec.workflow);
       return reply
         .code(exec.ok ? 200 : exec.needs_human ? 202 : 400)
         .send({ ok: exec.ok, workflow: exec.workflow, needs_human: exec.needs_human, error: exec.error,
