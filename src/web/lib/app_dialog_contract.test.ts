@@ -29,3 +29,10 @@ test("le plafond Discussion annonce des prises de parole totales", () => {
   assert.match(source, /Prises de parole max\s*:/u);
   assert.doesNotMatch(source, /Tours auto\s*:/u);
 });
+
+test("mode Projet éteint : les deux chemins d'envoi proposent de l'allumer avant d'envoyer", () => {
+  const source = readFileSync(new URL("../App.tsx", import.meta.url), "utf8");
+  assert.match(source, /if \(!\(await projectModeReady\(\)\)\) return false;/); // discussion ouverte
+  assert.match(source, /if \(!\(await projectModeReady\(\)\)\) return null;/); // nouvelle demande, avant de créer la discussion
+  assert.match(source, /mode !== "projet" \|\| !settings \|\| settings\.engineEnabled\) return true;/);
+});
