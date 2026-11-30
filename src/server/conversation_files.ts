@@ -369,8 +369,8 @@ export function derivesFromAttachment(messages: Message[]): boolean {
   return messages.some((m) => m.meta?.from_attachment === true);
 }
 
-/** IA en ligne de commande qui savent tourner sans aucun outil (Claude : `--tools ""` ; Kimi : agent sans outil). */
-const NO_TOOLS_CLI = new Set(["claude", "kimi"]);
+/** IA en ligne de commande qui savent tourner sans aucun outil (Claude : `--tools ""` ; Kimi : agent sans outil ; Grok : liste blanche, voir grok_api.ts). */
+const NO_TOOLS_CLI = new Set(["claude", "kimi", "grok_api"]);
 
 /** Peut lire une pièce jointe ou ce qui la reprend : ni IA en ligne de commande qui garde ses outils, ni recherche web. */
 export function readsAttachmentSafely(c: Pick<Connector, "id" | "kind" | "supportsAtelier">): boolean {

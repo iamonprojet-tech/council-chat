@@ -649,7 +649,7 @@ export function Composer(props: Props): React.ReactElement {
       )}
       {filesOfConv.length + localFiles.length > 0 && selectedConnectors.some((c) => c.reads_attachments === false) && (
         <div className="composer__hint" role="status">
-          {selectedConnectors.filter((c) => c.reads_attachments === false).map((c) => c.displayName).join(", ")} {selectedConnectors.filter((c) => c.reads_attachments === false).length > 1 ? "ne lisent pas les fichiers joints et seront retirées" : "ne lit pas les fichiers joints et sera retirée"} de ce message. Pour qu'une IA lise le fichier, choisissez Claude, Kimi ou une IA par clé API.
+          {selectedConnectors.filter((c) => c.reads_attachments === false).map((c) => c.displayName).join(", ")} {selectedConnectors.filter((c) => c.reads_attachments === false).length > 1 ? "ne lisent pas les fichiers joints et seront retirées" : "ne lit pas les fichiers joints et sera retirée"} de ce message. Pour qu'une IA lise le fichier, choisissez Claude, Codex, Grok ou une IA par clé API.
         </div>
       )}
       {fileNote && <div className="composer__hint" role="alert">{fileNote}</div>}
