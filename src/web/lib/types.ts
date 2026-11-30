@@ -249,6 +249,8 @@ export type ServerEvent =
       parentRunId?: string;
       /** `PreToolUse` : objet court filtré (bureau_object.ts), WebSocket seulement. */
       object?: string;
+      /** `PostToolUse` d'un sous-agent lancé en arrière-plan : il travaille encore, jusqu'à `SubagentStop`. */
+      background?: true;
     }
   | {
       // Spec 008 — jauge de contexte et coût (statusLine ou `result`).

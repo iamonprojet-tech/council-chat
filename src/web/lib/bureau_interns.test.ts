@@ -86,3 +86,23 @@ test("stagiaire d'un run piloté : le run agentique parent est gardé (vue d'un 
   const s = play([hook("PreToolUse", "Task", "t1", { runId: "agentic-cli", parentRunId: "r1" }), hook("PreToolUse", "Task", "t2")]);
   assert.deepEqual(Object.values(s).map((i) => i.parent), ["r1", undefined]);
 });
+
+test("sous-agent lancé en arrière-plan : visible jusqu'à SubagentStop, pas jusqu'à la fin de l'outil", () => {
+  const hook = (event: string, toolUseId: string | undefined, extra: object = {}) => ({ type: "cli.hook", runId: "r1", kind: "atelier", agent: "claude", seq: 1, ts: "", event, toolName: "Agent", ...(toolUseId ? { toolUseId } : {}), ...extra }) as never;
+  let s = reduceInterns({}, hook("PreToolUse", "a", { decision: "allow" }), 1);
+  s = reduceInterns(s, hook("PostToolUse", "a", { background: true }), 2);
+  s = reduceInterns(s, hook("PreToolUse", "b", { decision: "allow" }), 3);
+  s = reduceInterns(s, hook("PostToolUse", "b", { background: true }), 4);
+  assert.equal(Object.keys(s).length, 2, "les deux travaillent encore");
+  s = reduceInterns(s, { type: "cli.state", runId: "r1", state: "stopped", agent: "claude" } as never, 4);
+  assert.equal(Object.keys(s).length, 2, "la réponse de l'IA est finie, ses sous-agents travaillent encore");
+  assert.equal(internEnds(hook("PostToolUse", "a", { background: true })), null);
+  s = reduceInterns(s, hook("SubagentStop", undefined), 5);
+  assert.deepEqual(Object.keys(s), ["r1\nb"], "le plus ancien est parti");
+  s = reduceInterns(s, hook("SubagentStop", undefined), 6);
+  assert.deepEqual(s, {});
+  assert.deepEqual(reduceInterns(s, hook("SubagentStop", undefined), 7), {}, "un arrêt de trop ne casse rien");
+  // Un sous-agent attendu (sans `background`) part toujours à la fin de son outil.
+  const t = reduceInterns(reduceInterns({}, hook("PreToolUse", "c", { decision: "allow" }), 1), hook("PostToolUse", "c"), 2);
+  assert.deepEqual(t, {});
+});
