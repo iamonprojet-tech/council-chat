@@ -48,6 +48,8 @@ export interface Assistant {
   role: string;
   connector_id: string;
   notes: string;
+  /** 1 = peut lancer une mission du mode Projet depuis sa conversation. */
+  can_build: number;
 }
 
 export interface MissionDeliveryInfo {
@@ -372,7 +374,7 @@ export const api = {
   listAssistants: () => jget<{ assistants: Assistant[] }>("/api/assistants"),
   createAssistant: (fields: { name: string; role: string; connectorId: string }) =>
     jpost<{ ok: boolean; assistant?: Assistant; error?: string }>("/api/assistants", fields),
-  updateAssistant: (id: string, fields: { role?: string; notes?: string }) =>
+  updateAssistant: (id: string, fields: { role?: string; notes?: string; canBuild?: boolean }) =>
     jpatch<{ ok: boolean; assistant?: Assistant; error?: string }>(`/api/assistants/${encodeURIComponent(id)}`, fields),
   deleteAssistant: (id: string) => jdel<{ ok: boolean; error?: string }>(`/api/assistants/${encodeURIComponent(id)}`),
   /** Nouvelle conversation liée à l'assistant : le serveur y impose son IA, son rôle et son carnet. */

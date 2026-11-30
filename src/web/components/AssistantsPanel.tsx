@@ -83,7 +83,7 @@ export function AssistantsPanel({ connectors, onTalk, onChanged }: Props): React
         <h2 className="text-lg font-medium text-ink-1">Assistants</h2>
         <p className="text-ui text-ink-2">
           Un assistant a un nom, un rôle, un carnet que vous tenez, et des horaires où il travaille seul.
-          Pour l'instant il discute et répond : les fichiers et les mails viendront ensuite.
+          Il discute, répond, et peut construire des fichiers si vous le lui permettez. Les mails viendront ensuite.
         </p>
       </header>
 
@@ -116,6 +116,7 @@ export function AssistantsPanel({ connectors, onTalk, onChanged }: Props): React
             onRunSchedule={(id) => act(() => api.routines.run(id))}
             onRemoveSchedule={(id) => act(() => api.routines.remove(id))}
             onOpen={onTalk}
+            onToggleBuild={() => act(() => api.updateAssistant(a.id, { canBuild: a.can_build !== 1 }))}
             onTalk={() => void talk(a)}
             onSave={(fields) => act(() => api.updateAssistant(a.id, fields))}
             onDelete={() => void remove(a)}
@@ -139,6 +140,7 @@ interface CardProps {
   onRunSchedule: (id: string) => Promise<boolean>;
   onRemoveSchedule: (id: string) => Promise<boolean>;
   onOpen: (conversationId: string) => void;
+  onToggleBuild: () => Promise<boolean>;
 }
 
 function AssistantCard(p: CardProps): React.ReactElement {
@@ -166,6 +168,17 @@ function AssistantCard(p: CardProps): React.ReactElement {
         <Textarea value={notes} rows={4} maxLength={8000} placeholder="Exemple : mon client principal est Dupont, je facture en fin de mois." onChange={(e) => setNotes(e.target.value)} />
       </label>
       {dirty && <div><Button size="sm" disabled={p.busy} onClick={() => void p.onSave({ role, notes })}>Enregistrer</Button></div>}
+
+      <label className="flex items-start gap-2 border-t border-line-strong pt-3! text-ui text-ink-1">
+        <input type="checkbox" className="mt-0.5!" checked={p.a.can_build === 1} disabled={p.busy} onChange={() => void p.onToggleBuild()} />
+        <span>
+          Il peut construire des fichiers
+          <span className="block text-meta text-ink-3">
+            Dans sa conversation, « Construire » lance le mode Projet : son IA prépare le travail, les autres le relisent,
+            et rien n'est écrit dans un projet sans votre validation. Demande les deux interrupteurs de Réglages, IA.
+          </span>
+        </span>
+      </label>
 
       <div className="grid gap-2 border-t border-line-strong pt-3!">
         <strong className="flex items-center gap-1.5 text-ui text-ink-1"><Clock size={14} aria-hidden="true" /> Ses horaires</strong>

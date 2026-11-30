@@ -1,7 +1,7 @@
 // Assistants personnels :
 //   GET    /api/assistants                    → liste ;
 //   POST   /api/assistants {name, role, connectorId}
-//   PATCH  /api/assistants/:id {name?, role?, connectorId?, notes?}
+//   PATCH  /api/assistants/:id {name?, role?, connectorId?, notes?, canBuild?}
 //   DELETE /api/assistants/:id                → ses conversations restent, sans lien ; ses horaires sont supprimés ;
 //   POST   /api/assistants/:id/conversations  → nouvelle conversation liée à l'assistant.
 
@@ -11,7 +11,7 @@ import { createConversation } from "../db.ts";
 import { deleteRoutine, listRoutines } from "../routines/store.ts";
 import { NAME_MAX, NOTES_MAX, ROLE_MAX, createAssistant, deleteAssistant, getAssistant, listAssistants, updateAssistant } from "./store.ts";
 
-type Fields = { name?: string; role?: string; connectorId?: string; notes?: string };
+type Fields = { name?: string; role?: string; connectorId?: string; notes?: string; canBuild?: boolean };
 
 /** Champs présents validés, ou le message du premier refus. */
 function parseFields(body: unknown): Fields | string {
@@ -28,6 +28,10 @@ function parseFields(body: unknown): Fields | string {
   };
   const refusal = text("name", NAME_MAX, true) ?? text("role", ROLE_MAX, false) ?? text("notes", NOTES_MAX, false);
   if (refusal) return refusal;
+  if (b.canBuild !== undefined) {
+    if (typeof b.canBuild !== "boolean") return "champ 'canBuild' : booléen attendu";
+    out.canBuild = b.canBuild;
+  }
   if (b.connectorId !== undefined) {
     const c = typeof b.connectorId === "string" ? getConnector(b.connectorId) : undefined;
     if (!c || c.hideFromCouncil) return "champ 'connectorId' : IA inconnue";

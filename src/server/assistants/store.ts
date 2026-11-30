@@ -12,6 +12,8 @@ export interface Assistant {
   role: string;
   connector_id: string;
   notes: string;
+  /** 1 = peut lancer une mission du mode Projet depuis sa conversation (livraison toujours validée par l'utilisateur). */
+  can_build: number;
   created_at: string;
   updated_at: string;
 }
@@ -31,17 +33,18 @@ export function getAssistant(id: string): Assistant | null {
 }
 
 export function createAssistant(input: { name: string; role: string; connectorId: string }): Assistant {
-  const a: Assistant = { id: randomUUID(), name: input.name, role: input.role, connector_id: input.connectorId, notes: "", created_at: now(), updated_at: now() };
+  const a: Assistant = { id: randomUUID(), name: input.name, role: input.role, connector_id: input.connectorId, notes: "", can_build: 0, created_at: now(), updated_at: now() };
   db.prepare("INSERT INTO assistants (id,name,role,connector_id,notes,created_at,updated_at) VALUES (?,?,?,?,?,?,?)")
     .run(a.id, a.name, a.role, a.connector_id, a.notes, a.created_at, a.updated_at);
   return a;
 }
 
-export function updateAssistant(id: string, fields: { name?: string; role?: string; connectorId?: string; notes?: string }): Assistant | null {
+export function updateAssistant(id: string, fields: { name?: string; role?: string; connectorId?: string; notes?: string; canBuild?: boolean }): Assistant | null {
   const current = getAssistant(id);
   if (!current) return null;
-  db.prepare("UPDATE assistants SET name=?, role=?, connector_id=?, notes=?, updated_at=? WHERE id=?")
-    .run(fields.name ?? current.name, fields.role ?? current.role, fields.connectorId ?? current.connector_id, fields.notes ?? current.notes, now(), id);
+  const canBuild = fields.canBuild === undefined ? current.can_build : fields.canBuild ? 1 : 0;
+  db.prepare("UPDATE assistants SET name=?, role=?, connector_id=?, notes=?, can_build=?, updated_at=? WHERE id=?")
+    .run(fields.name ?? current.name, fields.role ?? current.role, fields.connectorId ?? current.connector_id, fields.notes ?? current.notes, canBuild, now(), id);
   return getAssistant(id);
 }
 
@@ -64,5 +67,25 @@ export function assistantBlock(a: Assistant): string {
   ];
   if (a.role.trim()) parts.push(`Ton rôle :\n${a.role.trim()}`);
   if (a.notes.trim()) parts.push(`Ton carnet (notes écrites par l'utilisateur, à tenir pour vraies) :\n${a.notes.trim()}`);
+  return parts.join("\n\n");
+}
+
+/**
+ * Ce que le serveur impose à un tour dans la conversation d'un assistant, quoi que demande le
+ * client. Discussion : son IA seule, en direct. Construction (mode Projet, seulement si la
+ * permission est donnée) : son IA en tête, les autres IA demandées gardées pour critiquer le plan.
+ */
+export function assistantTurn<T extends { mode: string; participantIds: string[]; judgeId?: string }>(input: T, a: Assistant): T {
+  if (a.can_build === 1 && input.mode === "projet") {
+    return { ...input, participantIds: [a.connector_id, ...input.participantIds.filter((id) => id !== a.connector_id)], judgeId: undefined };
+  }
+  return { ...input, mode: "direct", participantIds: [a.connector_id], judgeId: undefined };
+}
+
+/** Ce qui accompagne une mission du mode Projet lancée dans la conversation d'un assistant. */
+export function assistantBuildBrief(a: Assistant): string {
+  const parts = [`[Assistant] Cette mission est menée pour le compte de l'assistant personnel « ${a.name} ». Respecte son rôle et tiens son carnet pour vrai.`];
+  if (a.role.trim()) parts.push(`Son rôle :\n${a.role.trim()}`);
+  if (a.notes.trim()) parts.push(`Son carnet (notes écrites par l'utilisateur) :\n${a.notes.trim()}`);
   return parts.join("\n\n");
 }

@@ -36,6 +36,8 @@ export interface ComposerSendBinding {
 interface Props {
   /** Conversation d'un assistant personnel : « Léa · Claude » à la place du choix des IA (le serveur impose la sienne). */
   assistantLabel?: string | null;
+  /** L'assistant a la permission de construire : la zone de saisie propose « Construire » (mode Projet). */
+  assistantCanBuild?: boolean;
   connectors: ConnectorInfo[];
   selected: string[];
   mode: Mode;
@@ -682,6 +684,7 @@ export function Composer(props: Props): React.ReactElement {
     return (
       <ComposerV2
         assistantLabel={props.assistantLabel}
+        assistantCanBuild={props.assistantCanBuild}
         variant={props.v2}
         dragActive={dragActive}
         onDrag={handleDrag}

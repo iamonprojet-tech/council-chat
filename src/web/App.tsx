@@ -200,6 +200,7 @@ export function App(): React.ReactElement {
   const assistantLabel = openAssistant && activeNav === "chats"
     ? `${openAssistant.name} · ${connectors.find((c) => c.id === openAssistant.connector_id)?.displayName ?? openAssistant.connector_id}`
     : null;
+  const assistantCanBuild = assistantLabel !== null && openAssistant?.can_build === 1;
   // Spec 019 — « Ma journée » n'apparaît que gate `day.screen.enabled` allumée ;
   // relue en quittant Réglages, où elle se bascule.
   const [dayEnabled, setDayEnabled] = useState(false);
@@ -1976,6 +1977,7 @@ export function App(): React.ReactElement {
       <MoneyProvider>
         <ClaudeShell
           assistantLabel={assistantLabel}
+          assistantCanBuild={assistantCanBuild}
           activeNav={activeNav}
           uiV2={uiV2}
           uiV3={uiV3}
@@ -2318,6 +2320,7 @@ export function App(): React.ReactElement {
           )}
           <Composer
             assistantLabel={assistantLabel}
+            assistantCanBuild={assistantCanBuild}
             connectors={connectors}
             selected={selected}
             mode={mode}

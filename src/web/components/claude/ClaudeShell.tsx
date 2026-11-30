@@ -96,6 +96,7 @@ const CHAT_NAVS = new Set<NavId>(["chats"]);
 export interface ClaudeShellProps {
   /** Conversation d'un assistant personnel : son nom et son IA, montrés dans la zone de saisie. */
   assistantLabel?: string | null;
+  assistantCanBuild?: boolean;
   activeNav: NavId;
   /** Interface v2 (réglage `ui.v2.enabled`). Éteinte : rendu inchangé. */
   uiV2?: boolean;
@@ -345,6 +346,7 @@ export function ClaudeShell(props: ClaudeShellProps): React.ReactElement {
     return (
       <Composer
         assistantLabel={props.assistantLabel}
+        assistantCanBuild={props.assistantCanBuild}
         connectors={props.connectors}
         selected={props.selected}
         mode={props.mode}
