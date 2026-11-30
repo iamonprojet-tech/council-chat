@@ -7,7 +7,7 @@ import { atlasPixels } from "../../../scripts/bureau-decor.ts";
 import { ATLAS_COLS, ATLAS_ROWS, P } from "./office_atlas.ts";
 import { FURNITURE, SOLIDS, TILE_LAYERS, ZONES } from "./office_map.ts";
 import { moveTo } from "./bureau_actor.ts";
-import { CHEF_SPOT, DESKS, GRID, assignSpots, deskSpot, type Spot } from "./office_scene.ts";
+import { CHEF_SPOT, DESKS, GRID, INTERN_SPOTS, assignSpots, deskSpot, type Spot } from "./office_scene.ts";
 
 /** Trajet de marche d'une place à l'autre (grille de la marche, comme dans la scène). */
 const route = (a: Spot, b: Spot): Array<readonly [number, number]> => (moveTo(moveTo(undefined, a, 0, false), b, 1, true, [], GRID).path ?? []) as Array<readonly [number, number]>;
@@ -35,8 +35,9 @@ test("la carte garde exactement les places, postes et pièces d'avant (marche, b
     { x: 104, y: 158, room: "open", pose: "front", seated: false, tagBelow: 26, hourglass: true },
     ...[184, 28, 264, 336, 144, 224].map((x) => ({ x, y: 168, room: "open", pose: "front", seated: false, hourglass: true })),
   ]);
+  assert.equal(INTERN_SPOTS.length, 8, "huit postes au bureau des stagiaires");
   // Chaque place a les pieds dans sa pièce.
-  for (const s of [CHEF_SPOT, ...KEYS.map(deskSpot), ...at("meeting"), ...at("kitchen"), ...at("waiting")]) {
+  for (const s of [...INTERN_SPOTS, CHEF_SPOT, ...KEYS.map(deskSpot), ...at("meeting"), ...at("kitchen"), ...at("waiting")]) {
     const [x, y, w, h] = ZONES.get(s.room) as readonly number[];
     assert.ok(s.x + 8 >= x && s.x + 8 < x + w && s.y + 23 >= y && s.y + 23 < y + h, `${s.room} ${s.x},${s.y}`);
   }
@@ -84,7 +85,7 @@ test("bibliothèque : la dernière ligne droite vers la place de lecture ne pass
 test("décor dense : une quarantaine d'objets, trois calques de tuiles qui couvrent toute la scène", () => {
   const objects = new Set(FURNITURE.map((f) => f.name));
   assert.ok(objects.size >= 40, `${objects.size} objets`);
-  assert.equal(new Set(TILE_LAYERS[0].map((t) => `${t.x},${t.y}`)).size, 33 * 23, "sol partout");
+  assert.equal(new Set(TILE_LAYERS[0].map((t) => `${t.x},${t.y}`)).size, 42 * 23, "sol partout");
   assert.ok([...TILE_LAYERS.flat(), ...FURNITURE].every((t) => t.gid >= 1 && t.gid <= ATLAS_COLS * ATLAS_ROWS));
 });
 

@@ -1,7 +1,7 @@
 // Le bureau (spec 023), logique pure : où se tient chaque IA selon son état
 // réel, par où elle passe pour changer de pièce, quel décor de saison, quelle
 // bulle. Porté de la maquette (design-v2/assets/office.js) ; grille logique
-// 528 × 368 en tuiles de 16. Aucune activité inventée : une IA ne change de
+// 672 × 368 en tuiles de 16. Aucune activité inventée : une IA ne change de
 // place que si son état change.
 
 import type { Frame, LookKey, Pose } from "./pixel_avatars.ts";
@@ -10,10 +10,10 @@ import { drivenRuns, linkScope, linkVisible, type Known } from "./bureau_links.t
 import type { ServerEvent } from "./types.ts";
 import { SOLIDS, places } from "./office_map.ts";
 
-export const SCENE_W = 528;
+export const SCENE_W = 672;
 export const SCENE_H = 368;
 
-export type Room = "chef" | "meeting" | "kitchen" | "open" | "library";
+export type Room = "chef" | "meeting" | "kitchen" | "open" | "library" | "interns";
 /** Lieu sémantique : poste, salle de réunion, porte du chef, cuisine. */
 export type Place = "desk" | "meeting" | "waiting" | "kitchen";
 
@@ -39,6 +39,9 @@ export interface Spot {
 export const DESKS: ReadonlyArray<readonly [number, number]> = places("poste").map((s) => [s.x - 18, s.y - 14] as const);
 /** Poste fixe de chaque personnage ; Grok lit à la bibliothèque (six bureaux seulement). */
 const DESK_OF: Record<LookKey, number> = { claude: 0, gemini: 1, codex: 2, kimi: 3, deepseek: 4, locale: 5, grok: 6 };
+
+/** Bureau des stagiaires : une place par sous-agent ou assistant au travail. */
+export const INTERN_SPOTS: ReadonlyArray<Spot> = places("stagiaire");
 
 /** Places lues dans la carte du bureau (office_map.json). */
 export const CHEF_SPOT: Spot = places("chef")[0];

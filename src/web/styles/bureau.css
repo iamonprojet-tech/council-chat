@@ -41,7 +41,7 @@
 
 /* ── Scène ───────────────────────────────────────────────────────────────── */
 .v2-office {
-  position: relative; width: 100%; aspect-ratio: 528 / 368; border-radius: 8px;
+  position: relative; width: 100%; aspect-ratio: 672 / 368; border-radius: 8px;
   box-shadow: 0 0 0 1px var(--border-strong); container-type: inline-size;
 }
 .v2-office canvas { width: 100%; height: 100%; display: block; border-radius: 8px; image-rendering: pixelated; cursor: pointer; }
@@ -68,7 +68,7 @@
 .bclaude--v2 .v2-otag--you { box-shadow: inset 0 -2px 0 var(--primary); }
 /* Anneau de sélection : il respire ; figé en pause et en mouvement réduit. */
 .v2-oring {
-  position: absolute; width: calc(28 / 528 * 100%); height: calc(28 / 368 * 100%); border: 2px solid var(--ai); border-radius: 50%;
+  position: absolute; width: calc(28 / 672 * 100%); height: calc(28 / 368 * 100%); border: 2px solid var(--ai); border-radius: 50%;
   animation: v2-oring 1.2s ease-in-out infinite alternate;
 }
 .v2-office[data-frozen="true"] .v2-oring { animation: none; }
