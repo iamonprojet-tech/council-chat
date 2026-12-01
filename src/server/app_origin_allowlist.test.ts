@@ -100,9 +100,10 @@ const LEGITIMES = [
   "HTTPS://MyBoby.ORG", // casse du schéma et de l'hôte
   "http://127.0.0.1:8787", // boucle locale sur COUNCIL_PORT
   "http://localhost:8787", // idem
-  "http://127.0.0.1:5173", // serveur de dev Vite
-  "http://localhost:5173", // idem
 ];
+
+// Origines du serveur de dev Vite : refusées par défaut, acceptées avec BOBY_DEV=1.
+const DEV_VITE = ["http://127.0.0.1:5173", "http://localhost:5173"];
 
 interface Closed { code: number; reason: string; ouverte: boolean }
 
@@ -246,8 +247,6 @@ test("BOBY_EXTRA_ORIGINS : entrée vide et entrée illisible ignorées, le reste
   assert.deepEqual(
     publiee.origines,
     [
-      "http://localhost:5173",
-      "http://127.0.0.1:5173",
       `http://localhost:${PORT_PROD}`,
       `http://127.0.0.1:${PORT_PROD}`,
       "https://myboby.org",

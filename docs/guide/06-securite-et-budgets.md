@@ -7,7 +7,8 @@
   puis cookie de session HttpOnly de 12 h. 5 échecs de connexion en une minute bloquent
   l'adresse 5 minutes.
 - Les requêtes venant d'une page web ne sont acceptées que depuis les origines connues
-  (localhost aux ports 5173 et `COUNCIL_PORT`, plus `BOBY_EXTRA_ORIGINS`).
+  (localhost au port `COUNCIL_PORT`, plus `BOBY_EXTRA_ORIGINS` ; le port 5173 de Vite
+  seulement en développement, avec `BOBY_DEV=1`).
 - Sessions et révocation : `GET /api/auth/sessions`, `POST /api/auth/sessions/revoke`
   (pas d'écran). Se déconnecter : Réglages → Session.
 

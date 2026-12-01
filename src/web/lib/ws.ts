@@ -1,9 +1,12 @@
-// Client WebSocket : reconnexion automatique + petite file d'attente
-// pour les commandes émises avant l'ouverture du socket.
+// Client WebSocket : reconnexion automatique. Pas de file d'attente : une commande émise
+// pendant une coupure n'est pas gardée pour partir seule plus tard (l'utilisateur ne le
+// verrait pas) ; `send` dit si elle est partie, et l'appelant prévient l'utilisateur.
 import type { ServerEvent } from "./types.ts";
+import { notifySessionLost } from "./session_lost.ts";
 
 export interface WsClient {
-  send: (cmd: unknown) => void;
+  /** Vrai si la commande est partie ; faux si la connexion est coupée (rien n'est gardé). */
+  send: (cmd: unknown) => boolean;
   close: () => void;
 }
 
@@ -41,7 +44,6 @@ export function connectWs(
   let ws: WebSocket | null = null;
   let closed = false;
   let everConnected = false;
-  const queue: string[] = [];
 
   const open = (): void => {
     // Sélection du schéma selon HTTPS/HTTP courant — supporte une UI servie
@@ -55,7 +57,6 @@ export function connectWs(
         reconnects.forEach((fn) => fn());
       }
       everConnected = true;
-      while (queue.length && ws) ws.send(queue.shift()!);
     };
     ws.onmessage = (ev: MessageEvent) => {
       try {
@@ -66,8 +67,13 @@ export function connectWs(
         /* trame illisible : ignorée */
       }
     };
-    ws.onclose = () => {
+    ws.onclose = (ev: CloseEvent) => {
       onStatus?.(false);
+      // 1008 : le serveur refuse (session expirée ou révoquée) ; rouvrir en boucle ne servirait à rien.
+      if (ev.code === 1008 && !closed) {
+        closed = true;
+        notifySessionLost();
+      }
       if (!closed) setTimeout(open, 1500);
     };
     ws.onerror = () => ws?.close();
@@ -76,9 +82,9 @@ export function connectWs(
 
   return {
     send: (cmd: unknown) => {
-      const data = JSON.stringify(cmd);
-      if (ws && ws.readyState === WebSocket.OPEN) ws.send(data);
-      else queue.push(data);
+      if (!ws || ws.readyState !== WebSocket.OPEN) return false;
+      ws.send(JSON.stringify(cmd));
+      return true;
     },
     close: () => {
       closed = true;

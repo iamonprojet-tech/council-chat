@@ -170,3 +170,38 @@ test("la révocation ferme aussi la WebSocket du terminal", ptyDisponible(), asy
     await app.close();
   }
 });
+
+// Une trame reçue sur /ws/terminal après une révocation faite hors processus (rotate-token)
+// ne doit rien envoyer au shell : fermeture immédiate, sans attendre le balayage de 2 s.
+test("une trame du terminal est refusée dès que la session est révoquée en base", ptyDisponible(), async () => {
+  const { app } = await buildApp({ port: 0 });
+  await app.listen({ port: 0, host: "127.0.0.1" });
+  const addr = app.server.address();
+  assert.ok(addr && typeof addr === "object");
+  const sid = createAuthSession(SESSION_TTL).id;
+  const cree = await app.inject({
+    method: "POST", url: "/api/terminal/sessions",
+    headers: { cookie: `${SESSION_COOKIE}=${sid}`, "content-type": "application/json" }, payload: {},
+  });
+  const j = cree.json() as { id?: string; sessionId?: string };
+  const ws = new WebSocket(`ws://127.0.0.1:${addr.port}/ws/terminal/${j.id ?? j.sessionId}`, {
+    headers: { cookie: `${SESSION_COOKIE}=${sid}` },
+  });
+  const etat = { ferme: false, code: 0 };
+  ws.on("close", (code: number) => { etat.ferme = true; etat.code = code; });
+  ws.on("error", () => { /* le close suit */ });
+  await new Promise<void>((resolve, reject) => {
+    ws.on("open", () => resolve());
+    setTimeout(() => reject(new Error("upgrade terminal sans réponse")), 8000);
+  });
+  try {
+    (await import("./db.ts")).revokeAuthSession(sid);
+    ws.send(JSON.stringify({ type: "input", data: "x" }));
+    await new Promise((r) => setTimeout(r, 400));
+    assert.equal(etat.ferme, true, "trame acceptée après révocation");
+    assert.equal(etat.code, 1008);
+  } finally {
+    try { ws.close(); } catch { /* déjà fermée */ }
+    await app.close();
+  }
+});

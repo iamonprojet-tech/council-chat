@@ -10,7 +10,7 @@
   },
   "scripts": {
     "dev": "concurrently -n server,web -c blue,green \"npm:dev:server\" \"npm:dev:web\"",
-    "dev:server": "node --watch src/server/index.ts",
+    "dev:server": "BOBY_DEV=1 node --watch src/server/index.ts",
     "dev:web": "vite",
     "start": "node src/server/index.ts",
     "build": "node scripts/build-web-release.mjs --repo .",

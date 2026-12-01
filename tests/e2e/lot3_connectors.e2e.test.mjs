@@ -234,7 +234,7 @@ describe("lot3 — administration des connecteurs", () => {
         await p.route("**/api/tools/test/telegram", (route) => {
           probeCall += 1;
           return probeCall === 1
-            ? json(route, { ok: false, error: "session absente" }, 401)
+            ? json(route, { ok: false, error: "session absente" }, 403)
             : json(route, { ok: false, error: "sonde Telegram absente" }, 404);
         });
         await p.route("**/api/tools/credentials", (route) => {
@@ -247,7 +247,7 @@ describe("lot3 — administration des connecteurs", () => {
       await openConnectors(page);
       const card = page.locator(".bg-panel").filter({ hasText: "Telegram" }).last();
       await card.getByRole("button", { name: "Tester", exact: true }).click();
-      await page.getByRole("status").getByText(/401 non authentifié.*session absente/).waitFor({ timeout: 20_000 });
+      await page.getByRole("status").getByText(/403 refusé.*session absente/).waitFor({ timeout: 20_000 });
       await card.getByRole("button", { name: "Tester", exact: true }).click();
       await page.getByRole("status").getByText(/404 introuvable.*sonde Telegram absente/).waitFor({ timeout: 20_000 });
 
