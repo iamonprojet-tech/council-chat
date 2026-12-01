@@ -313,6 +313,7 @@ export function ClaudeShell(props: ClaudeShellProps): React.ReactElement {
   const recents = v2 ? groupRecents(convList, new Date()) : groupConversations(convList);
   // v3 : « En cours · N » et « Terminées, non lues · N » en tête de la liste.
   const live = v3 ? props.liveHistory ?? EMPTY_HISTORY : EMPTY_HISTORY;
+  const sameTitle = new Set(convList.filter((c, i) => convList.findIndex((o) => o.title === c.title) !== i).map((c) => c.title));
   const convGroups = v3 && !showArchived ? groupByStatus(recents, live) : recents;
 
   const currentConvTitle =
@@ -531,6 +532,8 @@ export function ClaudeShell(props: ClaudeShellProps): React.ReactElement {
                         {/* La pastille porte l'état dans le nom du bouton (« en cours Chantier Garnier »). */}
                         {v3 && <span className="v3-conv__mark">{live.running.has(c.id) ? <V3StatusDot status="running" /> : live.unseen.has(c.id) && <V3StatusDot status="unread" />}</span>}
                         <div className="bclaude__conv-title">{c.title}</div>
+                        {/* Même titre que d'autres lignes : l'heure de création les distingue. */}
+                        {v3 && sameTitle.has(c.title) && <span className="v3-conv__time">{new Date(c.created_at).toLocaleTimeString("fr-FR", { hour: "2-digit", minute: "2-digit" })}</span>}
                         <div className="bclaude__conv-meta">
                           <span className="mono">{MODE_LABEL[c.mode] ?? c.mode}</span>
                           {/* Sans surcharge de couleur : sur une ligne active, le

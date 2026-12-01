@@ -925,7 +925,7 @@ export function AValiderV2({ onOpen, stack = false }: AValiderV2Props): React.Re
         <h1 className="sr-only">À valider</h1>
         {items !== null && items.length === 0 && !err ? (
           // SYSTEME v3 §1.6 ; une erreur prime : jamais de fausse absence de demandes.
-          <div className="col-span-full mx-auto flex w-full max-w-[720px] flex-col gap-2 px-6! py-10!">
+          <div className="col-span-full mx-auto! flex w-full max-w-[720px] flex-col justify-center gap-2 px-6! py-10!">
             {decidedLines}
             <EmptyState description="Les demandes des IA arrivent ici, et sur Telegram si vous l’avez activé." title="Rien à valider.">
               <Button onClick={() => onOpen({ nav: "settings" })}>Régler les notifications</Button>

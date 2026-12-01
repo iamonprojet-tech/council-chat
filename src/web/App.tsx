@@ -1515,6 +1515,13 @@ export function App(): React.ReactElement {
   };
 
   // v3 : nouvelle demande sans rien créer (la discussion naît au premier envoi, askFromHome).
+  // Bascule Simple / Expert (pied de la barre et palette ⌘K) : l'écran suit tout de suite, le réglage est retenu ; un refus revient en arrière, et on le dit.
+  const changeExpert = (on: boolean): void => {
+    setUiExpert(on);
+    useModelStore.getState().setExpert(on);
+    const undo = (): void => { setUiExpert(!on); useModelStore.getState().setExpert(!on); pushAlert("Le mode n'a pas pu être enregistré : l'affichage reste comme avant."); };
+    void api.features.set("ui.expert.enabled", on, false).then((r) => { if (!r.ok) undo(); }, undo);
+  };
   const openDraft = (): void => {
     // Pendant un tour (pas un simple chargement), quitter sa discussion perdrait Arrêter ; pendant une création, elle doublerait.
     if (turnRunning || creatingNew.current) {
@@ -1984,13 +1991,7 @@ export function App(): React.ReactElement {
           onAskNew={uiV3 ? (t) => { const seq = convSelectSeqRef.current; return askFromHome(t, () => convSelectSeqRef.current !== seq); } : undefined}
           holdSend={creatingNewShown}
           onSetTeam={setTeam}
-          onExpertChange={(on) => {
-            setUiExpert(on);
-            useModelStore.getState().setExpert(on);
-            // Refusé : l'affichage revient en arrière, et on le dit.
-            const undo = (): void => { setUiExpert(!on); useModelStore.getState().setExpert(!on); pushAlert("Le mode n'a pas pu être enregistré : l'affichage reste comme avant."); };
-            void api.features.set("ui.expert.enabled", on, false).then((r) => { if (!r.ok) undo(); }, undo);
-          }}
+          onExpertChange={changeExpert}
           showDay={dayEnabled}
           showPacks={packsEnabled}
           onSelectNav={(id) => { landedRef.current = true; setActiveNav(id); }}
@@ -2063,7 +2064,7 @@ export function App(): React.ReactElement {
               onSwitchMode={(m: Mode) => setMode(m)}
               onExecuteCommand={handleCommand}
               onToggleRightPanel={toggleRightPanel}
-              navigation={uiV3 ? { here: activeNav, expert: uiExpert, showPacks: packsEnabled, select: setActiveNav } : undefined}
+              navigation={uiV3 ? { here: activeNav, expert: uiExpert, showPacks: packsEnabled, select: setActiveNav, newRequest: openDraft, setExpert: changeExpert } : undefined}
               onHaltAll={uiV3 ? () => window.dispatchEvent(new Event(HALT_ALL)) : undefined}
               onToggleSettings={() => setActiveNav("settings")}
             />

@@ -1,5 +1,6 @@
 import { createContext, useContext, useEffect, useRef, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
+import { Play } from "lucide-react";
 import { confirm } from "../lib/confirm.ts";
 import type { Message } from "../lib/types.ts";
 
@@ -54,7 +55,7 @@ export function MessageFiles({ message }: { message: Message }): React.ReactElem
     ))}
     {attached.filter((f) => f.type.startsWith("video/")).map((f) => (
       <figure key={f.id} className="delivered-media">
-        <video src={`${url(f)}/inline`} controls preload="metadata" aria-label={`Vidéo livrée : ${f.name}`} />
+        <DeliveredVideo src={`${url(f)}/inline`} label={`Vidéo livrée : ${f.name}`} />
         <figcaption><span>{f.name}</span><a className="site-preview__btn" href={url(f)} download>Télécharger</a></figcaption>
       </figure>
     ))}
@@ -64,6 +65,18 @@ export function MessageFiles({ message }: { message: Message }): React.ReactElem
       </a></li>)}
     </ul>}
   </>;
+}
+
+/** Vidéo livrée : première image visible d'emblée (#t=0.1), gros bouton Lire tant qu'elle n'a pas démarré. */
+function DeliveredVideo({ src, label }: { src: string; label: string }): React.ReactElement {
+  const video = useRef<HTMLVideoElement>(null);
+  const [started, setStarted] = useState(false);
+  return (
+    <div className="delivered-media__video">
+      <video ref={video} src={`${src}#t=0.1`} controls preload="metadata" aria-label={label} onPlay={() => setStarted(true)} />
+      {!started && <button type="button" className="delivered-media__play" aria-label="Lire la vidéo" onClick={() => { void video.current?.play(); }}><Play aria-hidden="true" /></button>}
+    </div>
+  );
 }
 
 /**

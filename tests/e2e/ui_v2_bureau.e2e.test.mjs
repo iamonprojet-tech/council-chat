@@ -13,7 +13,7 @@ describe("interface v2 — Le bureau", () => {
     const { ctx, page, errors, box } = await openBureau();
     try {
       await assert.doesNotReject(page.getByRole("button", { name: "Le bureau" }).and(page.locator("[aria-current='page']")).waitFor());
-      assert.match(await page.locator(".v2-tbar__h").innerText(), /Le bureau/);
+      assert.match(await page.locator(".v2-tbar__title").innerText(), /Le bureau/);
       const status = async (key) => tag(page, key).getAttribute("data-status");
       await tag(page, "kimi").and(page.locator("[data-status='working']")).waitFor();
       assert.match(await row(page, "kimi").innerText(), /Répond dans une discussion/);
