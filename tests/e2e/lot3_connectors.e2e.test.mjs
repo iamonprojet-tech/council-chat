@@ -345,7 +345,7 @@ describe("lot3 — administration des connecteurs", () => {
     });
     try {
       await openConnectors(page);
-      await page.getByRole("button", { name: /Configurer votre premier serveur MCP/ }).click();
+      await page.getByRole("button", { name: /Ajouter un premier service/ }).click();
       await page.getByPlaceholder("ex. Mon serveur").fill("Serveur test");
       await page.getByPlaceholder("https://mcp.example.com/mcp").fill("https://mcp.invalid/mcp");
       await page.getByPlaceholder("Bearer token...").fill("secret-local");

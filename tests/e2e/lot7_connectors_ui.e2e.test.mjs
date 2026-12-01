@@ -266,7 +266,7 @@ describe("lot7 — administration des connecteurs", () => {
       await alert.waitFor({ timeout: 20_000 });
       assert.match(await alert.innerText(), /Liste des clés API/);
       // La liste MCP, elle, a bien répondu : son état vide reste affiché.
-      await page.getByText("Aucun serveur MCP configuré").waitFor({ timeout: 20_000 });
+      await page.getByText("Aucun service branché pour l'instant").waitFor({ timeout: 20_000 });
     } finally {
       await ctx.close();
     }

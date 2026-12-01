@@ -568,10 +568,10 @@ export function ConnectorsAdmin(): React.ReactElement {
               <Server size={32} style={{ color: "var(--fg-subtle)" }} strokeWidth={1.5} />
               <div style={{ maxWidth: "30rem", display: "flex", flexDirection: "column", gap: "6px" }}>
                 <div style={{ fontWeight: 600, fontSize: "15px", color: "var(--fg)" }}>
-                  Aucun serveur MCP configuré
+                  Aucun service branché pour l'instant
                 </div>
                 <p style={{ fontSize: "13px", lineHeight: 1.55, color: "var(--fg-muted)", margin: 0 }}>
-                  Ajoute un serveur MCP pour exposer ses outils à ton conseil.
+                  Cherchez un service dans le Catalogue, ou ajoutez-en un par son adresse : vos IA pourront s'en servir, avec votre accord.
                 </p>
               </div>
               <button
@@ -579,7 +579,7 @@ export function ConnectorsAdmin(): React.ReactElement {
                 style={{ marginTop: "2px" }}
                 onClick={() => { setAddMcpError(null); setShowAddMcp(true); }}
               >
-                <Plus size={16} /> Configurer votre premier serveur MCP
+                <Plus size={16} /> Ajouter un premier service
               </button>
             </div>
           )}
