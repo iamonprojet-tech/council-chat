@@ -77,7 +77,7 @@ mock.module("node:child_process", { namedExports: {
     const child = new EventEmitter();
     Object.assign(child, {
       stdout: new EventEmitter(), stderr: new EventEmitter(),
-      stdin: { write: (text: string) => inputChunks.push(text), end: () => {} },
+      stdin: { on: () => {}, write: (text: string) => inputChunks.push(text), end: () => {} },
       kill: (signal: string) => {
         calls.push(`client:${signal}`);
         queueMicrotask(() => child.emit("close", abortExitZero ? 0 : null, abortExitZero ? null : signal));
