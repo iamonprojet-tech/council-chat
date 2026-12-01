@@ -78,7 +78,7 @@ import { bootstrapToolsRegistry } from "./mcp/gateway/bootstrap.ts";
 import { registerMcpExternalRoutes } from "./mcp/external/routes.ts";
 import { registerMcpMarketplaceRoutes } from "./mcp/marketplace/routes.ts";
 import { registerMediaRoutes } from "./media/routes.ts";
-import { derivesFromAttachment, MAX_PENDING_FILES, registerConversationFileRoutes } from "./conversation_files.ts";
+import { derivesFromAttachment, MAX_PENDING_FILES, registerConversationFileRoutes, SITE_PREVIEW_CSP } from "./conversation_files.ts";
 import { bootstrapMediaModels } from "./media/bootstrap.ts";
 import { registerIntegrationsRoutes } from "./integrations/routes.ts";
 import { bootstrapIntegrationsTools } from "./integrations/bootstrap.ts";
@@ -761,10 +761,11 @@ export async function buildApp(opts: BuildAppOptions = {}): Promise<BuiltApp> {
     //   distante (les 41 icon_url du catalogue sont des emoji, icônes/manifest/médias
     //   sont en 'self'). 'data:' et 'blob:' conservés : ils n'émettent aucune requête.
     // - style-src 'unsafe-inline' CONSERVÉ volontairement (le retirer casserait les styles inline).
-    const staticPreview = (_req.routeOptions.config as { bobyStaticPreview?: boolean }).bobyStaticPreview === true;
+    const sitePreview = (_req.routeOptions.config as { bobySitePreview?: boolean }).bobySitePreview === true;
+    const staticPreview = sitePreview || (_req.routeOptions.config as { bobyStaticPreview?: boolean }).bobyStaticPreview === true;
     reply.header(
       "Content-Security-Policy",
-      staticPreview ? STATIC_PREVIEW_CSP : "default-src 'self'; script-src 'self' 'sha256-yByn3upImwbec4fUkXA7dRZiLYHrDisBxBCHq4kYG5A='; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self' data:; connect-src 'self' wss:; frame-ancestors 'none'; base-uri 'self'; form-action 'self'",
+      sitePreview ? SITE_PREVIEW_CSP : staticPreview ? STATIC_PREVIEW_CSP : "default-src 'self'; script-src 'self' 'sha256-yByn3upImwbec4fUkXA7dRZiLYHrDisBxBCHq4kYG5A='; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self' data:; connect-src 'self' wss:; frame-ancestors 'none'; base-uri 'self'; form-action 'self'",
     );
     reply.header("Strict-Transport-Security", "max-age=31536000; includeSubDomains; preload");
     reply.header("X-Frame-Options", staticPreview ? "SAMEORIGIN" : "DENY");

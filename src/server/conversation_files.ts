@@ -8,7 +8,7 @@
 // qui le désigne ; un fichier en attente peut être retiré.
 import { randomUUID } from "node:crypto";
 import { closeSync, constants, lstatSync, mkdirSync, openSync, readSync, realpathSync, unlinkSync } from "node:fs";
-import { open } from "node:fs/promises";
+import { open, readFile } from "node:fs/promises";
 import { join, sep } from "node:path";
 import { Readable } from "node:stream";
 import { pipeline } from "node:stream/promises";
@@ -39,7 +39,16 @@ const MIME: Record<string, string> = {
   jpeg: "image/jpeg",
   docx: "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
   xlsx: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+  html: "text/html",
 };
+/** Types qu'une IA peut livrer depuis l'atelier mais que l'utilisateur ne joint pas : une page web n'est jamais lue comme pièce jointe. */
+const DELIVERY_ONLY = new Set(["html"]);
+/**
+ * Aperçu d'une page livrée : bac à sable sans origine (ni cookie, ni API de boby), aucun réseau, scripts et styles
+ * du fichier seulement. Les formulaires déclenchent le JavaScript de la page (un logiciel livré s'en sert) mais
+ * n'envoient rien : `form-action 'none'`. `frame-ancestors 'self'` : seul boby peut l'encadrer.
+ */
+export const SITE_PREVIEW_CSP = "sandbox allow-scripts allow-forms allow-modals; default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data: blob:; font-src data:; media-src data: blob:; base-uri 'none'; form-action 'none'; frame-ancestors 'self'";
 const SIGNATURES: Record<string, number[]> = {
   pdf: [0x25, 0x50, 0x44, 0x46, 0x2d], // %PDF-
   png: [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a],
@@ -97,7 +106,7 @@ function checked(ext: string, size: { n: number }) {
   return async function* (source: AsyncIterable<Buffer>) {
     const sig = SIGNATURES[ext] ?? [];
     const marker = ZIP_MARKER[ext] ?? "";
-    const decoder = TEXT_EXTS.has(ext) ? new TextDecoder("utf-8", { fatal: true }) : null;
+    const decoder = TEXT_EXTS.has(ext) || ext === "html" ? new TextDecoder("utf-8", { fatal: true }) : null;
     let head = Buffer.alloc(0);
     let tail = Buffer.alloc(0);
     let markerSeen = marker === "";
@@ -170,7 +179,7 @@ export async function storeConversationFile(convId: string, messageId: string | 
   if (messageId && !db.prepare("SELECT id FROM messages WHERE id = ? AND conversation_id = ? AND role IN ('assistant', 'judge')").get(messageId, convId)) throw new Error("message de livraison refusé");
   const name = cleanFileName(rawName);
   const ext = name.slice(name.lastIndexOf(".") + 1).toLowerCase();
-  if (!name || !MIME[ext]) throw typeRefused();
+  if (!name || !MIME[ext] || (DELIVERY_ONLY.has(ext) && !messageId)) throw typeRefused();
   const row: FileRow = {
     id: randomUUID(), conversation_id: convId, message_id: messageId, original_name: name,
     storage_name: `${randomUUID()}.${ext}`, mime: MIME[ext], size: 0, created_at: new Date().toISOString(),
@@ -200,6 +209,18 @@ export async function storeConversationFile(convId: string, messageId: string | 
 /** Nom du fichier dans `pieces/` de l'atelier. Le nom de stockage ASCII reste borné, même pour 120 caractères multioctets. */
 const pieceName = (r: Pick<FileRow, "id" | "original_name" | "storage_name">): string =>
   Buffer.byteLength(`${r.id}-${r.original_name}`) <= 255 ? `${r.id}-${r.original_name}` : `${r.id}-${r.storage_name}`;
+
+/**
+ * Dans l'aperçu, la page n'a pas d'origine : lire `localStorage` y lève une erreur, et un logiciel livré qui
+ * enregistre ses données plantait au premier clic. On lui donne une mémoire provisoire (le temps de l'aperçu),
+ * posée en tête de <head> pour ne pas changer le mode de rendu.
+ */
+const PREVIEW_STORAGE = `<script>(function(){for(const k of["localStorage","sessionStorage"]){try{window[k].getItem("")}catch(e){const m=new Map();Object.defineProperty(window,k,{configurable:true,value:{getItem:(n)=>m.has(String(n))?m.get(String(n)):null,setItem:(n,v)=>{m.set(String(n),String(v))},removeItem:(n)=>{m.delete(String(n))},clear:()=>m.clear(),key:(i)=>[...m.keys()][i]??null,get length(){return m.size}}})}}})()</script>`;
+export function withPreviewStorage(html: string): string {
+  const at = /<head[^>]*>/i.exec(html) ?? /<html[^>]*>/i.exec(html) ?? /<!doctype[^>]*>/i.exec(html);
+  const i = at ? at.index + at[0].length : 0;
+  return html.slice(0, i) + PREVIEW_STORAGE + html.slice(i);
+}
 
 export function atelierInputs(convId: string) {
   return (db.prepare("SELECT * FROM conversation_files WHERE conversation_id = ? AND message_id IS NOT NULL").all(convId) as unknown as FileRow[])
@@ -259,6 +280,22 @@ export function registerConversationFileRoutes(app: FastifyInstance): void {
       if (!getConversation(id)) return fail(reply, 404, "CONVERSATION_NOT_FOUND", "Conversation introuvable");
       const rows = db.prepare("SELECT * FROM conversation_files WHERE conversation_id = ? ORDER BY created_at, id").all(id) as unknown as FileRow[];
       return { ok: true, files: rows.map(publicFile) };
+    });
+
+    // Aperçu d'une page web livrée par une IA : jamais sur l'origine de boby (voir SITE_PREVIEW_CSP, posé aussi par le hook global).
+    scope.get("/api/conversations/:id/files/:fileId/preview", { config: { bobySitePreview: true } }, async (req, reply) => {
+      const { id, fileId } = req.params as { id: string; fileId: string };
+      const row = db.prepare("SELECT * FROM conversation_files WHERE conversation_id = ? AND id = ? AND mime = 'text/html' AND message_id IS NOT NULL").get(id, fileId) as FileRow | undefined;
+      if (!row) return fail(reply, 404, "FILE_NOT_FOUND", "Page introuvable");
+      let html: Buffer;
+      try { html = await readFile(join(conversationDir(id), row.storage_name)); } catch { return fail(reply, 404, "FILE_NOT_FOUND", "Page indisponible"); }
+      if (html.length !== row.size) return fail(reply, 404, "FILE_NOT_FOUND", "Page indisponible");
+      return reply.type("text/html; charset=utf-8")
+        .header("content-security-policy", SITE_PREVIEW_CSP)
+        .header("x-boby-preview", "1")
+        .header("x-content-type-options", "nosniff")
+        .header("cache-control", "private, no-store")
+        .send(withPreviewStorage(html.toString("utf8")));
     });
 
     scope.get("/api/conversations/:id/files/:fileId", async (req, reply) => {

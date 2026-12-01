@@ -27,15 +27,31 @@ test("atelier : pièces jointes copiées, changements livrés et téléchargés,
     writeFileSync(input, "%PDF-1.7 nouveau 250 EUR 8 rue Test");
     writeFileSync(join(atelier.path, "calcul.csv"), "prix,quantité\n250,2\n");
     writeFileSync(join(atelier.path, "script.py"), "print(500)");
+    writeFileSync(join(atelier.path, "index.html"), "<!doctype html><title>Site</title><h1>Pressing</h1><script>document.title='ok'</script>");
     const msg = reply(conv.id);
     const delivered = await atelier.collect(msg.id);
-    assert.equal(delivered.length, 2);
+    assert.equal(delivered.length, 3);
+    // Une page web livrée s'affiche dans un bac à sable sans origine ni réseau ; le téléchargement reste une pièce jointe.
+    const page = delivered.find((f) => f.name === "index.html")!;
+    const preview = await app.inject(`/api/conversations/${conv.id}/files/${page.id}/preview`);
+    assert.equal(preview.statusCode, 200);
+    assert.match(String(preview.headers["content-type"]), /^text\/html/);
+    // Mémoire provisoire posée sans toucher au doctype (sinon le navigateur passe en mode de compatibilité).
+    assert.match(preview.body, /^<!doctype html><script>\(function\(\)\{for\(const k of\["localStorage"/);
+    assert.ok(preview.body.endsWith("<h1>Pressing</h1><script>document.title='ok'</script>"));
+    assert.match(String(preview.headers["content-security-policy"]), /^sandbox allow-scripts allow-forms allow-modals; default-src 'none'/);
+    assert.doesNotMatch(String(preview.headers["content-security-policy"]), /allow-same-origin/);
+    assert.match(String(preview.headers["content-security-policy"]), /form-action 'none'/);
+    assert.match(String((await app.inject(`/api/conversations/${conv.id}/files/${page.id}`)).headers["content-disposition"]), /^attachment/);
+    // Ni un autre type, ni une page jointe par l'utilisateur n'a d'aperçu.
+    assert.equal((await app.inject(`/api/conversations/${conv.id}/files/${file.id}/preview`)).statusCode, 404);
+    assert.equal((await app.inject({ method: "POST", url: `/api/conversations/${conv.id}/files`, headers: { "content-type": "application/octet-stream", "x-file-name": "page.html" }, payload: "<h1>x</h1>" })).statusCode >= 400, true);
     const list = (await app.inject(`/api/conversations/${conv.id}/files`)).json().files;
-    assert.equal(list.filter((f: any) => f.message_id === msg.id).length, 2);
+    assert.equal(list.filter((f: any) => f.message_id === msg.id).length, 3);
     for (const f of delivered) {
       const download = await app.inject(`/api/conversations/${conv.id}/files/${f.id}`);
       assert.equal(download.statusCode, 200);
-      assert.ok(download.body.includes(f.name.endsWith("pdf") ? "250 EUR 8 rue Test" : "250,2"));
+      assert.ok(download.body.includes(f.name.endsWith("pdf") ? "250 EUR 8 rue Test" : f.name.endsWith("html") ? "<h1>Pressing</h1>" : "250,2"));
     }
     assert.equal((await app.inject(`/api/conversations/${conv.id}/files/${file.id}`)).body, "%PDF-1.7 ancien");
   } finally { atelier.release(); }
