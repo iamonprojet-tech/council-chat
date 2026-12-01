@@ -3,7 +3,9 @@
 // Stockage chiffré des credentials tools (api_key, oauth_token, …).
 // Key derivation :
 //   1. BOBY_GATEWAY_KEY env (32 bytes hex) → utilisée telle quelle
-//   2. Sinon, dérivée au premier boot et persistée dans settings (key="gateway.master_key")
+//   2. Sinon, dérivée au premier boot et rangée dans le coffre de secrets de Boby (Trousseau macOS, ou
+//      fichier BOBY_KEYCHAIN_FILE). Une clé trouvée dans settings (key="gateway.master_key") y est déplacée
+//      puis retirée de la base ; si le coffre est indisponible, l'ancien rangement en base est gardé.
 //
 // Algo : AES-256-GCM via node:crypto. IV 12 bytes random, auth tag 16 bytes.
 // Format DB : ciphertext_b64 || iv_b64 || auth_tag_b64 séparés.
@@ -12,6 +14,7 @@
 
 import { createCipheriv, createDecipheriv, randomBytes, randomUUID } from "node:crypto";
 import { db } from "../../db.ts";
+import { getSecretStrict, setSecret } from "../../keychain.ts";
 
 const ALGO = "aes-256-gcm";
 const KEY_BYTES = 32;
@@ -22,11 +25,36 @@ const TAG_BYTES = 16;
 
 let cachedKey: Buffer | null = null;
 
+const VAULT_ACCOUNT = "gateway-master-key";
+const KEY_HEX = /^[0-9a-fA-F]{64}$/;
+
+/** Range la clé dans le coffre et relit pour vérifier. `false` si le coffre est indisponible : rien n'est perdu. */
+function putKeyInVault(hex: string): boolean {
+  try {
+    setSecret(VAULT_ACCOUNT, hex);
+    return getSecretStrict(VAULT_ACCOUNT) === hex;
+  } catch (e) {
+    // eslint-disable-next-line no-console
+    console.warn(`[gateway/credentials] coffre de secrets indisponible, clé maître gardée en base : ${(e as Error).message}`);
+    return false;
+  }
+}
+
+/** Une clé maître valide existe-t-elle déjà (env, coffre ou base) ? Ne crée rien. */
+export function hasGatewayMasterKey(): boolean {
+  if (KEY_HEX.test(process.env.BOBY_GATEWAY_KEY ?? "")) return true;
+  try {
+    if (KEY_HEX.test(getSecretStrict(VAULT_ACCOUNT) ?? "")) return true;
+  } catch { /* coffre illisible : la base reste à regarder */ }
+  const row = db.prepare("SELECT value FROM settings WHERE key = ?").get("gateway.master_key") as { value?: string } | undefined;
+  return KEY_HEX.test(row?.value ?? "");
+}
+
 function loadOrCreateMasterKey(): Buffer {
   if (cachedKey) return cachedKey;
 
   const envKey = process.env.BOBY_GATEWAY_KEY;
-  if (envKey && /^[0-9a-fA-F]{64}$/.test(envKey)) {
+  if (envKey && KEY_HEX.test(envKey)) {
     cachedKey = Buffer.from(envKey, "hex");
     return cachedKey;
   }
@@ -45,28 +73,59 @@ function loadOrCreateMasterKey(): Buffer {
     process.exit(1);
   }
 
-  // Dev / test : fallback DB autorisé avec warning.
+  // Hors production : le coffre de secrets d'abord, la base (ancien rangement) en repli.
+  let vaultKey: string | null = null;
+  let vaultError: Error | null = null;
+  try {
+    vaultKey = getSecretStrict(VAULT_ACCOUNT);
+  } catch (e) {
+    vaultError = e as Error; // coffre illisible (verrouillé, fichier tronqué) : ce n'est PAS « pas de clé »
+  }
   const row = db
     .prepare("SELECT value FROM settings WHERE key = ?")
     .get("gateway.master_key") as { value?: string } | undefined;
-  if (row?.value && /^[0-9a-fA-F]{64}$/.test(row.value)) {
-    cachedKey = Buffer.from(row.value, "hex");
-    // eslint-disable-next-line no-console
-    console.warn(
-      "[gateway/credentials] BOBY_GATEWAY_KEY absente, master key chargée depuis DB (dev only).",
-    );
+  const dbKey = row?.value && KEY_HEX.test(row.value) ? row.value : null;
+
+  if (vaultKey && KEY_HEX.test(vaultKey) && (dbKey === null || dbKey === vaultKey)) {
+    // Une copie identique restée en base ne sert plus à rien : la retirer, sinon elle annule le coffre.
+    if (dbKey !== null) db.prepare("DELETE FROM settings WHERE key = ?").run("gateway.master_key");
+    cachedKey = Buffer.from(vaultKey, "hex");
     return cachedKey;
   }
 
+  if (dbKey && vaultKey && KEY_HEX.test(vaultKey)) {
+    // Le coffre porte la clé d'une autre base (même Mac, autre dossier de données) : la clé de CETTE base
+    // reste en base, c'est elle qui déchiffre ses secrets. Ne rien écraser, ne rien perdre.
+    cachedKey = Buffer.from(dbKey, "hex");
+    // eslint-disable-next-line no-console
+    console.warn("[gateway/credentials] le coffre porte une autre clé maître : clé de cette base gardée en base (non migrée).");
+    return cachedKey;
+  }
+
+  if (dbKey) {
+    // Migration sans perte : copier dans le coffre, relire, et seulement alors retirer la base.
+    cachedKey = Buffer.from(dbKey, "hex");
+    if (putKeyInVault(dbKey)) db.prepare("DELETE FROM settings WHERE key = ?").run("gateway.master_key");
+    else {
+      // eslint-disable-next-line no-console
+      console.warn("[gateway/credentials] BOBY_GATEWAY_KEY absente, master key chargée depuis DB (dev only).");
+    }
+    return cachedKey;
+  }
+
+  if (vaultError) {
+    // La clé a pu être rangée là, seule : en générer une neuve l'écraserait et rendrait tous les secrets illisibles.
+    throw new Error(`coffre de secrets illisible, clé maître non créée pour ne rien écraser : ${vaultError.message}`);
+  }
+
   const fresh = randomBytes(KEY_BYTES);
-  db.prepare(
-    "INSERT OR REPLACE INTO settings (key, value) VALUES (?, ?)",
-  ).run("gateway.master_key", fresh.toString("hex"));
+  const hex = fresh.toString("hex");
+  if (!putKeyInVault(hex)) {
+    db.prepare("INSERT OR REPLACE INTO settings (key, value) VALUES (?, ?)").run("gateway.master_key", hex);
+    // eslint-disable-next-line no-console
+    console.warn("[gateway/credentials] BOBY_GATEWAY_KEY absente, master key fraîche générée et stockée en DB (dev only).");
+  }
   cachedKey = fresh;
-  // eslint-disable-next-line no-console
-  console.warn(
-    "[gateway/credentials] BOBY_GATEWAY_KEY absente, master key fraîche générée et stockée en DB (dev only).",
-  );
   return cachedKey;
 }
 

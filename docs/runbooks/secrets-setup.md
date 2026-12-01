@@ -85,8 +85,12 @@ curl -sS http://localhost:8787/health
 
 En dev (`NODE_ENV != "production"`), boby tolère l'absence de
 `BOBY_GATEWAY_KEY` : il génère une master key fraîche au premier boot
-et la stocke dans `settings.gateway.master_key` (SQLite). Warning émis
-au boot pour que ce ne soit pas oublié en prod.
+et la range dans le coffre de secrets de Boby (Trousseau macOS, ou fichier
+`BOBY_KEYCHAIN_FILE` hors production). Une clé déjà présente dans
+`settings.gateway.master_key` y est déplacée puis retirée de la base ; si le
+coffre est indisponible, l'ancien rangement en base est gardé avec un warning.
+Si le coffre existe mais est illisible, boby refuse de créer une clé plutôt
+que d'écraser l'existante.
 
 Pour bénéficier de la même protection en dev, créer un `.env` à la
 racine :

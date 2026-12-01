@@ -7,6 +7,7 @@ import { spawn } from "node:child_process";
 import { realpathSync } from "node:fs";
 import { homedir } from "node:os";
 import { dirname, isAbsolute, parse, relative, resolve } from "node:path";
+import { GIT_HARDENED_ENV, GIT_HARDENING_ARGS } from "../../../projects/workspace.ts";
 import type { McpServerId, ToolAdapter, ToolCallResult, ToolSpec } from "../types.ts";
 
 export const LOCAL_TOOL_TIMEOUT_MS = 60_000;
@@ -56,6 +57,16 @@ export function minimalEnv(includeGhToken = false): NodeJS.ProcessEnv {
   if (process.env.HOME !== undefined) env.HOME = process.env.HOME;
   if (includeGhToken && process.env.GH_TOKEN !== undefined) env.GH_TOKEN = process.env.GH_TOKEN;
   return env;
+}
+
+/** Git durci (pas de fsmonitor, de hooks ni de filtres du dépôt : la cage peut les modifier), avec l'identité git de l'utilisateur. */
+function hardenedGitEnv(): NodeJS.ProcessEnv {
+  const home = process.env.HOME;
+  return {
+    ...GIT_HARDENED_ENV,
+    ...(process.env.PATH !== undefined ? { PATH: process.env.PATH } : {}),
+    ...(home ? { HOME: home, GIT_CONFIG_GLOBAL: resolve(home, ".gitconfig") } : {}),
+  };
 }
 
 export function resolveAllowedCwd(rawCwd: unknown): string | { error: string } {
@@ -250,23 +261,23 @@ export class GitLocalAdapter implements ToolAdapter {
     const files = validateGitFiles(args.files);
     if (!Array.isArray(files)) return { ok: false, error: files.error };
 
-    const add = await runLocalCommand("git", ["-C", cwd, "add", ...files], {
-      env: minimalEnv(),
+    const add = await runLocalCommand("git", ["-C", cwd, ...GIT_HARDENING_ARGS, "add", ...files], {
+      env: hardenedGitEnv(),
     });
     if (!add.ok) {
       return { ok: false, error: `git add failed: ${add.error}`, data: { add } };
     }
 
-    const commit = await runLocalCommand("git", ["-C", cwd, "commit", "-m", message], {
-      env: minimalEnv(),
+    const commit = await runLocalCommand("git", ["-C", cwd, ...GIT_HARDENING_ARGS, "commit", "-m", message], {
+      env: hardenedGitEnv(),
     });
     if (!commit.ok) {
       // Fix audit final agy : si commit échoue (hook pre-commit, rien à commit,
       // etc.), rollback les fichiers stagés pour ne pas laisser l'index sale.
       // best-effort : on log l'échec du rollback mais on ne masque pas l'erreur
       // commit originale.
-      const rollback = await runLocalCommand("git", ["-C", cwd, "reset", "HEAD", "--", ...files], {
-        env: minimalEnv(),
+      const rollback = await runLocalCommand("git", ["-C", cwd, ...GIT_HARDENING_ARGS, "reset", "HEAD", "--", ...files], {
+        env: hardenedGitEnv(),
       });
       return {
         ok: false,
