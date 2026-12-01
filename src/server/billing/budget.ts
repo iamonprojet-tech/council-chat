@@ -16,9 +16,10 @@
 // L'estimate ne reflète pas le vrai usage — il sera affiné quand
 // claude --output-format=json sera utilisé (issue future).
 //
-// Budget default : 5 USD/jour. Override via BOBY_DAILY_BUDGET_USD.
+// Budget default : 5 USD/jour. Le réglage de l'écran (setting persistant) prime ;
+// sans lui, BOBY_DAILY_BUDGET_USD ; sans les deux, 5.
 
-import { db } from "../db.ts";
+import { db, getSetting, setSetting } from "../db.ts";
 
 // 2.3 — reviewers de lignées disjointes (gemini=Google, kimi=Moonshot) en plus
 // de claude (Anthropic) + codex (OpenAI). Tous en CLI ; les estimations restent
@@ -67,6 +68,8 @@ export function agentNameForModel(model: string): AgentName {
   return "claude";
 }
 
+const usd = (n: number): string => `${n.toFixed(2).replace(".", ",")} $`;
+
 export class BudgetExceededError extends Error {
   readonly dailyTotalUsd: number;
   readonly budgetUsd: number;
@@ -74,8 +77,8 @@ export class BudgetExceededError extends Error {
 
   constructor(dailyTotalUsd: number, budgetUsd: number, wouldSpendUsd: number) {
     super(
-      `Budget quotidien dépassé : déjà $${dailyTotalUsd.toFixed(3)} dépensés, ` +
-      `tentative de $${wouldSpendUsd.toFixed(3)} de plus, cap = $${budgetUsd.toFixed(2)}/jour`,
+      `Budget quotidien dépassé : ${usd(dailyTotalUsd)} déjà comptés sur ${usd(budgetUsd)}, ` +
+      `cette demande (${usd(wouldSpendUsd)}) dépasserait le plafond. Pour le relever : Réglages › Budget.`,
     );
     this.name = "BudgetExceededError";
     this.dailyTotalUsd = dailyTotalUsd;
@@ -91,15 +94,27 @@ export function estimateCallCostUsd(agent: AgentName, kind: CallKind): number {
   return ESTIMATES_USD[agent][kind];
 }
 
+const BUDGET_SETTING = "billing.daily_budget_usd";
+
 /**
- * Budget quotidien en USD. Default 5 USD, override via env.
+ * Budget quotidien en USD : réglage de l'écran, sinon env BOBY_DAILY_BUDGET_USD
+ * (0 = cap désactivé), sinon 5 USD.
  */
 export function getDailyBudgetUsd(): number {
+  const saved = Number(getSetting(BUDGET_SETTING)); // absent → 0, illisible → NaN : ignorés
+  if (saved > 0 && Number.isFinite(saved)) return saved;
   const raw = process.env.BOBY_DAILY_BUDGET_USD;
   if (!raw) return DEFAULT_BUDGET_USD;
   const parsed = parseFloat(raw);
   if (!Number.isFinite(parsed) || parsed < 0) return DEFAULT_BUDGET_USD;
   return parsed;
+}
+
+/** Fixe le plafond quotidien (réglage persistant) ; refuse tout sauf un nombre > 0 et ≤ 100 000. */
+export function setDailyBudgetUsd(usd: unknown): number | null {
+  if (typeof usd !== "number" || !Number.isFinite(usd) || usd <= 0 || usd > 100_000) return null;
+  setSetting(BUDGET_SETTING, String(usd));
+  return usd;
 }
 
 /**

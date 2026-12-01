@@ -52,7 +52,7 @@ describe("gate 99 — piège de focus des dialogues", () => {
       assert.ok(describedBy, "aria-describedby absent alors qu'une description est fournie");
       assert.equal(
         await page.locator(`#${describedBy}`).textContent(),
-        "Définis la limite d’alerte en dollars. Elle n’autorise aucune dépense à elle seule.",
+        "Plafond du jour, en dollars, pour les travaux que boby lance seul (tâches autonomes, routines, ordres de travail) : au-delà, ils s’arrêtent jusqu’à demain. C’est une estimation, pas votre facture ; les discussions ne sont pas bloquées.",
       );
 
       // Sans élément marqué [data-dialog-autofocus], le focus initial va sur
@@ -108,8 +108,8 @@ describe("gate 99 — piège de focus des dialogues", () => {
         null,
       );
       assert.equal(await page.evaluate(() => document.activeElement !== null), true);
-      // Annuler n'enregistre rien : le budget reste absent du stockage local.
-      assert.equal(await page.evaluate(() => localStorage.getItem("boby.dailyBudget")), null);
+      // Annuler n'enregistre rien : le plafond du serveur reste celui par défaut.
+      assert.equal(await page.evaluate(() => fetch("/api/usage/costs").then((r) => r.json()).then((j) => j.dailyBudgetUsd)), 5);
     } finally {
       await ctx.close();
     }

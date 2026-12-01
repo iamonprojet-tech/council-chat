@@ -3,6 +3,7 @@ import { lazy, Suspense, useEffect, useMemo, useRef, useState } from "react";
 import { api, type Assistant, type GenerateResult, type Settings } from "./lib/api.ts";
 import { confirm as askConfirm } from "./lib/confirm.ts";
 import { errorMessage } from "./lib/api_error.ts";
+import { DAY_CHANGED } from "./components/claude/ShellV2.tsx";
 import { connectWs, onServerEvent, type WsClient } from "./lib/ws.ts";
 import {
   matchesConfirmedProjectBinding,
@@ -364,16 +365,12 @@ export function App(): React.ReactElement {
   };
 
   // --- Cost & Budget State ---
-  const [dailyBudget, setDailyBudget] = useState<number>(() => {
-    const saved = localStorage.getItem("boby.dailyBudget");
-    return saved ? parseFloat(saved) : 5.00;
-  });
   const [budgetDraft, setBudgetDraft] = useState<string | null>(null);
   const [historicalCosts, setHistoricalCosts] = useState<number[] | null>(null);
   // Plafond quotidien réel du serveur (getDailyBudgetUsd) et dépense des agents
-  // qu'il borne, tracés sur le graphique 7j ; distincts de la limite d'alerte
-  // locale ci-dessus.
+  // qu'il borne, tracés sur le graphique 7j.
   const [agentBudget, setAgentBudget] = useState<AgentBudget | null>(null);
+  const dailyBudget = agentBudget && agentBudget.capUsd > 0 ? agentBudget.capUsd : 5;
   const [usageError, setUsageError] = useState<string | null>(null);
 
   const wsRef = useRef<WsClient | null>(null);
@@ -1834,12 +1831,18 @@ export function App(): React.ReactElement {
     setBudgetDraft(String(dailyBudget));
   };
 
-  const saveBudget = (): void => {
+  // Le plafond vit sur le serveur : le dialogue ne se ferme qu'une fois enregistré.
+  const saveBudget = async (): Promise<void> => {
     const parsed = Number(budgetDraft);
-    if (Number.isFinite(parsed) && parsed > 0) {
-      setDailyBudget(parsed);
-      localStorage.setItem("boby.dailyBudget", String(parsed));
+    if (!Number.isFinite(parsed) || parsed <= 0) return;
+    try {
+      const r = await api.setDailyBudget(parsed);
+      if (r.ok !== true) throw new Error(r.error ?? "réponse inattendue");
       setBudgetDraft(null);
+      void reloadUsage();
+      window.dispatchEvent(new Event(DAY_CHANGED));
+    } catch (error) {
+      pushAlert(`Budget non enregistré : ${errorMessage(error)}`);
     }
   };
 
@@ -2090,11 +2093,11 @@ export function App(): React.ReactElement {
         <AppDialog
           open={budgetDraft !== null}
           title="Budget quotidien"
-          description="Définis la limite d’alerte en dollars. Elle n’autorise aucune dépense à elle seule."
+          description="Plafond du jour, en dollars, pour les travaux que boby lance seul (tâches autonomes, routines, ordres de travail) : au-delà, ils s’arrêtent jusqu’à demain. C’est une estimation, pas votre facture ; les discussions ne sont pas bloquées."
           confirmLabel="Enregistrer"
           confirmDisabled={!Number.isFinite(Number(budgetDraft)) || Number(budgetDraft) <= 0}
           onCancel={() => setBudgetDraft(null)}
-          onConfirm={saveBudget}
+          onConfirm={() => void saveBudget()}
         >
           <label>
             Limite (USD)
@@ -2475,11 +2478,11 @@ export function App(): React.ReactElement {
       <AppDialog
         open={budgetDraft !== null}
         title="Budget quotidien"
-        description="Définis la limite d’alerte en dollars. Elle n’autorise aucune dépense à elle seule."
+        description="Plafond du jour, en dollars, pour les travaux que boby lance seul (tâches autonomes, routines, ordres de travail) : au-delà, ils s’arrêtent jusqu’à demain. C’est une estimation, pas votre facture ; les discussions ne sont pas bloquées."
         confirmLabel="Enregistrer"
         confirmDisabled={!Number.isFinite(Number(budgetDraft)) || Number(budgetDraft) <= 0}
         onCancel={() => setBudgetDraft(null)}
-        onConfirm={saveBudget}
+        onConfirm={() => void saveBudget()}
       >
         <label>
           Limite (USD)
