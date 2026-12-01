@@ -18,6 +18,8 @@ import { resolveModel } from "./model_catalog.ts";
 import { observeClaudeRateLimit } from "../usage/quotas.ts";
 
 import { ATELIER_FALLBACK_NOTE, atelierClaudeArgs, atelierEnv, checkAtelierSandbox } from "./atelier_native.ts";
+import { ouvrirPont } from "../navigateur/pont.ts";
+import { SERVEUR } from "../navigateur/outils.ts";
 
 const CLI = process.env.CLAUDE_CLI || "claude";
 // Modèle épinglé : sans `--model`, le CLI claude prenait son défaut (Sonnet) →
@@ -128,6 +130,9 @@ export class ClaudeCliConnector implements Connector {
     if (noTools) args.push("--tools", "", "--strict-mcp-config", "--no-session-persistence", "--safe-mode");
     if (atelierPath) args.push(...atelierClaudeArgs(atelierPath, hooks?.host.settingsPath));
     const env = atelierPath ? atelierEnv(atelierPath) : safeEnv(ENV_PROFILES.claude);
+    // Navigateur tenu par boby, offert à l'IA comme outil le temps de cette réponse (éteint par défaut).
+    const nav = atelierPath ? await ouvrirPont(atelierPath, (handle.internal as { signal?: AbortSignal }).signal) : null;
+    if (nav) args.push(...nav.claudeArgs, "--allowedTools", `mcp__${SERVEUR}`);
     let buf = "";
     let streamedText = false;
     let resultFallback = "";
@@ -180,6 +185,7 @@ export class ClaudeCliConnector implements Connector {
       if (buf.trim()) yield* handleLine(buf);
     } finally {
       hooks?.finish(null);
+      await nav?.fermer();
     }
     // Fallback : si aucun text_delta n'a streamé (vieille CLI sans partial
     // messages), on renvoie le `result` complet capté à la fin.
