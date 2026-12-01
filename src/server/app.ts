@@ -79,6 +79,7 @@ import { registerMcpExternalRoutes } from "./mcp/external/routes.ts";
 import { registerMcpMarketplaceRoutes } from "./mcp/marketplace/routes.ts";
 import { registerMediaRoutes } from "./media/routes.ts";
 import { registerConversationDataRoutes } from "./conversation_data.ts";
+import { registerChatMediaRoutes } from "./media/chat_media.ts";
 import { derivesFromAttachment, MAX_PENDING_FILES, registerConversationFileRoutes, SITE_PREVIEW_CSP } from "./conversation_files.ts";
 import { bootstrapMediaModels } from "./media/bootstrap.ts";
 import { registerIntegrationsRoutes } from "./integrations/routes.ts";
@@ -2784,6 +2785,7 @@ export async function buildApp(opts: BuildAppOptions = {}): Promise<BuiltApp> {
   if (!opts.labIsolated) bootstrapToolsRegistry();
   // PR-OMEGA PR-2 v0.87.0 — Multimodal media (Fal.ai primary, image + video)
   registerMediaRoutes(app);
+  registerChatMediaRoutes(app, broadcast);
   // Plan v3 2.5 — pièces jointes d'une discussion (dépôt confiné, liste, retrait).
   registerConversationFileRoutes(app);
   registerConversationDataRoutes(app);
