@@ -498,6 +498,7 @@
 .media-ask { margin: 10px 0; padding: 12px 14px; border: 1px solid var(--border-strong); border-radius: 14px; background: var(--surface-2); }
 .media-ask p { margin: 0 0 8px; }
 .media-ask__row { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+.media-ask__prompt { margin: 0; font-size: 13px; opacity: .75; overflow-wrap: anywhere; }
 .media-ask__go { border: 0; border-radius: 10px; padding: 8px 14px; background: var(--primary); color: #fff; font: inherit; cursor: pointer; }
 .media-ask__go:disabled { opacity: .5; cursor: default; }
 .media-key__steps { margin: 0 0 12px; padding-left: 20px; display: grid; gap: 4px; }

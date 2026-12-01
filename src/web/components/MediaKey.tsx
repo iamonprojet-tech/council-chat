@@ -9,11 +9,20 @@ const call = (method: string, body?: unknown) => fetch("/api/media-key", {
   method, credentials: "same-origin", ...(body ? { headers: { "content-type": "application/json" }, body: JSON.stringify(body) } : {}),
 }).then(async (r) => ({ ok: r.ok, body: (await r.json().catch(() => ({}))) as { configured?: boolean; error?: string } }));
 
+// État partagé : toutes les cartes du fil (et les réglages) voient en même temps qu'une clé vient d'être ajoutée.
+let known: boolean | null = null;
+const watchers = new Set<(v: boolean | null) => void>();
+const publish = (v: boolean | null): void => { known = v; watchers.forEach((w) => w(v)); };
+
 /** Clé enregistrée ou non (`null` tant que la réponse n'est pas là). */
 export function useMediaKey(): { configured: boolean | null; setConfigured: (v: boolean) => void } {
-  const [configured, setConfigured] = useState<boolean | null>(null);
-  useEffect(() => { void call("GET").then((r) => setConfigured(r.ok ? r.body.configured === true : null)).catch(() => undefined); }, []);
-  return { configured, setConfigured };
+  const [configured, setLocal] = useState<boolean | null>(known);
+  useEffect(() => {
+    watchers.add(setLocal);
+    void call("GET").then((r) => { if (r.ok) publish(r.body.configured === true); }).catch(() => undefined);
+    return () => { watchers.delete(setLocal); };
+  }, []);
+  return { configured, setConfigured: publish };
 }
 
 export function MediaKeyDialog({ open, configured, onDone, onClose }: { open: boolean; configured: boolean; onDone: (configured: boolean) => void; onClose: () => void }): React.ReactElement {

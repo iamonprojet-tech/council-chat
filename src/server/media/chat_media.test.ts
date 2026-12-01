@@ -4,10 +4,11 @@ import "../test_helpers/force_test_db.ts";
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import Fastify from "fastify";
-import { extractMediaRequest } from "../answer_deliveries.ts";
-import { createConversation, db, insertMessage, listMessages, type Message } from "../db.ts";
+import { extractMediaRequest, wantsMedia } from "../answer_deliveries.ts";
+import { createConversation, db, insertMessage, listMessages, updateMessage, type Message } from "../db.ts";
 import { deleteSecret, getSecret } from "../keychain.ts";
-import { createMedia, MediaError, registerChatMediaRoutes } from "./chat_media.ts";
+import { reserveSpend } from "./budget.ts";
+import { createMedia, MediaError, mediaAskedSinceLastUser, registerChatMediaRoutes } from "./chat_media.ts";
 
 const KEY = ["fal", "test", "cle", "fabriquee"].join("-") + "-0123456789";
 const PNG = Buffer.concat([Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]), Buffer.alloc(32)]);
@@ -138,4 +139,34 @@ test("échec du service : la demande revient avec un message simple, on peut ré
   assert.equal(st.state, "ask");
   assert.match(st.error ?? "", /refusé la demande/);
   assert.equal(listMessages(s.conv.id).filter((m) => m.author_id === "boby").length, 0);
+});
+
+test("une seule carte par demande : la première réponse l'emporte, une nouvelle question rouvre la possibilité", async () => {
+  const s = await setup(); // setup pose déjà une carte, sans message de l'utilisateur avant
+  assert.equal(mediaAskedSinceLastUser(s.conv.id), true);
+  insertMessage({ conversation_id: s.conv.id, role: "user", author_id: "user", author_name: "Moi", content: "une autre photo" });
+  assert.equal(mediaAskedSinceLastUser(s.conv.id), false);
+  insertMessage({ conversation_id: s.conv.id, role: "assistant", author_id: "codex", author_name: "Codex", meta: { media_request: { kind: "image", prompt: "x y z", state: "ask" } } });
+  assert.equal(mediaAskedSinceLastUser(s.conv.id), true);
+});
+
+test("la consigne photo n'est donnée que si la demande parle de photo, d'image ou de vidéo", () => {
+  assert.equal(wantsMedia("Fais-moi une vraie photo réaliste d'un chat"), true);
+  assert.equal(wantsMedia("Une VIDÉO de la mer"), true);
+  assert.equal(wantsMedia("Écris un résumé de ce texte"), false);
+  assert.equal(wantsMedia(null), false);
+});
+
+test("accord : une demande restée « en cours » trop longtemps est rouverte et sa réservation rendue", async () => {
+  const f = fake();
+  const s = await setup({ fetchImpl: f.fetchImpl, sleep: async () => undefined });
+  await s.app.inject({ method: "PUT", url: "/api/media-key", payload: { key: KEY } });
+  const old = new Date(Date.now() - 11 * 60_000).toISOString();
+  updateMessage(s.m.id, { meta: { media_request: { kind: "image", prompt: "a red bicycle", state: "running", at: old } } });
+  const spent = () => (db.prepare("SELECT spent_today_usd AS s FROM media_budget WHERE user_id = 'bibi'").get() as { s: number } | undefined)?.s ?? 0;
+  reserveSpend("bibi", 0.01); // la réservation de la création interrompue
+  const before = spent();
+  assert.equal((await s.approve()).statusCode, 202);
+  await until(async () => (await s.state()).state === "done");
+  assert.ok(Math.abs(spent() - before) < 1e-9, "rendue puis réservée de nouveau : une seule compte");
 });

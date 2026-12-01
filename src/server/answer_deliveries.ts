@@ -25,6 +25,9 @@ export function extractDeliveries(content: string): { files: ExtractedDelivery[]
   return files.length ? { files, content: rest } : null;
 }
 
+/** La consigne « boby-media » n'est donnée à l'IA que si la demande parle de photo, d'image ou de vidéo. */
+export const wantsMedia = (text: string | null): boolean => !!text && /photo|image|vid[ée]o|film|clip|r[ée]aliste/i.test(text);
+
 const MEDIA_FENCE = /```boby-media[^\n]*\n([\s\S]*?)\n```/i;
 
 /** Demande de vraie photo ou vidéo écrite par l'IA (bloc « boby-media » en JSON), et la réponse sans ce bloc. Invalide : `null`, le bloc reste. */

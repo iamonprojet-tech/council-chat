@@ -5,7 +5,7 @@ import { useEffect, useState } from "react";
 import type { Message } from "../lib/types.ts";
 import { MediaKeyDialog, useMediaKey } from "./MediaKey.tsx";
 
-interface Req { kind: "image" | "video"; state: "ask" | "running" | "done" | "declined"; error?: string }
+interface Req { kind: "image" | "video"; prompt?: string; state: "ask" | "running" | "done" | "declined"; error?: string }
 const COST = { image: "environ 1 centime", video: "quelques dizaines de centimes" };
 
 export function MediaRequestCard({ m }: { m: Message }): React.ReactElement | null {
@@ -40,6 +40,7 @@ export function MediaRequestCard({ m }: { m: Message }): React.ReactElement | nu
           <button type="button" className="media-ask__go" onClick={() => setDialog(true)}>Ajouter ma clé</button>
         </> : <>
           <p>Créer cette {word} ? Cela coûte {COST[req.kind]}, payé sur votre compte fal.ai.</p>
+          {req.prompt && <p className="media-ask__prompt">Description envoyée au service : « {req.prompt.length > 240 ? `${req.prompt.slice(0, 240)}…` : req.prompt} »</p>}
           <div className="media-ask__row">
             <button type="button" className="media-ask__go" disabled={configured === null} onClick={() => void answer("approved")}>Créer la {word}</button>
             <button type="button" className="v2-quiet v2-quiet--sm" onClick={() => void answer("denied")}>Non merci</button>

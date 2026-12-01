@@ -17,7 +17,8 @@ import {
 import { VARIANT_SUFFIX, deriveConversationTitle } from "./conversation_title.ts";
 import { AsyncLocalStorage } from "node:async_hooks";
 import { claimPendingFiles, derivesFromAttachment, readsAttachmentSafely, releaseClaimedFiles, storeConversationFile } from "./conversation_files.ts";
-import { extractDeliveries, extractMediaRequest } from "./answer_deliveries.ts";
+import { extractDeliveries, extractMediaRequest, wantsMedia } from "./answer_deliveries.ts";
+import { mediaAskedSinceLastUser } from "./media/chat_media.ts";
 import { saveProject } from "./conversation_project.ts";
 import { Readable } from "node:stream";
 import { UNTRUSTED_TOOL_OUTPUT_GUARD } from "./security/tool_output_guard.ts";
@@ -374,7 +375,7 @@ async function runConnector(
   // prompt. Ordre final = [BOBY_CONTEXT] + [MEMORY_V1] + [MEMORY_V2] + [USER_SYSTEM].
   // No-op si settings("boby_context.enabled")=false.
   req = { ...req, system: withBobyContextPrefix(req.system ?? "") };
-  if (!files && (role === "assistant" || role === "judge")) req = { ...req, system: `${req.system ?? ""}\n${MEDIA_RULE}`.trim() };
+  if (!files && (role === "assistant" || role === "judge") && wantsMedia(lastUserText(req))) req = { ...req, system: `${req.system ?? ""}\n${MEDIA_RULE}`.trim() };
   // Assistant personnel : son rôle et son carnet en tête de consigne.
   // shortcut: injecté ici seulement, car runTurn force le mode direct pour ces conversations ; à reporter dans la chaîne agentique si un assistant doit un jour tourner dans un autre mode.
   const assistant = assistantOfConversation(conversationId);
@@ -548,7 +549,8 @@ async function runConnector(
       if (ask) {
         content = ask.content || (ask.kind === "image" ? "Je peux créer cette photo pour vous." : "Je peux créer cette vidéo pour vous.");
         shown = content;
-        msg.meta = { ...msg.meta, media_request: { kind: ask.kind, prompt: ask.prompt, state: "ask" } };
+        // Une seule carte par demande : les autres IA de l'équipe (ou les rounds suivants) n'en posent pas, sinon l'utilisateur paierait en double.
+        if (!mediaAskedSinceLastUser(conversationId)) msg.meta = { ...msg.meta, media_request: { kind: ask.kind, prompt: ask.prompt, state: "ask" } };
       }
     }
     const finalThinking = thinking.length > 0 ? thinking : null;

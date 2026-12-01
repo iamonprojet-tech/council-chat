@@ -96,10 +96,16 @@ const requestOf = (m: Message): MediaRequest | undefined => (m.meta as { media_r
 const setRequest = (m: Message, r: MediaRequest): void => updateMessage(m.id, { meta: { ...m.meta, media_request: r } });
 const STALE_MS = 10 * 60_000; // un serveur relancé en pleine création laisse « running » : on permet de redemander après ce délai
 
+/** Une carte « Créer ? » existe déjà depuis le dernier message de l'utilisateur (la première réponse l'emporte). */
+export const mediaAskedSinceLastUser = (conversationId: string): boolean => !!db.prepare(
+  `SELECT 1 FROM messages WHERE conversation_id = ?1 AND meta LIKE '%"media_request"%'
+   AND rowid > COALESCE((SELECT MAX(rowid) FROM messages WHERE conversation_id = ?1 AND role = 'user'), 0)`).get(conversationId);
+
 /** Après accord : crée, livre dans le fil, rembourse le plafond en cas d'échec. Ne lève jamais. */
 export async function runApproved(m: Message, user: string, emit: Emit, deps: MediaDeps = {}): Promise<void> {
   const req = requestOf(m)!;
   const cost = ESTIMATE_USD[req.kind];
+  let delivered = false;
   try {
     const key = getSecret(KEY_ACCOUNT);
     if (!key) throw new MediaError("Aucune clé enregistrée.");
@@ -112,10 +118,12 @@ export async function runApproved(m: Message, user: string, emit: Emit, deps: Me
       db.prepare("DELETE FROM messages WHERE id = ?").run(reply.id);
       throw new MediaError(e instanceof Error && e.message.includes("plein") ? "Il n'y a plus de place pour ce fichier dans cette discussion." : "Le fichier créé n'a pas pu être enregistré.");
     }
+    delivered = true; // dès ici la photo est dans le fil : plus de remboursement ni de nouvel accord, quoi qu'il arrive ensuite
     setRequest(m, { ...req, state: "done", at: new Date().toISOString() });
     insertAuditEvent("media.chat.generate", "media.gateway", { conversation_id: m.conversation_id, kind: req.kind, cost_estimate_usd: cost });
     emit({ type: "message.created", message: reply });
   } catch (e) {
+    if (delivered) return;
     refundSpend(user, cost);
     setRequest(m, { ...req, state: "ask", error: e instanceof MediaError ? e.message : "La création a échoué. Réessayez dans un instant." });
   }
@@ -160,6 +168,7 @@ export function registerChatMediaRoutes(app: FastifyInstance, emit: Emit, deps: 
     if (!hasMediaKey()) return reply.code(409).send({ ok: false, code: "no_key", error: "Ajoutez d'abord votre clé du service d'images." });
     const who = user(req.headers);
     if (!reserveSpend(who, ESTIMATE_USD[r.kind]).allow) return reply.code(402).send({ ok: false, error: "Votre plafond de dépenses du jour ou du mois pour les images est atteint." });
+    if (stale) refundSpend(who, ESTIMATE_USD[r.kind]); // la réservation de la création interrompue n'a jamais été rendue
     setRequest(m, { ...r, state: "running", error: undefined, at: new Date().toISOString() });
     void runApproved(m, who, emit, deps); // la création peut durer des minutes : l'écran suit l'état
     return reply.code(202).send({ ok: true, state: "running" });
