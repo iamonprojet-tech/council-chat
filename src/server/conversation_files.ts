@@ -229,6 +229,16 @@ export function withPreviewStorage(html: string): string {
   return html.slice(0, i) + PREVIEW_STORAGE + html.slice(i);
 }
 
+/** Page web livrée par une IA dans cette discussion (jamais une pièce jointe de l'utilisateur), ou `null`. */
+export async function readDeliveredPage(convId: string, fileId: string): Promise<{ name: string; html: string } | null> {
+  const row = db.prepare("SELECT * FROM conversation_files WHERE conversation_id = ? AND id = ? AND mime = 'text/html' AND message_id IS NOT NULL").get(convId, fileId) as FileRow | undefined;
+  if (!row) return null;
+  try {
+    const html = await readFile(join(conversationDir(convId), row.storage_name));
+    return html.length === row.size ? { name: row.original_name, html: html.toString("utf8") } : null;
+  } catch { return null; }
+}
+
 export function atelierInputs(convId: string) {
   return (db.prepare("SELECT * FROM conversation_files WHERE conversation_id = ? AND message_id IS NOT NULL").all(convId) as unknown as FileRow[])
     .map((r) => {
