@@ -16,7 +16,7 @@
 // Le hook s'active dès qu'il est monté (le drawer doit être démonté
 // pour fermer le trap — pattern conditionnel `{open && <Panel />}`).
 
-import { useEffect, type RefObject } from "react";
+import { useEffect, useRef, type RefObject } from "react";
 
 const FOCUSABLE_SELECTOR = [
   "a[href]",
@@ -40,6 +40,9 @@ export function useDrawerFocus(
   trapFocus = true,
 ): void {
   if (enabled === undefined) enabled = true;
+  // Un onClose recréé à chaque rendu du parent ne doit ni rejouer le focus initial ni la restitution.
+  const closeRef = useRef(onClose);
+  closeRef.current = onClose;
   useEffect(() => {
     if (!enabled) return;
     const root = ref.current;
@@ -72,7 +75,7 @@ export function useDrawerFocus(
         e.preventDefault();
         e.stopPropagation();
         e.stopImmediatePropagation();
-        onClose();
+        closeRef.current();
         return;
       }
       if (e.key !== "Tab" || !trapFocus) return;
@@ -117,5 +120,5 @@ export function useDrawerFocus(
         }
       }
     };
-  }, [ref, onClose, enabled, trapFocus]);
+  }, [ref, enabled, trapFocus]);
 }

@@ -1,6 +1,7 @@
 import { ProjectBuildPanel } from "./ProjectBuildPanel.tsx";
 import React, { useEffect, useRef, useState } from "react";
 import { api } from "../lib/api.ts";
+import { useDrawerFocus } from "../lib/useDrawerFocus.ts";
 import { confirm } from "../lib/confirm.ts";
 import { formatApiError, isApiOk } from "../lib/api_error.ts";
 import type { ProjectV2, ProjectTemplate } from "../lib/types.ts";
@@ -47,6 +48,10 @@ export function ProjectDashboard(props: ProjectDashboardProps = {}): React.React
   const [templates, setTemplates] = useState<ProjectTemplate[]>([]);
   const [loading, setLoading] = useState(true);
   const [showLaunchModal, setShowLaunchModal] = useState(false);
+  const launchRef = useRef<HTMLDivElement>(null);
+  const closeLaunch = (): void => { setShowLaunchModal(false); setSelectedTemplate(null); };
+  // Fenêtre modale : focus dedans, Tab piégé, Échap ferme et rend le focus au bouton d'origine.
+  useDrawerFocus(launchRef, closeLaunch, showLaunchModal);
   const [selectedTemplate, setSelectedTemplate] = useState<ProjectTemplate | null>(null);
   const [formInputs, setFormInputs] = useState<Record<string, string>>({});
   const [projectName, setProjectName] = useState("");
@@ -467,18 +472,19 @@ export function ProjectDashboard(props: ProjectDashboardProps = {}): React.React
       {/* MODAL: LAUNCH PROJECT */}
       {showLaunchModal && (
         <div
-          className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-cc-bg-deep/80 backdrop-blur-sm"
+          className="fixed inset-0 z-50 flex items-center justify-center p-4! bg-cc-bg-deep/80 backdrop-blur-sm"
           role="dialog"
           aria-modal="true"
           aria-label="Lancer un nouveau projet"
+          ref={launchRef}
         >
           <div className="bg-panel border border-border rounded-2xl w-full max-w-2xl overflow-hidden max-h-[90vh] flex flex-col">
-            <div className="p-6 border-bottom border-border flex justify-between items-center">
+            <div className="p-6! border-bottom border-border flex justify-between items-center">
               <h3 className="text-xl font-semibold">Lancer un nouveau projet</h3>
-              <button className="text-muted hover:text-text" aria-label="Fermer" onClick={() => { setShowLaunchModal(false); setSelectedTemplate(null); }}>×</button>
+              <button className="text-muted hover:text-text min-h-8 min-w-8 text-xl" aria-label="Fermer" onClick={closeLaunch}>×</button>
             </div>
 
-            <div className="flex-1 overflow-y-auto p-6 space-y-6">
+            <div className="flex-1 overflow-y-auto p-6! space-y-6">
               {!selectedTemplate ? (
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                   {templates.map(temp => (
@@ -503,9 +509,9 @@ export function ProjectDashboard(props: ProjectDashboardProps = {}): React.React
                       }}
                     >
                       <div className="flex justify-between items-start mb-2">
-                        <span className="text-[10px] font-bold uppercase px-2 py-0.5 rounded bg-accent/10 text-accent border border-accent/20">{temp.category}</span>
+                        <span className="text-[10px] font-bold uppercase px-2! py-0.5 rounded bg-accent/10 text-accent border border-accent/20">{temp.category}</span>
                         {!temp.available && (
-                          <span className="text-[10px] font-bold uppercase px-2 py-0.5 rounded bg-amber/10 text-amber border border-amber/30">
+                          <span className="text-[10px] font-bold uppercase px-2! py-0.5 rounded bg-amber/10 text-amber border border-amber/30">
                             À connecter
                           </span>
                         )}
@@ -537,7 +543,7 @@ export function ProjectDashboard(props: ProjectDashboardProps = {}): React.React
                       </label>
                       <input
                         id="project-launch-project-name"
-                        className="w-full bg-cc-bg-deep border border-border rounded-lg p-3 text-sm"
+                        className="w-full bg-cc-bg-deep border border-border rounded-lg p-3! text-sm"
                         value={projectName}
                         onChange={e => setProjectName(e.target.value)}
                         required
@@ -552,7 +558,7 @@ export function ProjectDashboard(props: ProjectDashboardProps = {}): React.React
                         {field.type === 'select' ? (
                           <select
                             id={`project-launch-${field.name}`}
-                            className="w-full bg-cc-bg-deep border border-border rounded-lg p-3 text-sm"
+                            className="w-full bg-cc-bg-deep border border-border rounded-lg p-3! text-sm"
                             value={formInputs[field.name]}
                             onChange={e => setFormInputs({...formInputs, [field.name]: e.target.value})}
                             required={field.required}
@@ -563,7 +569,7 @@ export function ProjectDashboard(props: ProjectDashboardProps = {}): React.React
                         ) : field.type === 'textarea' ? (
                           <textarea
                             id={`project-launch-${field.name}`}
-                            className="w-full bg-cc-bg-deep border border-border rounded-lg p-3 text-sm min-h-[100px]"
+                            className="w-full bg-cc-bg-deep border border-border rounded-lg p-3! text-sm min-h-[100px]"
                             value={formInputs[field.name]}
                             onChange={e => setFormInputs({...formInputs, [field.name]: e.target.value})}
                             required={field.required}
@@ -572,7 +578,7 @@ export function ProjectDashboard(props: ProjectDashboardProps = {}): React.React
                         ) : (
                           <input
                             id={`project-launch-${field.name}`}
-                            className="w-full bg-cc-bg-deep border border-border rounded-lg p-3 text-sm"
+                            className="w-full bg-cc-bg-deep border border-border rounded-lg p-3! text-sm"
                             value={formInputs[field.name]}
                             onChange={e => setFormInputs({...formInputs, [field.name]: e.target.value})}
                             required={field.required}
@@ -584,14 +590,14 @@ export function ProjectDashboard(props: ProjectDashboardProps = {}): React.React
                   </div>
 
                   {launchError && (
-                    <div className="p-3 rounded-lg border border-red/40 bg-red/10 text-sm text-red" role="alert">
+                    <div className="p-3! rounded-lg border border-red/40 bg-red/10 text-sm text-red" role="alert">
                       <strong>Lancement refusé :</strong> {launchError}
                     </div>
                   )}
 
                   <div className="flex gap-4 pt-4">
-                    <button type="button" className="btn flex-1 p-3" onClick={() => setSelectedTemplate(null)}>Retour</button>
-                    <button type="submit" className="btn btn--primary flex-1 p-3" disabled={busy}>
+                    <button type="button" className="btn flex-1 p-3!" onClick={() => setSelectedTemplate(null)}>Retour</button>
+                    <button type="submit" className="btn btn--primary flex-1 p-3!" disabled={busy}>
                       {busy ? "Lancement en cours..." : "Confirmer le lancement"}
                     </button>
                   </div>
@@ -655,6 +661,8 @@ function ProjectDetail(props: {
   onClose: () => void;
 }): React.ReactElement {
   const [refreshTick, setRefreshTick] = useState(0);
+  const boxRef = useRef<HTMLDivElement>(null);
+  useDrawerFocus(boxRef, props.onClose);
   const logRef = useRef<HTMLElement | null>(null);
   const [state, setState] = useState<DetailState>({
     project: null,
@@ -721,25 +729,26 @@ function ProjectDetail(props: {
 
   return (
     <div
-      className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-cc-bg-deep/80 backdrop-blur-sm"
+      className="fixed inset-0 z-50 flex items-center justify-center p-4! bg-cc-bg-deep/80 backdrop-blur-sm"
       role="dialog"
       aria-modal="true"
       aria-label={props.view === "logs" ? "Journal du projet" : "Détails du projet"}
+      ref={boxRef}
     >
       <div className="bg-panel border border-border rounded-2xl w-full max-w-2xl overflow-hidden max-h-[90vh] flex flex-col">
-        <div className="p-6 border-b border-border flex justify-between items-center gap-4">
+        <div className="p-6! border-b border-border flex justify-between items-center gap-4">
           <h3 className="text-xl font-semibold min-w-0 truncate">
             {state.project
               ? `${props.view === "logs" ? "Logs — " : ""}${state.project.name}`
               : "Détails du projet"}
           </h3>
-          <button className="text-muted hover:text-text shrink-0" onClick={props.onClose} aria-label="Fermer">×</button>
+          <button className="text-muted hover:text-text shrink-0 min-h-8 min-w-8 text-xl" onClick={props.onClose} aria-label="Fermer">×</button>
         </div>
 
-        <div className="flex-1 overflow-y-auto p-6 space-y-6">
+        <div className="flex-1 overflow-y-auto p-6! space-y-6">
           {state.loading && <div className="text-muted">Chargement…</div>}
           {state.error && (
-            <div className="p-3 rounded-lg border border-red/40 bg-red/10 text-sm text-red" role="alert">
+            <div className="p-3! rounded-lg border border-red/40 bg-red/10 text-sm text-red" role="alert">
               {state.error}
             </div>
           )}
@@ -794,7 +803,7 @@ function ProjectDetail(props: {
               <h4 className="text-[10px] font-bold uppercase text-muted">Worktree orphelin</h4>
               <p className="text-xs text-muted">Action manuelle uniquement : le serveur vérifie qu’aucun run actif ou rattachement Git n’existe.</p>
               <div className="flex gap-2">
-                <input className="flex-1 bg-cc-bg-deep border border-border rounded-lg p-2 text-sm" value={orphanJobId} onChange={(e) => setOrphanJobId(e.target.value)} placeholder="Identifiant du job" aria-label="Identifiant du job orphelin" />
+                <input className="flex-1 bg-cc-bg-deep border border-border rounded-lg p-2! text-sm" value={orphanJobId} onChange={(e) => setOrphanJobId(e.target.value)} placeholder="Identifiant du job" aria-label="Identifiant du job orphelin" />
                 <button className="btn btn--sm btn--danger" disabled={orphanBusy || !orphanJobId.trim()} onClick={() => {
                   if (!window.confirm("Déplacer ce résidu vers la quarantaine récupérable ?")) return;
                   setOrphanBusy(true); setOrphanMessage(null);
@@ -817,7 +826,7 @@ function ProjectDetail(props: {
             >
               <h4 className="text-[10px] font-bold uppercase text-muted">Journal d'exécution</h4>
               {state.latestMission && (
-                <div className={state.latestMission.error ? "note note--warn" : "border border-border rounded-xl p-3"}>
+                <div className={state.latestMission.error ? "note note--warn" : "border border-border rounded-xl p-3!"}>
                   <div className="flex flex-wrap items-center justify-between gap-2">
                     <strong>Mission liée</strong>
                     <span className="text-[10px] font-semibold uppercase">
@@ -830,7 +839,7 @@ function ProjectDetail(props: {
                     <div className="text-sm text-red mt-2" role="alert">{state.latestMission.error}</div>
                   )}
                   {state.latestMission.log && (
-                    <pre className="mt-3 max-h-72 overflow-auto whitespace-pre-wrap break-words rounded-lg bg-cc-bg-deep border border-border-soft p-3 text-xs">
+                    <pre className="mt-3 max-h-72 overflow-auto whitespace-pre-wrap break-words rounded-lg bg-cc-bg-deep border border-border-soft p-3! text-xs">
                       {state.latestMission.log_truncated ? "… journal tronqué aux 4 000 derniers caractères\n" : ""}
                       {state.latestMission.log}
                     </pre>
@@ -880,7 +889,7 @@ function ProjectDetail(props: {
                   {state.steps.map((s) => (
                     <li
                       key={s.id}
-                      className="flex items-start gap-3 text-sm border border-border-soft rounded-lg p-2.5"
+                      className="flex items-start gap-3 text-sm border border-border-soft rounded-lg p-2.5!"
                     >
                       <span className="text-muted mono shrink-0">{s.step_index + 1}</span>
                       <span className="min-w-0 flex-1 break-words">
@@ -929,12 +938,12 @@ function PatchProposalCard(props: {
     }
   };
   return (
-    <article className="border border-border rounded-xl p-3 space-y-2">
+    <article className="border border-border rounded-xl p-3! space-y-2">
       <div className="flex items-center justify-between gap-2">
         <strong className="text-sm break-words">{patch.title}</strong>
         <span className="text-[10px] font-semibold uppercase shrink-0">{patch.status}</span>
       </div>
-      <pre className="max-h-48 overflow-auto whitespace-pre-wrap break-words rounded-lg bg-cc-bg-deep border border-border-soft p-2 text-xs">{patch.diff_text}</pre>
+      <pre className="max-h-48 overflow-auto whitespace-pre-wrap break-words rounded-lg bg-cc-bg-deep border border-border-soft p-2! text-xs">{patch.diff_text}</pre>
       {patch.base_ref && <div className="text-[10px] text-muted">Base : <code>{patch.base_ref.slice(0, 12)}</code></div>}
       <div className="flex flex-wrap gap-2">
         {patch.status === "pending" && <>

@@ -2027,6 +2027,8 @@ export function App(): React.ReactElement {
           onMaxRounds={setMaxRounds}
           onStop={stopDiscussion}
           onSetContext={setContext}
+          contextPath={contextPath}
+          onClearContext={clearContext}
           onCommand={handleCommand}
           composerFocusSignal={composerFocusSignal}
           composerDraft={composerDraft}

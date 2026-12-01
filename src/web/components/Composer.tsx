@@ -25,6 +25,7 @@ import {
 } from "../lib/skills_menu.ts";
 import { AppDialog } from "./AppDialog.tsx";
 import { draftStoreKey, loadDraft, saveDraft } from "../lib/draft_store.ts";
+import { contextName } from "../lib/context_chip.ts";
 import { ComposerV2, type ComposerV2Variant } from "./claude/ComposerV2.tsx";
 import { uploadConversationFile } from "../lib/send_with_files.ts";
 import { reconcilePendingFiles, uploadRefusal, usePendingFiles } from "../lib/pending_files.ts";
@@ -60,6 +61,9 @@ interface Props {
   onMaxRounds: (n: number) => void;
   onStop: () => void;
   onSetContext?: (path: string) => Promise<void>;
+  /** Dossier joint à cette discussion (les IA y travaillent) et sa levée. */
+  contextPath?: string | null;
+  onClearContext?: () => Promise<void>;
   onCommand?: (cmd: string, args?: string) => void;
   /**
    * Compteur : toute incrémentation redonne le focus à la zone de saisie.
@@ -629,6 +633,14 @@ export function Composer(props: Props): React.ReactElement {
   );
   const feedback = (
     <>
+      {props.contextPath && props.onClearContext && (
+        <div className="composer__hint" role="status" style={{ display: "flex", flexWrap: "wrap", gap: 6 }}>
+          <span className="v2-chip" title={props.contextPath} style={{ maxWidth: "100%" }}>
+            <span style={{ overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>Dossier joint : {contextName(props.contextPath)}. Les IA y travaillent.</span>
+            <button type="button" aria-label={`Retirer le dossier ${contextName(props.contextPath)}`} onClick={() => void props.onClearContext?.()}>×</button>
+          </span>
+        </div>
+      )}
       {localFiles.length > 0 && (
         <div className="composer__hint" aria-label="Fichiers locaux à joindre" style={{ display: "flex", flexWrap: "wrap", gap: 6 }}>
           {localFiles.map((f, i) => <span key={i} className="v2-chip">
