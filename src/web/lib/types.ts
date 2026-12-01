@@ -173,7 +173,7 @@ export type ServerEvent =
       reason: string;
       until: number;
     }
-  | { type: "error"; message: string; conversationId?: string; detail?: string }
+  | { type: "error"; message: string; conversationId?: string; detail?: string; refused?: boolean }
   | { type: "conversation.renamed"; conversationId: string; title: string }
   | { type: "conversation.mode_changed"; conversationId: string; mode: Mode }
   | { type: "conversation.project_bound"; conversationId: string; projectId: string }

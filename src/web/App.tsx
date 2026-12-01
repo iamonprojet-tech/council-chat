@@ -330,7 +330,7 @@ export function App(): React.ReactElement {
       // Envoi fait dans le composer pendant la préparation : la demande attend au lieu de doubler le tour.
       if (hold || !created.ready || selected.length === 0 || busyRef.current) {
         setComposerDraft(text);
-        pushAlert("Demande non envoyée : elle attend dans le composer.");
+        pushAlert(created.refusal ? `Demande non envoyée : ${created.refusal} Elle attend dans la zone de saisie.` : "Demande non envoyée : elle attend dans le composer.");
         return { conversationId: created.id, sent: false };
       }
       const sent = await sendFiles(created.id, text, mode === "projet" ? { conversationId: created.id, expectedProjectId } : undefined);
@@ -413,6 +413,8 @@ export function App(): React.ReactElement {
     return () => { woRequestSeq.current++; };
   }, [conversationId]);
   // État du tour au moment où l'envoi de l'Accueil, asynchrone, reprend.
+  // Dernière demande partie, tant que le serveur n'a pas enregistré son message : s'il la refuse, on la rend.
+  const lastSend = useRef<{ target: string; text: string } | null>(null);
   const busyRef = useRef(busy);
   busyRef.current = busy;
   const sendSettings = JSON.stringify([mode, selected, judgeId, maxRounds, currentProject?.id ?? null]);
@@ -576,7 +578,7 @@ export function App(): React.ReactElement {
 
   // `cancelled` (Accueil) : vrai si l'utilisateur a annulé pendant la création ; rien n'est ouvert.
   // `named` (v3) : titre tiré de la demande, jamais « Conseil 16:13 » ; le serveur l'affine au premier tour.
-  const handleCreateConversation = async (cancelled?: () => boolean, named?: string): Promise<{ id: string; ready: boolean } | null> => {
+  const handleCreateConversation = async (cancelled?: () => boolean, named?: string): Promise<{ id: string; ready: boolean; refusal?: string } | null> => {
     landedRef.current = true;
     // Une discussion déjà ouverte et encore vide (même projet) sert de nouvelle demande :
     // « Nouvelle demande » répété n'empile plus des « Conseil HH:MM » vides.
@@ -595,6 +597,7 @@ export function App(): React.ReactElement {
     // Renseigné dès que la conversation existe et s'affiche, même si une étape suivante échoue.
     let opened: string | null = null;
     let ready = true;
+    let refusal: string | undefined;
     try {
       const conv = await api.createConversation(title, mode, currentProject?.id ?? null);
       // Une erreur HTTP revient en JSON sans id : rien n'est ouvert.
@@ -615,14 +618,16 @@ export function App(): React.ReactElement {
       setDrawer(null);
       if (currentProject?.root_path) {
         // Dossier refusé (introuvable, hors liste autorisée) : l'Accueil n'envoie pas sans lui.
-        ready = (await api.setContext(conv.id, currentProject.root_path)).ok === true;
+        const ctx = await api.setContext(conv.id, currentProject.root_path);
+        ready = ctx.ok === true;
+        if (!ready) refusal = ctx.error;
         setContextPathState(currentProject.root_path);
       } else {
         setContextPathState(null);
       }
       await reloadConversations();
       setComposerFocusSignal((n) => n + 1);
-      return { id: conv.id, ready };
+      return { id: conv.id, ready, refusal };
     } catch (e) {
       console.error(e);
       pushAlert("Impossible de créer une nouvelle conversation.");
@@ -911,6 +916,7 @@ export function App(): React.ReactElement {
       void reloadConversations().finally(() => listedFor.current.delete(unknown));
     }
     if (e.type === "message.created") {
+      if (lastSend.current?.target === e.message.conversation_id) lastSend.current = null;
       // Seuls les messages de la discussion affichée entrent dans le fil : le serveur diffuse ceux de toutes.
       if (e.message.conversation_id === conversationIdRef.current) setMessages((m) => (m.some((x) => x.id === e.message.id) ? m : [...m, e.message]));
       pushActivity({
@@ -1020,6 +1026,17 @@ export function App(): React.ReactElement {
       pushAlert(e.message);
       playErrorSound();
       pushActivity({ kind: "error", text: e.detail ? `${e.message} Détail technique : ${e.detail}` : e.message });
+      // Demande refusée avant tout tour (trop longue, trop rapprochées, tour déjà actif) : plus d'attente, et le texte revient.
+      if (e.refused) {
+        setBusy(false);
+        setTurnRunning(false);
+        const kept = lastSend.current;
+        lastSend.current = null;
+        if (kept && kept.target === e.conversationId) {
+          if (conversationIdRef.current === kept.target) setComposerDraft(kept.text);
+          else saveDraft(draftStoreKey(kept.target), kept.text);
+        }
+      }
     } else if (e.type === "cooldown") {
       pushAlert(pauseAlert(e.connectorName, e.reason));
       playCooldownSound();
@@ -1173,6 +1190,7 @@ export function App(): React.ReactElement {
       payload.shareThinking = useUIStore.getState().shareThinking;
     }
     wsRef.current.send(payload);
+    if (!over) lastSend.current = { target, text };
     for (const id of fileIds) usePendingFiles.getState().remove(target, id);
     setBusy(true);
     setTurnRunning(true);

@@ -21,6 +21,7 @@ import { AiPicker } from "./AiPicker.tsx";
 import { ModelChoices } from "./ModelChoices.tsx";
 import { recapLabel } from "../../lib/ai_picker.ts";
 import { coreCouncilLabel } from "../../lib/council_preset.ts";
+import { isDoubleClickStop } from "../../lib/stop_guard.ts";
 
 /** `start` : conversation vide ; `reply` : barre de réponse sous le fil. */
 export type ComposerV2Variant = "start" | "reply";
@@ -133,6 +134,10 @@ export function ComposerV2(p: ComposerV2Props): React.ReactElement {
     window.addEventListener("keydown", onKey, true);
     return () => window.removeEventListener("keydown", onKey, true);
   }, [p.busy, p.stopping]);
+  // Arrêter prend la place d'Envoyer : le second clic d'un double clic y tombait et annulait la demande
+  // qui venait de partir. Il ne l'arrête donc pas ; un clic volontaire, plus tard, arrête comme avant.
+  const sentAt = useRef(0);
+  const stopClick = (): void => { if (!isDoubleClickStop(sentAt.current, Date.now())) p.onStop(); };
   // Arrêter disparaît à la fin du tour : s'il avait le focus, il revient à la zone de saisie.
   const stopFocused = useRef(false);
   useEffect(() => {
@@ -254,7 +259,7 @@ export function ComposerV2(p: ComposerV2Props): React.ReactElement {
               className="v2-send v2-send--stop"
               aria-label={p.stopping ? "Arrêt en cours…" : "Arrêter"}
               disabled={p.stopping}
-              onClick={p.onStop}
+              onClick={stopClick}
               onFocus={() => { stopFocused.current = true; }}
               // Désactivé pendant l'arrêt, il peut perdre le focus : on s'en souvient quand même.
               onBlur={(e) => { if (!e.currentTarget.disabled) stopFocused.current = false; }}
@@ -262,7 +267,7 @@ export function ComposerV2(p: ComposerV2Props): React.ReactElement {
               {p.stopping ? <span className="v2-live v2-live--on-accent" aria-hidden="true" /> : <Square aria-hidden="true" />}
             </button>
           ) : (
-            <button type="button" className="v2-send" aria-label={p.sending ? "Envoi en cours…" : "Envoyer"} aria-busy={p.sending || undefined} disabled={p.sendDisabled} onClick={p.onSend}>
+            <button type="button" className="v2-send" aria-label={p.sending ? "Envoi en cours…" : "Envoyer"} aria-busy={p.sending || undefined} disabled={p.sendDisabled} onClick={() => { sentAt.current = Date.now(); p.onSend(); }}>
               {p.sending ? <span className="v2-live v2-live--on-accent" aria-hidden="true" /> : <ArrowUp aria-hidden="true" />}
             </button>
           )}

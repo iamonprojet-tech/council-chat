@@ -213,6 +213,7 @@ import {
 import { cliAvailable } from "./connectors/process.ts";
 import { buildRevision } from "./build_revision.ts";
 import { variantTitle } from "./conversation_title.ts";
+import { MAX_MESSAGE_CHARS } from "./limits.ts";
 import { degradationSnapshot, isDegraded } from "./health/degradation.ts";
 import type {
   ClientCommand,
@@ -358,7 +359,7 @@ const WS_RATE_MAX = 30;
 
 // Brief 2 v0.92.0 — mode "boss" (chef + auditeurs + synthèse).
 const MODES = new Set(["direct", "group", "debate", "discussion", "boss", "agentique", "projet", "boby"]);
-const MAX_TEXT = 16_000;
+const MAX_TEXT = MAX_MESSAGE_CHARS;
 const MAX_PARTICIPANTS = 12;
 
 // --- Helpers purs ---------------------------------------------------------
@@ -528,6 +529,12 @@ function validateContextPath(input: string): { ok: true; canonical: string } | {
   } catch {
     return { ok: false, error: "Chemin inaccessible." };
   }
+  // Les projets que Boby crée lui-même (modèles, « Nouveau projet ») vivent sous son dossier de projets :
+  // leur première demande n'a pas à attendre qu'on les ajoute aux « Dossiers autorisés ».
+  try {
+    const managed = realpathSync.native(PROJECTS_ROOT);
+    if ((canonical === managed || canonical.startsWith(managed + sep)) && motifRefusConfinement(canonical) === null) return { ok: true, canonical };
+  } catch { /* dossier de projets absent : seule la liste autorisée compte */ }
   // Réutilise l'allowlist de l'executor : un chemin doit être ajouté dans
   // « Paramètres → Dossiers autorisés » avant de pouvoir servir de contexte.
   const roots = allowedRoots();
@@ -1015,7 +1022,8 @@ export async function buildApp(opts: BuildAppOptions = {}): Promise<BuiltApp> {
       // Refus avant tout tour : la conversation visée est dite, pour que le client relie le refus à sa commande.
       const sentTo = (payload as Record<string, unknown>)?.conversationId;
       const refused = (message: string): void =>
-        socket.send(JSON.stringify({ type: "error", message, ...(typeof sentTo === "string" ? { conversationId: sentTo } : {}) }));
+        // `refused` : la demande n'a pas démarré ; l'interface rend le brouillon à son auteur.
+        socket.send(JSON.stringify({ type: "error", message, refused: true, ...(typeof sentTo === "string" ? { conversationId: sentTo } : {}) }));
       const cmd = parseSendCommand(payload);
       if (typeof cmd === "string") {
         refused(`Commande rejetée : ${cmd}`);
