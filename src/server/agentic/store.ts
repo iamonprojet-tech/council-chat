@@ -441,6 +441,12 @@ export function abortRunIfStatus(
   return aborted;
 }
 
+/** Au démarrage, un run « en cours » n'a plus d'exécution : il est marqué interrompu (« Relancer » reste proposé). Un run en attente de validation, lui, reprend. */
+export function reconcileRunningAgenticRunsAtBoot(): number {
+  const ids = db.prepare("SELECT id FROM agentic_runs WHERE status='running'").all() as Array<{ id: string }>;
+  return ids.filter((r) => abortRunIfStatus(r.id, "running", "interrompu par un redémarrage de Boby")).length;
+}
+
 export interface AppendEventInput {
   iteration: number;
   fn_name: string;

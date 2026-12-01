@@ -1499,6 +1499,25 @@ export function insertMessage(m: NewMessage): Message {
   return row;
 }
 
+/**
+ * Au démarrage aucune réponse ne peut plus être en cours : celles restées « en train de répondre » sont
+ * marquées interrompues (même forme qu'un arrêt demandé : le texte déjà reçu est gardé, « Relancer » reste possible).
+ */
+export function reconcileStreamingMessagesAtBoot(): number {
+  const rows = db.prepare("SELECT id, content, meta FROM messages WHERE status IN ('streaming','pending')").all() as Array<{ id: string; content: string; meta: string }>;
+  const marker = "⏹️ Réponse interrompue par un redémarrage de Boby.";
+  for (const r of rows) {
+    let meta: Record<string, unknown> = {};
+    try { meta = JSON.parse(r.meta) as Record<string, unknown>; } catch { /* méta illisible : repart de zéro */ }
+    updateMessage(r.id, {
+      content: r.content.trim().length > 0 ? `${r.content}\n\n${marker}` : marker,
+      status: "error",
+      meta: { ...meta, user_aborted: true },
+    });
+  }
+  return rows.length;
+}
+
 export function updateMessage(
   id: string,
   patch: { content?: string; status?: MsgStatus; meta?: Record<string, unknown>; thinking?: string | null },
