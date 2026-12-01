@@ -8,7 +8,14 @@ const LABELS: Record<ProjectBuild["status"], string> = {
   interrupted: "Construction interrompue au redémarrage", unconfirmed: "Construction non validée",
 };
 
-export function ProjectBuildPanel({ projectId, preparing }: { projectId: string; preparing: boolean }) {
+/** Sans espace isolé, la construction se fait dans une discussion : même résultat, visible dans le fil. */
+function askInDiscussion(name: string, description?: string | null): void {
+  window.dispatchEvent(new CustomEvent("boby:demande", { cancelable: true, detail: {
+    text: `Crée-moi le projet « ${name} » : un site complet, prêt à être vu.${description ? `\n\nVoici sa description :\n${description}` : ""}`, reply: () => undefined, expired: () => false,
+  } }));
+}
+
+export function ProjectBuildPanel({ projectId, preparing, name, description }: { projectId: string; preparing: boolean; name?: string; description?: string | null }) {
   const [build, setBuild] = useState<ProjectBuild | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
@@ -72,7 +79,10 @@ export function ProjectBuildPanel({ projectId, preparing }: { projectId: string;
     {preparing && <p className="text-sm text-muted">La préparation des fichiers doit se terminer avant la construction.</p>}
     {readError && <p role="alert" className="text-sm text-red">{readError} Nouvelle lecture automatique en cours.</p>}
     {error && <p role="alert" className="text-sm text-red">{error}</p>}
-    {error && /espace isolé/i.test(error) && <p className="text-sm">Sur cet ordinateur, cet écran ne peut pas construire. Pour obtenir quand même votre site ou votre logiciel, allez sur l'accueil et écrivez votre demande (« crée-moi un site pour… ») : boby le construit et l'affiche dans la discussion, sans espace isolé.</p>}
+    {error && /espace isolé/i.test(error) && <div className="space-y-2!">
+      <p className="text-sm">Sur cet ordinateur, cet écran ne peut pas construire. Une de vos IA peut le faire dans une discussion : vous verrez le résultat dans le fil.</p>
+      {name && <button className="btn btn--sm btn--primary" onClick={() => askInDiscussion(name, description)}>Construire dans une discussion</button>}
+    </div>}
     {build && <>
       <p role="status" className="text-sm font-medium">{LABELS[build.status]}</p>
       {build.error && <p className="text-sm text-red">{build.error}</p>}

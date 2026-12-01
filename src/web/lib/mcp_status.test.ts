@@ -16,7 +16,7 @@ test("un serveur en échec sans aucun outil est « Non configuré »", () => {
   assert.equal(isNeverConfigured(gitlab), true);
   const badge = mcpStatusBadge(gitlab);
   assert.equal(badge.label, "Non configuré");
-  assert.match(badge.hint ?? "", /endpoint/i, "doit dire quoi faire");
+  assert.match(badge.hint ?? "", /adresse/i, "doit dire quoi faire");
 });
 
 test("un serveur qui a déjà servi puis tombe reste « Échec »", () => {

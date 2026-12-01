@@ -12,6 +12,8 @@ import { CardStack } from "./ui/card-stack.tsx";
 import { DECISION_SURFACE, DecidedLine, DecisionCard } from "./ui/decision-card.tsx";
 import { Textarea } from "./ui/textarea.tsx";
 import { useV3 } from "./claude/useV3.ts";
+import { coalesce, liveTopic } from "../lib/live_refresh.ts";
+import { onServerEvent, onServerReconnect } from "../lib/ws.ts";
 
 /** Carte d'une question : présentation pure, rendue aussi côté SSR (laboratoire UI). */
 export function QuestionCard(props: {
@@ -96,6 +98,14 @@ export function QuestionBanner(props: {
     load(() => stale).catch(() => { /* la bannière n'est qu'un confort : silence */ });
     return () => { stale = true; };
   }, [load, refreshKey]);
+
+  // Une question posée en cours de réponse (ex. accord avant un clic du navigateur) n'ajoute aucun message au fil : on l'apprend par l'événement.
+  useEffect(() => {
+    const refresh = coalesce(() => load());
+    const off = onServerEvent((e) => { if (liveTopic(e) === "to_validate") refresh(); });
+    const offReconnect = onServerReconnect(refresh);
+    return () => { off(); offReconnect(); refresh.stop(); };
+  }, [load]);
 
   const answer = useCallback(async (q: HumanQuestion, text: string) => {
     const problem = answerDraftError(text);

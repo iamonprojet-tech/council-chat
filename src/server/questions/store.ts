@@ -59,6 +59,8 @@ export interface Question {
   answered_at: string | null;
   tg_chat_id: number | null;
   tg_message_id: number | null;
+  /** Demande d'accord d'un outil (navigateur) : la réponse décide, elle n'écrit rien dans le fil et ne relance pas de tour. */
+  accord: boolean;
 }
 
 // ---------------------------------------------------------------------------
@@ -151,6 +153,7 @@ export function questionFromApproval(a: Approval): Question {
     answered_at: a.decided_at,
     tg_chat_id: a.tg_chat_id,
     tg_message_id: a.tg_message_id,
+    accord: p.accord === true,
   };
 }
 
@@ -236,7 +239,7 @@ export type AskVerdict =
   | { ok: true; question: Question }
   | { ok: false; code: "invalid" | "conversation_unknown" | "quota"; error: string };
 
-export function askQuestion(input: { conversationId: unknown; question?: unknown; options?: unknown }): AskVerdict {
+export function askQuestion(input: { conversationId: unknown; question?: unknown; options?: unknown; accord?: boolean }): AskVerdict {
   const conversationId = typeof input.conversationId === "string" ? input.conversationId : "";
   if (!conversationId) return { ok: false, code: "invalid", error: "conversation_id requis" };
   const v = validateQuestionInput(input);
@@ -256,7 +259,7 @@ export function askQuestion(input: { conversationId: unknown; question?: unknown
     kind: QUESTION_KIND,
     ref_id: conversationId,
     subject: v.question,
-    payload: { conversation_id: conversationId, question: v.question, options: v.options },
+    payload: { conversation_id: conversationId, question: v.question, options: v.options, ...(input.accord ? { accord: true } : {}) },
     push: { title: "Question de boby", tag: `question-${id}` },
   });
   insertAuditEvent("question.asked", "system", {
@@ -311,6 +314,10 @@ export function answerQuestion(id: string, rawAnswer: unknown, ctx: { actor: str
   // qu'un seul message, celui du premier arrivé.
   if (!answerApproval(id, answer, { actor: ctx.actor })) {
     return { ok: false, code: "closed", error: "question déjà close" };
+  }
+  if (q.accord) {
+    insertAuditEvent("question.answered", ctx.actor, { question_id: id, conversation_id: q.conversation_id, answer_len: answer.length, resumed: false });
+    return { ok: true, question: getQuestion(id) ?? { ...q, status: "answered", answer }, message: null, resumed: false };
   }
   const text = formatAnswerMessage(q.question, answer);
   const meta = { question_id: id };

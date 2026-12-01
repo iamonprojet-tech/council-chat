@@ -790,7 +790,7 @@ function OfficeScene(props: SceneProps): React.ReactElement {
                 onFocus={() => { setFocused(a.key); setHushed(false); }}
                 onBlur={() => setFocused(null)}
               >
-                {a.name}
+                {a.name.split(" (")[0]}<span className="v2-otag__more">{a.name.slice(a.name.split(" (")[0].length)}</span>
               </button>
               {plaque(a, props.projectNames, props.project === null, props.actions.has(a.key)) && <span className="v2-oproj" aria-hidden="true">{plaque(a, props.projectNames, props.project === null, props.actions.has(a.key))}</span>}
               <span role="tooltip" id={`v2-otip-${a.key}`} className="v2-otip" hidden={tip !== a.key}>
@@ -1109,7 +1109,8 @@ export default function Bureau({ connectors, onOpen, onInbox, embedded }: Bureau
 
   return (
     <div ref={root} className={`v2-bureau v2-bureau--${mode}`}>
-      {embedded ? null : slot && !narrow ? createPortal(actions, slot) : actions}
+      {/* v3 : les commandes restent sous les onglets de l'espace, pas au-dessus. */}
+      {embedded ? null : slot && !narrow && !document.documentElement.classList.contains("v3") ? createPortal(actions, slot) : actions}
       <div className="v2-bureau__wrap">
         {mode === "scene" && (
           <div className="v2-bureau__scene">

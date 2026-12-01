@@ -541,9 +541,10 @@ export function AValiderV2({ onOpen, stack = false }: AValiderV2Props): React.Re
     const mine = ++generation.current;
     if (!stack) void loadTaken(); // Accueil : les prises en charge ne s’y affichent pas
     try {
-      // Courtier : gate éteinte, la route répond 404 et rien n'en est affiché.
+      // Relu à chaque fois (un réglage vite changé) : éteint, on n'interroge pas le courtier (sa route répond 404). Inconnu : on essaie.
+      const askBroker = await api.settings().then((s) => s.brokerEnabled !== false).catch(() => true);
       const [day, qs, broker, workflows, pending] = await Promise.all([
-        api.day(), api.questions.list({ status: "pending" }).catch(() => null), getJson("/api/broker/effects").catch(() => null),
+        api.day(), api.questions.list({ status: "pending" }).catch(() => null), askBroker ? getJson("/api/broker/effects").catch(() => null) : null,
         getJson("/api/workflows?limit=500").catch(() => null), getJson("/api/tools/pending").catch(() => null),
       ]);
       if (mine !== generation.current) return;
@@ -559,7 +560,7 @@ export function AValiderV2({ onOpen, stack = false }: AValiderV2Props): React.Re
       const down: string[] = [];
       // Une source n'est disponible que si sa réponse a la forme attendue ; un 200 informe est une panne.
       const brokerOn = broker !== null && broker.status === 200 && listReply(broker.body, "effects");
-      if (!brokerOn && !(broker !== null && broker.status === 404)) down.push("les actions externes du courtier");
+      if (askBroker && !brokerOn && !(broker !== null && broker.status === 404)) down.push("les actions externes du courtier");
       if (!(workflows && listReply(workflows.body, "workflows") && pending && listReply(pending.body, "pending"))) down.push("les workflows en pause");
       if (!listReply(qs, "questions")) down.push("le détail des questions");
       setMissing(down);
@@ -924,7 +925,7 @@ export function AValiderV2({ onOpen, stack = false }: AValiderV2Props): React.Re
         <h1 className="sr-only">À valider</h1>
         {items !== null && items.length === 0 && !err ? (
           // SYSTEME v3 §1.6 ; une erreur prime : jamais de fausse absence de demandes.
-          <div className="col-span-full mx-auto flex w-full max-w-[720px] flex-col gap-2 px-6! py-10!">
+          <div className="col-span-full mx-auto! flex w-full max-w-[720px] flex-col justify-center gap-2 px-6! py-10!">
             {decidedLines}
             <EmptyState description="Les demandes des IA arrivent ici, et sur Telegram si vous l’avez activé." title="Rien à valider.">
               <Button onClick={() => onOpen({ nav: "settings" })}>Régler les notifications</Button>

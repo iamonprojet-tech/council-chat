@@ -8,7 +8,7 @@ import {
   Sun, Moon, Search, Plus, BarChart3, Menu, X,
   MessageSquare, FolderKanban, Hammer, FileCode, Bot, Bell,
   ShoppingBag, Plug, ClipboardList, GraduationCap, Brain, Settings,
-  Scale, RefreshCcw, MoreHorizontal, Archive, ArchiveRestore, Clock, Sunrise, Package,
+  Scale, RefreshCcw, MoreHorizontal, Archive, ArchiveRestore, Trash2, Clock, Sunrise, Package,
   type LucideProps,
 } from "lucide-react";
 import type { ConnectorInfo, Conversation, Message, Mode, Project } from "../../lib/types.ts";
@@ -188,6 +188,8 @@ export interface ClaudeShellProps {
   onArchiveConversation?: (id: string) => void;
   /** Restaure une conversation archivée, sans toucher à ses messages. */
   onRestoreConversation?: (id: string) => void;
+  /** Suppression définitive, proposée dans les archives seulement. */
+  onDeleteConversation?: (id: string, title: string) => void;
 }
 
 interface ConvGroup { label: string; items: Conversation[]; }
@@ -311,6 +313,7 @@ export function ClaudeShell(props: ClaudeShellProps): React.ReactElement {
   const recents = v2 ? groupRecents(convList, new Date()) : groupConversations(convList);
   // v3 : « En cours · N » et « Terminées, non lues · N » en tête de la liste.
   const live = v3 ? props.liveHistory ?? EMPTY_HISTORY : EMPTY_HISTORY;
+  const sameTitle = new Set(convList.filter((c, i) => convList.findIndex((o) => o.title === c.title) !== i).map((c) => c.title));
   const convGroups = v3 && !showArchived ? groupByStatus(recents, live) : recents;
 
   const currentConvTitle =
@@ -529,6 +532,8 @@ export function ClaudeShell(props: ClaudeShellProps): React.ReactElement {
                         {/* La pastille porte l'état dans le nom du bouton (« en cours Chantier Garnier »). */}
                         {v3 && <span className="v3-conv__mark">{live.running.has(c.id) ? <V3StatusDot status="running" /> : live.unseen.has(c.id) && <V3StatusDot status="unread" />}</span>}
                         <div className="bclaude__conv-title">{c.title}</div>
+                        {/* Même titre que d'autres lignes : l'heure de création les distingue. */}
+                        {v3 && sameTitle.has(c.title) && <span className="v3-conv__time">{new Date(c.created_at).toLocaleTimeString("fr-FR", { hour: "2-digit", minute: "2-digit" })}</span>}
                         <div className="bclaude__conv-meta">
                           <span className="mono">{MODE_LABEL[c.mode] ?? c.mode}</span>
                           {/* Sans surcharge de couleur : sur une ligne active, le
@@ -542,7 +547,7 @@ export function ClaudeShell(props: ClaudeShellProps): React.ReactElement {
                       </button>
                       </TitleTip>
                     )}
-                    {showArchived && props.onRestoreConversation ? (
+                    {showArchived && props.onRestoreConversation ? (<>
                       <button
                         type="button"
                         className="btn btn--xs"
@@ -552,7 +557,18 @@ export function ClaudeShell(props: ClaudeShellProps): React.ReactElement {
                       >
                         <ArchiveRestore size={13} aria-hidden="true" /> Restaurer
                       </button>
-                    ) : (props.onRenameConversation || props.onArchiveConversation) && (
+                      {props.onDeleteConversation && (
+                        <button
+                          type="button"
+                          className="btn btn--xs"
+                          aria-label={`Supprimer définitivement « ${c.title} »`}
+                          style={{ margin: "0 10px 8px 0", color: "var(--danger)" }}
+                          onClick={() => props.onDeleteConversation?.(c.id, c.title)}
+                        >
+                          <Trash2 size={13} aria-hidden="true" /> Supprimer
+                        </button>
+                      )}
+                    </>) : (props.onRenameConversation || props.onArchiveConversation) && (
                       <ConvMenu
                         conv={c}
                         onRename={props.onRenameConversation}

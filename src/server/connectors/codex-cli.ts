@@ -20,6 +20,7 @@ import { resolveModel } from "./model_catalog.ts";
 import { codexAuthEpoch, codexAuthFileStamp } from "./codex_auth_epoch.ts";
 
 import { ATELIER_FALLBACK_NOTE, ATELIER_UNAVAILABLE, atelierCodexArgs, atelierEnv, checkAtelierSandbox } from "./atelier_native.ts";
+import { ouvrirPont } from "../navigateur/pont.ts";
 
 const CLI = process.env.CODEX_CLI || "codex";
 // La config globale ~/.codex/config.toml est en reasoning "xhigh" (lent : ~10s
@@ -51,13 +52,14 @@ export function atelierImages(atelierPath: string): string[] {
  * comprise dans l'abonnement. Jamais avec une pièce jointe ni en atelier : un contenu non fiable
  * ne doit pas pouvoir faire partir une requête vers l'extérieur.
  */
-export function buildCodexCliArgs(cwd: string, model = CLI_MODEL, atelier = false, webSearch = false, images: string[] = []): string[] {
+export function buildCodexCliArgs(cwd: string, model = CLI_MODEL, atelier = false, webSearch = false, images: string[] = [], extra: string[] = []): string[] {
   return [
     ...(webSearch && !atelier ? ["--search"] : []),
     "exec",
     "-c", `model=${model}`,
     "-c", `model_reasoning_effort=${REASONING}`,
     ...(atelier ? atelierCodexArgs(cwd) : ["--sandbox", "read-only"]),
+    ...extra,
     // Images de l'atelier remises avec la demande : dans la cage, l'outil d'ouverture d'image de Codex
     // ne peut pas se relancer lui-même (« fs sandbox helper failed »). Placé avant une autre option : `-i` est variadique.
     ...(atelier ? images.flatMap((p) => ["-i", p]) : []),
@@ -117,9 +119,11 @@ async function runCodexReply(handle: ReplyHandle): Promise<ReplyChunk> {
     atelierPath = undefined; note = ATELIER_FALLBACK_NOTE;
   }
   const cwd = atelierPath ?? contextPath ?? tmpdir();
+  // Navigateur tenu par boby, offert à l'IA comme outil le temps de cette réponse (éteint par défaut).
+  const nav = atelierPath ? await ouvrirPont(atelierPath, signal) : null;
   const r = await runCli(
     CLI,
-    buildCodexCliArgs(cwd, model, !!atelierPath, !noTools && getSetting("answer.search_grounding.enabled") === "true", atelierPath ? atelierImages(atelierPath) : []),
+    buildCodexCliArgs(cwd, model, !!atelierPath, !noTools && getSetting("answer.search_grounding.enabled") === "true", atelierPath ? atelierImages(atelierPath) : [], nav?.codexArgs),
     // Brief 1 v0.89.4 — bump 30→60s : codex exec --json peut bloquer
     // 25-45s sur prompts riches. PR-V099 — bump 60→120s cohérence CLI.
     {
@@ -130,7 +134,7 @@ async function runCodexReply(handle: ReplyHandle): Promise<ReplyChunk> {
       env: atelierPath ? atelierEnv(atelierPath) : safeEnv(ENV_PROFILES.codex),
       signal,
     },
-  );
+  ).finally(() => nav?.fermer());
   const failure = extractCodexFailure(r.stdout, r.stderr);
   if (authEpoch !== codexAuthEpoch() || authStamp !== codexAuthFileStamp()) throw new Error("État d’authentification Codex modifié pendant la réponse : renouvellement ou reconnexion possible. Vérifiez la connexion avant de relancer.");
   if (r.code !== 0 || failure) {

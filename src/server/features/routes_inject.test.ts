@@ -24,9 +24,9 @@ const KEYS = [
   "autonomy.daemon.enabled", "council.fast_pool.enabled", "council.chatham_house.enabled",
   "brain.router.enabled", "answer.search_grounding.enabled", "cli_hooks.enabled", "cli_hooks.enforce",
   "guard.hard_stop", "cyber_mode.enabled", "workorder.policy.enabled", "day.screen.enabled",
-  "packs.enabled", "tools.catalog.enabled", "ui.v2.enabled", "ui.v3.enabled", "ui.expert.enabled",
+  "packs.enabled", "tools.catalog.enabled", "ui.v2.enabled", "ui.v3.enabled", "ui.expert.enabled", "navigateur.enabled",
 ];
-const ADVANCED = ["autonomy.daemon.enabled", "cli_hooks.enforce", "guard.hard_stop", "cyber_mode.enabled", "engine.enabled", "agentic.loop.enabled"];
+const ADVANCED = ["navigateur.enabled", "autonomy.daemon.enabled", "cli_hooks.enforce", "guard.hard_stop", "cyber_mode.enabled", "engine.enabled", "agentic.loop.enabled"];
 
 let app: Awaited<ReturnType<typeof buildApp>>["app"];
 let sid: string;
@@ -70,7 +70,7 @@ describe("GET /api/settings/features", () => {
     assert.equal(res.statusCode, 401);
   });
 
-  it("liste exactement les 18 réglages, éteints par défaut sauf l'interface v2/v3, avancés signalés", async () => {
+  it("liste exactement les 21 réglages, éteints par défaut sauf l'interface v2/v3, avancés signalés", async () => {
     const res = await app.inject({ method: "GET", url: "/api/settings/features", headers: { cookie } });
     assert.equal(res.statusCode, 200);
     const features = (res.json() as { features: Feature[] }).features;

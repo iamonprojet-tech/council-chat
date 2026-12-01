@@ -21,3 +21,9 @@ test("les lundis restent à 8 h de Paris au changement d'heure", () => {
   assert.equal(formatRoutineDate(null, "Europe/Paris"), "—");
   assert.equal(formatRoutineDate("bad", "Europe/Paris"), "—");
 });
+
+test("routineParts : relit ce que routineCron a écrit, refuse un planning personnalisé", async () => {
+  const { routineParts, routineCron } = await import("./routineSchedule.ts");
+  assert.deepEqual(routineParts(routineCron("1-5", "08:05")!), { day: "1-5", time: "08:05" });
+  assert.equal(routineParts("*/5 * * * *"), null);
+});

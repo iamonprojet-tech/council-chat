@@ -33,6 +33,7 @@ async function readJson<T>(r: Response): Promise<T> {
   }
   return parsed as T;
 }
+export interface RegistryHit { name: string; title: string; description: string; url: string; website_url: string | null; needs_key: boolean }
 export const WHOAMI_TIMEOUT_MS = 8_000;
 export const USAGE_TIMEOUT_MS = 8_000;
 /** Le serveur peut relire Codex (8 s au plus) et les soldes (5 s, en parallèle). */
@@ -212,6 +213,8 @@ export interface Settings {
   hostWorktreeAvailable?: boolean;
   /** Mode Projet (moteur de missions) allumé. */
   engineEnabled?: boolean;
+  /** Courtier d'actions externes allumé ; absent chez un vieux serveur. */
+  brokerEnabled?: boolean;
   port: number;
   /** Plafond de contexte par mode, en caractères (#48). */
   contextBudget?: Record<string, number>;
@@ -280,6 +283,9 @@ export const api = {
   /** Archive une conversation : elle sort de la liste, rien n'est détruit. */
   archiveConversation: (id: string, archived = true) =>
     jpost<{ ok: boolean; error?: string }>(`/api/conversations/${encodeURIComponent(id)}/archive`, { archived }),
+  /** Supprime pour de bon une discussion déjà archivée (messages, fichiers, projet). */
+  deleteConversation: (id: string) =>
+    jdelete<{ ok: boolean; error?: string }>(`/api/conversations/${encodeURIComponent(id)}`, { confirm: true }),
 
   /** Repart d'un résumé dans une conversation neuve (#48 / #49). */
   summarizeRestart: (id: string) =>
@@ -317,6 +323,9 @@ export const api = {
     jpost<{ ok: boolean; error?: string }>(`/api/projects/${id}/archive`, {
       archived: archived ?? true,
     }),
+  /** Supprime pour de bon un projet déjà archivé ; `keptFolder` : dossier de l'utilisateur laissé en place. */
+  deleteProject: (id: string) =>
+    jdelete<{ ok: boolean; error?: string; keptFolder?: string | null }>(`/api/projects/${encodeURIComponent(id)}`, { confirm: true }),
   conversation: (id: string) =>
     jget<{ conversation: Conversation; messages: Message[] }>(`/api/conversations/${id}`),
   setContext: (conversationId: string, path: string | null) =>
@@ -434,6 +443,13 @@ export const api = {
     jget<import("./types.ts").McpExternalServerList>("/api/mcp/external/servers"),
   addMcpServer: (body: { name: string; transport: "http" | "stdio"; endpoint: string; auth_token?: string }) =>
     jpost<{ ok: boolean; server: import("./types.ts").McpServer }>("/api/mcp/external/servers", body),
+  probeMcpServer: (endpoint: string) =>
+    jpost<{ ok: boolean; mode?: "public" | "oauth" | "key" | "unreachable" | "refused"; error?: string }>("/api/mcp/external/probe", { endpoint }, undefined, 15_000),
+  connectMcpServer: (name: string, endpoint: string) =>
+    jpost<{ ok: boolean; server_id?: string; authorize_url?: string; error?: string }>("/api/mcp/external/servers/connect", { name, endpoint }, undefined, 20_000),
+  searchMcpRegistry: (q: string, cursor?: string) =>
+    jget<{ ok: boolean; offline?: boolean; hits?: RegistryHit[]; next_cursor?: string | null }>(
+      `/api/mcp/marketplace/registry?q=${encodeURIComponent(q)}${cursor ? `&cursor=${encodeURIComponent(cursor)}` : ""}`, 15_000),
   testMcpServer: (id: string) =>
     jpost<{
       ok: boolean;
@@ -493,6 +509,7 @@ export const api = {
       ok: boolean;
       error?: string;
       project?: import("./types.ts").ProjectV2;
+      description?: string | null;
       last_workflow?: { id: string; title: string; status: string; goal: string } | null;
       latest_mission?: {
         id: string;

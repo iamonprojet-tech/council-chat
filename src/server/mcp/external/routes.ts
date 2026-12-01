@@ -6,6 +6,8 @@ import { assertPublicHttpUrl } from "./ssrf_guard.ts";
 import { mcpExternalDisabledError, mcpExternalRoutesEnabled } from "./kill_switch.ts";
 import { isExternalMcpCallable } from "./callable.ts";
 import { resolveMcpExternalToken } from "./oauth_link.ts";
+import { canonicalResource, forgetOAuthSecret, handleCallback, MCP_OAUTH_CALLBACK_PATH, probeAuth, startConnect } from "./oauth_flow.ts";
+import type { GuardDeps } from "./guarded_fetch.ts";
 import {
   assertSecureMcpExternalAuthTransport,
   assertSecureMcpExternalServerAuthTransport,
@@ -75,7 +77,38 @@ interface CreateServerBody {
   auth_token?: unknown;
 }
 
-export function registerMcpExternalRoutes(app: FastifyInstance): void {
+/** Retour local du navigateur après la page de connexion : adresse bâtie sur l'hôte et le port réels. */
+function loopbackRedirect(req: FastifyRequest): string | null {
+  try {
+    const u = new URL(`http://${req.headers.host ?? ""}`);
+    return (u.hostname === "127.0.0.1" || u.hostname === "localhost") && u.port ? `http://127.0.0.1:${u.port}${MCP_OAUTH_CALLBACK_PATH}` : null;
+  } catch {
+    return null;
+  }
+}
+
+const sameService = (a: string, b: string): boolean => {
+  try { return canonicalResource(a) === canonicalResource(b); } catch { return a === b; }
+};
+
+/**
+ * Un service ne s'ajoute qu'une fois : renvoie le message de refus s'il est déjà là et utilisable ;
+ * les restes d'essais ratés (en attente / en échec) à la même adresse sont retirés pour repartir propre.
+ */
+function claimEndpoint(endpoint: string): string | null {
+  const same = listMcpExternalServers().filter((s) => s.transport === "http" && sameService(s.endpoint, endpoint));
+  if (same.some((s) => s.install_status !== "pending" && s.install_status !== "failed")) return "Ce service est déjà ajouté.";
+  for (const s of same) { deleteMcpExternalServer(s.id); forgetOAuthSecret(s.id); }
+  return null;
+}
+
+const callbackPage = (ok: boolean): string =>
+  `<!doctype html><html lang="fr"><meta charset="utf-8"><title>Boby</title><body style="font-family:system-ui;max-width:32rem;margin:4rem auto;padding:0 1rem"><h1>${
+    ok ? "Connexion réussie" : "Connexion impossible"
+  }</h1><p>${ok ? "Vous pouvez fermer cet onglet et revenir sur Boby." : "Le lien a expiré ou la connexion a été refusée. Revenez sur Boby et recommencez."}</p></body></html>`;
+
+// `deps` : injection RÉSERVÉE aux tests (faux serveur local) ; jamais passée en production.
+export function registerMcpExternalRoutes(app: FastifyInstance, deps: GuardDeps = {}): void {
   const listHandler = async (_req: FastifyRequest, reply: FastifyReply) => {
     return reply.send({
       ok: true,
@@ -122,6 +155,10 @@ export function registerMcpExternalRoutes(app: FastifyInstance): void {
       } catch (err) {
         return reply.code(400).send({ ok: false, error: (err as Error).message });
       }
+    }
+    if (b.transport === "http") {
+      const dup = claimEndpoint(b.endpoint);
+      if (dup) return reply.code(409).send({ ok: false, error: dup });
     }
     let server: MCPExternalServerRow;
     try {
@@ -220,8 +257,59 @@ export function registerMcpExternalRoutes(app: FastifyInstance): void {
     const id = paramId(req);
     if (!id) return reply.code(400).send({ ok: false, error: "id requis" });
     const deleted = deleteMcpExternalServer(id);
+    forgetOAuthSecret(id);
     return reply.code(deleted ? 200 : 404).send({ ok: deleted });
   };
+
+  app.post("/api/mcp/external/probe", async (req: FastifyRequest, reply: FastifyReply) => {
+    if (!mcpExternalRoutesEnabled()) return reply.code(403).send({ ok: false, error: mcpExternalDisabledError() });
+    const endpoint = (req.body as { endpoint?: unknown } | null)?.endpoint;
+    if (typeof endpoint !== "string" || endpoint.length > 2048) return reply.code(400).send({ ok: false, error: "endpoint requis" });
+    const { mode, error } = await probeAuth(endpoint.trim(), deps);
+    return reply.send({ ok: true, mode, error });
+  });
+
+  // Connexion par page d'autorisation : crée la ligne « en attente », renvoie la page à ouvrir.
+  app.post("/api/mcp/external/servers/connect", async (req: FastifyRequest, reply: FastifyReply) => {
+    if (!mcpExternalRoutesEnabled()) return reply.code(403).send({ ok: false, error: mcpExternalDisabledError() });
+    const b = (req.body ?? {}) as { name?: unknown; endpoint?: unknown };
+    if (typeof b.name !== "string" || !b.name.trim() || typeof b.endpoint !== "string" || !b.endpoint.trim()) {
+      return reply.code(400).send({ ok: false, error: "nom et adresse requis" });
+    }
+    const redirectUri = loopbackRedirect(req);
+    if (!redirectUri) {
+      return reply.code(400).send({ ok: false, error: "La connexion se fait depuis Boby ouvert sur ce Mac (adresse locale)." });
+    }
+    try {
+      const endpoint = b.endpoint.trim();
+      const dup = claimEndpoint(endpoint);
+      if (dup) return reply.code(409).send({ ok: false, error: dup });
+      const server = upsertMcpExternalServer({ name: b.name, transport: "http", endpoint, auth_token: null, install_status: "pending" });
+      try {
+        const { authorize_url } = await startConnect(server.id, endpoint, redirectUri, deps);
+        return reply.code(201).send({ ok: true, server_id: server.id, authorize_url });
+      } catch (err) {
+        deleteMcpExternalServer(server.id);
+        throw err;
+      }
+    } catch (err) {
+      return reply.code(400).send({ ok: false, error: (err as Error).message });
+    }
+  });
+
+  app.get(MCP_OAUTH_CALLBACK_PATH, async (req: FastifyRequest, reply: FastifyReply) => {
+    const result = await handleCallback((req.query ?? {}) as Record<string, unknown>, req.headers.host, deps);
+    if (result.ok) {
+      // Découverte des outils : le résultat (prêt / échec) se lit ensuite dans la liste des services.
+      if (!getMcpExternalServer(result.serverId!)) { forgetOAuthSecret(result.serverId!); return reply.code(400).header("cache-control", "no-store").type("text/html; charset=utf-8").send(callbackPage(false)); }
+      await discoverTools(result.serverId!, { allowInternalEndpoint: deps.allowInternal }).catch(() => undefined);
+    } else if (result.serverId && getMcpExternalServer(result.serverId)?.install_status === "pending") {
+      // Refus, lien expiré ou échange raté : pas de service fantôme « en attente ».
+      deleteMcpExternalServer(result.serverId);
+      forgetOAuthSecret(result.serverId);
+    }
+    return reply.code(result.ok ? 200 : 400).header("cache-control", "no-store").type("text/html; charset=utf-8").send(callbackPage(result.ok));
+  });
 
   app.post("/api/mcp/external/servers", addHandler);
   app.post("/api/mcp/external/servers/:id/refresh-tools", refreshHandler);

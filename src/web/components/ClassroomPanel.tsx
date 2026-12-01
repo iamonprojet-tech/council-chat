@@ -133,7 +133,7 @@ function RunsList({ onOpen, onNew }: { onOpen: (id: string) => void; onNew: () =
           <button onClick={refresh} style={{ display: "inline-flex", alignItems: "center", gap: 6, padding: "6px 12px" }}>
             <RefreshCw size={14} /> Rafraîchir
           </button>
-          <button onClick={onNew} disabled={available !== true} style={{ display: "inline-flex", alignItems: "center", gap: 6, padding: "6px 12px", background: "var(--primary)", color: "var(--primary-fg, #fff)", border: "none", borderRadius: 4 }}>
+          <button onClick={onNew} disabled={available !== true} aria-describedby={available === false ? "atelier-off" : undefined} title={available === true ? undefined : "Disponible quand l'Atelier est activé"} style={{ display: "inline-flex", alignItems: "center", gap: 6, padding: "6px 12px", border: "none", borderRadius: 4, ...(available === true ? { background: "var(--primary)", color: "var(--primary-fg, #fff)" } : { background: "var(--surface-2)", color: "var(--fg-muted)", cursor: "not-allowed" }) }}>
             <Plus size={14} /> Nouvelle session
           </button>
         </div>
@@ -142,7 +142,7 @@ function RunsList({ onOpen, onNew }: { onOpen: (id: string) => void; onNew: () =
         <div role="status" style={{ padding: 14, background: "var(--surface)", color: "var(--fg)", border: "1px solid var(--border)", borderRadius: 8, marginBottom: 16 }}>
           <strong>{available === false ? "Atelier non activé" : "Atelier indisponible"}</strong><br />
           <span style={{ color: "var(--fg-muted)" }}>{err}</span>
-          {available === false && <div style={{ marginTop: 6, fontSize: 12 }}>Un administrateur doit activer cette capacité côté serveur avant de créer une session.</div>}
+          {available === false && <div id="atelier-off" style={{ marginTop: 6, fontSize: 12 }}>Un administrateur doit activer cette capacité côté serveur avant de créer une session.</div>}
         </div>
       )}
       {loading && <SkeletonList rows={3} />}

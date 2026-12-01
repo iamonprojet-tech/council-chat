@@ -2,11 +2,11 @@
 // et push. Liste, création, activation, run immédiat, historique.
 
 import React, { useCallback, useEffect, useRef, useState } from "react";
-import { Clock, Play, Trash2, RefreshCw, X, Power, History } from "lucide-react";
+import { Clock, Play, Trash2, RefreshCw, X, Power, History, Pencil } from "lucide-react";
 import { api, type Routine, type RoutineRun, type RoutineAction } from "../lib/api.ts";
 import { SkeletonList } from "./Skeleton.tsx";
 import { confirm } from "../lib/confirm.ts";
-import { ROUTINE_DAYS, routineCron, describeRoutineSchedule, formatRoutineDate as fmtDate } from "../lib/routineSchedule.ts";
+import { ROUTINE_DAYS, routineCron, routineParts, describeRoutineSchedule, formatRoutineDate as fmtDate } from "../lib/routineSchedule.ts";
 
 const TIME_ZONE = "Europe/Paris";
 
@@ -37,6 +37,20 @@ export function RoutinesPanel({ onClose }: { onClose: () => void }): React.React
   const previewRequest = useRef(0);
   const [previewBusy, setPreviewBusy] = useState(false);
   const [resumePreview, setResumePreview] = useState<{ id: string; next: string[] } | null>(null);
+  // Routine rouverte dans le formulaire ; son horaire d'origine ne redemande pas d'aperçu.
+  const [editing, setEditing] = useState<Routine | null>(null);
+  const formRef = useRef<HTMLFormElement>(null);
+  const resetForm = (): void => { setEditing(null); setName(""); setText(""); setPreview(null); };
+  const startEdit = (r: Routine): void => {
+    const parts = routineParts(r.cron);
+    if (r.action.kind === "assistant_prompt" || !parts) { setErr("Cette routine a un réglage particulier : supprimez-la et recréez-la pour la changer."); return; }
+    setEditing(r); setName(r.name); setDay(parts.day); setTime(parts.time); setPreview(null);
+    setKind(r.action.kind);
+    setText(r.action.kind === "notify" ? r.action.text : r.action.prompt);
+    if (r.action.kind === "council_prompt") setAgents(r.action.agents.filter((a): a is "claude" | "codex" => a === "claude" || a === "codex"));
+    setDeliverTelegram(r.deliverTelegram); setDeliverPush(r.deliverPush);
+    formRef.current?.scrollIntoView({ block: "start", behavior: "smooth" });
+  };
 
   const load = useCallback(async (keepErr = false) => {
     const r = await api.routines.list();
@@ -123,17 +137,14 @@ export function RoutinesPanel({ onClose }: { onClose: () => void }): React.React
   };
 
   const create = useCallback(async () => {
-    if (!cron || preview?.cron !== cron || previewBusy) return;
+    if (!cron || (preview?.cron !== cron && editing?.cron !== cron) || previewBusy) return;
     const action: RoutineAction = kind === "notify" ? { kind, text } : { kind, prompt: text, agents };
-    const ok = await act("new", () =>
-      api.routines.create({ name, cron, tz: TIME_ZONE, action, deliver: { telegram: deliverTelegram, push: deliverPush } }),
-    );
+    const body = { name, cron, tz: TIME_ZONE, action, deliver: { telegram: deliverTelegram, push: deliverPush } };
+    const ok = await act("new", () => editing ? api.routines.update(editing.id, body) : api.routines.create(body));
     // Finding Codex P2 : sur un 400 (cron invalide…), la saisie reste et l'erreur aussi.
     if (!ok) return;
-    setName("");
-    setText("");
-    setPreview(null);
-  }, [act, agents, cron, deliverPush, deliverTelegram, kind, name, text, preview, previewBusy]);
+    resetForm();
+  }, [act, agents, cron, deliverPush, deliverTelegram, kind, name, text, preview, previewBusy, editing]);
 
   const showRuns = useCallback(async (id: string) => {
     const r = await api.routines.runs(id);
@@ -141,7 +152,7 @@ export function RoutinesPanel({ onClose }: { onClose: () => void }): React.React
     else setErr(r.error ?? "historique indisponible");
   }, []);
 
-  const canCreate = !!cron && preview?.cron === cron && !previewBusy && name.trim().length > 0 && text.trim().length > 0 && (kind === "notify" || agents.length > 0);
+  const canCreate = !!cron && (preview?.cron === cron || editing?.cron === cron) && !previewBusy && name.trim().length > 0 && text.trim().length > 0 && (kind === "notify" || agents.length > 0);
 
   return (
     <div className="cc-panel" aria-label="Routines planifiées">
@@ -180,6 +191,7 @@ export function RoutinesPanel({ onClose }: { onClose: () => void }): React.React
       )}
 
       <form
+        ref={formRef}
         className="wf-banner"
         style={{ marginBottom: 16, display: "grid", gap: 8 }}
         onSubmit={(e) => {
@@ -187,7 +199,7 @@ export function RoutinesPanel({ onClose }: { onClose: () => void }): React.React
           void create();
         }}
       >
-        <strong>Nouvelle routine</strong>
+        <strong>{editing ? `Modifier « ${editing.name} »` : "Nouvelle routine"}</strong>
         <label style={{ display: "grid", gap: 4 }}>
           Nom
           <input value={name} onChange={(e) => setName(e.target.value)} maxLength={80} placeholder="Point du matin" />
@@ -250,8 +262,9 @@ export function RoutinesPanel({ onClose }: { onClose: () => void }): React.React
         </p>
         <div>
           <button type="submit" className="wf-banner__btn-approve" disabled={!canCreate || busy === "new"}>
-            Créer
+            {editing ? "Enregistrer" : "Créer"}
           </button>
+          {editing && <button type="button" className="wf-banner__btn-reject ring-primary" style={{ marginLeft: 8 }} onClick={resetForm}>Annuler</button>}
         </div>
       </form>
 
@@ -290,6 +303,9 @@ export function RoutinesPanel({ onClose }: { onClose: () => void }): React.React
                 style={{ display: "inline-flex", alignItems: "center", gap: 6 }}
               >
                 <Play size={14} aria-hidden="true" /> Lancer
+              </button>
+              <button className="ring-primary" onClick={() => startEdit(r)} style={{ display: "inline-flex", alignItems: "center", gap: 6 }}>
+                <Pencil size={14} aria-hidden="true" /> Modifier
               </button>
               <button className="ring-primary" onClick={() => void showRuns(r.id)} style={{ display: "inline-flex", alignItems: "center", gap: 6 }}>
                 <History size={14} aria-hidden="true" /> Historique

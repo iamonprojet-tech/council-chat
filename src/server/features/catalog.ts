@@ -1,6 +1,6 @@
 // Spec 021 — catalogue fermé des fonctions activables depuis l'écran Réglages.
 //
-// Seules ces 18 clés booléennes sont lisibles et modifiables par
+// Seules ces 21 clés booléennes sont lisibles et modifiables par
 // `/api/settings/features` : aucune écriture de clé arbitraire. L'état est lu par
 // la fonction que le code utilise vraiment, l'écriture stocke "true"/"false"
 // (accepté par tous ces lecteurs). Aucune valeur par défaut n'est changée.
@@ -18,6 +18,7 @@ import { isCyberModeEnabled } from "../prompts/cyber_context.ts";
 import { isWorkOrderPolicyEnabled } from "../policy/workorder_audit.ts";
 import { isPacksEnabled } from "../packs/routes.ts";
 import { isToolsCatalogEnabled } from "../tools_catalog/routes.ts";
+import { isNavigateurEnabled } from "../navigateur/config.ts";
 
 export type FeatureGroup = "essentiel" | "avance";
 
@@ -207,6 +208,16 @@ const DEFS: readonly FeatureDef[] = [
     restart_required: false,
     requires: null,
     read: isAgenticLoopEnabled,
+  },
+  {
+    key: "navigateur.enabled",
+    label: "Navigateur pour les IA",
+    description:
+      "Claude et Codex peuvent aller sur un site, lire la page, cliquer, remplir un champ et vous montrer une capture, dans un navigateur à part (jamais le vôtre). Elles n'écrivent jamais de mot de passe ni de numéro de carte, et un bouton qui envoie, paie ou supprime attend votre accord dans « À valider » (2 minutes pour répondre).",
+    group: "avance",
+    restart_required: false,
+    requires: null,
+    read: isNavigateurEnabled,
   },
   {
     key: "autonomy.daemon.enabled",

@@ -18,6 +18,7 @@ import { AIAvatar } from "../PixelAvatar.tsx";
 import { QuestionBanner } from "../QuestionBanner.tsx";
 import { SafeMessageBubble } from "../ChatThread.tsx";
 import { MessageFiles, MessageFilesProvider } from "../MessageFiles.tsx";
+import { MediaRequestCard } from "../MediaRequestCard.tsx";
 import { Elapsed } from "./Elapsed.tsx";
 import { MissionDelivery } from "./MissionDelivery.tsx";
 import { ScrollToEnd } from "./ScrollToEnd.tsx";
@@ -190,6 +191,7 @@ function TurnV2({ turn, last, showThinking, acts }: TurnProps): React.ReactEleme
             {roundBreak(turn.replies, i) && <div className="round-sep">{councilRound(m.round)}</div>}
             {failedReply(m) ? <ErrorCard m={m} ask={turn.user} acts={acts} /> : <Reply m={m} showThinking={showThinking} />}
             {typeof m.meta.engine_run_id === "string" && m.status === "done" && <MissionDelivery runId={m.meta.engine_run_id} />}
+            {m.meta.media_request != null && m.status === "done" && <MediaRequestCard m={m} />}
             {m.role !== "system" && !failedReply(m) && <MessageActions m={m} ask={turn.user} acts={acts} />}
           </Fragment>
         ))

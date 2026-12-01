@@ -159,7 +159,7 @@ function AssistantCard(p: CardProps): React.ReactElement {
       <div className="flex flex-wrap items-center gap-2">
         <strong className="text-ui text-ink-1">{p.a.name}</strong>
         <span className="text-meta text-ink-3">{p.aiName}</span>
-        <span className="ml-auto flex gap-2">
+        <span className="ml-auto flex gap-6">
           <Button variant="primary" size="sm" disabled={p.busy} onClick={p.onTalk}><MessageSquare aria-hidden="true" /> Lui parler</Button>
           <Button variant="danger" size="sm" disabled={p.busy} aria-label={`Supprimer ${p.a.name}`} onClick={p.onDelete}><Trash2 aria-hidden="true" /></Button>
         </span>

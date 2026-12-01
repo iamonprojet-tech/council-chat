@@ -5,6 +5,8 @@ import { legacyCredentialFields, serverManagedServiceNote } from "../lib/legacy_
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from "./ui/dialog.tsx";
 import { splitCatalogue } from "../lib/catalogue.ts";
 import { useModelStore } from "../store/modelStore.ts";
+import { RegistrySearch } from "./RegistrySearch.tsx";
+import { ADD_SERVICE_PREFILL } from "../lib/connect_service.ts";
 import {
   Search,
   ExternalLink,
@@ -161,6 +163,11 @@ export function ConnectorsMarketplace({ onOpenConnectors }: { onOpenConnectors: 
           </div>
         </div>
       </header>
+
+      <RegistrySearch onNeedsKey={(url) => {
+        try { sessionStorage.setItem(ADD_SERVICE_PREFILL, url); } catch { /* sans stockage : l'utilisateur colle l'adresse */ }
+        onOpenConnectors();
+      }} />
 
       <nav className="flex gap-2 overflow-x-auto pb-2! scrollbar-hide">
         {CATEGORIES.map(cat => (

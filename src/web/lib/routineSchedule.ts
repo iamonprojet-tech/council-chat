@@ -24,3 +24,9 @@ export function formatRoutineDate(iso: string | null, tz: string): string {
     timeZone: tz, weekday: "short", day: "2-digit", month: "short", year: "numeric", hour: "2-digit", minute: "2-digit",
   });
 }
+
+/** Jour et heure d'un planning simple, pour rouvrir une routine dans le formulaire ; null s'il est personnalisé. */
+export function routineParts(cron: string): { day: string; time: string } | null {
+  const match = /^(\d{1,2}) (\d{1,2}) \* \* (\*|1-5|[0-6])$/.exec(cron);
+  return match ? { day: match[3], time: `${match[2].padStart(2, "0")}:${match[1].padStart(2, "0")}` } : null;
+}

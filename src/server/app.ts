@@ -78,6 +78,8 @@ import { bootstrapToolsRegistry } from "./mcp/gateway/bootstrap.ts";
 import { registerMcpExternalRoutes } from "./mcp/external/routes.ts";
 import { registerMcpMarketplaceRoutes } from "./mcp/marketplace/routes.ts";
 import { registerMediaRoutes } from "./media/routes.ts";
+import { registerConversationDataRoutes } from "./conversation_data.ts";
+import { registerChatMediaRoutes } from "./media/chat_media.ts";
 import { derivesFromAttachment, MAX_PENDING_FILES, registerConversationFileRoutes, SITE_PREVIEW_CSP } from "./conversation_files.ts";
 import { bootstrapMediaModels } from "./media/bootstrap.ts";
 import { registerIntegrationsRoutes } from "./integrations/routes.ts";
@@ -1638,6 +1640,25 @@ export async function buildApp(opts: BuildAppOptions = {}): Promise<BuiltApp> {
     return { ok: true };
   });
 
+  // Suppression définitive : seulement un projet déjà archivé, et sur accord explicite.
+  app.delete("/api/projects/:id", async (req, reply) => {
+    const id = (req.params as { id?: string }).id ?? "";
+    if ((req.body as { confirm?: unknown } | null)?.confirm !== true) return reply.code(400).send({ ok: false, error: "Accord manquant." });
+    const { deleteProjectForever } = await import("./project_delete.ts");
+    const r = deleteProjectForever(id);
+    if (r.outcome !== "deleted") {
+      const refus = {
+        missing: [404, "Projet introuvable"],
+        not_archived: [409, "Archivez d'abord ce projet."],
+        busy: [409, "Une construction est en cours : arrêtez-la d'abord."],
+        protected: [409, "Ce projet garde un historique protégé : il ne peut pas être effacé."],
+      } as const;
+      return reply.code(refus[r.outcome][0]).send({ ok: false, error: refus[r.outcome][1] });
+    }
+    insertAuditEvent("project.delete", "user", { projectId: id });
+    return reply.send({ ok: true, keptFolder: r.keptFolder });
+  });
+
   /**
    * PR2 — diff actuel du workspace du projet (git diff HEAD).
    * Read-only : ne touche jamais le repo. Renvoie {head, diff} pour que
@@ -2285,6 +2306,19 @@ export async function buildApp(opts: BuildAppOptions = {}): Promise<BuiltApp> {
     return reply.send({ ok: true, archived });
   });
 
+  // Suppression définitive : seulement une discussion déjà archivée, et sur accord explicite.
+  app.delete("/api/conversations/:id", async (req, reply) => {
+    if (!isAuthed(req)) return reply.code(401).send({ ok: false, error: "Non autorisé" });
+    const id = (req.params as { id?: string }).id ?? "";
+    if ((req.body as { confirm?: unknown } | null)?.confirm !== true) return reply.code(400).send({ ok: false, error: "Accord manquant." });
+    const { deleteConversationForever } = await import("./conversation_delete.ts");
+    const outcome = deleteConversationForever(id);
+    if (outcome === "missing") return reply.code(404).send({ ok: false, error: "Conversation introuvable" });
+    if (outcome === "not_archived") return reply.code(409).send({ ok: false, error: "Archivez d'abord cette discussion." });
+    insertAuditEvent("conversation.delete", "user", { id });
+    return reply.send({ ok: true });
+  });
+
   /**
    * Repart d'un résumé (audit ticket unique 2026-08-10, #48 et #49).
    *
@@ -2660,6 +2694,7 @@ export async function buildApp(opts: BuildAppOptions = {}): Promise<BuiltApp> {
     autoVerify: autoVerifyEnabled(),
     hostWorktree: hostWorktreeEnabled(),
     engineEnabled: isEngineEnabled(),
+    brokerEnabled: getSetting("broker.enabled") === "1", // l'écran « À valider » ne lit pas une fonction éteinte (404)
     hostWorktreeAvailable: hostWorktreeAvailable(),
     bobyContextEnabled: isBobyContextEnabled(),
     bobyContextVerbosity: getVerbosity(),
@@ -2750,8 +2785,10 @@ export async function buildApp(opts: BuildAppOptions = {}): Promise<BuiltApp> {
   if (!opts.labIsolated) bootstrapToolsRegistry();
   // PR-OMEGA PR-2 v0.87.0 — Multimodal media (Fal.ai primary, image + video)
   registerMediaRoutes(app);
+  registerChatMediaRoutes(app, broadcast);
   // Plan v3 2.5 — pièces jointes d'une discussion (dépôt confiné, liste, retrait).
   registerConversationFileRoutes(app);
+  registerConversationDataRoutes(app);
   if (!opts.labIsolated) bootstrapMediaModels();
   // PR-OMEGA PR-3 v0.88.0 — Integrations max (Slack/Telegram/Pennylane live + 9 wired)
   registerIntegrationsRoutes(app);

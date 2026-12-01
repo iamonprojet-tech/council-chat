@@ -44,7 +44,7 @@ export function mcpStatusBadge(
       label: "Non configuré",
       className: "bg-muted/10 text-muted border border-border",
       title: "Aucun outil n'a jamais été découvert sur ce serveur",
-      hint: "Jamais joint : vérifie l'endpoint et le jeton, ou supprime l'entrée.",
+      hint: "Jamais joint : vérifiez l'adresse et la clé, ou supprimez ce service.",
     };
   }
   if (server.install_status === "ready" && server.runtime_ready !== true) {
