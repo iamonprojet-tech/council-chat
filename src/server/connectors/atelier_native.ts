@@ -31,6 +31,14 @@ export function atelierEnv(path: string): NodeJS.ProcessEnv {
   return env;
 }
 
+/**
+ * Sur Mac, `/tmp` est un lien vers `/private/tmp`. L'outil Bash de Claude y note son dossier courant après chaque
+ * commande (`/tmp/claude-<uid>/cwd-…`) : sans le droit de lire ce lien, toute commande finissait par
+ * « operation not permitted » et un code de sortie 1. Seul le lien est lisible, pas le contenu de `/private/tmp`
+ * (vérifié : `ls /private/tmp` reste refusé). Ailleurs `/tmp` est un vrai dossier : rien n'est ajouté.
+ */
+const TMP_LINK = process.platform === "darwin" ? ["/tmp"] : [];
+
 export function atelierClaudeArgs(path: string, hooksPath?: string): string[] {
   const hooks = hooksPath ? JSON.parse(readFileSync(hooksPath, "utf8")) : {};
   const settings = {
@@ -40,7 +48,7 @@ export function atelierClaudeArgs(path: string, hooksPath?: string): string[] {
       enabled: true, failIfUnavailable: true, autoAllowBashIfSandboxed: true,
       allowUnsandboxedCommands: false, excludedCommands: [],
       credentials: { envVars: ["BOBY_HOOK_TOKEN", "BOBY_HOOK_SOCK", "BOBY_HOOK_RUN"].map((name) => ({ name, mode: "deny" })) },
-      filesystem: { allowWrite: [path], denyRead: ["/"], allowRead: ["/bin", "/sbin", "/usr", "/lib", "/lib64", "/opt/homebrew", "/System", "/Library/Apple", "/Library/Developer", "/Library/Frameworks", "/dev", "/private/etc", "/etc", path] },
+      filesystem: { allowWrite: [path], denyRead: ["/"], allowRead: ["/bin", "/sbin", "/usr", "/lib", "/lib64", "/opt/homebrew", "/System", "/Library/Apple", "/Library/Developer", "/Library/Frameworks", "/dev", "/private/etc", "/etc", path, ...TMP_LINK] },
       network: { allowedDomains: [], deniedDomains: ["*"], strictAllowlist: true, allowAllUnixSockets: false, allowLocalBinding: false },
     },
   };
