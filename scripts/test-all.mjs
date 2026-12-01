@@ -43,6 +43,7 @@ const SERIAL_SUBSTRINGS = [
   "src/server/connectors", // prompt.test.ts DELETE/INSERT tools_registry (fallback + tools-dans-chat) → série sinon flake concurrent
   "src/server/continuity", // contrat/capsule/runtime partagent la DB et la chaîne d'audit du dossier
   "src/server/mcp",
+  "src/server/media", // media.test et chat_media.test partagent le budget média de la base du dossier
   "src/server/memory", // *_inject.test.ts montent l'app
   "src/server/projects", // pr3_inject / projects_inject
   "src/server/push", // triggers.test vide push_subscriptions pendant que triggers_hooks.test compte sur son abonné (échecs intermittents sur main, 29 nov. 2026)

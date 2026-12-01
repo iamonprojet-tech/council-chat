@@ -53,13 +53,17 @@ test("projet : le dossier désigné par l'utilisateur n'est jamais effacé", () 
   assert.ok(existsSync(join(externe, "precieux.txt")));
 });
 
-test("projet : refusé tant qu'une construction tourne", () => {
+test("projet : refusé tant qu'une construction tourne", async () => {
   const { project, dir } = projetBoby("En construction", "en-construction");
   setProjectArchived(project.id, true);
-  db.exec("CREATE TABLE IF NOT EXISTS project_builds (id TEXT PRIMARY KEY, project_id TEXT, status TEXT)");
-  db.prepare("INSERT INTO project_builds (id, project_id, status) VALUES ('b1', ?, 'running')").run(project.id);
-  assert.deepEqual(deleteProjectForever(project.id), { outcome: "busy" });
-  assert.ok(getProject(project.id) && existsSync(dir));
+  (await import("./projects/builds.ts")).initProjectBuildStore(); // la vraie table des constructions
+  db.prepare("INSERT INTO project_builds (id, project_id, request_key, status, created_at) VALUES ('b1', ?, 'k1', 'running', ?)").run(project.id, new Date().toISOString());
+  try {
+    assert.deepEqual(deleteProjectForever(project.id), { outcome: "busy" });
+    assert.ok(getProject(project.id) && existsSync(dir));
+  } finally {
+    db.prepare("DELETE FROM project_builds WHERE id = 'b1'").run(); // une seule construction active dans toute la base
+  }
 });
 
 test("projet : la route DELETE exige l'accord, répond 404/409/200", async () => {

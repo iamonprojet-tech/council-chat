@@ -2,13 +2,16 @@
 import "../test_helpers/force_test_db.ts";
 
 import assert from "node:assert/strict";
-import { test } from "node:test";
+import { after, test } from "node:test";
 import Fastify from "fastify";
 import { extractMediaRequest, wantsMedia } from "../answer_deliveries.ts";
 import { createConversation, db, insertMessage, listMessages, updateMessage, type Message } from "../db.ts";
 import { deleteSecret, getSecret } from "../keychain.ts";
-import { reserveSpend } from "./budget.ts";
+import { _resetForTest as resetBudget, reserveSpend } from "./budget.ts";
 import { createMedia, MediaError, mediaAskedSinceLastUser, registerChatMediaRoutes } from "./chat_media.ts";
+
+// La base est partagée avec media.test.ts : ne pas lui laisser de dépense.
+after(() => resetBudget());
 
 const KEY = ["fal", "test", "cle", "fabriquee"].join("-") + "-0123456789";
 const PNG = Buffer.concat([Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]), Buffer.alloc(32)]);
