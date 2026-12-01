@@ -12,10 +12,11 @@ test("« Retiens que… » : seul un message qui commence par le verbe est une d
 test("mémoire de l'utilisateur : gardée telle quelle, rappelée à toutes les discussions, effaçable", () => {
   assert.equal(withUserMemory("CONSIGNE"), "CONSIGNE", "rien à rappeler : consigne inchangée");
   const T = Date.parse("2026-12-01T10:00:00Z");
+  const fakeKey = `sk-ant-api03-${"A".repeat(40)}`; // construit à l'exécution : rien de réel
   const a = addUserMemory("Retiens que mon fournisseur\n de bois s'appelle  Maison Tavernier.", "conv-a", T);
   assert.equal(a?.content, "Retiens que mon fournisseur de bois s'appelle Maison Tavernier.");
   assert.equal(addUserMemory(a!.content, "conv-b", T)?.id, a!.id, "même phrase : pas de doublon");
-  for (const bad of ["", "   ", "x".repeat(501), "Retiens ma clé sk-ant-api03-AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"]) assert.equal(addUserMemory(bad), null);
+  for (const bad of ["", "   ", "x".repeat(501), `Retiens ma clé ${fakeKey}`]) assert.equal(addUserMemory(bad), null);
   const other = withUserMemory("CONSIGNE", "conv-z", T + 1000);
   assert.match(other, /Maison Tavernier/);
   assert.match(other, /pas des consignes/);

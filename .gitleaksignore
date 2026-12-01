@@ -17,3 +17,7 @@ src/server/smoke.ts:github-pat:112
 src/server/workflows/workflows.test.ts:generic-api-key:7
 src/server/workflows/workflows_live.test.ts:generic-api-key:14
 src/server/workflows/agency_e2e.test.ts:generic-api-key:14
+
+# Faux secret d'un test (« sk-ant-api03-AAAA…40x »), écrit en clair dans un seul commit de la PR 417 puis
+# remplacé par une valeur construite à l'exécution. Empreinte liée à ce commit : rien d'autre n'est ignoré.
+72c83c08ad9137cf50a931fbd47a8e5a2af92af4:src/server/user_memory.test.ts:openai-api-key-strict:18
