@@ -1,12 +1,13 @@
 import "./test_helpers/force_test_db.ts";
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { writeFileSync } from "node:fs";
+import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import Fastify from "fastify";
 import { createConversation, insertMessage } from "./db.ts";
 import { registerConversationFileRoutes } from "./conversation_files.ts";
 import { openAtelier } from "./atelier.ts";
+import { saveProject } from "./conversation_project.ts";
 import { PublishError, publishSite, registerSitePublishRoutes, siteSlug, type Gh } from "./site_publish.ts";
 
 /** Faux `gh` : rien ne part sur Internet. Garde les appels, répond comme GitHub. */
@@ -82,4 +83,24 @@ test("route : confirmation exigée, page livrée seulement, secret refusé, mêm
   assert.equal(refused.statusCode, 400);
   assert.match(refused.json().error, /mot de passe ou à une clé/);
   assert.equal((await app.inject({ method: "POST", url: `/api/conversations/${conv.id}/files/inconnu/publish`, payload: { confirm: true } })).statusCode, 404);
+  // Projet de plusieurs fichiers : mis en ligne assemblé en une page, avec sa propre adresse, gardée ensuite.
+  const base = `/api/conversations/${conv.id}/project`;
+  assert.equal((await app.inject({ method: "POST", url: `${base}/publish`, payload: { confirm: true } })).statusCode, 404, "pas de projet : rien");
+  const a = await openAtelier(conv.id);
+  try {
+    mkdirSync(join(a.path, "projet", "css"), { recursive: true });
+    writeFileSync(join(a.path, "projet", "index.html"), '<!doctype html><title>Les Trois Notes</title><link rel="stylesheet" href="css/s.css"><h1>Musique</h1>');
+    writeFileSync(join(a.path, "projet", "css", "s.css"), "h1{color:navy}");
+    saveProject(conv.id, a.path);
+  } finally { a.release(); }
+  const info = (await app.inject(base)).json();
+  assert.deepEqual(info.files.map((x: { path: string }) => x.path), ["css/s.css", "index.html"]);
+  const shown = await app.inject(`${base}/preview`);
+  assert.match(shown.body, /<style>h1\{color:navy\}<\/style>/);
+  assert.match(String(shown.headers["content-security-policy"]), /^sandbox allow-scripts/);
+  assert.equal((await app.inject(`${base}/download`)).rawPayload.subarray(0, 2).toString(), "PK");
+  const online = (await app.inject({ method: "POST", url: `${base}/publish`, payload: { confirm: true } })).json();
+  assert.match(online.url, /\/mes-sites-boby\/les-trois-notes-[a-z0-9]{1,4}\/$/);
+  assert.ok([...state.files.values()].some((v) => v.includes("h1{color:navy}") && !v.includes("bobyPreview")), "envoyé assemblé, sans le code de l'aperçu");
+  assert.equal((await app.inject(`${base}/publication`)).json().url, online.url);
 });

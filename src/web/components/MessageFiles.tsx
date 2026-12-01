@@ -6,7 +6,7 @@ import type { Message } from "../lib/types.ts";
 import { fileTypeLabel } from "../lib/file_type_label.ts";
 
 interface AttachedFile { id: string; name: string; type: string; message_id: string }
-const Files = createContext<{ conversationId: string; files: AttachedFile[] }>({ conversationId: "", files: [] });
+const Files = createContext<{ conversationId: string; files: AttachedFile[]; projectAt?: string }>({ conversationId: "", files: [] });
 
 /** Une lecture par fil et par changement de message, commune aux deux rendus du chat. */
 export function MessageFilesProvider({ messages, children }: { messages: Message[]; children: ReactNode }): React.ReactElement {
@@ -28,16 +28,22 @@ export function MessageFilesProvider({ messages, children }: { messages: Message
     return () => { current = false; };
   }, [conversationId, refresh]);
   // Même avant l'effet suivant, les métadonnées de l'ancien fil restent invisibles.
-  return <Files.Provider value={loaded.conversationId === conversationId ? loaded : { conversationId, files: [] }}>{children}</Files.Provider>;
+  // Le projet (plusieurs fichiers) s'affiche une seule fois, sous le dernier message qui l'a modifié.
+  const projectAt = messages.findLast((m) => (m.meta as { project?: { page?: boolean } } | null | undefined)?.project?.page === true && m.status === "done")?.id;
+  return <Files.Provider value={{ ...(loaded.conversationId === conversationId ? loaded : { conversationId, files: [] }), projectAt }}>{children}</Files.Provider>;
 }
 
 export function MessageFiles({ message }: { message: Message }): React.ReactElement | null {
-  const { conversationId, files } = useContext(Files);
+  const { conversationId, files, projectAt } = useContext(Files);
   if (conversationId !== message.conversation_id) return null;
   const attached = files.filter((f) => f.message_id === message.id);
-  if (attached.length === 0) return null;
+  const project = (message.meta as { project?: { files?: number; page?: boolean } } | null | undefined)?.project;
+  const showProject = projectAt === message.id && project?.page === true;
+  if (attached.length === 0 && !showProject) return null;
+  const projectApi = `/api/conversations/${encodeURIComponent(conversationId)}/project`;
   const url = (f: AttachedFile): string => `/api/conversations/${encodeURIComponent(conversationId)}/files/${encodeURIComponent(f.id)}`;
   return <>
+    {showProject && <SitePreview name={`${project?.files ?? ""} fichiers`} title="Votre projet, en vrai" src={`${projectApi}/preview?v=${encodeURIComponent(message.id)}`} download={`${projectApi}/download`} storeKey={`boby.apercu.${conversationId}.projet`} api={projectApi} />}
     {attached.filter((f) => f.type === "text/html").map((f) => <SitePreview key={f.id} name={f.name} src={`${url(f)}/preview`} download={url(f)} storeKey={`boby.apercu.${conversationId}.${f.name}`} api={url(f)} />)}
     {attached.filter((f) => f.type.startsWith("image/")).map((f) => (
       <figure key={f.id} className="delivered-media">
@@ -51,11 +57,11 @@ export function MessageFiles({ message }: { message: Message }): React.ReactElem
         <figcaption><span>{f.name}</span><a className="site-preview__btn" href={url(f)} download>Télécharger</a></figcaption>
       </figure>
     ))}
-    <ul aria-label="Documents de ce message" style={{ listStyle: "none", padding: 0, display: "flex", flexWrap: "wrap", gap: 6 }}>
+    {attached.length > 0 && <ul aria-label="Documents de ce message" style={{ listStyle: "none", padding: 0, display: "flex", flexWrap: "wrap", gap: 6 }}>
       {attached.map((f) => <li key={f.id}><a className="v2-chip" href={url(f)} download>
         {f.name} · {fileTypeLabel(f.type)}
       </a></li>)}
-    </ul>
+    </ul>}
   </>;
 }
 
@@ -71,7 +77,7 @@ function savedData(key: string): Record<string, string> {
   } catch { return {}; }
 }
 
-function SitePreview({ name, src, download, storeKey, api }: { name: string; src: string; download: string; storeKey: string; api: string }): React.ReactElement {
+function SitePreview({ name, src, download, storeKey, api, title = "Votre site, en vrai" }: { name: string; src: string; download: string; storeKey: string; api: string; title?: string }): React.ReactElement {
   const [big, setBig] = useState(false);
   const [phone, setPhone] = useState(false);
   const frame = useRef<HTMLIFrameElement>(null);
@@ -123,7 +129,7 @@ function SitePreview({ name, src, download, storeKey, api }: { name: string; src
     <section className={`site-preview${big ? " site-preview--big" : ""}`} aria-label={`Aperçu du site ${name}`}>
       <header className="site-preview__bar">
         <span className="site-preview__dot" aria-hidden="true" /><span className="site-preview__dot" aria-hidden="true" /><span className="site-preview__dot" aria-hidden="true" />
-        <strong className="site-preview__title">Votre site, en vrai</strong>
+        <strong className="site-preview__title">{title}</strong>
         <span className="site-preview__name">{name}</span>
         <button type="button" className="site-preview__btn" aria-pressed={phone} onClick={() => setPhone(!phone)}>{phone ? "Vue ordinateur" : "Vue téléphone"}</button>
         <button type="button" className="site-preview__btn" onClick={() => setBig(!big)}>{big ? "Réduire" : "Agrandir"}</button>
