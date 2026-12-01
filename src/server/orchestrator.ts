@@ -17,7 +17,7 @@ import {
 import { VARIANT_SUFFIX, deriveConversationTitle } from "./conversation_title.ts";
 import { AsyncLocalStorage } from "node:async_hooks";
 import { claimPendingFiles, derivesFromAttachment, readsAttachmentSafely, releaseClaimedFiles, storeConversationFile } from "./conversation_files.ts";
-import { extractDeliveries } from "./answer_deliveries.ts";
+import { extractDeliveries, extractMediaRequest } from "./answer_deliveries.ts";
 import { saveProject } from "./conversation_project.ts";
 import { Readable } from "node:stream";
 import { UNTRUSTED_TOOL_OUTPUT_GUARD } from "./security/tool_output_guard.ts";
@@ -58,6 +58,8 @@ import { wantsBuild } from "./council/build_intent.ts";
 
 /** Règles communes à toute page livrée, avec ou sans atelier. */
 const PAGE_RULES = "Un site, une page ou un logiciel se livre en un seul fichier HTML autonome : tout le CSS et le JavaScript dedans, aucune ressource externe, aucun appel réseau, images en SVG en ligne ou en data:. Un site de plusieurs pages tient dans ce même fichier : chaque page est une section, le menu passe de l'une à l'autre sans recharger (ancre #page), et l'adresse #page ouvre la bonne. Un logiciel garde ses données avec localStorage : boby les conserve pour l'utilisateur.";
+/** Vraie photo ou vidéo : l'IA demande, boby fait payer seulement après l'accord de l'utilisateur. */
+const MEDIA_RULE = "Si l'utilisateur veut une vraie photo ou une vidéo réaliste (pas un dessin ni un logo), écris une phrase simple puis, à la fin, un bloc ```boby-media contenant {\"type\":\"image\" ou \"video\",\"prompt\":\"description détaillée en anglais\"}. Boby demandera son accord à l'utilisateur ; ne dis jamais que le fichier est créé.";
 /** IA sans atelier : elle ne peut pas écrire de fichier, boby prend la page dans sa réponse. */
 const BUILDER_BRIEF_NO_ATELIER = `Tu es la seule IA chargée de cette fabrication, et tu la fais toi-même maintenant, sans demander de précisions (fais des choix raisonnables et dis lesquels). ${PAGE_RULES} Donne le fichier complet dans UN SEUL bloc de code \`\`\`html, de <!doctype html> à </html> : boby l'affiche directement à l'utilisateur, qui ne verra pas le code. Pour une image ou un logo seul, donne un bloc \`\`\`svg complet. Autour du bloc, écris seulement quelques lignes simples, sans jargon : ce que tu as fait, ce qui reste à adapter. N'explique pas le code.`;
 /** Consigne de l'IA qui construit seule dans « boby choisit ». */
@@ -372,6 +374,7 @@ async function runConnector(
   // prompt. Ordre final = [BOBY_CONTEXT] + [MEMORY_V1] + [MEMORY_V2] + [USER_SYSTEM].
   // No-op si settings("boby_context.enabled")=false.
   req = { ...req, system: withBobyContextPrefix(req.system ?? "") };
+  if (!files && (role === "assistant" || role === "judge")) req = { ...req, system: `${req.system ?? ""}\n${MEDIA_RULE}`.trim() };
   // Assistant personnel : son rôle et son carnet en tête de consigne.
   // shortcut: injecté ici seulement, car runTurn force le mode direct pour ces conversations ; à reporter dans la chaîne agentique si un assistant doit un jour tourner dans un autre mode.
   const assistant = assistantOfConversation(conversationId);
@@ -537,6 +540,15 @@ async function runConnector(
         } catch (err) {
           log("error", { scope: "answer.delivery", connector: c.id, error: err instanceof Error ? err.message : String(err) });
         }
+      }
+    }
+    // Vraie photo ou vidéo : l'IA ne crée rien elle-même, boby montre une carte « Créer ? » et attend l'accord (media/chat_media.ts).
+    if (!files && (role === "assistant" || role === "judge")) {
+      const ask = extractMediaRequest(content);
+      if (ask) {
+        content = ask.content || (ask.kind === "image" ? "Je peux créer cette photo pour vous." : "Je peux créer cette vidéo pour vous.");
+        shown = content;
+        msg.meta = { ...msg.meta, media_request: { kind: ask.kind, prompt: ask.prompt, state: "ask" } };
       }
     }
     const finalThinking = thinking.length > 0 ? thinking : null;

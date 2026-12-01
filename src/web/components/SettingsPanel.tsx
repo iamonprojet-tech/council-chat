@@ -9,6 +9,7 @@ import { useDrawerFocus } from "../lib/useDrawerFocus.ts";
 import { Council } from "../pages/Settings/Council.tsx";
 import { CodexConnectionCard } from "./CodexConnectionCard.tsx";
 import { AskHumanSettings } from "./AskHumanSettings.tsx";
+import { MediaKeySettings } from "./MediaKey.tsx";
 import { FeatureSettings } from "./FeatureSettings.tsx";
 import { useUIStore } from "../store/uiStore.ts";
 import { useMoney } from "../lib/useMoney.tsx";
@@ -103,6 +104,8 @@ export function SettingsPanel(props: Props): React.ReactElement {
         <section hidden={section !== "IA"} aria-labelledby="settings-ia">
           <h2 id="settings-ia" tabIndex={-1}>IA</h2>
         <CodexConnectionCard onTestOne={props.onTestOne} />
+        <div className="section-title">Images et vidéos</div>
+        <MediaKeySettings />
         <Council
           connectors={props.connectors}
           onKill={props.onKill}
