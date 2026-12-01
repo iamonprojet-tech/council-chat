@@ -48,6 +48,8 @@ export function SettingsPanel(props: Props): React.ReactElement {
   const closeRef = useRef(props.onClose);
   closeRef.current = props.onClose;
   const close = useCallback(() => {
+    // Échap sur « Ajouter une IA » ferme la boîte, pas les Réglages (elle se rouvrait au retour).
+    if (useUIStore.getState().addAiOpen) { useUIStore.getState().setAddAiOpen(false); return; }
     closeRef.current();
     requestAnimationFrame(() => {
       // Sur mobile, le bouton Réglages appartient au menu désormais masqué.

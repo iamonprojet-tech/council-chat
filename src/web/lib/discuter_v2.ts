@@ -186,7 +186,7 @@ export function routeLabel(mode: Mode, participants: number): string {
 export function routeCost(input: TurnEstimateInput, formatMoney?: (usd: number) => string): string | null {
   if (input.participantIds.length === 0) return null;
   const { usd, subscription } = estimateTurnCost(input);
-  if (usd === null) return subscription ? "abonnement/API · coût inconnu" : "coût inconnu";
+  if (usd === null) return subscription ? "abonnement · coût non mesuré" : "coût inconnu";
   const amount = formatMoney ? formatMoney(usd) : `${usd.toLocaleString("fr-FR", { minimumFractionDigits: 4, maximumFractionDigits: 4 })} $`;
   return `repère API ≈ ${amount}${subscription ? " · abonnement/API" : ""}`;
 }

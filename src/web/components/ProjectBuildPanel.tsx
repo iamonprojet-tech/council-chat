@@ -72,6 +72,7 @@ export function ProjectBuildPanel({ projectId, preparing }: { projectId: string;
     {preparing && <p className="text-sm text-muted">La préparation des fichiers doit se terminer avant la construction.</p>}
     {readError && <p role="alert" className="text-sm text-red">{readError} Nouvelle lecture automatique en cours.</p>}
     {error && <p role="alert" className="text-sm text-red">{error}</p>}
+    {error && /espace isolé/i.test(error) && <p className="text-sm">Sur cet ordinateur, cet écran ne peut pas construire. Pour obtenir quand même votre site ou votre logiciel, allez sur l'accueil et écrivez votre demande (« crée-moi un site pour… ») : boby le construit et l'affiche dans la discussion, sans espace isolé.</p>}
     {build && <>
       <p role="status" className="text-sm font-medium">{LABELS[build.status]}</p>
       {build.error && <p className="text-sm text-red">{build.error}</p>}

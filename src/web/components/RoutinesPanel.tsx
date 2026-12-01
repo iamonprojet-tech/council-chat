@@ -154,7 +154,7 @@ export function RoutinesPanel({ onClose }: { onClose: () => void }): React.React
         </h1>
         <div style={{ display: "flex", gap: 6, alignItems: "center" }}>
           <button
-            className="ring-primary"
+            className="wf-banner__btn-reject ring-primary"
             onClick={() => void act("gate", () => api.routines.setEnabled(!enabled))}
             disabled={busy === "gate"}
             title={enabled ? "Désactiver toutes les routines" : "Activer les routines"}
@@ -214,7 +214,7 @@ export function RoutinesPanel({ onClose }: { onClose: () => void }): React.React
         <label style={{ display: "grid", gap: 4 }}>
           Action
           <select value={kind} onChange={(e) => setKind(e.target.value as "council_prompt" | "notify")}>
-            <option value="council_prompt">Poser une question au council</option>
+            <option value="council_prompt">Poser une question à vos IA</option>
             <option value="notify">Envoyer un texte fixe</option>
           </select>
         </label>
@@ -231,7 +231,7 @@ export function RoutinesPanel({ onClose }: { onClose: () => void }): React.React
                   checked={agents.includes(a)}
                   onChange={(e) => setAgents(e.target.checked ? [...agents, a] : agents.filter((x) => x !== a))}
                 />
-                {a}
+                <span style={{ textTransform: "capitalize" }}>{a}</span>
               </label>
             ))}
           </div>
@@ -311,7 +311,7 @@ export function RoutinesPanel({ onClose }: { onClose: () => void }): React.React
             )}
             {runsFor?.id === r.id && (
               <ul style={{ marginTop: 8, fontSize: 12, display: "grid", gap: 4 }}>
-                {runsFor.runs.length === 0 && <li style={{ color: "var(--fg-muted)" }}>Aucun run.</li>}
+                {runsFor.runs.length === 0 && <li style={{ color: "var(--fg-muted)" }}>Aucun passage.</li>}
                 {runsFor.runs.map((run) => (
                   <li key={run.id}>
                     <strong>{run.status}</strong> · {fmtDate(run.startedAt, r.tz)} · {run.trigger}

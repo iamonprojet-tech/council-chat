@@ -4,6 +4,7 @@ import { errorMessage, formatApiError } from "../lib/api_error.ts";
 import { legacyCredentialFields, serverManagedServiceNote } from "../lib/legacy_credential_fields.ts";
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from "./ui/dialog.tsx";
 import { splitCatalogue } from "../lib/catalogue.ts";
+import { useModelStore } from "../store/modelStore.ts";
 import {
   Search,
   ExternalLink,
@@ -50,8 +51,10 @@ const CATEGORIES = [
   { id: "business", label: "Business" },
   { id: "automation", label: "Automatisation" },
 ];
+const categoryLabel = (id: string): string => CATEGORIES.find((c) => c.id === id)?.label ?? id;
 
 export function ConnectorsMarketplace({ onOpenConnectors }: { onOpenConnectors: () => void }): React.ReactElement {
+  const expert = useModelStore((st) => st.expert); // noms de code des outils : mode Expert seulement
   const [marketplace, setMarketplace] = useState<MarketplaceEntry[]>([]);
   const [loading, setLoading] = useState(true);
   const [filter, setFilter] = useState("all");
@@ -132,10 +135,10 @@ export function ConnectorsMarketplace({ onOpenConnectors }: { onOpenConnectors: 
   });
   const { available, unavailable } = splitCatalogue(filtered);
 
-  if (loading) return <div className="p-8 text-muted">Chargement du catalogue…</div>;
+  if (loading) return <div className="p-8! text-muted">Chargement du catalogue…</div>;
 
   return (
-    <div className="connectors-marketplace p-6 max-w-6xl mx-auto space-y-8 overflow-y-auto h-full">
+    <div className="connectors-marketplace p-6! max-w-6xl mx-auto space-y-8 overflow-y-auto h-full">
       <header className="flex flex-col md:flex-row md:items-center justify-between gap-4">
         <div>
           <h1 className="text-2xl font-bold flex items-center gap-2 text-text">
@@ -148,7 +151,7 @@ export function ConnectorsMarketplace({ onOpenConnectors }: { onOpenConnectors: 
           <div className="relative">
             <Search className="absolute left-3 top-1/2 -translate-y-1/2 text-muted" size={16} />
             <input
-              className="bg-panel border border-border rounded-lg pl-10 pr-4 py-2 text-sm w-64 text-text"
+              className="bg-panel border border-border rounded-lg pl-10! pr-4! py-2! text-sm w-64 text-text"
               type="search"
               aria-label="Rechercher un connecteur"
               placeholder="Rechercher un connecteur..."
@@ -159,12 +162,12 @@ export function ConnectorsMarketplace({ onOpenConnectors }: { onOpenConnectors: 
         </div>
       </header>
 
-      <nav className="flex gap-2 overflow-x-auto pb-2 scrollbar-hide">
+      <nav className="flex gap-2 overflow-x-auto pb-2! scrollbar-hide">
         {CATEGORIES.map(cat => (
           <button
             key={cat.id}
             onClick={() => setFilter(cat.id)}
-            className={`px-4 py-1.5 rounded-full text-xs font-bold transition-all whitespace-nowrap border ${
+            className={`px-4! py-1.5! rounded-full text-xs font-bold transition-all whitespace-nowrap border ${
               filter === cat.id
                 ? "bg-accent text-accent-foreground border-accent"
                 : "bg-panel border-border text-muted hover:border-text"
@@ -176,22 +179,22 @@ export function ConnectorsMarketplace({ onOpenConnectors }: { onOpenConnectors: 
       </nav>
 
       {listError && (
-        <div className="border rounded-xl px-4 py-3 text-sm" style={{ borderColor: "var(--danger)", color: "var(--danger)" }} role="alert">
+        <div className="border rounded-xl px-4! py-3! text-sm" style={{ borderColor: "var(--danger)", color: "var(--danger)" }} role="alert">
           {listError}
         </div>
       )}
       {!listError && marketplace.length === 0 && (
-        <div className="border border-dashed border-border rounded-xl p-10 text-center text-muted" role="status">
+        <div className="border border-dashed border-border rounded-xl p-10! text-center text-muted" role="status">
           Catalogue vide.
         </div>
       )}
       {!listError && marketplace.length > 0 && filtered.length > 0 && available.length === 0 && (
-        <div className="border border-dashed border-border rounded-xl p-10 text-center text-muted" role="status">
+        <div className="border border-dashed border-border rounded-xl p-10! text-center text-muted" role="status">
           Aucun de ces services ne se branche depuis cet écran pour l'instant.
         </div>
       )}
       {!listError && marketplace.length > 0 && filtered.length === 0 && (
-        <div className="border border-dashed border-border rounded-xl p-10 text-center text-muted" role="status">
+        <div className="border border-dashed border-border rounded-xl p-10! text-center text-muted" role="status">
           Aucun résultat pour cette recherche.
         </div>
       )}
@@ -200,16 +203,16 @@ export function ConnectorsMarketplace({ onOpenConnectors }: { onOpenConnectors: 
           <button
             type="button"
             onClick={onOpenConnectors}
-            className="group bg-panel border border-border rounded-2xl p-5 hover:border-accent/50 transition-all cursor-pointer flex flex-col justify-between text-left"
+            className="group bg-panel border border-border rounded-2xl p-5! hover:border-accent/50 transition-all cursor-pointer flex flex-col justify-between text-left"
           >
             <div className="space-y-4">
               <div className="w-12 h-12 bg-cc-bg-deep rounded-xl flex items-center justify-center text-2xl shadow-inner border border-border-soft"><Globe size={22} /></div>
               <div>
                 <h3 className="font-bold text-lg group-hover:text-accent transition-colors text-text">Un outil par son adresse web</h3>
-                <p className="text-xs text-muted mt-1">Collez l'adresse d'un serveur d'outils : boby le vérifie, puis vos IA peuvent s'en servir après votre accord.</p>
+                <p className="text-xs text-muted mt-1!">Collez l'adresse d'un serveur d'outils : boby le vérifie, puis vos IA peuvent s'en servir après votre accord.</p>
               </div>
             </div>
-            <div className="mt-6 flex items-center justify-between">
+            <div className="mt-6! flex items-center justify-between">
               <span className="text-[10px] uppercase font-bold text-muted-dim tracking-widest">Services connectés</span>
               <div className="text-accent group-hover:translate-x-1 transition-transform"><PlusCircle size={18} /></div>
             </div>
@@ -226,7 +229,7 @@ export function ConnectorsMarketplace({ onOpenConnectors }: { onOpenConnectors: 
               setSelected(item);
               setInstallErr(null);
             }}
-            className="group bg-panel border border-border rounded-2xl p-5 hover:border-accent/50 hover:shadow-xl hover:shadow-accent/5 transition-all cursor-pointer flex flex-col justify-between text-left"
+            className="group bg-panel border border-border rounded-2xl p-5! hover:border-accent/50 hover:shadow-xl hover:shadow-accent/5 transition-all cursor-pointer flex flex-col justify-between text-left"
           >
             <div className="space-y-4">
               <div className="flex justify-between items-start">
@@ -234,7 +237,7 @@ export function ConnectorsMarketplace({ onOpenConnectors }: { onOpenConnectors: 
                   {item.icon_url?.startsWith('http') ? <img src={item.icon_url} alt={item.name} className="w-8 h-8 object-contain" /> : item.icon_url || item.name[0]}
                 </div>
                 <div className="flex flex-col items-end gap-1">
-                  <span className={`px-2 py-0.5 rounded text-[10px] font-bold uppercase tracking-wider ${
+                  <span className={`px-2! py-0.5! rounded text-[10px] font-bold uppercase tracking-wider ${
                     item.coming_soon ? 'bg-cc-bg-deep text-muted-dim border border-border-soft' :
                     item.status === 'ready' ? 'bg-green/10 text-green border border-green/20' :
                     item.status === 'pending' ? 'bg-amber/10 text-amber border border-amber/20' :
@@ -248,19 +251,19 @@ export function ConnectorsMarketplace({ onOpenConnectors }: { onOpenConnectors: 
 
               <div>
                 <h3 className="font-bold text-lg group-hover:text-accent transition-colors text-text">{item.name}</h3>
-                <p className="text-xs text-muted line-clamp-2 mt-1">{item.description}</p>
+                <p className="text-xs text-muted line-clamp-2 mt-1!">{item.description}</p>
               </div>
 
-              <div className="flex flex-wrap gap-1">
+              <div className="flex flex-wrap gap-1" hidden={!expert}>
                 {item.tools_preview.slice(0, 3).map(tool => (
-                  <code key={tool} className="text-[10px] bg-cc-bg-deep px-1.5 py-0.5 rounded text-muted-dim">{tool}</code>
+                  <code key={tool} className="text-[10px] bg-cc-bg-deep px-1.5! py-0.5! rounded text-muted-dim">{tool}</code>
                 ))}
                 {item.tools_preview.length > 3 && <span className="text-[10px] text-muted-dim">+{item.tools_preview.length - 3}</span>}
               </div>
             </div>
 
-            <div className="mt-6 flex items-center justify-between">
-              <span className="text-[10px] uppercase font-bold text-muted-dim tracking-widest">{item.category}</span>
+            <div className="mt-6! flex items-center justify-between">
+              <span className="text-[10px] uppercase font-bold text-muted-dim tracking-widest">{categoryLabel(item.category)}</span>
               <div className={item.coming_soon ? "text-muted-dim" : "text-accent group-hover:translate-x-1 transition-transform"}>
                 {item.coming_soon ? <Clock size={18} /> : item.status === 'ready' ? <CheckCircle2 size={18} /> : <PlusCircle size={18} />}
               </div>
@@ -270,12 +273,12 @@ export function ConnectorsMarketplace({ onOpenConnectors }: { onOpenConnectors: 
       </div>
 
       {unavailable.length > 0 && (
-        <details className="border border-border-soft rounded-xl px-4 py-3">
+        <details className="border border-border-soft rounded-xl px-4! py-3!">
           <summary className="cursor-pointer text-sm font-bold text-muted">Pas encore disponible ({unavailable.length})</summary>
-          <p className="text-xs text-muted mt-2">Ces services sont prévus, mais ne peuvent pas être branchés depuis cet écran pour l'instant.</p>
-          <ul className="flex flex-wrap gap-2 mt-3 list-none p-0">
+          <p className="text-xs text-muted mt-2!">Ces services sont prévus, mais ne peuvent pas être branchés depuis cet écran pour l'instant.</p>
+          <ul className="flex flex-wrap gap-2 mt-3! list-none p-0!">
             {unavailable.map(item => (
-              <li key={item.id} className="text-xs bg-cc-bg-deep border border-border-soft rounded px-2 py-1 text-muted">{item.name}</li>
+              <li key={item.id} className="text-xs bg-cc-bg-deep border border-border-soft rounded px-2! py-1! text-muted">{item.name}</li>
             ))}
           </ul>
         </details>
@@ -301,7 +304,7 @@ export function ConnectorsMarketplace({ onOpenConnectors }: { onOpenConnectors: 
                 <div>
                   <DialogTitle>{selected.name}</DialogTitle>
                   <div className="flex items-center gap-2">
-                    <span className="text-xs text-muted font-bold uppercase tracking-wider">{selected.category}</span>
+                    <span className="text-xs text-muted font-bold uppercase tracking-wider">{categoryLabel(selected.category)}</span>
                     <span className="text-muted">•</span>
                     <span className="text-xs text-muted flex items-center gap-1">
                       {selected.auth_type === 'api_key' && <><Lock size={12} /> Clé API</>}
@@ -317,7 +320,7 @@ export function ConnectorsMarketplace({ onOpenConnectors }: { onOpenConnectors: 
                 {selected.description}
               </DialogDescription>
 
-              <div className="bg-cc-bg-deep rounded-2xl p-4 border border-border-soft space-y-3">
+              <div className="bg-cc-bg-deep rounded-2xl p-4! border border-border-soft space-y-3">
                 <h4 className="text-[10px] uppercase font-bold text-muted tracking-widest flex items-center gap-2">
                   <Filter size={10} /> Aperçu des capacités
                 </h4>
@@ -332,20 +335,20 @@ export function ConnectorsMarketplace({ onOpenConnectors }: { onOpenConnectors: 
               </div>
 
               {selected.notes && (
-                <div className="bg-amber/5 border border-amber/20 rounded-xl px-3 py-2 text-xs text-amber/80">
+                <div className="bg-amber/5 border border-amber/20 rounded-xl px-3! py-2! text-xs text-amber/80">
                   {selected.notes}
                 </div>
               )}
 
               {installErr && (
-                <div className="bg-red/5 border border-red/20 rounded-xl px-3 py-2 text-xs text-red flex items-center gap-2" role="alert">
+                <div className="bg-red/5 border border-red/20 rounded-xl px-3! py-2! text-xs text-red flex items-center gap-2" role="alert">
                   <AlertTriangle size={14} /> {installErr}
                 </div>
               )}
 
-              <div className="space-y-4 pt-2">
+              <div className="space-y-4 pt-2!">
                 {selected.coming_soon ? (
-                  <div className="p-6 bg-cc-bg-deep border border-border-soft rounded-2xl space-y-3 text-center">
+                  <div className="p-6! bg-cc-bg-deep border border-border-soft rounded-2xl space-y-3 text-center">
                     <Clock className="mx-auto text-muted" size={32} />
                     <div className="font-bold text-muted">Bientôt disponible</div>
                     <p className="text-xs text-muted-dim leading-relaxed">
@@ -353,12 +356,12 @@ export function ConnectorsMarketplace({ onOpenConnectors }: { onOpenConnectors: 
                     </p>
                   </div>
                 ) : selected.install_unavailable ? (
-                  <div className="p-4 bg-cc-bg-deep border border-border-soft rounded-2xl space-y-2" role="status">
+                  <div className="p-4! bg-cc-bg-deep border border-border-soft rounded-2xl space-y-2" role="status">
                     <div className="font-bold text-muted">Indisponible</div>
                     <p className="text-xs text-muted">{selected.install_unavailable}</p>
                   </div>
                 ) : selected.auth_type === 'native' ? (
-                  <div className="p-4 bg-cc-bg-deep border border-border-soft rounded-2xl text-center space-y-2">
+                  <div className="p-4! bg-cc-bg-deep border border-border-soft rounded-2xl text-center space-y-2">
                     <div className="font-bold text-muted">
                       {selected.status === "ready"
                         ? "Natif vérifié"
@@ -394,7 +397,7 @@ export function ConnectorsMarketplace({ onOpenConnectors }: { onOpenConnectors: 
                       <input
                         type="password"
                         autoFocus
-                        className="w-full bg-cc-bg-deep border border-border rounded-xl p-3 text-sm focus:border-accent outline-none transition-colors text-text"
+                        className="w-full bg-cc-bg-deep border border-border rounded-xl p-3! text-sm focus:border-accent outline-none transition-colors text-text"
                         placeholder="sk-..."
                         value={formData.api_key}
                         onChange={e => setFormData({...formData, api_key: e.target.value})}
@@ -403,7 +406,7 @@ export function ConnectorsMarketplace({ onOpenConnectors }: { onOpenConnectors: 
                     <button
                       onClick={handleInstall}
                       disabled={busy || !formData.api_key.trim()}
-                      className="w-full btn btn--primary py-3 rounded-xl font-bold flex items-center justify-center gap-2"
+                      className="w-full btn btn--primary py-3! rounded-xl font-bold flex items-center justify-center gap-2"
                     >
                       {busy ? "Enregistrement…" : "Connecter " + selected.name}
                     </button>
@@ -413,7 +416,7 @@ export function ConnectorsMarketplace({ onOpenConnectors }: { onOpenConnectors: 
                     <div className="space-y-2">
                       <label className="text-xs font-bold text-muted uppercase">Endpoint / Commande MCP</label>
                       <input
-                        className="w-full bg-cc-bg-deep border border-border rounded-xl p-3 text-sm font-mono text-text"
+                        className="w-full bg-cc-bg-deep border border-border rounded-xl p-3! text-sm font-mono text-text"
                         value={formData.mcp_url || selected.mcp_url}
                         onChange={e => setFormData({...formData, mcp_url: e.target.value})}
                       />
@@ -422,13 +425,13 @@ export function ConnectorsMarketplace({ onOpenConnectors }: { onOpenConnectors: 
                     <button
                       onClick={handleInstall}
                       disabled={busy}
-                      className="w-full btn btn--primary py-3 rounded-xl font-bold flex items-center justify-center gap-2"
+                      className="w-full btn btn--primary py-3! rounded-xl font-bold flex items-center justify-center gap-2"
                     >
                       {busy ? "Installation…" : "Installer le serveur MCP"}
                     </button>
                   </div>
                 ) : selected.auth_type === 'oauth' ? (
-                  <div className="p-6 bg-amber/5 border border-amber/20 rounded-2xl space-y-4">
+                  <div className="p-6! bg-amber/5 border border-amber/20 rounded-2xl space-y-4">
                     <div className="flex items-center gap-3 text-amber">
                       <ShieldCheck size={24} />
                       <div className="font-bold">Note OAuth 2.0</div>
@@ -449,7 +452,7 @@ export function ConnectorsMarketplace({ onOpenConnectors }: { onOpenConnectors: 
                     )}
                   </div>
                 ) : selected.auth_type === 'browser_agent' ? (
-                  <div className="p-6 bg-accent/5 border border-accent/20 rounded-2xl space-y-4 text-center">
+                  <div className="p-6! bg-accent/5 border border-accent/20 rounded-2xl space-y-4 text-center">
                     <Cpu className="mx-auto text-accent" size={32} />
                     <div className="font-bold text-accent">Service Browser Agent</div>
                     <p className="text-xs text-accent/70 leading-relaxed">
@@ -461,7 +464,7 @@ export function ConnectorsMarketplace({ onOpenConnectors }: { onOpenConnectors: 
 
                 <button
                   onClick={closeDetail}
-                  className="w-full text-xs text-muted hover:text-text py-2 transition-colors"
+                  className="w-full text-xs text-muted hover:text-text py-2! transition-colors"
                 >
                   Annuler
                 </button>

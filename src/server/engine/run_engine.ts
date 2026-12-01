@@ -1294,7 +1294,7 @@ async function runEngineInternal(
       } else if (stopped()) {
         push("\n\n⏹️ Interrompu avant la livraison. Aucun patch créé.");
       } else if (diff.trim().length === 0) {
-        push("\n\n📦 Aucune modification de fichier — rien à livrer.");
+        push("\n\n📦 Aucun fichier modifié : la réponse est dans le texte ci-dessus, il n'y a pas de fichier à livrer.");
       } else {
         // Revue indépendante (HIGH `verification-content-binding`) : le statut
         // doit porter sur ce qui est LIVRÉ, pas seulement sur ce qui a été testé.

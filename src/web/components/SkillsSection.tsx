@@ -103,7 +103,7 @@ export function SkillsSection(): React.ReactElement {
   return (
     <section style={{ marginTop: 32 }} aria-labelledby="skills-title">
       <h2 id="skills-title" style={{ fontSize: 14, fontWeight: 600, marginBottom: 8, display: "flex", alignItems: "center", gap: 8 }}>
-        <BookOpen size={15} strokeWidth={1.75} aria-hidden="true" /> Skills
+        <BookOpen size={15} strokeWidth={1.75} aria-hidden="true" /> Savoir-faire
         <span style={{ color: "var(--muted)", fontWeight: 400 }}>· procédures d'instance (SKILL.md), injectées via alwaysApply ou $nom</span>
       </h2>
 
@@ -127,7 +127,7 @@ export function SkillsSection(): React.ReactElement {
         <select aria-label="Filtrer les skills par statut" value={status} onChange={(e) => setStatus(e.target.value as "" | SkillStatus)} style={select}>
           {STATUSES.map((s) => <option key={s || "all"} value={s}>{STATUS_LABEL[s]}</option>)}
         </select>
-        <button type="button" style={btn} onClick={() => void act("/api/skills/rescan")}>Rescanner data/skills</button>
+        <button type="button" style={btn} onClick={() => void act("/api/skills/rescan")}>Relire le dossier des savoir-faire</button>
       </div>
 
       {skills.length === 0 && (
