@@ -25,6 +25,7 @@ import {
   type LucideIcon,
 } from "lucide-react";
 import { SkeletonList } from "./Skeleton.tsx";
+import { StopRunButton } from "./StopRunButton.tsx";
 import { ToolResults } from "./ToolResults.tsx";
 import { approvalReceiptFromResponse, mergeApprovalReceipts, type AgenticApprovalReceipt } from "../lib/agentic_approval_receipt.ts";
 
@@ -427,6 +428,8 @@ export function AgenticRunsPanel({ onClose }: { onClose: () => void }): React.Re
                   </div>
                 </>
               )}
+
+              {(run.status === "running" || isPaused) && <StopRunButton kind="agentic" id={run.id} onDone={() => void load()} />}
 
               {/* Relance : disponible sur tout run terminé, quel qu'en soit
                   le motif d'arrêt (audit UI 2026-08-10, P4 #26). */}

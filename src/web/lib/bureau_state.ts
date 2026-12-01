@@ -33,8 +33,9 @@ export interface Task {
   /** Ce coût est une estimation. */
   costEstimated?: boolean;
   /**
-   * Workflow arrêtable par sa route existante (`POST /api/workflows/:id/cancel`) : seulement en
-   * pause, car cette route n'interrompt pas une exécution déjà lancée.
+   * Travail arrêtable depuis le bureau : un workflow par sa route d'annulation (seulement en
+   * pause, car elle n'interrompt pas une exécution déjà lancée), une tâche autonome ou une
+   * mission en cours par leur route d'arrêt (selon `surface`).
    */
   cancelId: string | null;
   /** Dernières nouvelles (ms), si la source les date. */
@@ -424,7 +425,7 @@ export function deriveBureau(src: Sources): BureauView {
     const waiting = r.status === "needs_confirm";
     add(r.agentIds, {
       id: `agentic:${r.id}`, surface: "agentic", title: r.goal || "Run agentique", status: waiting ? "attend votre accord" : "en cours",
-      target: { nav: "agentic-runs" }, steps: [], detail: steps(r), ...taskCost(r.cost), cancelId: null, at: r.updatedAt, projects: r.projectId ? [r.projectId] : [],
+      target: { nav: "agentic-runs" }, steps: [], detail: steps(r), ...taskCost(r.cost), cancelId: r.id, at: r.updatedAt, projects: r.projectId ? [r.projectId] : [],
     }, waiting ? r.agentIds : []);
   }
   // Missions : planificateurs, IA du run agentique et relecteurs, enregistrés par le serveur.
@@ -435,7 +436,7 @@ export function deriveBureau(src: Sources): BureauView {
     // Un run en pause : seule son IA attend l'accord, pas les planificateurs ni les relecteurs.
     add(r.agentIds, {
       id: `engine:${r.id}`, surface: "engine", title: r.goal || "Mission", status: waiting ? "attend votre accord" : "en cours",
-      target: { nav: "engine-runs" }, steps: engineSteps(r.phase), detail: run ? steps(run) : null, ...taskCost(r.cost), cancelId: null, at: at || null, projects: r.projectId ? [r.projectId] : [],
+      target: { nav: "engine-runs" }, steps: engineSteps(r.phase), detail: run ? steps(run) : null, ...taskCost(r.cost), cancelId: r.id, at: at || null, projects: r.projectId ? [r.projectId] : [],
     }, run && run.status === "needs_confirm" ? run.agentIds : waiting ? r.agentIds : []);
   }
   // Workflows : l'IA qui les a proposés, si connue (les étapes sont des outils).
