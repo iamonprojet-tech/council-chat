@@ -743,7 +743,7 @@ function ProjectDetail(props: {
           )}
 
           {state.project && state.project.template_id === "web-vitrine" && state.project.status === "failed" && !state.project.last_workflow_id && <p className="text-sm text-red" role="alert">La préparation a été interrompue ou refusée. Ses fichiers sont conservés. Utilisez « Lancer un projet » pour créer une nouvelle copie.</p>}
-          {state.project && state.project.repo_path && <ProjectBuildPanel projectId={props.projectId}
+          {state.project && state.project.repo_path && <ProjectBuildPanel projectId={props.projectId} name={state.project.name}
             preparing={["planning", "building"].includes(state.project.status) || (state.project.template_id === "web-vitrine" && state.project.status !== "completed")} />}
 
           {state.project && (

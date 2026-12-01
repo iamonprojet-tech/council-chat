@@ -2285,6 +2285,19 @@ export async function buildApp(opts: BuildAppOptions = {}): Promise<BuiltApp> {
     return reply.send({ ok: true, archived });
   });
 
+  // Suppression définitive : seulement une discussion déjà archivée, et sur accord explicite.
+  app.delete("/api/conversations/:id", async (req, reply) => {
+    if (!isAuthed(req)) return reply.code(401).send({ ok: false, error: "Non autorisé" });
+    const id = (req.params as { id?: string }).id ?? "";
+    if ((req.body as { confirm?: unknown } | null)?.confirm !== true) return reply.code(400).send({ ok: false, error: "Accord manquant." });
+    const { deleteConversationForever } = await import("./conversation_delete.ts");
+    const outcome = deleteConversationForever(id);
+    if (outcome === "missing") return reply.code(404).send({ ok: false, error: "Conversation introuvable" });
+    if (outcome === "not_archived") return reply.code(409).send({ ok: false, error: "Archivez d'abord cette discussion." });
+    insertAuditEvent("conversation.delete", "user", { id });
+    return reply.send({ ok: true });
+  });
+
   /**
    * Repart d'un résumé (audit ticket unique 2026-08-10, #48 et #49).
    *

@@ -101,6 +101,11 @@ function groupByService(tools: ToolRegistryItem[]): ServiceGroup[] {
     .sort((a, b) => a.label.localeCompare(b.label, "fr"));
 }
 
+/** Le site seulement : l'adresse complète d'un service peut valoir un mot de passe. */
+function endpointHost(endpoint: string): string {
+  try { return new URL(endpoint).host; } catch { return "adresse enregistrée"; }
+}
+
 export function ConnectorsAdmin(): React.ReactElement {
   const [mcpServers, setMcpServers] = useState<McpServer[]>([]);
   const [legacyTools, setLegacyTools] = useState<ToolRegistryItem[]>([]);
@@ -559,7 +564,7 @@ export function ConnectorsAdmin(): React.ReactElement {
                         );
                       })()}
                     </div>
-                    <div className="text-xs text-muted font-mono">{server.endpoint} ({server.transport})</div>
+                    <div className="text-xs text-muted">{endpointHost(server.endpoint)}</div>
                     {probing && (
                       <div className="text-xs text-muted mt-1!">Vérification en cours</div>
                     )}
@@ -793,8 +798,8 @@ export function ConnectorsAdmin(): React.ReactElement {
 
       <AppDialog
         open={showAddMcp}
-        title="Ajouter un serveur MCP"
-        description="Collez l'adresse web d'un serveur d'outils. Boby vérifiera réellement les outils avant de le déclarer prêt."
+        title="Ajouter un service"
+        description="Collez l'adresse du service. boby vérifie ses outils avant de le déclarer prêt, et vos IA demandent votre accord avant de s'en servir."
         confirmLabel="Ajouter"
         busy={busy}
         confirmDisabled={!newMcp.name.trim() || !newMcp.endpoint.trim()}
@@ -802,6 +807,17 @@ export function ConnectorsAdmin(): React.ReactElement {
         onConfirm={() => { void handleAddMcp(); }}
       >
         <div className="space-y-4">
+              {/* Le chemin le plus court vers des milliers d'applications : un service qui les regroupe. */}
+              <div className="rounded-lg border border-border bg-cc-bg-deep p-3! space-y-2 text-sm" role="note">
+                <strong className="text-text">Le plus simple : Zapier, plusieurs milliers d'applications d'un coup</strong>
+                <ol className="list-decimal pl-5! text-muted space-y-1">
+                  <li>Ouvrez Zapier et connectez-y vos applications (Gmail, Agenda, Notion…).</li>
+                  <li>Zapier vous donne une adresse personnelle : copiez-la.</li>
+                  <li>Collez-la ci-dessous. Cette adresse vaut un mot de passe : ne la partagez pas.</li>
+                </ol>
+                <a className="btn btn--sm inline-flex" href="https://mcp.zapier.com" target="_blank" rel="noreferrer"
+                  onClick={() => { if (!newMcp.name.trim()) setNewMcp({ ...newMcp, name: "Zapier" }); }}>Ouvrir Zapier</a>
+              </div>
               <div className="space-y-1">
                 <label className="text-xs font-bold text-muted uppercase">Nom</label>
                 <input
@@ -809,7 +825,7 @@ export function ConnectorsAdmin(): React.ReactElement {
                   className="w-full bg-cc-bg-deep border border-border rounded-lg p-2! text-sm"
                   value={newMcp.name}
                   onChange={e => setNewMcp({...newMcp, name: e.target.value})}
-                  placeholder="ex. Mon serveur"
+                  placeholder="ex. Zapier"
                   required
                 />
               </div>
@@ -820,7 +836,7 @@ export function ConnectorsAdmin(): React.ReactElement {
               </div>
 
               <div className="space-y-1">
-                <label className="text-xs font-bold text-muted uppercase">Adresse web du serveur</label>
+                <label className="text-xs font-bold text-muted uppercase">Adresse du service</label>
                 <input
                   className="w-full bg-cc-bg-deep border border-border rounded-lg p-2! text-sm"
                   value={newMcp.endpoint}
@@ -831,13 +847,13 @@ export function ConnectorsAdmin(): React.ReactElement {
               </div>
 
               <div className="space-y-1">
-                <label className="text-xs font-bold text-muted uppercase">Jeton d'accès (facultatif)</label>
+                <label className="text-xs font-bold text-muted uppercase">Clé d'accès, si le service en donne une</label>
                 <input
                   type="password"
                   className="w-full bg-cc-bg-deep border border-border rounded-lg p-2! text-sm"
                   value={newMcp.auth_token}
                   onChange={e => setNewMcp({...newMcp, auth_token: e.target.value})}
-                  placeholder="Bearer token..."
+                  placeholder="Laissez vide si l'adresse suffit"
                 />
               </div>
 

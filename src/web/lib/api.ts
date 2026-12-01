@@ -280,6 +280,9 @@ export const api = {
   /** Archive une conversation : elle sort de la liste, rien n'est détruit. */
   archiveConversation: (id: string, archived = true) =>
     jpost<{ ok: boolean; error?: string }>(`/api/conversations/${encodeURIComponent(id)}/archive`, { archived }),
+  /** Supprime pour de bon une discussion déjà archivée (messages, fichiers, projet). */
+  deleteConversation: (id: string) =>
+    jdelete<{ ok: boolean; error?: string }>(`/api/conversations/${encodeURIComponent(id)}`, { confirm: true }),
 
   /** Repart d'un résumé dans une conversation neuve (#48 / #49). */
   summarizeRestart: (id: string) =>

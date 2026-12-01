@@ -1389,6 +1389,16 @@ export function App(): React.ReactElement {
     await reloadArchivedConversations();
     pushAlert("Conversation restaurée.");
   };
+  const deleteConversation = (id: string, title: string): Promise<boolean> => askConfirm({
+    title: `Supprimer définitivement « ${title} » ?`,
+    description: "Ses messages, ses fichiers et son projet seront effacés de ce Mac. Rien ne permet de revenir en arrière. Un site déjà mis en ligne reste en ligne.",
+    confirmLabel: "Supprimer définitivement", doneLabel: "Supprimée", destructive: true,
+    onConfirm: async () => {
+      const r = await api.deleteConversation(id);
+      if (!r.ok) throw new Error(r.error ?? "La discussion n'a pas été supprimée.");
+      await reloadArchivedConversations();
+    },
+  });
 
   const onProjectArchiveStateChanged = async (projectId: string, archived: boolean): Promise<void> => {
     const result = await api.listProjects("active");
@@ -1994,6 +2004,7 @@ export function App(): React.ReactElement {
           onRenameConversation={(id, t) => void renameConversation(id, t)}
           onArchiveConversation={(id) => void archiveConversation(id)}
           onRestoreConversation={(id) => void restoreConversation(id)}
+          onDeleteConversation={(id, title) => void deleteConversation(id, title)}
           projects={projects}
           currentProject={currentProject}
           onSwitchProject={switchProject}
