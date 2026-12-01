@@ -9,7 +9,7 @@
 
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { redact, redactText } from "./redact.ts";
+import { looksLikeSecret, redact, redactText } from "./redact.ts";
 
 test("redact F2 : tous les PREFIX_*_API_KEY= sont masqués", () => {
   const cases: Array<[string, string]> = [
@@ -48,4 +48,23 @@ test("redact : pas de régression sur les motifs existants", () => {
   assert.ok(redactText("sk-ant-xxxxxxxxxxxxxxxxxxxxxxxx").includes("[REDACTED:anthropic-key]"));
   assert.ok(redactText("Authorization: Bearer abc").includes("[REDACTED"));
   assert.equal(redactText("réponse normale sans secret"), "réponse normale sans secret");
+});
+
+test("redact : l'en-tête Authorization masque la valeur entière, pas seulement Bearer/Basic", () => {
+  const tok = ["Zk3j", "abcdefghij1234567890", "wxyz"].join("");
+  for (const header of [`Authorization: Bearer ${tok}`, `Authorization: Basic ${tok}==`, `Authorization: Token ${tok}`, `Authorization: ${tok}`, `{"Authorization": "Bearer ${tok}"}`]) {
+    const out = redactText(`en-tête : ${header} fin`);
+    assert.ok(!out.includes(tok), out);
+    assert.ok(out.includes("[REDACTED"), out);
+  }
+});
+
+test("looksLikeSecret : clés récentes, PEM, Bearer, mots de passe affectés ; pas le code ordinaire", () => {
+  const tok = ["Zk3j", "abcdefghij1234567890", "wxyz"].join("");
+  const secrets = [["sk", "ant", "api03", tok].join("-"), ["sk", "proj", tok].join("-"), "-----BEGIN PRIVATE KEY-----\nMIIabc\n-----END PRIVATE KEY-----",
+    `Authorization: Bearer ${tok}`, "password=abcdefgh12345678 api_key=QWERTYUIOP123456", "token=abcdefgh12345678", 'password: "S3cr3tP4ssw0rd"'];
+  for (const s of secrets) assert.equal(looksLikeSecret(s), true, s.slice(0, 30));
+  for (const s of ["const token = getToken();", "normal code = const a = 1", "task-management-system-for-prod-users", "token: string", "secret = process.env.SECRET_VALUE"]) {
+    assert.equal(looksLikeSecret(s), false, s);
+  }
 });

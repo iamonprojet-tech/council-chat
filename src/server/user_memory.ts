@@ -12,8 +12,8 @@ import { redactText } from "./redact.ts";
 db.exec("CREATE TABLE IF NOT EXISTS user_memory (id TEXT PRIMARY KEY, content TEXT NOT NULL, conversation_id TEXT, created_at TEXT NOT NULL)");
 
 const MAX_CHARS = 500;
-/** Au-delà, le plus ancien souvenir part : la mémoire injectée reste courte. */
-const MAX_ITEMS = 40;
+/** Au-delà, on refuse (rien n'est effacé en silence) : la mémoire injectée reste courte. */
+export const MAX_USER_MEMORY_ITEMS = 40;
 /** Une confirmation n'est demandée à l'IA que juste après l'enregistrement. */
 const FRESH_MS = 2 * 60_000;
 
@@ -28,16 +28,39 @@ export function listUserMemory(): UserMemory[] {
   return db.prepare("SELECT * FROM user_memory ORDER BY created_at DESC, rowid DESC").all() as unknown as UserMemory[];
 }
 
-/** Garde la phrase de l'utilisateur. `null` si elle est vide, trop longue, ou ressemble à un secret. */
-export function addUserMemory(text: string, conversationId: string | null = null, now = Date.now()): UserMemory | null {
+// « mon mot de passe est … », « mdp : … », « le code PIN de ma carte est … », « my password is … » : un mot de
+// passe écrit en phrase n'a aucune forme reconnaissable, donc on repère l'annonce elle-même.
+const PASSWORD_SENTENCE = /(?<![\p{L}\p{N}])(?:mots? de passe|mdp|password|passcode|passphrase|code pin|code secret|code d['’]acc[èe]s|cl[ée] (?:secr[èe]te|priv[ée]e|d['’]api|api)|jeton|token)(?![\p{L}\p{N}])(?:\s+[^\s:=]+){0,4}?\s*(?::|=|\best\b|\bc['’]est\b|\bvaut\b|\bis\b)\s*\S/iu;
+
+const clean = (text: string): string =>
   // Caractères de contrôle et invisibles retirés : rien de caché dans ce qui sera redit aux IA.
-  const content = text.replace(/[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/gu, " ").replace(/\s+/g, " ").trim();
-  if (!content || content.length > MAX_CHARS || containsSecretHeuristic(content) || redactText(content) !== content) return null;
-  const same = db.prepare("SELECT * FROM user_memory WHERE content = ?").get(content) as unknown as UserMemory | undefined;
+  text.replace(/[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/gu, " ").replace(/\s+/g, " ").trim();
+
+const findSame = (content: string): UserMemory | undefined =>
+  db.prepare("SELECT * FROM user_memory WHERE content = ?").get(content) as unknown as UserMemory | undefined;
+
+/** Pourquoi cette phrase ne sera pas retenue, en français courant ; `null` si elle peut l'être. */
+export function userMemoryRefusal(text: string): string | null {
+  const content = clean(text);
+  if (!content) return "Le texte est vide.";
+  if (content.length > MAX_CHARS) return `Le texte est trop long (${MAX_CHARS} caractères au plus).`;
+  if (containsSecretHeuristic(content) || redactText(content) !== content || PASSWORD_SENTENCE.test(content)) {
+    return "Le texte ressemble à un mot de passe ou une clé : boby ne le garde pas.";
+  }
+  if (!findSame(content) && listUserMemory().length >= MAX_USER_MEMORY_ITEMS) {
+    return `La mémoire est pleine (${MAX_USER_MEMORY_ITEMS} souvenirs au plus). Oubliez-en un dans l'écran Mémoire pour en ajouter un nouveau.`;
+  }
+  return null;
+}
+
+/** Garde la phrase de l'utilisateur. `null` si elle est refusée (voir `userMemoryRefusal`) : jamais de souvenir effacé en silence. */
+export function addUserMemory(text: string, conversationId: string | null = null, now = Date.now()): UserMemory | null {
+  const content = clean(text);
+  const same = findSame(content);
   if (same) return same;
+  if (userMemoryRefusal(content) !== null) return null;
   const item: UserMemory = { id: randomUUID(), content, conversation_id: conversationId, created_at: new Date(now).toISOString() };
   db.prepare("INSERT INTO user_memory (id, content, conversation_id, created_at) VALUES (?, ?, ?, ?)").run(item.id, item.content, item.conversation_id, item.created_at);
-  db.prepare("DELETE FROM user_memory WHERE id NOT IN (SELECT id FROM user_memory ORDER BY created_at DESC, rowid DESC LIMIT ?)").run(MAX_ITEMS);
   insertAuditEvent("user_memory.created", "user", { id: item.id, chars: content.length });
   return item;
 }
@@ -63,12 +86,12 @@ export function withUserMemory(system: string, conversationId: string | null = n
 
 export function registerUserMemoryRoutes(app: FastifyInstance, opts: { isAuthed: (req: FastifyRequest) => Promise<boolean> | boolean }): void {
   const guard = async (req: FastifyRequest): Promise<boolean> => await opts.isAuthed(req);
-  app.get("/api/user-memory", async (req, reply) => (await guard(req)) ? { items: listUserMemory() } : reply.code(401).send({ error: "unauthorized" }));
+  app.get("/api/user-memory", async (req, reply) => (await guard(req)) ? { items: listUserMemory(), max: MAX_USER_MEMORY_ITEMS } : reply.code(401).send({ error: "unauthorized" }));
   app.post("/api/user-memory", async (req, reply) => {
     if (!(await guard(req))) return reply.code(401).send({ error: "unauthorized" });
     const content = (req.body as { content?: unknown } | null)?.content;
     const item = typeof content === "string" ? addUserMemory(content) : null;
-    return item ? { item } : reply.code(400).send({ error: "Texte vide, trop long (500 caractères au plus) ou qui ressemble à un mot de passe ou une clé." });
+    return item ? { item } : reply.code(400).send({ error: typeof content === "string" ? userMemoryRefusal(content) : "Le texte est vide." });
   });
   app.delete("/api/user-memory/:id", async (req, reply) => {
     if (!(await guard(req))) return reply.code(401).send({ error: "unauthorized" });

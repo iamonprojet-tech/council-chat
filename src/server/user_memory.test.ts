@@ -2,7 +2,7 @@ import "./test_helpers/force_test_db.ts";
 import { strict as assert } from "node:assert";
 import { test } from "node:test";
 
-const { addUserMemory, asksToRemember, deleteUserMemory, listUserMemory, withUserMemory } = await import("./user_memory.ts");
+const { addUserMemory, asksToRemember, deleteUserMemory, listUserMemory, userMemoryRefusal, withUserMemory } = await import("./user_memory.ts");
 
 test("« Retiens que… » : seul un message qui commence par le verbe est une demande de retenir", () => {
   for (const t of ["Retiens que mon fournisseur est Tavernier", "  boby, souviens-toi : je ferme le lundi", "N'oublie pas mon numéro de TVA", "Mémorise ceci", "retenez bien cela", "Remember my address"]) assert.equal(asksToRemember(t), true, t);
@@ -29,11 +29,25 @@ test("mémoire de l'utilisateur : gardée telle quelle, rappelée à toutes les 
   assert.deepEqual(listUserMemory(), []);
 });
 
-test("mémoire bornée : au-delà de 40 souvenirs, le plus ancien part", () => {
-  for (let i = 0; i < 45; i++) addUserMemory(`Retiens le fait numéro ${i}`, null, 1_000_000 + i * 1000);
+test("mémoire pleine : refus clair au 41e souvenir, rien n'est effacé en silence", () => {
+  for (let i = 0; i < 40; i++) assert.ok(addUserMemory(`Retiens le fait numéro ${i}`, null, 1_000_000 + i * 1000));
+  assert.equal(addUserMemory("Retiens le fait numéro 40", null, 2_000_000), null);
+  assert.match(userMemoryRefusal("Retiens le fait numéro 40") ?? "", /mémoire est pleine \(40 souvenirs/);
   const items = listUserMemory();
   assert.equal(items.length, 40);
-  assert.equal(items[0].content, "Retiens le fait numéro 44");
-  assert.equal(items.at(-1)?.content, "Retiens le fait numéro 5");
-  for (const i of items) deleteUserMemory(i.id);
+  assert.equal(items.at(-1)?.content, "Retiens le fait numéro 0", "le plus ancien est toujours là");
+  assert.ok(addUserMemory("Retiens le fait numéro 7"), "répéter un souvenir déjà gardé reste permis");
+  assert.ok(deleteUserMemory(items[0].id));
+  assert.ok(addUserMemory("Retiens le fait numéro 40", null, 2_000_000), "place libérée : accepté");
+  for (const i of listUserMemory()) deleteUserMemory(i.id);
+});
+
+test("mot de passe écrit en phrase : refusé, comme une clé", () => {
+  for (const bad of ["mon mot de passe est hunter2hunter2", "le mot de passe du wifi : Tr0ub4dor", "mdp = azerty1234", "my password is hunter2hunter2",
+    "Retiens que le code PIN de ma carte est 4821", "mon token=abcdef1234567890zzz"]) {
+    assert.equal(addUserMemory(bad), null, bad);
+    assert.match(userMemoryRefusal(bad) ?? "", /mot de passe ou une clé/, bad);
+  }
+  for (const ok of ["Retiens que mon fournisseur est Tavernier", "je ferme le lundi", "mon chien s'appelle Rex"]) assert.ok(addUserMemory(ok), ok);
+  for (const i of listUserMemory()) deleteUserMemory(i.id);
 });

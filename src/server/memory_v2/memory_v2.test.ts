@@ -105,6 +105,11 @@ test("indexer.containsSecretHeuristic — détecte AWS, OpenAI, Slack, GitHub", 
   assert.equal(indexer.containsSecretHeuristic("xoxb-1234-abcd-efghijklmnop"), true);
   assert.equal(indexer.containsSecretHeuristic('password: "S3cr3tP4ssw0rd"'), true);
   assert.equal(indexer.containsSecretHeuristic("normal code = const a = 1"), false);
+  const tok = ["Zk3j", "abcdefghij1234567890", "wxyz"].join("");
+  for (const s of [["sk", "ant", "api03", tok].join("-"), ["sk", "proj", tok].join("-"), "-----BEGIN PRIVATE KEY-----\nMIIabc\n-----END PRIVATE KEY-----",
+    `Authorization: Bearer ${tok}`, "password=abcdefgh12345678 api_key=QWERTYUIOP123456"]) {
+    assert.equal(indexer.containsSecretHeuristic(s), true, s.slice(0, 24));
+  }
 });
 
 test("indexer.runFullIndex — indexe code+docs+cdc+git d'un mini-repo", async () => {

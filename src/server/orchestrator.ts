@@ -55,7 +55,7 @@ import {
   judgePrompt,
 } from "./judge.ts";
 import { withMemoryPrefix } from "./memory/inject.ts";
-import { addUserMemory, asksToRemember, withUserMemory } from "./user_memory.ts";
+import { addUserMemory, asksToRemember, userMemoryRefusal, withUserMemory } from "./user_memory.ts";
 import { wantsBuild } from "./council/build_intent.ts";
 
 /** Règles communes à toute page livrée, avec ou sans atelier. */
@@ -1046,7 +1046,9 @@ async function runTurnInner(input: SendCommand, emit: Emit, signal?: AbortSignal
     const projectId: string | null = conv.project_id ?? null;
     // « Retiens que… » : la phrase tapée par l'utilisateur est gardée pour toutes ses discussions.
     // Jamais avec une pièce jointe ni dans une discussion qui en reprend une.
-    if (!filesBlock && !confined && asksToRemember(input.text)) addUserMemory(input.text, conversationId);
+    if (!filesBlock && !confined && asksToRemember(input.text) && !addUserMemory(input.text, conversationId)) {
+      emit({ type: "error", conversationId, message: `boby n'a rien retenu. ${userMemoryRefusal(input.text) ?? ""}`.trim() });
+    }
 
     if (mode === "boby") {
       // Colonne OS — entrée unifiée "boby, [n'importe quoi]" : on classe l'intention
