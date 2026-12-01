@@ -11,6 +11,7 @@ import { Brain, Star } from "lucide-react";
 import { api } from "../lib/api.ts";
 import { SkillsSection } from "../components/SkillsSection.tsx";
 import { UserMemorySection } from "../components/UserMemorySection.tsx";
+import { useModelStore } from "../store/modelStore.ts";
 
 type ChunkPreview = {
   id: string;
@@ -201,6 +202,7 @@ export function MemoryPage(): React.ReactElement {
     return stats.by_source.reduce((acc, s) => acc + s.n, 0);
   }, [stats]);
 
+  const expert = useModelStore((st) => st.expert);
   return (
     <div style={{
       padding: "20px 28px",
@@ -211,16 +213,18 @@ export function MemoryPage(): React.ReactElement {
       overflowY: "auto",
     }}>
       <UserMemorySection />
+      {/* Mode Simple : ce que la personne a confié à boby, rien de la machinerie d'indexation. */}
+      {expert && <>
       <header style={{ marginBottom: 24 }}>
         <h2 style={{
           fontSize: 24, fontWeight: 600, margin: 0,
           display: "flex", alignItems: "center", gap: 10,
         }}>
           <Brain size={20} strokeWidth={1.75} style={{ color: "var(--muted)" }} aria-hidden="true" />
-          Mémoire projet V2
+          Mémoire des projets
         </h2>
         <p style={{ color: "var(--muted)", fontSize: 13, margin: "6px 0 0 0" }}>
-          Index FTS5 BM25 + recency + CDC boost · auto-injection top-K=10 dans chaque appel IA
+          boby relit vos projets et glisse les dix passages les plus utiles dans chaque demande.
         </p>
       </header>
 
@@ -238,15 +242,15 @@ export function MemoryPage(): React.ReactElement {
         display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(180px, 1fr))",
         gap: 12, marginBottom: 20,
       }}>
-        <StatCard label="Chunks indexés" value={stats?.total_chunks ?? "—"} />
+        <StatCard label="Passages retenus" value={stats?.total_chunks ?? "—"} />
         {/* « En attente » s'affichait dès que l'indexeur n'était pas en train
             de tourner — c'est-à-dire presque toujours, index complet compris
             (audit UI 2026-08-10, P4 #27). On dit maintenant l'état réel. */}
         <StatCard label="Statut" value={memoryStatusLabel(stats)} />
-        <StatCard label="FTS5" value={stats?.fts_available ? "active" : "fallback LIKE"} />
-        <StatCard label="Mémoire V2" value={stats?.enabled ? "ON" : "OFF"} onClick={toggleEnabled} />
+        <StatCard label="Recherche rapide" value={stats?.fts_available ? "active" : "simplifiée"} />
+        <StatCard label="Mémoire des projets" value={stats?.enabled ? "activée" : "arrêtée"} onClick={toggleEnabled} />
         <StatCard
-          label="Dernier index"
+          label="Dernière lecture"
           value={stats?.last_indexed_at
             ? new Date(stats.last_indexed_at).toLocaleString("fr-FR")
             : "—"}
@@ -294,7 +298,7 @@ export function MemoryPage(): React.ReactElement {
           {busy ? "…" : "Chercher"}
         </button>
         <button onClick={reindex} disabled={reindexing || stats?.indexing} style={btnSecondary}>
-          {reindexing || stats?.indexing ? "Réindexation en cours…" : "Réindexer"}
+          {reindexing || stats?.indexing ? "Relecture en cours…" : "Relire les projets"}
         </button>
       </section>
 
@@ -378,6 +382,7 @@ export function MemoryPage(): React.ReactElement {
 
       {/* Spec 009 — bibliothèque de skills (procédures d'instance). */}
       <SkillsSection />
+      </>}
     </div>
   );
 }

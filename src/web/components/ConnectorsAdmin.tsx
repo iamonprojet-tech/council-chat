@@ -11,6 +11,7 @@ import {
 } from "../lib/mcp_admin_honesty.ts";
 import { isLegacyFieldRequired, legacyCredentialFields, serverManagedServiceNote } from "../lib/legacy_credential_fields.ts";
 import { AppDialog } from "./AppDialog.tsx";
+import { useModelStore } from "../store/modelStore.ts";
 import {
   Plus,
   RefreshCw,
@@ -103,6 +104,11 @@ function groupByService(tools: ToolRegistryItem[]): ServiceGroup[] {
 export function ConnectorsAdmin(): React.ReactElement {
   const [mcpServers, setMcpServers] = useState<McpServer[]>([]);
   const [legacyTools, setLegacyTools] = useState<ToolRegistryItem[]>([]);
+  // Mode Simple : les services réglables seulement ; ceux de l'installation n'y sont qu'un mur de texte.
+  const expert = useModelStore((st) => st.expert);
+  const allServices = groupByService(legacyTools);
+  const shownServices = expert ? allServices : allServices.filter((svc) => serverManagedServiceNote(svc.id) === null);
+  const hiddenServices = allServices.length - shownServices.length;
   const [mcpListError, setMcpListError] = useState<string | null>(null);
   const [toolsListError, setToolsListError] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
@@ -440,13 +446,13 @@ export function ConnectorsAdmin(): React.ReactElement {
     }
   };
 
-  if (loading) return <div className="p-8 text-muted">Chargement des connecteurs...</div>;
+  if (loading) return <div className="p-8! text-muted">Chargement des connecteurs...</div>;
 
   return (
-    <div className="connectors-admin p-6 max-w-6xl mx-auto space-y-8 overflow-y-auto h-full">
+    <div className="connectors-admin p-6! max-w-6xl mx-auto space-y-8 overflow-y-auto h-full">
       {toast && (
         <div
-          className="bg-accent/10 border border-accent/30 rounded-xl px-4 py-2 text-sm text-text cursor-pointer"
+          className="bg-accent/10 border border-accent/30 rounded-xl px-4! py-2! text-sm text-text cursor-pointer"
           onClick={() => setToast(null)}
           title="Cliquer pour fermer"
           role="status"
@@ -458,9 +464,9 @@ export function ConnectorsAdmin(): React.ReactElement {
       <header className="flex flex-col md:flex-row md:items-center justify-between gap-4">
         <div>
           <h1 className="text-2xl font-bold flex items-center gap-2 text-text">
-            <Wrench className="text-accent" /> Administration des connecteurs
+            <Wrench className="text-accent" /> Services connectés
           </h1>
-          <p className="text-muted text-sm">Gère les serveurs MCP et les clés API connectés à ton conseil.</p>
+          <p className="text-muted text-sm">Les services extérieurs dont vos IA peuvent se servir, avec votre accord.</p>
         </div>
       </header>
 
@@ -469,20 +475,20 @@ export function ConnectorsAdmin(): React.ReactElement {
         <div className="flex items-center justify-between">
           <div className="flex items-center gap-3">
             <Server className="text-accent" size={24} />
-            <h2 className="text-xl font-bold">Serveurs MCP</h2>
+            <h2 className="text-xl font-bold">Services branchés</h2>
           </div>
           <button
             className="btn btn--primary flex items-center gap-2"
             onClick={() => { setAddMcpError(null); setShowAddMcp(true); }}
           >
-            <Plus size={16} /> Ajouter un serveur MCP
+            <Plus size={16} /> Ajouter un service
           </button>
         </div>
 
         <div className="grid gap-4">
           {mcpListError && (
             <div
-              className="border rounded-xl px-4 py-3 text-sm"
+              className="border rounded-xl px-4! py-3! text-sm"
               style={{ borderColor: "var(--danger)", color: "var(--danger)" }}
               role="alert"
             >
@@ -528,7 +534,7 @@ export function ConnectorsAdmin(): React.ReactElement {
               : server;
             return (
             <div key={server.id} className="mcp-admin-card bg-panel rounded-xl border border-border overflow-hidden">
-              <div className="mcp-admin-card__head p-4 flex items-center justify-between">
+              <div className="mcp-admin-card__head p-4! flex items-center justify-between">
                 <div className="mcp-admin-card__identity flex items-center gap-4">
                   <button
                     onClick={() => setExpandedServer(expandedServer === server.id ? null : server.id)}
@@ -545,7 +551,7 @@ export function ConnectorsAdmin(): React.ReactElement {
                         const badge = mcpStatusBadge(displayedServer);
                         return (
                           <span
-                            className={`px-2 py-0.5 rounded text-[10px] font-bold uppercase ${badge.className}`}
+                            className={`px-2! py-0.5! rounded text-[10px] font-bold uppercase ${badge.className}`}
                             title={badge.title}
                           >
                             {badge.label}
@@ -555,20 +561,20 @@ export function ConnectorsAdmin(): React.ReactElement {
                     </div>
                     <div className="text-xs text-muted font-mono">{server.endpoint} ({server.transport})</div>
                     {probing && (
-                      <div className="text-xs text-muted mt-1">Vérification en cours</div>
+                      <div className="text-xs text-muted mt-1!">Vérification en cours</div>
                     )}
                     {!probing && mcpStatusBadge(displayedServer).hint && (
-                      <div className="text-xs text-muted mt-1">{mcpStatusBadge(displayedServer).hint}</div>
+                      <div className="text-xs text-muted mt-1!">{mcpStatusBadge(displayedServer).hint}</div>
                     )}
                     {/* La cause du dernier échec, sans quoi « FAILED » ne dit
                         rien d'exploitable (P1 #24). */}
                     {server.last_error && (
-                      <div className="text-xs mt-1" style={{ color: "var(--danger)" }}>
+                      <div className="text-xs mt-1!" style={{ color: "var(--danger)" }}>
                         Dernière erreur : {server.last_error}
                       </div>
                     )}
                     {server.adapter_error && (
-                      <div className="text-xs mt-1" style={{ color: "var(--danger)" }}>
+                      <div className="text-xs mt-1!" style={{ color: "var(--danger)" }}>
                         Adapter : {server.adapter_error}
                       </div>
                     )}
@@ -610,11 +616,11 @@ export function ConnectorsAdmin(): React.ReactElement {
               </div>
 
               {expandedServer === server.id && !probing && server.tools && (
-                <div className="bg-cc-bg-deep border-t border-border p-4 space-y-2">
+                <div className="bg-cc-bg-deep border-t border-border p-4! space-y-2">
                   <h4 className="text-[10px] uppercase font-bold text-muted tracking-widest">Outils découverts</h4>
                   <div className="mcp-admin-card__tools grid grid-cols-2 gap-2">
                     {server.tools.map(tool => (
-                      <div key={tool.name} className="p-2 bg-panel-2 rounded border border-border-soft">
+                      <div key={tool.name} className="p-2! bg-panel-2 rounded border border-border-soft">
                         <div className="font-bold text-xs">{tool.name}</div>
                         <div className="text-[10px] text-muted-dim line-clamp-1">{tool.description}</div>
                       </div>
@@ -632,13 +638,13 @@ export function ConnectorsAdmin(): React.ReactElement {
       <section className="space-y-4">
         <div className="flex items-center gap-3">
           <Key className="text-accent" size={24} />
-          <h2 className="text-xl font-bold">Clés API héritées</h2>
+          <h2 className="text-xl font-bold">Services à clé</h2>
         </div>
 
         <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
           {toolsListError && (
             <div
-              className="col-span-full border rounded-xl px-4 py-3 text-sm"
+              className="col-span-full border rounded-xl px-4! py-3! text-sm"
               style={{ borderColor: "var(--danger)", color: "var(--danger)" }}
               role="alert"
             >
@@ -662,19 +668,24 @@ export function ConnectorsAdmin(): React.ReactElement {
               <KeyRound size={32} style={{ color: "var(--fg-subtle)" }} strokeWidth={1.5} />
               <div style={{ maxWidth: "30rem", display: "flex", flexDirection: "column", gap: "6px" }}>
                 <div style={{ fontWeight: 600, fontSize: "15px", color: "var(--fg)" }}>
-                  Aucune clé API héritée en attente
+                  Aucun service à régler
                 </div>
                 <p style={{ fontSize: "13px", lineHeight: 1.55, color: "var(--fg-muted)", margin: 0 }}>
-                  Toutes les clés sont configurées, ou aucun service hérité n'est à raccorder.
+                  Tous les services sont réglés, ou aucun n'attend de clé.
                 </p>
               </div>
             </div>
           )}
           {/* B6 : une carte par SERVICE (groupé par server_id), pas une par outil. */}
-          {groupByService(legacyTools).map(svc => {
+          {hiddenServices > 0 && (
+            <p className="col-span-full text-sm text-muted" role="note">
+              {hiddenServices} autre{hiddenServices > 1 ? "s" : ""} service{hiddenServices > 1 ? "s" : ""} se règle{hiddenServices > 1 ? "nt" : ""} à l'installation de boby, pas depuis cet écran. Le mode Expert les montre.
+            </p>
+          )}
+          {shownServices.map(svc => {
             const serverManagedNote = serverManagedServiceNote(svc.id);
             return (
-            <div key={svc.id} className="bg-panel p-4 rounded-xl border border-border flex flex-col justify-between gap-3">
+            <div key={svc.id} className="bg-panel p-4! rounded-xl border border-border flex flex-col justify-between gap-3">
               <div className="min-w-0">
                 <div className="flex justify-between items-start gap-2">
                   {/* B5 : libellé propre, jamais le server_id snake_case brut. */}
@@ -684,10 +695,10 @@ export function ConnectorsAdmin(): React.ReactElement {
                     <ShieldAlert className="text-amber shrink-0" size={20} />
                   }
                 </div>
-                <div className="text-[11px] text-muted-dim uppercase tracking-wider font-medium mt-0.5">
+                <div className="text-[11px] text-muted-dim uppercase tracking-wider font-medium mt-0.5!">
                   {svc.tools.length} outil{svc.tools.length > 1 ? "s" : ""}
                 </div>
-                <ul className="mt-2 space-y-1">
+                <ul className="mt-2! space-y-1">
                   {svc.tools.slice(0, 5).map(t => (
                     <li key={t.id} className="text-xs text-muted line-clamp-1" title={t.description}>
                       {t.description || t.id}
@@ -698,8 +709,8 @@ export function ConnectorsAdmin(): React.ReactElement {
                   )}
                 </ul>
                 {serverManagedNote && (
-                  <div className="mt-3 rounded-lg border border-border-soft bg-panel-2 px-3 py-2 text-xs text-muted" role="note">
-                    <strong className="text-text">Configuration administrateur</strong><br />
+                  <div className="mt-3! rounded-lg border border-border-soft bg-panel-2 px-3! py-2! text-xs text-muted" role="note">
+                    <strong className="text-text">Réglé à l'installation</strong><br />
                     {serverManagedNote}
                   </div>
                 )}
@@ -795,7 +806,7 @@ export function ConnectorsAdmin(): React.ReactElement {
                 <label className="text-xs font-bold text-muted uppercase">Nom</label>
                 <input
                   data-dialog-autofocus
-                  className="w-full bg-cc-bg-deep border border-border rounded-lg p-2 text-sm"
+                  className="w-full bg-cc-bg-deep border border-border rounded-lg p-2! text-sm"
                   value={newMcp.name}
                   onChange={e => setNewMcp({...newMcp, name: e.target.value})}
                   placeholder="ex. Mon serveur"
@@ -811,7 +822,7 @@ export function ConnectorsAdmin(): React.ReactElement {
               <div className="space-y-1">
                 <label className="text-xs font-bold text-muted uppercase">Adresse web du serveur</label>
                 <input
-                  className="w-full bg-cc-bg-deep border border-border rounded-lg p-2 text-sm"
+                  className="w-full bg-cc-bg-deep border border-border rounded-lg p-2! text-sm"
                   value={newMcp.endpoint}
                   onChange={e => setNewMcp({...newMcp, endpoint: e.target.value})}
                   placeholder="https://mcp.example.com/mcp"
@@ -823,7 +834,7 @@ export function ConnectorsAdmin(): React.ReactElement {
                 <label className="text-xs font-bold text-muted uppercase">Jeton d'accès (facultatif)</label>
                 <input
                   type="password"
-                  className="w-full bg-cc-bg-deep border border-border rounded-lg p-2 text-sm"
+                  className="w-full bg-cc-bg-deep border border-border rounded-lg p-2! text-sm"
                   value={newMcp.auth_token}
                   onChange={e => setNewMcp({...newMcp, auth_token: e.target.value})}
                   placeholder="Bearer token..."
@@ -854,7 +865,7 @@ export function ConnectorsAdmin(): React.ReactElement {
                   <input
                     type="password"
                     data-dialog-autofocus={idx === 0 ? "true" : undefined}
-                    className="w-full bg-cc-bg-deep border border-border rounded-lg p-2 text-sm"
+                    className="w-full bg-cc-bg-deep border border-border rounded-lg p-2! text-sm"
                     value={legacyFields[field.name] ?? ""}
                     onChange={e => setLegacyFields({ ...legacyFields, [field.name]: e.target.value })}
                     placeholder={field.placeholder}
