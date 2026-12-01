@@ -7,7 +7,7 @@ import { getConversation } from "./db.ts";
 import { atelierInputs, MAX_FILE_BYTES, MAX_PENDING_FILES, rollbackAtelierFiles, storeConversationFile } from "./conversation_files.ts";
 
 const locks = new Map<string, Promise<void>>();
-const deliverable = /\.(pdf|docx|xlsx|csv|txt|md|png|jpe?g)$/i;
+const deliverable = /\.(pdf|docx|xlsx|html|csv|txt|md|png|jpe?g)$/i;
 
 function directory(path: string): string {
   try { mkdirSync(path, { mode: 0o700 }); } catch (e) { if ((e as NodeJS.ErrnoException).code !== "EEXIST") throw e; }

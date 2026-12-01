@@ -5,6 +5,7 @@ const labels: Record<string, string> = {
   "text/csv": "CSV",
   "text/plain": "Texte",
   "text/markdown": "Texte",
+  "text/html": "Page web",
 };
 
 export function fileTypeLabel(mime: string): string {
