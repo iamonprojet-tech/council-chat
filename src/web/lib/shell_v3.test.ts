@@ -2,7 +2,7 @@ import { strict as assert } from "node:assert";
 import { test } from "node:test";
 
 import { SPACES } from "./shell_v2.ts";
-import { commaCodeOf, filterByTitle, isStopShortcut, simpleCost, spaceLabel, spaceTabs, v3Entries, v3Heading, requestTitle } from "./shell_v3.ts";
+import { commaCodeOf, filterByTitle, isStopShortcut, simpleCost, spaceLabel, spaceTabs, v3Entries, v3Heading, requestTitle, paletteActions } from "./shell_v3.ts";
 
 const travaux = SPACES.find((s) => s.id === "travaux")!;
 
@@ -69,4 +69,13 @@ test("raccourcis : la virgule et le point suivent le clavier (AZERTY comme QWERT
   assert.equal(isStopShortcut({ ...k, code: "Comma", key: "." }), true); // AZERTY : Maj + « ; »
   assert.equal(isStopShortcut({ ...k, code: "Comma", key: "<" }), false);
   assert.equal(isStopShortcut({ ...k, shiftKey: false, code: "Period", key: "." }), false);
+});
+
+test("paletteActions : le libellé dit ce qui va arriver, selon le mode et le thème", () => {
+  assert.deepEqual(paletteActions(false, false).map((a) => a.label), ["Nouvelle demande", "Passer en mode Expert", "Thème sombre", "Ouvrir les réglages"]);
+  assert.deepEqual(paletteActions(true, true).map((a) => a.label), ["Nouvelle demande", "Passer en mode Simple", "Thème clair", "Ouvrir les réglages"]);
+});
+
+test("v3Heading : « Le bureau » garde le titre Travaux", () => {
+  assert.deepEqual(v3Heading("bureau", { title: "Le bureau", sub: "Mardi 1 décembre, 15 h 52" }), { title: "Travaux", sub: "Le bureau" });
 });

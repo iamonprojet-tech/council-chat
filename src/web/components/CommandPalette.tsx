@@ -16,7 +16,8 @@ import { messageSearchHits } from "../lib/message_search.ts";
 import type { SearchHit } from "../../server/message_search.ts";
 import type { NavId } from "./NavDock.tsx";
 import { SPACES } from "../lib/shell_v2.ts";
-import { spaceLabel, v3Entries } from "../lib/shell_v3.ts";
+import { paletteActions, spaceLabel, v3Entries } from "../lib/shell_v3.ts";
+import { useUIStore } from "../store/uiStore.ts";
 import { MODE_INFO, MODES as SELECTOR_MODES } from "../lib/modes.ts";
 
 interface Props {
@@ -34,7 +35,7 @@ interface Props {
   onToggleSettings: () => void;
   /** Interface v3 : « Tout arrêter » (arrêt d'urgence, avec confirmation). */
   onHaltAll?: () => void;
-  navigation?: { here: NavId; expert: boolean; showPacks: boolean; select: (id: NavId) => void };
+  navigation?: { here: NavId; expert: boolean; showPacks: boolean; select: (id: NavId) => void; newRequest: () => void; setExpert: (expert: boolean) => void };
 }
 
 type ItemKind = "conversation" | "project" | "mode" | "command";
@@ -117,6 +118,8 @@ export function CommandPalette(props: Props): ReactElement | null {
     navigation,
   } = props;
 
+  const dark = useUIStore((s) => s.theme === "dark");
+  const toggleTheme = useUIStore((s) => s.toggleTheme);
   const [query, setQuery] = useState("");
   const [activeIndex, setActiveIndex] = useState(0);
   const [search, setSearch] = useState<{ query: string; hits: SearchHit[]; status: string }>({ query: "", hits: [], status: "" });
@@ -175,10 +178,25 @@ export function CommandPalette(props: Props): ReactElement | null {
   }, [isOpen]);
 
   const sections: Section[] = useMemo(() => {
+    // Interface v3 : de vraies actions d'abord, avant les destinations.
+    const actions: PaletteItem[] = navigation ? paletteActions(navigation.expert, dark)
+      .filter((a) => matches(query, a.label) || matches(query, a.hint))
+      .map((a) => ({
+        id: `action:${a.id}`, kind: "command" as const, icon: "▶", label: a.label, hint: a.hint,
+        run: () => {
+          if (a.id === "new") navigation.newRequest();
+          else if (a.id === "mode") navigation.setExpert(!navigation.expert);
+          else if (a.id === "theme") toggleTheme();
+          else navigation.select("settings");
+        },
+      })) : [];
+    // « Tout arrêter » rejoint les actions ; les commandes de développeur (ci-dessous) restent à l'Expert.
+    if (navigation && onHaltAll && matches(query, "Tout arrêter")) {
+      actions.push({ id: "action:halt", kind: "command", icon: "■", label: "Tout arrêter", hint: "⌘⇧. · avec confirmation", run: () => { onHaltAll(); } });
+    }
     const destinations: PaletteItem[] = navigation ? [
       ...SPACES.flatMap(space => v3Entries(space, navigation.showPacks, navigation.expert, navigation.here)
         .map(entry => ({ ...entry, group: spaceLabel(space) }))),
-      { nav: "settings" as const, label: "Réglages", group: "Compte et préférences" },
     ].map(entry => ({
       id: `nav:${entry.nav}`, kind: "command" as const, icon: "↗",
       label: entry.nav === "home" ? "Accueil" : entry.label, hint: entry.group,
@@ -226,7 +244,7 @@ export function CommandPalette(props: Props): ReactElement | null {
     }));
 
     const cmdItems: PaletteItem[] = COMMAND_DEFS
-      .filter((c) => (!navigation || c.action.kind !== "settings") && matches(query, c.label))
+      .filter((c) => (!navigation || (navigation.expert && c.action.kind !== "settings")) && matches(query, c.label))
       .map((c, i) => ({
         id: `cmd:${i}`,
         kind: "command",
@@ -246,7 +264,7 @@ export function CommandPalette(props: Props): ReactElement | null {
       }));
 
     // Pas attendu : la palette se ferme, la confirmation reste ouverte au-dessus de l'écran.
-    if (onHaltAll && matches(query, "Tout arrêter")) {
+    if (!navigation && onHaltAll && matches(query, "Tout arrêter")) {
       cmdItems.push({ id: "cmd:halt", kind: "command", icon: "■", label: "Tout arrêter", hint: "⌘⇧. · avec confirmation", run: () => { onHaltAll(); } });
     }
 
@@ -256,6 +274,7 @@ export function CommandPalette(props: Props): ReactElement | null {
       run: () => onSelectConversation(hit.conversationId),
     })) : [];
     const out: Section[] = [];
+    if (actions.length > 0) out.push({ title: "Actions", items: actions });
     if (messageItems.length) out.push({ title: "Messages", items: messageItems });
     if (destinations.length > 0) out.push({ title: "Destinations", items: destinations });
     if (convoItems.length > 0) out.push({ title: "Conversations", items: convoItems });
@@ -276,6 +295,8 @@ export function CommandPalette(props: Props): ReactElement | null {
     onHaltAll,
     navigation,
     search,
+    dark,
+    toggleTheme,
   ]);
 
   // Liste plate des items pour navigation clavier.
@@ -385,7 +406,7 @@ export function CommandPalette(props: Props): ReactElement | null {
             maxLength={200}
             autoFocus
             value={query}
-            placeholder="Rechercher projets, conversations, agents, commandes…"
+            placeholder={navigation ? "Une action, un écran, une discussion…" : "Rechercher projets, conversations, agents, commandes…"}
             onChange={(e) => setQuery(e.target.value)}
             spellCheck={false}
             autoComplete="off"

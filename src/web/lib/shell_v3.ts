@@ -30,6 +30,8 @@ export function v3Entries(space: Space, showPacks: boolean, expert: boolean, her
 
 /** Titre et sous-titre de la barre d'outils aux noms de la v3 (« Discussions », noms métier en Simple). */
 export function v3Heading(nav: NavId, h: { title: string; sub: string }): { title: string; sub: string } {
+  // « Le bureau » garde le titre de son espace, comme les autres onglets de Travaux (l'heure n'apporte rien).
+  if (nav === "bureau") return { title: "Travaux", sub: "Le bureau" };
   const title = h.title === "Discuter" ? "Discussions" : h.title;
   return { title, sub: PLAIN[nav] ?? h.sub };
 }
@@ -83,4 +85,16 @@ export function commaCodeOf(layout: Iterable<[string, string]> | null | undefine
 /** ⌘⇧. — en AZERTY le point se tape avec Maj sur une autre touche que celle du QWERTY : on accepte aussi le caractère. */
 export function isStopShortcut(e: { metaKey: boolean; ctrlKey: boolean; shiftKey: boolean; code: string; key: string }): boolean {
   return (e.metaKey || e.ctrlKey) && e.shiftKey && (e.code === "Period" || e.key === ".");
+}
+
+export type PaletteActionId = "new" | "mode" | "theme" | "settings";
+
+/** Actions de tête de la palette ⌘K (mode Simple : mots de tous les jours). */
+export function paletteActions(expert: boolean, dark: boolean): { id: PaletteActionId; label: string; hint: string }[] {
+  return [
+    { id: "new", label: "Nouvelle demande", hint: "Poser une question aux IA" },
+    { id: "mode", label: expert ? "Passer en mode Simple" : "Passer en mode Expert", hint: expert ? "Cacher les écrans techniques" : "Montrer les écrans techniques" },
+    { id: "theme", label: dark ? "Thème clair" : "Thème sombre", hint: "Changer l'apparence" },
+    { id: "settings", label: "Ouvrir les réglages", hint: "Compte et préférences" },
+  ];
 }

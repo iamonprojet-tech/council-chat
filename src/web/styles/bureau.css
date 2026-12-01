@@ -65,6 +65,8 @@
 }
 /* Petite scène : la plaque passerait sous les bulles ; le projet est dit dans « Qui fait quoi ». */
 @container (max-width: 699px) { .v2-oproj { display: none; } }
+/* Scène étroite : les plaques se touchaient (« Cla… Gemini (Antigravity) …dex ») ; le nom court suffit, le complet reste dans l'étiquette du bouton. */
+@container (max-width: 559px) { .v2-otag__more { display: none; } }
 .bclaude--v2 .v2-otag--you { box-shadow: inset 0 -2px 0 var(--primary); }
 /* Anneau de sélection : il respire ; figé en pause et en mouvement réduit. */
 .v2-oring {

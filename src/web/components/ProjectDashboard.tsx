@@ -195,14 +195,14 @@ export function ProjectDashboard(props: ProjectDashboardProps = {}): React.React
 
   return (
     <div className="project-dashboard p-6 max-w-6xl mx-auto space-y-8 overflow-y-auto h-full">
-      <div className="flex items-center justify-between">
+      <div className="flex flex-col gap-4">
         <div>
           <h1 className="text-2xl font-semibold flex items-center gap-3">
             <Rocket className="text-accent" size={28} /> Projets
           </h1>
           <p className="text-muted text-sm">Gérez le cycle de vie de vos prototypes et déploiements.</p>
         </div>
-        <div className="flex flex-wrap items-center justify-end gap-2">
+        <div className="flex flex-wrap items-center gap-2">
           <button
             className="btn flex items-center gap-2"
             onClick={() => setShowArchived((v) => !v)}

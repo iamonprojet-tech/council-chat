@@ -158,7 +158,7 @@ export function V3ConvSearch({ value, onChange }: { value: string; onChange: (q:
     return () => window.removeEventListener("keydown", onKey);
   }, []);
   return (
-    <label className={cn("mt-4 flex h-8 flex-none items-center gap-2.5 border-b border-transparent px-2! text-ink-3 focus-within:border-accent", !value && "opacity-50 focus-within:opacity-100")}>
+    <label className="mt-4 flex h-8 flex-none items-center gap-2 rounded-md border border-line-strong bg-surface px-2! text-ink-3 focus-within:border-accent focus-within:shadow-(--focus)">
       <Search aria-hidden="true" className="size-4 shrink-0" />
       <input
         ref={input}
