@@ -14,6 +14,7 @@ const {
   BudgetExceededError,
   agentNameForModel,
   assertWithinBudget,
+  budgetRefusal,
   estimateCallCostUsd,
   getDailyBudgetBreakdown,
   getDailyBudgetUsd,
@@ -119,6 +120,14 @@ describe("assertWithinBudget", () => {
       () => assertWithinBudget(0.01),
       (err: unknown) => err instanceof BudgetExceededError,
     );
+  });
+
+  it("budgetRefusal : null sous le plafond, message une fois dépassé", () => {
+    process.env.BOBY_DAILY_BUDGET_USD = "0.05";
+    assert.equal(budgetRefusal(), null);
+    recordAgentCall("claude", "pipeline");
+    recordAgentCall("claude", "chat");
+    assert.match(budgetRefusal() ?? "", /Budget quotidien dépassé/);
   });
 
   it("no-op si BOBY_DAILY_BUDGET_USD=0 (désactivé)", () => {

@@ -844,7 +844,7 @@ export function ClaudeShell(props: ClaudeShellProps): React.ReactElement {
               aria-label="Modifier le budget quotidien"
             >
               <span>Budget quotidien</span>
-              <strong>{formatUsd(props.dailyBudget)}</strong>
+              <strong>{props.dailyBudget > 0 ? formatUsd(props.dailyBudget) : "Sans plafond"}</strong>
             </button>
           </div>
         </aside>

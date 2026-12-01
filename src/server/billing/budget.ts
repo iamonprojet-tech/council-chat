@@ -172,6 +172,17 @@ export function assertWithinBudget(estimatedUsd: number): void {
   }
 }
 
+/** Message de refus si le plafond du jour est déjà atteint (lancement d'une tâche autonome), sinon null. */
+export function budgetRefusal(): string | null {
+  try {
+    assertWithinBudget(0);
+    return null;
+  } catch (e) {
+    if (e instanceof BudgetExceededError) return e.message;
+    throw e;
+  }
+}
+
 /**
  * Enregistre un call agent. Upsert (incrémente count + estimatedUsd
  * pour la clé composite jour/agent/kind).

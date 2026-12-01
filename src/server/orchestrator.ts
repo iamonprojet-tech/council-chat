@@ -78,6 +78,7 @@ import { execute as executeWorkflow } from "./workflows/executor.ts";
 // P1 (frontier) — câblage boucle agentique dans le mode direct (gated).
 import { isAgenticLoopEnabled } from "./agentic/config.ts";
 import { agenticDriverMode, resolveDriver } from "./agentic/driver.ts";
+import { budgetRefusal } from "./billing/budget.ts";
 import { runAgenticDirectTurn } from "./agentic/orchestrator_glue.ts";
 import { runEngine } from "./engine/run_engine.ts";
 import { isEngineEnabled } from "./engine/config.ts";
@@ -1124,6 +1125,8 @@ async function runTurnInner(input: SendCommand, emit: Emit, signal?: AbortSignal
       // désactivée), on refuse avant tout appel plutôt que d'en lancer une autre en silence.
       if (agenticDriver && agenticDriverMode() === "cli" && !participants.some((p) => p.id === "claude")) {
         noteInThread(conversationId, "Une tâche autonome est conduite par Claude, qui n'est pas disponible pour ce tour (décochée ou désactivée dans Réglages). Cochez Claude ou choisissez un autre mode. Aucun appel IA lancé.", emit);
+      } else if (agenticDriver && budgetRefusal()) {
+        noteInThread(conversationId, `${budgetRefusal()} Aucun appel IA lancé.`, emit);
       } else if (agenticDriver) {
         if (agenticDriverMode() === "cli" && participants.length > 1) {
           noteInThread(conversationId, "Seule Claude conduit une tâche autonome : les autres IA cochées ne sont pas appelées.", emit);

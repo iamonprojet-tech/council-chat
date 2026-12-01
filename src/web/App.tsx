@@ -370,7 +370,8 @@ export function App(): React.ReactElement {
   // Plafond quotidien réel du serveur (getDailyBudgetUsd) et dépense des agents
   // qu'il borne, tracés sur le graphique 7j.
   const [agentBudget, setAgentBudget] = useState<AgentBudget | null>(null);
-  const dailyBudget = agentBudget && agentBudget.capUsd > 0 ? agentBudget.capUsd : 5;
+  // 0 = plafond désactivé côté serveur (BOBY_DAILY_BUDGET_USD=0) ; 5 le temps du chargement.
+  const dailyBudget = agentBudget ? agentBudget.capUsd : 5;
   const [usageError, setUsageError] = useState<string | null>(null);
 
   const wsRef = useRef<WsClient | null>(null);
@@ -1828,7 +1829,7 @@ export function App(): React.ReactElement {
   const costsByAgent = useMemo(() => costsByAuthor(messages), [messages]);
 
   const promptBudget = (): void => {
-    setBudgetDraft(String(dailyBudget));
+    setBudgetDraft(dailyBudget > 0 ? String(dailyBudget) : "");
   };
 
   // Le plafond vit sur le serveur : le dialogue ne se ferme qu'une fois enregistré.

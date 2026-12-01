@@ -43,6 +43,7 @@ describe("my_day", () => {
 
   it("budgetLine : montants en euros-format français, dollars", () => {
     assert.equal(budgetLine({ spent_usd: 0.25, limit_usd: 7 }), "0,25 $ dépensés sur 7,00 $ aujourd'hui");
+    assert.equal(budgetLine({ spent_usd: 0.25, limit_usd: 0 }), "0,25 $ dépensés aujourd'hui, sans plafond");
     assert.equal(budgetLine({ spent_usd: 0.1 + 0.2, limit_usd: 5 }), "0,30 $ dépensés sur 5,00 $ aujourd'hui");
   });
 

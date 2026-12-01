@@ -28,3 +28,23 @@ test("tâche autonome sans Claude : refus expliqué, aucune IA appelée", async 
     setSetting("agentic.loop.enabled", "false");
   }
 });
+
+test("tâche autonome lancée du chat avec le plafond du jour atteint : refus expliqué, rien n'est lancé", async () => {
+  const { setDailyBudgetUsd, recordAgentCall } = await import("../billing/budget.ts");
+  setSetting("agentic.loop.enabled", "true");
+  setDailyBudgetUsd(0.01);
+  recordAgentCall("claude", "chat", 0.02);
+  const claude = getConnector("claude")! as { hideFromCouncil?: boolean };
+  const hidden = claude.hideFromCouncil;
+  claude.hideFromCouncil = true; // admis sans vraie connexion : seul le plafond doit l'arrêter
+  try {
+    const conv = createConversation("plafond", "agentique");
+    const events: ServerEvent[] = [];
+    await runTurn({ type: "send", conversationId: conv.id, mode: "agentique", text: "écris bonjour", participantIds: ["claude"] }, (e) => events.push(e));
+    assert.ok(listMessages(conv.id).some((m) => m.role === "assistant" && m.content.includes("Budget quotidien dépassé")));
+    assert.ok(!listMessages(conv.id).some((m) => m.author_id === "agent"), "aucune bulle d'agent : la boucle n'a pas démarré");
+  } finally {
+    claude.hideFromCouncil = hidden;
+    setSetting("agentic.loop.enabled", "false");
+  }
+});
