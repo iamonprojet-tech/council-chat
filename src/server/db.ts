@@ -655,6 +655,18 @@ db.exec(`
   CREATE INDEX IF NOT EXISTS idx_conversation_files_conv ON conversation_files(conversation_id, message_id);
 `);
 
+// Données d'un logiciel créé dans une discussion (conversation_data.ts) : enregistrements JSON rangés par collection.
+db.exec(`
+  CREATE TABLE IF NOT EXISTS conversation_data (
+    conversation_id TEXT NOT NULL REFERENCES conversations(id) ON DELETE CASCADE,
+    collection      TEXT NOT NULL,
+    id              TEXT NOT NULL,
+    json            TEXT NOT NULL,
+    updated_at      TEXT NOT NULL,
+    PRIMARY KEY (conversation_id, collection, id)
+  );
+`);
+
 // ---------------------------------------------------------------------------
 // PR-OMEGA PR-2 — Multimodal media (v0.87.0)
 // media_generations : trace de chaque génération (image/vidéo) avec cost +
