@@ -168,7 +168,7 @@ export class GeminiCliConnector implements Connector {
     // par agy et exfiltrable. safeEnv() = PATH (+ ~/.local/bin) + HOME + locale.
     try {
       for await (const chunk of runCliStream(CLI, args, {
-        cwd: tmpdir(), timeoutMs: 120_000, env: geminiChildEnv(),
+        cwd: tmpdir(), timeoutMs: 300_000, env: geminiChildEnv(),
         signal: (handle.internal as { signal?: AbortSignal }).signal,
       })) if (chunk) yield { delta: chunk };
     } catch (error) {

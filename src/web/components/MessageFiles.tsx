@@ -1,4 +1,4 @@
-import { createContext, useContext, useEffect, useState, type ReactNode } from "react";
+import { createContext, useContext, useEffect, useRef, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import type { Message } from "../lib/types.ts";
 
@@ -37,7 +37,19 @@ export function MessageFiles({ message }: { message: Message }): React.ReactElem
   if (attached.length === 0) return null;
   const url = (f: AttachedFile): string => `/api/conversations/${encodeURIComponent(conversationId)}/files/${encodeURIComponent(f.id)}`;
   return <>
-    {attached.filter((f) => f.type === "text/html").map((f) => <SitePreview key={f.id} name={f.name} src={`${url(f)}/preview`} download={url(f)} />)}
+    {attached.filter((f) => f.type === "text/html").map((f) => <SitePreview key={f.id} name={f.name} src={`${url(f)}/preview`} download={url(f)} storeKey={`boby.apercu.${conversationId}.${f.name}`} />)}
+    {attached.filter((f) => f.type.startsWith("image/")).map((f) => (
+      <figure key={f.id} className="delivered-media">
+        <img src={`${url(f)}/inline`} alt={`Image livrée : ${f.name}`} loading="lazy" />
+        <figcaption><span>{f.name}</span><a className="site-preview__btn" href={url(f)} download>Télécharger</a></figcaption>
+      </figure>
+    ))}
+    {attached.filter((f) => f.type.startsWith("video/")).map((f) => (
+      <figure key={f.id} className="delivered-media">
+        <video src={`${url(f)}/inline`} controls preload="metadata" aria-label={`Vidéo livrée : ${f.name}`} />
+        <figcaption><span>{f.name}</span><a className="site-preview__btn" href={url(f)} download>Télécharger</a></figcaption>
+      </figure>
+    ))}
     <ul aria-label="Documents de ce message" style={{ listStyle: "none", padding: 0, display: "flex", flexWrap: "wrap", gap: 6 }}>
       {attached.map((f) => <li key={f.id}><a className="v2-chip" href={url(f)} download>
         {f.name} · {fileTypeLabel(f.type)}
@@ -50,9 +62,34 @@ export function MessageFiles({ message }: { message: Message }): React.ReactElem
  * Page web livrée par une IA, affichée dans le fil. Le cadre n'a ni l'origine de boby ni réseau
  * (pas de `allow-same-origin` ici, et le serveur pose la même règle sur la page) : elle tourne, sans rien pouvoir lire de boby.
  */
-function SitePreview({ name, src, download }: { name: string; src: string; download: string }): React.ReactElement {
+/** Données qu'un logiciel livré a rangées dans son `localStorage` de remplacement : gardées ici, 1 Mo au plus. */
+function savedData(key: string): Record<string, string> {
+  try {
+    const v: unknown = JSON.parse(localStorage.getItem(key) ?? "{}");
+    return v && typeof v === "object" && !Array.isArray(v) && Object.values(v).every((x) => typeof x === "string") ? v as Record<string, string> : {};
+  } catch { return {}; }
+}
+
+function SitePreview({ name, src, download, storeKey }: { name: string; src: string; download: string; storeKey: string }): React.ReactElement {
   const [big, setBig] = useState(false);
   const [phone, setPhone] = useState(false);
+  const frame = useRef<HTMLIFrameElement>(null);
+  // Lu une fois par montage : la page le reçoit dans `window.name` avant son premier script.
+  const [seed] = useState(() => JSON.stringify({ boby: 1, ls: savedData(storeKey) }));
+  useEffect(() => {
+    const onMessage = (e: MessageEvent): void => {
+      // Seul notre cadre est écouté ; son contenu n'est jamais interprété, seulement rangé tel quel.
+      if (!frame.current || e.source !== frame.current.contentWindow) return;
+      const d = e.data as { bobyPreview?: unknown; ls?: unknown } | null;
+      if (!d || d.bobyPreview !== 1 || !d.ls || typeof d.ls !== "object" || Array.isArray(d.ls)) return;
+      if (!Object.values(d.ls).every((x) => typeof x === "string")) return;
+      const json = JSON.stringify(d.ls);
+      if (json.length > 1_000_000) return;
+      try { localStorage.setItem(storeKey, json); } catch { /* stockage plein : l'aperçu continue en mémoire */ }
+    };
+    window.addEventListener("message", onMessage);
+    return () => window.removeEventListener("message", onMessage);
+  }, [storeKey]);
   useEffect(() => {
     if (!big) return;
     const onKey = (e: KeyboardEvent): void => { if (e.key === "Escape") setBig(false); };
@@ -69,9 +106,9 @@ function SitePreview({ name, src, download }: { name: string; src: string; downl
         <button type="button" className="site-preview__btn" onClick={() => setBig(!big)}>{big ? "Réduire" : "Agrandir"}</button>
         <a className="site-preview__btn site-preview__btn--main" href={download} download>Télécharger</a>
       </header>
-      <p className="site-preview__note">Aperçu : ce que vous y saisissez n'est pas conservé. Téléchargez le fichier pour vous en servir pour de bon.</p>
+      <p className="site-preview__note">Vous pouvez vous en servir ici : ce que vous y saisissez est gardé sur cet ordinateur, dans boby.</p>
       <div className="site-preview__stage">
-        <iframe title={`Aperçu du site ${name}`} src={src} sandbox="allow-scripts allow-forms allow-modals" referrerPolicy="no-referrer" className={phone ? "site-preview__frame site-preview__frame--phone" : "site-preview__frame"} />
+        <iframe ref={frame} name={seed} title={`Aperçu du site ${name}`} src={src} sandbox="allow-scripts allow-forms allow-modals" referrerPolicy="no-referrer" className={phone ? "site-preview__frame site-preview__frame--phone" : "site-preview__frame"} />
       </div>
     </section>
   );
