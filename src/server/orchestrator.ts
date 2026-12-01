@@ -56,7 +56,7 @@ import {
 } from "./judge.ts";
 import { withMemoryPrefix } from "./memory/inject.ts";
 import { addUserMemory, asksToRemember, withUserMemory } from "./user_memory.ts";
-import { wantsBuild } from "./council/build_intent.ts";
+import { chooseBuilder } from "./council/build_intent.ts";
 
 /** Règles communes à toute page livrée, avec ou sans atelier. */
 const PAGE_RULES = "Un site, une page ou un logiciel se livre en un seul fichier HTML autonome : tout le CSS et le JavaScript dedans, aucune ressource externe, aucun appel réseau, images en SVG en ligne ou en data:. Un site de plusieurs pages tient dans ce même fichier : chaque page est une section, le menu passe de l'une à l'autre sans recharger (ancre #page), et l'adresse #page ouvre la bonne. Un logiciel qui doit garder des données (factures, contacts, tâches…) les range avec boby.donnees, fourni par boby dans l'aperçu : window.boby.donnees.lister(liste), .ajouter(liste, objet), .modifier(liste, id, champs), .supprimer(liste, id). Chaque appel renvoie une promesse (await) ; « liste » est un nom court en minuscules (ex. \"factures\") ; un enregistrement est un objet JSON de moins de 64 Ko, boby lui donne un champ id. Les données restent sur l'ordinateur de l'utilisateur d'une ouverture à l'autre et il peut les exporter en tableur depuis boby : ne fabrique pas ton propre bouton d'export. Recharge toujours la liste depuis boby.donnees au démarrage, jamais depuis une variable. Prévois le cas où window.boby n'existe pas (fichier ouvert hors de boby) : replie-toi alors sur localStorage dans un try/catch.";
@@ -77,7 +77,7 @@ import { tryCreateProposalFromMessage } from "./workflows/from_chat.ts";
 import { execute as executeWorkflow } from "./workflows/executor.ts";
 // P1 (frontier) — câblage boucle agentique dans le mode direct (gated).
 import { isAgenticLoopEnabled } from "./agentic/config.ts";
-import { resolveDriver } from "./agentic/driver.ts";
+import { agenticDriverMode, resolveDriver } from "./agentic/driver.ts";
 import { runAgenticDirectTurn } from "./agentic/orchestrator_glue.ts";
 import { runEngine } from "./engine/run_engine.ts";
 import { isEngineEnabled } from "./engine/config.ts";
@@ -89,7 +89,7 @@ import {
   needsSearchGrounding,
   buildSearchGroundingBlock,
 } from "./council/answer_grounding.ts";
-import { applyFastPool } from "./council/fast_pool.ts";
+import { applyFastPool, fastPoolNotice } from "./council/fast_pool.ts";
 import { normalizeParticipantIds } from "./council/participants.ts";
 import { runDiscussionConsensusGate } from "./council/discussion_consensus_gate.ts";
 import { buildHistoryWindow, windowForMode } from "./council/history_window.ts";
@@ -807,6 +807,13 @@ async function resolveParticipants(ids: string[], emit: Emit, signal?: AbortSign
   return out;
 }
 
+/** Une phrase de boby dans le fil (et non un message d'erreur qui s'efface) : qui répond vraiment, et pourquoi. */
+function noteInThread(conversationId: string, content: string, emit: Emit): void {
+  const note = insertMessage({ conversation_id: conversationId, role: "assistant", author_id: "boby", author_name: "Boby", tier: 1, round: 0, content, status: "done" });
+  emit({ type: "message.created", message: note });
+  emit({ type: "message.done", messageId: note.id, status: "done" });
+}
+
 /** Point d'entrée : exécute un tour de conversation selon le mode choisi. */
 export async function runTurn(input: SendCommand, emit: Emit, signal?: AbortSignal): Promise<void> {
   // Conversation d'un assistant personnel : son IA et son mode, quoi que demande le client.
@@ -885,7 +892,9 @@ async function runTurnInner(input: SendCommand, emit: Emit, signal?: AbortSignal
     // vifs par défaut → latence réduite. Council 8-IA complet "sur demande"
     // (« council complet »). Filet anti-pool-vide à l'intérieur. OFF ⇒ inchangé.
     const selected = participants;
-    participants = applyFastPool(participants, text, mode).participants;
+    const fast = applyFastPool(participants, text, mode);
+    const fastNotice = fast.reduced ? fastPoolNotice(participants, fast.participants, input.judgeId) : null;
+    participants = fast.participants;
 
     // Contexte antérieur (avant le message courant), borné selon le mode.
     const priorHistory = historyTurns(conversationId, mode);
@@ -918,6 +927,7 @@ async function runTurnInner(input: SendCommand, emit: Emit, signal?: AbortSignal
       meta: userMeta,
     });
     emit({ type: "message.created", message: userMsg });
+    if (fastNotice) noteInThread(conversationId, fastNotice, emit);
     // Plan v3 2.5 — les fichiers désignés par l'envoi sont rattachés à ce message
     // (jamais réannoncés), même si ASI01 refuse le tour plus bas.
     const filesBlock = claimPendingFiles(conversationId, userMsg.id, input.fileIds ?? []);
@@ -1071,10 +1081,10 @@ async function runTurnInner(input: SendCommand, emit: Emit, signal?: AbortSignal
           // ni l'un ni l'autre ⇒ buildExpertLens(null)=undefined ⇒ council inchangé.
           // Demande de fabrication (« crée-moi un site ») : une seule IA construit, celle qui a un atelier,
           // au lieu que chacune livre sa version de son côté (4 réponses, 6 minutes, des IA en pause).
-          // La suite d'une fabrication (« mets-le en vert ») revient à l'IA qui a livré, sans relancer les autres.
+          // La suite d'une fabrication (« mets-le en vert ») revient à l'IA qui a livré, sans relancer les autres ;
+          // une question ordinaire, elle, va à toute l'équipe.
           const lastMaker = listMessages(conversationId).findLast((m) => (m.meta as { atelier_delivery?: { agent?: string } } | null)?.atelier_delivery)?.author_id;
-          const builder = filesBlock || confined ? undefined
-            : participants.find((p) => p.id === lastMaker) ?? (wantsBuild(text) ? participants.find((p) => p.supportsAtelier) ?? participants[0] : undefined);
+          const builder = filesBlock || confined ? undefined : chooseBuilder(participants, lastMaker, text);
           const team = builder ? [builder] : participants;
           const lens = buildExpertLens(decision);
           const system = [groundBlock, lens].filter(Boolean).join("\n\n") || undefined;
@@ -1110,7 +1120,14 @@ async function runTurnInner(input: SendCommand, emit: Emit, signal?: AbortSignal
       // N'affecte QUE ce mode : le `direct` reste le fan-out council (la boucle
       // ne squatte plus le chat normal, décision Bibi).
       const agenticDriver = isAgenticLoopEnabled() ? resolveDriver() : null;
-      if (agenticDriver) {
+      // Le pilote CLI est Claude, quelle que soit l'IA cochée : sans Claude (décochée ou
+      // désactivée), on refuse avant tout appel plutôt que d'en lancer une autre en silence.
+      if (agenticDriver && agenticDriverMode() === "cli" && !participants.some((p) => p.id === "claude")) {
+        noteInThread(conversationId, "Une tâche autonome est conduite par Claude, qui n'est pas disponible pour ce tour (décochée ou désactivée dans Réglages). Cochez Claude ou choisissez un autre mode. Aucun appel IA lancé.", emit);
+      } else if (agenticDriver) {
+        if (agenticDriverMode() === "cli" && participants.length > 1) {
+          noteInThread(conversationId, "Seule Claude conduit une tâche autonome : les autres IA cochées ne sont pas appelées.", emit);
+        }
         // Spec 009 — même chaîne que runConnector : skills en tête.
         let system = withSkillsPrefix("", { conversationId });
         system = projectId ? withMemoryPrefix(system, projectId, { touch: true }) : system;

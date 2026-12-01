@@ -151,7 +151,12 @@ export function ComposerV2(p: ComposerV2Props): React.ReactElement {
   const toggle = { "aria-expanded": open, "aria-controls": panelId, onClick: () => setOpen((v) => !v) };
   const dictation = p.dictation;
   const [picking, setPicking] = useState(false);
-  const recap = recapLabel(p.mode, team.map((c) => c.displayName), cost);
+  // Une tâche autonome est toujours conduite par Claude : on le dit avant l'envoi, avec ce qu'il faut faire s'il n'est pas coché.
+  const claude = p.connectors.find((c) => c.id === "claude");
+  const recapTeam = p.mode === "agentique"
+    ? [team.some((c) => c.id === "claude") ? "Claude" : claude && !claude.enabled ? "Claude (désactivée)" : "Claude (à cocher)"]
+    : team.map((c) => c.displayName);
+  const recap = recapLabel(p.mode, recapTeam, cost);
   // ⌘⇧M : choisir les IA de la prochaine réponse, d'où que l'on soit dans l'écran.
   const v3 = p.onSetTeam !== undefined;
   useEffect(() => {
@@ -229,7 +234,7 @@ export function ComposerV2(p: ComposerV2Props): React.ReactElement {
             >
               <button type="button" className="v2-route" aria-label={recap} aria-haspopup="dialog" aria-expanded={picking} aria-keyshortcuts="Meta+Shift+M">
                 {/* Le mode et l'équipe peuvent se couper ; le coût, jamais. */}
-                <span aria-hidden="true" className="v3-recap__who">{recapLabel(p.mode, team.map((c) => c.displayName), null)}</span>
+                <span aria-hidden="true" className="v3-recap__who">{recapLabel(p.mode, recapTeam, null)}</span>
                 {cost && <span aria-hidden="true" className="v3-recap__cost">{` · ${cost}`}</span>}
                 <ChevronDown aria-hidden="true" />
               </button>
