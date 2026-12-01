@@ -41,6 +41,7 @@ import {
   getActiveEngineExecutionCount,
 } from "./engine/runtime.ts";
 import { closeAllFilesystemAdapters } from "./mcp/gateway/state.ts";
+import { fermerTousLesNavigateurs } from "./navigateur/pont.ts";
 import { reconcileRunningWorkflowsAtBoot } from "./workflows/store.ts";
 import { log } from "./logger.ts";
 import {
@@ -213,6 +214,7 @@ async function gracefulShutdown(sig: string, requestedExitCode?: number): Promis
           stopTelegramForShutdown(),
           stopPipelineForShutdown(),
           closeAllFilesystemAdapters(),
+          fermerTousLesNavigateurs(),
           stopCliHooksBridge(),
         ],
         awaitSandboxDrain: awaitSandboxLifecycleDrain,
