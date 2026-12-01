@@ -212,6 +212,8 @@ export interface Settings {
   hostWorktreeAvailable?: boolean;
   /** Mode Projet (moteur de missions) allumé. */
   engineEnabled?: boolean;
+  /** Courtier d'actions externes allumé ; absent chez un vieux serveur. */
+  brokerEnabled?: boolean;
   port: number;
   /** Plafond de contexte par mode, en caractères (#48). */
   contextBudget?: Record<string, number>;
@@ -320,6 +322,9 @@ export const api = {
     jpost<{ ok: boolean; error?: string }>(`/api/projects/${id}/archive`, {
       archived: archived ?? true,
     }),
+  /** Supprime pour de bon un projet déjà archivé ; `keptFolder` : dossier de l'utilisateur laissé en place. */
+  deleteProject: (id: string) =>
+    jdelete<{ ok: boolean; error?: string; keptFolder?: string | null }>(`/api/projects/${encodeURIComponent(id)}`, { confirm: true }),
   conversation: (id: string) =>
     jget<{ conversation: Conversation; messages: Message[] }>(`/api/conversations/${id}`),
   setContext: (conversationId: string, path: string | null) =>
@@ -496,6 +501,7 @@ export const api = {
       ok: boolean;
       error?: string;
       project?: import("./types.ts").ProjectV2;
+      description?: string | null;
       last_workflow?: { id: string; title: string; status: string; goal: string } | null;
       latest_mission?: {
         id: string;

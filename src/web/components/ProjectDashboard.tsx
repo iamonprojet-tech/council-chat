@@ -1,6 +1,7 @@
 import { ProjectBuildPanel } from "./ProjectBuildPanel.tsx";
 import React, { useEffect, useRef, useState } from "react";
 import { api } from "../lib/api.ts";
+import { confirm } from "../lib/confirm.ts";
 import { formatApiError, isApiOk } from "../lib/api_error.ts";
 import type { ProjectV2, ProjectTemplate } from "../lib/types.ts";
 import { isTestOrEngineProjectName } from "../lib/test_projects.ts";
@@ -21,7 +22,8 @@ import {
   Filter,
   ArrowUpDown,
   Archive,
-  RotateCcw
+  RotateCcw,
+  Trash2,
 } from "lucide-react";
 
 const STATUS_LABELS: Record<string, string> = {
@@ -56,6 +58,7 @@ export function ProjectDashboard(props: ProjectDashboardProps = {}): React.React
     view: "details" | "logs";
   } | null>(null);
   const [showArchived, setShowArchived] = useState(false);
+  const [deleteNotice, setDeleteNotice] = useState<string | null>(null);
   const [statusFilter, setStatusFilter] = useState<"all" | ProjectV2["status"]>("all");
   const [sortBy, setSortBy] = useState<"recent" | "oldest" | "name">("recent");
   const [pendingArchive, setPendingArchive] = useState<ProjectV2 | null>(null);
@@ -150,10 +153,9 @@ export function ProjectDashboard(props: ProjectDashboardProps = {}): React.React
     fetchData();
   };
 
-  // Archivage et non suppression : l'opération est RÉVERSIBLE (archived_at,
-  // le projet sort simplement de la liste) et ne détruit ni sa mémoire, ni ses
-  // patches, ni ses ordres de travail. La suppression définitive passe par
-  // scripts/purge-test-projects.mjs, sous contrôle humain.
+  // Archiver est RÉVERSIBLE (archived_at : le projet sort simplement de la liste) et ne détruit
+  // ni sa mémoire, ni ses patches, ni ses ordres de travail. La suppression définitive se fait
+  // ensuite, depuis la liste des projets archivés (handleDelete).
   const handleArchive = async (project: ProjectV2) => {
     const res = await api.archiveProject(project.id, true);
     if (!isApiOk(res)) {
@@ -174,6 +176,19 @@ export function ProjectDashboard(props: ProjectDashboardProps = {}): React.React
     }
     await fetchData();
   };
+
+  // Définitif : seulement un projet déjà archivé, après un accord qui dit ce qui part et ce qui reste.
+  const handleDelete = (project: ProjectV2) => confirm({
+    title: `Supprimer définitivement « ${project.name} » ?`,
+    description: "Sa fiche, ses fichiers créés par boby et ses résultats seront effacés de ce Mac. Rien ne permet de revenir en arrière. Les discussions liées restent, un site déjà mis en ligne reste en ligne, et un dossier que vous avez choisi n'est jamais touché.",
+    confirmLabel: "Supprimer définitivement", doneLabel: "Supprimé", destructive: true,
+    onConfirm: async () => {
+      const res = await api.deleteProject(project.id);
+      if (!res.ok) throw new Error(res.error ?? "Le projet n'a pas été supprimé.");
+      setDeleteNotice(res.keptFolder ? `« ${project.name} » est supprimé. Votre dossier reste en place : ${res.keptFolder}` : `« ${project.name} » est supprimé.`);
+      await fetchData();
+    },
+  });
 
   const getStatusIcon = (status: ProjectV2["status"]) => {
     switch (status) {
@@ -378,12 +393,13 @@ export function ProjectDashboard(props: ProjectDashboardProps = {}): React.React
       {showArchived && (
         <section className="space-y-3" aria-label="Projets archivés">
           <h2 className="text-lg font-semibold">Projets archivés</h2>
+          {deleteNotice && <p role="status" className="text-sm break-words">{deleteNotice}</p>}
           {archivedProjects.length === 0 ? (
             <p className="text-sm text-muted">Aucun projet archivé.</p>
           ) : (
-            <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+            <div className="grid grid-cols-1 gap-3">
               {archivedProjects.map((project) => (
-                <div key={project.id} className="bg-panel border border-border rounded-xl p-4 flex items-center gap-3">
+                <div key={project.id} className="bg-panel border border-border rounded-xl p-4! flex items-center gap-3">
                   <div className="min-w-0 flex-1">
                     <div className="font-semibold text-sm truncate" title={project.name}>{project.name}</div>
                     <div className="text-xs text-muted">
@@ -395,6 +411,13 @@ export function ProjectDashboard(props: ProjectDashboardProps = {}): React.React
                     onClick={() => void handleRestore(project)}
                   >
                     <RotateCcw size={13} /> Restaurer
+                  </button>
+                  <button
+                    className="btn btn--sm inline-flex items-center gap-2 text-red"
+                    aria-label={`Supprimer définitivement « ${project.name} »`}
+                    onClick={() => void handleDelete(project)}
+                  >
+                    <Trash2 size={13} /> Supprimer
                   </button>
                 </div>
               ))}
@@ -592,6 +615,7 @@ interface WorkflowStep {
 
 interface DetailState {
   project: ProjectV2 | null;
+  description?: string | null;
   workflow: { id: string; title: string; status: string; goal: string } | null;
   latestMission: {
     id: string;
@@ -674,6 +698,7 @@ function ProjectDetail(props: {
       }
       setState({
         project: res.project,
+        description: res.description,
         workflow,
         latestMission: res.latest_mission ?? null,
         steps,
@@ -743,7 +768,7 @@ function ProjectDetail(props: {
           )}
 
           {state.project && state.project.template_id === "web-vitrine" && state.project.status === "failed" && !state.project.last_workflow_id && <p className="text-sm text-red" role="alert">La préparation a été interrompue ou refusée. Ses fichiers sont conservés. Utilisez « Lancer un projet » pour créer une nouvelle copie.</p>}
-          {state.project && state.project.repo_path && <ProjectBuildPanel projectId={props.projectId} name={state.project.name}
+          {state.project && state.project.repo_path && <ProjectBuildPanel projectId={props.projectId} name={state.project.name} description={state.description}
             preparing={["planning", "building"].includes(state.project.status) || (state.project.template_id === "web-vitrine" && state.project.status !== "completed")} />}
 
           {state.project && (

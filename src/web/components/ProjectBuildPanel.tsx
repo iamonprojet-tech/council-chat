@@ -9,13 +9,13 @@ const LABELS: Record<ProjectBuild["status"], string> = {
 };
 
 /** Sans espace isolé, la construction se fait dans une discussion : même résultat, visible dans le fil. */
-function askInDiscussion(name: string): void {
+function askInDiscussion(name: string, description?: string | null): void {
   window.dispatchEvent(new CustomEvent("boby:demande", { cancelable: true, detail: {
-    text: `Crée-moi le projet « ${name} » : un site complet, prêt à être vu.`, reply: () => undefined, expired: () => false,
+    text: `Crée-moi le projet « ${name} » : un site complet, prêt à être vu.${description ? `\n\nVoici sa description :\n${description}` : ""}`, reply: () => undefined, expired: () => false,
   } }));
 }
 
-export function ProjectBuildPanel({ projectId, preparing, name }: { projectId: string; preparing: boolean; name?: string }) {
+export function ProjectBuildPanel({ projectId, preparing, name, description }: { projectId: string; preparing: boolean; name?: string; description?: string | null }) {
   const [build, setBuild] = useState<ProjectBuild | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
@@ -81,7 +81,7 @@ export function ProjectBuildPanel({ projectId, preparing, name }: { projectId: s
     {error && <p role="alert" className="text-sm text-red">{error}</p>}
     {error && /espace isolé/i.test(error) && <div className="space-y-2!">
       <p className="text-sm">Sur cet ordinateur, cet écran ne peut pas construire. Une de vos IA peut le faire dans une discussion : vous verrez le résultat dans le fil.</p>
-      {name && <button className="btn btn--sm btn--primary" onClick={() => askInDiscussion(name)}>Construire dans une discussion</button>}
+      {name && <button className="btn btn--sm btn--primary" onClick={() => askInDiscussion(name, description)}>Construire dans une discussion</button>}
     </div>}
     {build && <>
       <p role="status" className="text-sm font-medium">{LABELS[build.status]}</p>

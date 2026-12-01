@@ -7,7 +7,7 @@ import Fastify from "fastify";
 const root = mkdtempSync(join(tmpdir(), "boby-static-project-"));
 process.env.BOBY_DATA_ROOT = root; process.env.BOBY_DB_PATH = join(root, "db.sqlite");
 process.env.BOBY_PROJECTS_ROOT = join(root, "projects"); process.env.NODE_ENV = "test";
-const { prepareStaticProject } = await import("./static_project.ts");
+const { prepareStaticProject, projectDescription } = await import("./static_project.ts");
 const { provisionProjectWorkspace, projectDirFor, repoPathFor } = await import("./workspace.ts");
 const { db, getProjectBySlug, listAuditEvents, updateProject } = await import("../db.ts");
 const registry = await import("../mcp/gateway/tools_registry.ts");
@@ -119,4 +119,13 @@ test("préparation laissée planning au boot devient failed sans effacer ses sou
   const { reconcileProjectsAtBoot } = await import("./lifecycle.ts"); reconcileProjectsAtBoot();
   assert.equal(getProjectBySlug(result.project!.slug!)!.status, "failed");
   assert.equal(existsSync(join(result.project!.repo_path!, "index.html")), true);
+});
+
+test("la description saisie est relue telle quelle depuis le site (symboles et retours à la ligne compris)", async () => {
+  const saisie = 'Boulangerie "Chez Léa" & fils <bio>\nPain au levain, l\'après-midi.';
+  const result = await prepareStaticProject({ ...request("Chez Léa"), inputs: { description: saisie } });
+  assert.equal(result.ok, true, result.error);
+  assert.equal(projectDescription(result.project!.repo_path), saisie);
+  assert.equal(projectDescription(null), null);
+  assert.equal(projectDescription(join(root, "absent")), null);
 });

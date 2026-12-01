@@ -6,6 +6,17 @@ import { projectDirFor, provisionProjectWorkspace, runWorkspaceBootstrapGit, slu
 import { staticSiteFiles } from "./templates.ts";
 import type { LaunchProjectInput, LaunchProjectResult } from "./lifecycle.ts";
 
+/** La description saisie à la création n'a pas de colonne : elle vit dans la page d'accueil du site (recette `staticSiteFiles`). */
+export function projectDescription(repoPath: string | null): string | null {
+  if (!repoPath) return null;
+  try {
+    const m = /<p class="description">([^<]*)<\/p>/.exec(readFileSync(join(repoPath, "index.html"), "utf8"));
+    if (!m) return null;
+    const text = m[1]!.replace(/&lt;/g, "<").replace(/&gt;/g, ">").replace(/&quot;/g, '"').replace(/&#39;/g, "'").replace(/&amp;/g, "&").trim();
+    return text || null;
+  } catch { return null; }
+}
+
 /** Préparation de la recette serveur, indépendante des permissions d'écriture génériques MCP. */
 export async function prepareStaticProject(input: LaunchProjectInput): Promise<LaunchProjectResult> {
   if (input.template_id !== "web-vitrine" || typeof input.name !== "string" || !input.name.trim() || input.name.length > 200 ||
