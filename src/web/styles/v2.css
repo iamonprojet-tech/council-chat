@@ -500,7 +500,6 @@
 .v3 .bclaude .cc-panel input[type="time"]:not([type="checkbox"]):not([type="radio"]) { width: 130px; }
 .v3 .bclaude .cc-panel :is(input, textarea, select):focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; border-color: var(--accent); }
 
-<<<<<<< HEAD
 /* Carte « Créer cette photo ? » (accord avant chaque création payante) et écran « Images et vidéos ». */
 .media-ask { margin: 10px 0; padding: 12px 14px; border: 1px solid var(--border-strong); border-radius: 14px; background: var(--surface-2); }
 .media-ask p { margin: 0 0 8px; }
@@ -511,7 +510,6 @@
 .media-key__steps { margin: 0 0 12px; padding-left: 20px; display: grid; gap: 4px; }
 .media-key__ok { margin: 8px 0 0; }
 .media-key__steps { list-style: decimal; }
-=======
 /* Audit du 1er décembre, restant. Barre de gauche : la liste se fond avant le pied au lieu d'être tranchée,
    l'heure distingue les discussions de même titre. Travaux : commandes sous les onglets, boutons de même forme. */
 .v3 .bclaude--v2 .bclaude__recents { -webkit-mask-image: linear-gradient(to bottom, #000 calc(100% - 28px), transparent); mask-image: linear-gradient(to bottom, #000 calc(100% - 28px), transparent); padding-bottom: 20px; }
@@ -520,4 +518,3 @@
 .v3 .bclaude .project-dashboard .btn--primary { border-radius: 10px; height: 36px; padding: 0 14px; }
 /* Hors de la barre d'outils, la règle des panneaux (!important) donnait 18 px de marge verticale à ce menu de 30 px : le texte était coupé. */
 .v3 .bclaude--v2 .v2-bureau__proj select { padding: 0 8px !important; font-size: 13px !important; }
->>>>>>> suite/b
