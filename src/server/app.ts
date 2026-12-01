@@ -1638,6 +1638,25 @@ export async function buildApp(opts: BuildAppOptions = {}): Promise<BuiltApp> {
     return { ok: true };
   });
 
+  // Suppression définitive : seulement un projet déjà archivé, et sur accord explicite.
+  app.delete("/api/projects/:id", async (req, reply) => {
+    const id = (req.params as { id?: string }).id ?? "";
+    if ((req.body as { confirm?: unknown } | null)?.confirm !== true) return reply.code(400).send({ ok: false, error: "Accord manquant." });
+    const { deleteProjectForever } = await import("./project_delete.ts");
+    const r = deleteProjectForever(id);
+    if (r.outcome !== "deleted") {
+      const refus = {
+        missing: [404, "Projet introuvable"],
+        not_archived: [409, "Archivez d'abord ce projet."],
+        busy: [409, "Une construction est en cours : arrêtez-la d'abord."],
+        protected: [409, "Ce projet garde un historique protégé : il ne peut pas être effacé."],
+      } as const;
+      return reply.code(refus[r.outcome][0]).send({ ok: false, error: refus[r.outcome][1] });
+    }
+    insertAuditEvent("project.delete", "user", { projectId: id });
+    return reply.send({ ok: true, keptFolder: r.keptFolder });
+  });
+
   /**
    * PR2 — diff actuel du workspace du projet (git diff HEAD).
    * Read-only : ne touche jamais le repo. Renvoie {head, diff} pour que
@@ -2673,6 +2692,7 @@ export async function buildApp(opts: BuildAppOptions = {}): Promise<BuiltApp> {
     autoVerify: autoVerifyEnabled(),
     hostWorktree: hostWorktreeEnabled(),
     engineEnabled: isEngineEnabled(),
+    brokerEnabled: getSetting("broker.enabled") === "1", // l'écran « À valider » ne lit pas une fonction éteinte (404)
     hostWorktreeAvailable: hostWorktreeAvailable(),
     bobyContextEnabled: isBobyContextEnabled(),
     bobyContextVerbosity: getVerbosity(),

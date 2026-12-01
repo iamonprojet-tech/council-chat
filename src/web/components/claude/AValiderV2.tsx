@@ -535,15 +535,18 @@ export function AValiderV2({ onOpen, stack = false }: AValiderV2Props): React.Re
   // Élément dont un refus du serveur est affiché : gardé dans la liste (même si plus aucune source
   // ne le donne, ex. workflow « failed ») tant qu'on ne le quitte pas, pour que l'erreur reste lisible.
   const stick = useRef<InboxItem | null>(null);
+  // Courtier allumé ou non, lu une fois : éteint, on ne l'interroge pas (sa route répond 404). Inconnu : on essaie.
+  const brokerAsked = useRef<boolean | null>(null);
   // Confirmation du run agentique affiché : sortie de la liste du serveur (expirée, traitée), le détail est relu.
   const agenticShown = useRef<string | null>(null);
   const load = useCallback(async () => {
     const mine = ++generation.current;
     if (!stack) void loadTaken(); // Accueil : les prises en charge ne s’y affichent pas
     try {
-      // Courtier : gate éteinte, la route répond 404 et rien n'en est affiché.
+      brokerAsked.current ??= await api.settings().then((s) => s.brokerEnabled !== false).catch(() => true);
+      const askBroker = brokerAsked.current;
       const [day, qs, broker, workflows, pending] = await Promise.all([
-        api.day(), api.questions.list({ status: "pending" }).catch(() => null), getJson("/api/broker/effects").catch(() => null),
+        api.day(), api.questions.list({ status: "pending" }).catch(() => null), askBroker ? getJson("/api/broker/effects").catch(() => null) : null,
         getJson("/api/workflows?limit=500").catch(() => null), getJson("/api/tools/pending").catch(() => null),
       ]);
       if (mine !== generation.current) return;
@@ -559,7 +562,7 @@ export function AValiderV2({ onOpen, stack = false }: AValiderV2Props): React.Re
       const down: string[] = [];
       // Une source n'est disponible que si sa réponse a la forme attendue ; un 200 informe est une panne.
       const brokerOn = broker !== null && broker.status === 200 && listReply(broker.body, "effects");
-      if (!brokerOn && !(broker !== null && broker.status === 404)) down.push("les actions externes du courtier");
+      if (askBroker && !brokerOn && !(broker !== null && broker.status === 404)) down.push("les actions externes du courtier");
       if (!(workflows && listReply(workflows.body, "workflows") && pending && listReply(pending.body, "pending"))) down.push("les workflows en pause");
       if (!listReply(qs, "questions")) down.push("le détail des questions");
       setMissing(down);

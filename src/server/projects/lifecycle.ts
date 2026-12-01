@@ -1,6 +1,6 @@
 // PR-B v0.96 — Project lifecycle : launch, status, resume.
 
-import { prepareStaticProject } from "./static_project.ts";
+import { prepareStaticProject, projectDescription } from "./static_project.ts";
 import { randomUUID } from "node:crypto";
 import {
   db,
@@ -232,6 +232,8 @@ export async function launchProject(input: LaunchProjectInput): Promise<LaunchPr
 
 export interface ProjectStatusResult {
   project: Project;
+  /** Texte de présentation saisi à la création d'un site vitrine (null pour les autres projets). */
+  description: string | null;
   last_workflow: WorkflowRow | null;
   latest_mission: {
     id: string;
@@ -278,7 +280,7 @@ export function getProjectStatus(project_id: string, user_id: string): ProjectSt
       }
     : null;
   const spent = projectCost(project_id, user_id);
-  return { project, last_workflow: lastWorkflow, latest_mission, steps_progress, spent_usd: spent.cost_usd, spent_kind: spent.cost_kind };
+  return { project, description: project.template_id === "web-vitrine" ? projectDescription(project.repo_path) : null, last_workflow: lastWorkflow, latest_mission, steps_progress, spent_usd: spent.cost_usd, spent_kind: spent.cost_kind };
 }
 
 export function resumeProject(project_id: string): LaunchProjectResult {
