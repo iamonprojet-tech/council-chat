@@ -20,16 +20,24 @@ import {
 
 const execFileP = promisify(execFile);
 
+/**
+ * Durcissement de TOUT git lancé sur l'hôte dans un dépôt de projet : la cage Docker peut écrire dans
+ * `.git/config`, donc fsmonitor, hooks, attributs globaux et signature ne doivent jamais s'exécuter.
+ */
+export const GIT_HARDENING_ARGS = ["-c", "core.hooksPath=/dev/null", "-c", "core.fsmonitor=false", "-c", "core.attributesFile=/dev/null",
+  "-c", "init.templateDir=", "-c", "commit.gpgSign=false"];
+export const GIT_HARDENED_ENV = { PATH: "/usr/bin:/bin", HOME: "/nonexistent-boby-git-home", GIT_CONFIG_NOSYSTEM: "1", GIT_CONFIG_GLOBAL: "/dev/null",
+  GIT_ATTR_NOSYSTEM: "1", GIT_TERMINAL_PROMPT: "0", GIT_NO_REPLACE_OBJECTS: "1", GIT_NO_LAZY_FETCH: "1" };
+
+function runProjectGit(cwd: string, args: string[], limits: { timeout: number; maxBuffer?: number }) {
+  return execFileP("/usr/bin/git", [...GIT_HARDENING_ARGS, ...args], { cwd, env: GIT_HARDENED_ENV, ...limits });
+}
+
 /** Git de la préparation native : configuration hôte, hooks et signature interactive exclus. */
 export function runWorkspaceBootstrapGit(repoPath: string, args: string[]) {
   const canonical = assertRealDirectory(repoPath, "repo de préparation");
   assertUnderProjectsRoot(canonical);
-  return execFileP("/usr/bin/git", ["-c", "core.hooksPath=/dev/null", "-c", "core.fsmonitor=false", "-c", "core.attributesFile=/dev/null",
-    "-c", "init.templateDir=", "-c", "commit.gpgSign=false", ...args], {
-    cwd: canonical, timeout: 5_000,
-    env: { PATH: "/usr/bin:/bin", HOME: "/nonexistent-boby-git-home", GIT_CONFIG_NOSYSTEM: "1", GIT_CONFIG_GLOBAL: "/dev/null",
-      GIT_ATTR_NOSYSTEM: "1", GIT_TERMINAL_PROMPT: "0", GIT_NO_REPLACE_OBJECTS: "1", GIT_NO_LAZY_FETCH: "1" },
-  });
+  return runProjectGit(canonical, args, { timeout: 5_000 });
 }
 
 /**
@@ -173,7 +181,7 @@ export async function ensureRepoExists(slug: string, exclusive = false): Promise
   const gitDir = resolve(repoPath, ".git");
   const runGit = (args: string[]) => exclusive
     ? runWorkspaceBootstrapGit(canonical, args)
-    : execFileP("git", args, { cwd: repoPath });
+    : runProjectGit(repoPath, args, { timeout: 30_000 });
   if (!existsSync(gitDir)) {
     await runGit(["init", "-q"]);
     if (exclusive) assertRealDirectory(gitDir, "métadonnées Git");
@@ -204,7 +212,7 @@ export async function ensureRepoExists(slug: string, exclusive = false): Promise
  */
 export async function getRepoHead(repoPath: string): Promise<string | null> {
   try {
-    const { stdout } = await execFileP("git", ["rev-parse", "HEAD"], { cwd: repoPath });
+    const { stdout } = await runProjectGit(repoPath, ["rev-parse", "HEAD"], { timeout: 30_000 });
     return stdout.trim() || null;
   } catch {
     return null;
@@ -218,11 +226,8 @@ export async function getRepoHead(repoPath: string): Promise<string | null> {
 export async function getRepoDiff(repoPath: string): Promise<string> {
   // --no-color pour stockage propre. --no-ext-diff pour éviter des hooks.
   // -- pour terminer les options.
-  const { stdout } = await execFileP(
-    "git",
-    ["diff", "--no-color", "--no-ext-diff", "--no-textconv", "HEAD", "--"],
-    { cwd: repoPath, maxBuffer: 10 * 1024 * 1024 },
-  );
+  const { stdout } = await runProjectGit(repoPath, ["diff", "--no-color", "--no-ext-diff", "--no-textconv", "HEAD", "--"],
+    { timeout: 30_000, maxBuffer: 10 * 1024 * 1024 });
   return stdout;
 }
 

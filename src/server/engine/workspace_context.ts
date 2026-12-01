@@ -18,6 +18,7 @@ import { createProject, getProject, getProjectBySlug } from "../db.ts";
 import { deriveConversationTitle } from "../conversation_title.ts";
 import {
   assertUnderProjectsRoot,
+  GIT_HARDENING_ARGS,
   PROJECTS_ROOT,
   provisionProjectWorkspace,
   slugify,
@@ -207,11 +208,11 @@ export async function resolveExistingEngineWorkspace(opts: {
   assertUnderProjectsRoot(repoPath);
 
   const [{ stdout: workspaceHead }, { stdout: targetHead }] = await Promise.all([
-    execFileP("git", ["-c", "core.hooksPath=/dev/null", "rev-parse", "--verify", "HEAD"], {
+    execFileP("git", [...GIT_HARDENING_ARGS, "rev-parse", "--verify", "HEAD"], {
       cwd: repoPath,
       env: SAFE_GIT_ENV,
     }),
-    execFileP("git", ["-c", "core.hooksPath=/dev/null", "rev-parse", "--verify", "HEAD"], {
+    execFileP("git", [...GIT_HARDENING_ARGS, "rev-parse", "--verify", "HEAD"], {
       cwd: targetRepoPath,
       env: SAFE_GIT_ENV,
     }),
@@ -304,7 +305,7 @@ export async function inspectWorkspaceCleanliness(
   assertUnderProjectsRoot(target);
   const { stdout } = await execFileP(
     "git",
-    ["-c", "core.hooksPath=/dev/null", "status", "--porcelain=v1", "--untracked-files=all"],
+    [...GIT_HARDENING_ARGS, "status", "--porcelain=v1", "--untracked-files=all"],
     { cwd: target, env: SAFE_GIT_ENV },
   );
   const entries = stdout.split("\n").map((l) => l.trimEnd()).filter(Boolean);
@@ -344,7 +345,7 @@ export async function stashWorkspaceChanges(
     const { stdout } = await execFileP(
       "git",
       [
-        "-c", "core.hooksPath=/dev/null",
+        ...GIT_HARDENING_ARGS,
         "stash", "push", "--include-untracked",
         "-m", "boby-moteur : remisage avant clone",
       ],
@@ -387,7 +388,7 @@ export async function cloneWorkspaceForRun(
   }
   const { stdout: head } = await execFileP(
     "git",
-    ["-c", "core.hooksPath=/dev/null", "rev-parse", "--verify", "HEAD"],
+    [...GIT_HARDENING_ARGS, "rev-parse", "--verify", "HEAD"],
     { cwd: target, env: SAFE_GIT_ENV },
   );
   const baseRef = head.trim();
@@ -404,7 +405,7 @@ export async function cloneWorkspaceForRun(
   await execFileP(
     "git",
     [
-      "-c", "core.hooksPath=/dev/null",
+      ...GIT_HARDENING_ARGS,
       "clone", "--quiet", "--no-hardlinks", "--no-recurse-submodules",
       target, repoPath,
     ],
@@ -412,7 +413,7 @@ export async function cloneWorkspaceForRun(
   );
   // Un clone sur disque insensible à la casse (macOS) repose core.ignorecase=true, que le
   // workspace scellé refuse à la livraison : même réglage que le dépôt du projet.
-  await execFileP("git", ["-c", "core.hooksPath=/dev/null", "config", "core.ignorecase", "false"], { cwd: repoPath, env: SAFE_GIT_ENV });
+  await execFileP("git", [...GIT_HARDENING_ARGS, "config", "core.ignorecase", "false"], { cwd: repoPath, env: SAFE_GIT_ENV });
   const canonical = realpathSync.native(repoPath);
   assertUnderProjectsRoot(canonical);
   return { repoPath: canonical, baseRef };

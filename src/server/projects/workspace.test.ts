@@ -208,6 +208,21 @@ describe("ensureRepoExists (git init idempotent)", () => {
   });
 });
 
+describe("git hôte sur un dépôt que la cage peut modifier (D25)", () => {
+  it("core.fsmonitor écrit dans .git/config n'est jamais exécuté par getRepoDiff, getRepoHead ni ensureRepoExists", async () => {
+    const slug = "test-fsmonitor";
+    const repoPath = await ensureRepoExists(slug);
+    execFileSync("sh", ["-c", `echo a > '${repoPath}/f.txt' && cd '${repoPath}' && git add f.txt && git commit -q -m f`]);
+    const marker = join(TMP_PROJECTS, "fsmonitor-ran");
+    execFileSync("git", ["config", "core.fsmonitor", `touch '${marker}' #`], { cwd: repoPath });
+    execFileSync("sh", ["-c", `echo b > '${repoPath}/f.txt'`]);
+    await getRepoDiff(repoPath);
+    await getRepoHead(repoPath);
+    await ensureRepoExists(slug);
+    assert.equal(existsSync(marker), false, "la commande du projet a tourné sur la machine");
+  });
+});
+
 describe("getRepoDiff (read-only)", () => {
   it("diff vide après init", async () => {
     const slug = "test-diff-empty";
