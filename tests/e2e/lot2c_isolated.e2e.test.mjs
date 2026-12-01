@@ -206,7 +206,7 @@ describe("lot2c isolé", () => {
     });
     try {
       const err = await page.getByRole("alert").innerText();
-      assert.equal(err.includes("Erreur d'authentification"), true);
+      assert.equal(err.includes("Impossible de vérifier votre connexion"), true);
       assert.equal(await page.getByRole("button", { name: "Réessayer", exact: true }).count(), 1);
       assert.equal(await page.getByRole("button", { name: "Se connecter", exact: true }).count(), 0);
       whoamiMode = "401";

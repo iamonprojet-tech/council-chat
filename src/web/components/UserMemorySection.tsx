@@ -8,11 +8,16 @@ interface Item { id: string; content: string; created_at: string }
 
 export function UserMemorySection(): ReactElement {
   const [items, setItems] = useState<Item[] | null>(null);
+  const [max, setMax] = useState(40);
   const [text, setText] = useState("");
   const [note, setNote] = useState<string | null>(null);
   const load = useCallback(async () => {
     const r = await fetch("/api/user-memory", { credentials: "same-origin" }).catch(() => null);
-    if (r?.ok) setItems(((await r.json()) as { items: Item[] }).items);
+    if (r?.ok) {
+      const body = (await r.json()) as { items: Item[]; max?: number };
+      setItems(body.items);
+      if (body.max) setMax(body.max);
+    }
     else setNote("La mémoire n'a pas pu être lue. Réessayez dans un instant.");
   }, []);
   useEffect(() => { void load(); }, [load]);
@@ -37,6 +42,7 @@ export function UserMemorySection(): ReactElement {
         <Input value={text} onChange={(e) => setText(e.target.value)} maxLength={500} placeholder="Exemple : mon fournisseur de bois s'appelle Maison Tavernier" aria-label="Phrase à retenir" className="min-w-0 flex-1" />
         <Button type="submit" variant="primary" disabled={!text.trim()}>Retenir</Button>
       </form>
+      {items && <p className="mt-2! text-meta text-ink-3">{items.length} souvenir{items.length > 1 ? "s" : ""} sur {max} au plus. Quand c'est plein, oubliez-en un pour en ajouter un autre : boby n'efface jamais rien de lui-même.</p>}
       {note && <p role="alert" className="mt-2! text-ui text-ink-2">{note}</p>}
       {items && items.length === 0 && <p className="mt-4! text-ui text-ink-3">boby ne retient encore rien.</p>}
       {items && items.length > 0 && (

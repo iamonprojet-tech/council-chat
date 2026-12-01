@@ -32,3 +32,19 @@ test("fetch enveloppé : 401 notifié, lecture simultanée partagée, écritures
   assert.equal(perdu, 1);
   off();
 });
+
+test("une écriture entre deux lectures empêche de fusionner la seconde avec la première", async () => {
+  let appels = 0;
+  const faux = (async (_i: RequestInfo | URL, init?: RequestInit) => {
+    appels += 1;
+    const n = appels;
+    await new Promise((r) => setTimeout(r, init?.method === "POST" ? 5 : 60));
+    return new Response(JSON.stringify({ n }), { status: 200 });
+  }) as typeof fetch;
+  const f = guardedFetch(faux);
+  const avant = f("/api/liste");
+  await f("/api/liste", { method: "POST" });
+  const apres = f("/api/liste");
+  const [a, b] = await Promise.all([avant, apres]);
+  assert.notDeepEqual(await a.json(), await b.json(), "la lecture d'après l'écriture est une requête neuve");
+});

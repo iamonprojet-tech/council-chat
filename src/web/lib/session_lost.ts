@@ -46,12 +46,15 @@ export function guardedFetch(original: typeof fetch): typeof fetch {
     if (shareable) {
       let p = reads.get(url);
       if (!p) {
-        p = original(input, init).finally(() => reads.delete(url));
+        const q: Promise<Response> = original(input, init).finally(() => { if (reads.get(url) === q) reads.delete(url); });
+        p = q;
         reads.set(url, p);
       }
       res = (await p).clone();
     } else {
-      res = await original(input, init);
+      // Une écriture ferme la fusion : une lecture partie avant elle ne répond pas à une lecture demandée après.
+      reads.clear();
+      try { res = await original(input, init); } finally { reads.clear(); }
     }
     if (isSessionLostResponse(url, res.status)) notifySessionLost();
     return res;

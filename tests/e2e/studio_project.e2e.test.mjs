@@ -69,10 +69,11 @@ it('fixtures Studio : le quota réel reste actif et le cas suivant reçoit une s
  try{
   let refused;
   for(let attempt=0;attempt<241;attempt++){
-   const response=await page.request.get(harness.baseUrl+'/api/conversations');
+   // Les lectures d'une session ont un seau à part (6000/min) : le quota de 240 se mesure sur des écritures.
+   const response=await page.request.post(harness.baseUrl+'/api/auth/sessions/revoke',{data:{idPrefix:'zzzzzzzzzzzz'}});
    const body=await response.json();
    if(response.status()===429){refused=body;break;}
-   assert.equal(response.status(),200);assert.ok(Array.isArray(body.conversations));
+   assert.notEqual(response.status(),401);
   }
   assert.deepEqual(refused,{error:'Trop de requêtes'});
  }finally{await ctx.close();}

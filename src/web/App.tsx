@@ -1533,7 +1533,11 @@ export function App(): React.ReactElement {
         return;
       }
       // Même juge de repli que ci-dessus : l'envoi immédiat ne dépend pas du juge affiché.
-      sendTo(r.conversation.id, text, undefined, { ...turn, judgeId: turn.judgeId ?? turn.participantIds[0] });
+      // Envoi impossible (connexion perdue) : la variante est ouverte, le texte revient dans la zone de saisie.
+      if (!sendTo(r.conversation.id, text, undefined, { ...turn, judgeId: turn.judgeId ?? turn.participantIds[0] })) {
+        setComposerDraft(text);
+        setComposerFocusSignal((n) => n + 1);
+      }
     } finally {
       relaunching.current = false;
     }
