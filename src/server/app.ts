@@ -533,7 +533,7 @@ function validateContextPath(input: string): { ok: true; canonical: string } | {
   // leur première demande n'a pas à attendre qu'on les ajoute aux « Dossiers autorisés ».
   try {
     const managed = realpathSync.native(PROJECTS_ROOT);
-    if ((canonical === managed || canonical.startsWith(managed + sep)) && motifRefusConfinement(canonical) === null) return { ok: true, canonical };
+    if (canonical.startsWith(managed + sep) && motifRefusConfinement(canonical) === null) return { ok: true, canonical };
   } catch { /* dossier de projets absent : seule la liste autorisée compte */ }
   // Réutilise l'allowlist de l'executor : un chemin doit être ajouté dans
   // « Paramètres → Dossiers autorisés » avant de pouvoir servir de contexte.

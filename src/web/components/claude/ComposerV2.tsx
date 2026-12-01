@@ -137,7 +137,7 @@ export function ComposerV2(p: ComposerV2Props): React.ReactElement {
   // Arrêter prend la place d'Envoyer : le second clic d'un double clic y tombait et annulait la demande
   // qui venait de partir. Il ne l'arrête donc pas ; un clic volontaire, plus tard, arrête comme avant.
   const sentAt = useRef(0);
-  const stopClick = (): void => { if (!isDoubleClickStop(sentAt.current, Date.now())) p.onStop(); };
+  const stopClick = (e: React.MouseEvent): void => { if (!isDoubleClickStop(sentAt.current, Date.now(), e.detail)) p.onStop(); };
   // Arrêter disparaît à la fin du tour : s'il avait le focus, il revient à la zone de saisie.
   const stopFocused = useRef(false);
   useEffect(() => {

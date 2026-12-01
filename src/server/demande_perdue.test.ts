@@ -23,6 +23,7 @@ const { MAX_MESSAGE_CHARS } = await import("./limits.ts");
 
 test("le dossier d'un projet créé par Boby est un contexte valide sans « Dossiers autorisés »", () => {
   assert.equal(validateContextPath(join(TMP, "projets", "site")).ok, true);
+  assert.equal(validateContextPath(join(TMP, "projets")).ok, false, "la racine entière n'est pas un projet");
   assert.equal(validateContextPath(join(TMP, "ailleurs")).ok, false, "un autre dossier reste soumis à la liste autorisée");
   // L'enveloppe de confinement, quand elle est déclarée, s'applique aussi aux projets de Boby.
   process.env.BOBY_ALLOWED_ROOTS_CONFINEMENT = join(TMP, "ailleurs");
