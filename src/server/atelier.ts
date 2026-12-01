@@ -4,6 +4,7 @@ import { basename, dirname, join, resolve, sep } from "node:path";
 import { Readable } from "node:stream";
 import { dataRoot } from "./data_root.ts";
 import { getConversation } from "./db.ts";
+import { PROJECT_DIR, restoreProject } from "./conversation_project.ts";
 import { atelierInputs, MAX_FILE_BYTES, MAX_PENDING_FILES, rollbackAtelierFiles, storeConversationFile } from "./conversation_files.ts";
 
 const locks = new Map<string, Promise<void>>();
@@ -37,7 +38,8 @@ function snapshot(root: string): Map<string, string> {
       const path = join(dir, name);
       const stat = lstatSync(path);
       if (stat.isSymbolicLink()) throw new Error("lien atelier refusé");
-      if (stat.isDirectory()) { if (path !== join(root, "tmp")) walk(path, depth + 1); continue; }
+      // `projet/` n'est pas livré fichier par fichier : il est gardé à part (conversation_project.ts).
+      if (stat.isDirectory()) { if (path !== join(root, "tmp") && path !== join(root, PROJECT_DIR)) walk(path, depth + 1); continue; }
       if (!stat.isFile() || stat.nlink !== 1) throw new Error("fichier atelier refusé");
       bytes += stat.size;
       if (bytes > 200 * 1024 * 1024) throw new Error("atelier trop rempli (200 Mo)");
@@ -83,6 +85,7 @@ export async function openAtelier(conversationId: string) {
         writeFileSync(fd, data);
       } finally { closeSync(fd); }
     }
+    restoreProject(conversationId, path);
     const before = snapshot(path);
     return {
       path,

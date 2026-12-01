@@ -6,6 +6,8 @@
 // Le corps est écrit en flux sur disque (jamais tamponné en entier), vérifié au
 // fil de l'eau. Le fichier reste `pending` (message_id NULL) jusqu'à l'envoi
 // qui le désigne ; un fichier en attente peut être retiré.
+import { projectZip, readProject } from "./conversation_project.ts";
+import { bundleProject } from "./project_bundle.ts";
 import { randomUUID } from "node:crypto";
 import { closeSync, constants, lstatSync, mkdirSync, openSync, readSync, realpathSync, unlinkSync } from "node:fs";
 import { open, readFile } from "node:fs/promises";
@@ -222,7 +224,7 @@ const pieceName = (r: Pick<FileRow, "id" | "original_name" | "storage_name">): s
  * de <head> pour ne pas changer le mode de rendu. Il part de ce que boby lui passe dans `window.name` et renvoie
  * chaque changement à boby (`postMessage`), qui le garde pour l'utilisateur : la page ne touche jamais au vrai stockage.
  */
-const PREVIEW_STORAGE = `<script>(function(){var seed={};try{var n=JSON.parse(window.name||"{}");if(n&&n.boby===1&&n.ls&&typeof n.ls==="object")seed=n.ls}catch(e){}function make(init,push){var m=new Map(Object.entries(init));return{getItem:function(k){k=String(k);return m.has(k)?m.get(k):null},setItem:function(k,v){m.set(String(k),String(v));push(m)},removeItem:function(k){m.delete(String(k));push(m)},clear:function(){m.clear();push(m)},key:function(i){return Array.from(m.keys())[i]??null},get length(){return m.size}}}function put(k,v){try{window[k].getItem("")}catch(e){Object.defineProperty(window,k,{configurable:true,value:v})}}put("localStorage",make(seed,function(m){try{parent.postMessage({bobyPreview:1,ls:Object.fromEntries(m)},"*")}catch(e){}}));put("sessionStorage",make({},function(){}))})()</script>`;
+export const PREVIEW_STORAGE = `<script>(function(){var seed={};try{var n=JSON.parse(window.name||"{}");if(n&&n.boby===1&&n.ls&&typeof n.ls==="object")seed=n.ls}catch(e){}function make(init,push){var m=new Map(Object.entries(init));return{getItem:function(k){k=String(k);return m.has(k)?m.get(k):null},setItem:function(k,v){m.set(String(k),String(v));push(m)},removeItem:function(k){m.delete(String(k));push(m)},clear:function(){m.clear();push(m)},key:function(i){return Array.from(m.keys())[i]??null},get length(){return m.size}}}function put(k,v){try{window[k].getItem("")}catch(e){Object.defineProperty(window,k,{configurable:true,value:v})}}put("localStorage",make(seed,function(m){try{parent.postMessage({bobyPreview:1,ls:Object.fromEntries(m)},"*")}catch(e){}}));put("sessionStorage",make({},function(){}))})()</script>`;
 export function withPreviewStorage(html: string): string {
   const at = /<head[^>]*>/i.exec(html) ?? /<html[^>]*>/i.exec(html) ?? /<!doctype[^>]*>/i.exec(html);
   const i = at ? at.index + at[0].length : 0;
@@ -297,6 +299,28 @@ export function registerConversationFileRoutes(app: FastifyInstance): void {
       if (!getConversation(id)) return fail(reply, 404, "CONVERSATION_NOT_FOUND", "Conversation introuvable");
       const rows = db.prepare("SELECT * FROM conversation_files WHERE conversation_id = ? ORDER BY created_at, id").all(id) as unknown as FileRow[];
       return { ok: true, files: rows.map(publicFile) };
+    });
+
+    // Projet de la discussion (plusieurs fichiers) : sa liste, son aperçu assemblé en un document protégé, son archive.
+    scope.get("/api/conversations/:id/project", async (req, reply) => {
+      const { id } = req.params as { id: string };
+      if (!getConversation(id)) return fail(reply, 404, "CONVERSATION_NOT_FOUND", "Conversation introuvable");
+      const files = readProject(id);
+      return { ok: true, files: [...files].map(([path, data]) => ({ path, size: data.length })), page: [...files.keys()].some((p) => /\.html?$/i.test(p)) };
+    });
+    scope.get("/api/conversations/:id/project/preview", { config: { bobySitePreview: true } }, async (req, reply) => {
+      const { id } = req.params as { id: string };
+      const html = getConversation(id) ? bundleProject(readProject(id), PREVIEW_STORAGE) : null;
+      if (!html) return fail(reply, 404, "FILE_NOT_FOUND", "Ce projet n'a pas de page à afficher");
+      return reply.type("text/html; charset=utf-8").header("content-security-policy", SITE_PREVIEW_CSP)
+        .header("x-content-type-options", "nosniff").header("cache-control", "private, no-store").send(html);
+    });
+    scope.get("/api/conversations/:id/project/download", async (req, reply) => {
+      const { id } = req.params as { id: string };
+      const zip = getConversation(id) ? projectZip(id) : null;
+      if (!zip) return fail(reply, 404, "FILE_NOT_FOUND", "Projet vide");
+      return reply.type("application/zip").header("content-disposition", 'attachment; filename="projet-boby.zip"')
+        .header("x-content-type-options", "nosniff").header("cache-control", "private, no-store").send(zip);
     });
 
     // Aperçu d'une page web livrée par une IA : jamais sur l'origine de boby (voir SITE_PREVIEW_CSP, posé aussi par le hook global).

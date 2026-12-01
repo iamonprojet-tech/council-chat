@@ -3,13 +3,17 @@
 // https://<compte>.github.io/mes-sites-boby/<site>/. Rien ne part sans le clic de l'utilisateur dans boby ;
 // l'outil `gh` déjà connecté sur la machine fait le travail, boby ne voit jamais le jeton.
 
-import type { FastifyInstance, FastifyRequest } from "fastify";
+import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import { db, insertAuditEvent } from "./db.ts";
 import { runCli, safeEnv, type CliResult } from "./connectors/process.ts";
 import { readDeliveredPage } from "./conversation_files.ts";
+import { readProject } from "./conversation_project.ts";
+import { bundleProject } from "./project_bundle.ts";
 import { redactText } from "./redact.ts";
 
 export const SITES_REPO = "mes-sites-boby";
+/** Nom sous lequel le projet d'une discussion garde son adresse (un fichier livré ne peut pas s'appeler ainsi : pas d'extension). */
+const PROJECT_NAME = "projet";
 
 db.exec("CREATE TABLE IF NOT EXISTS site_publications (conversation_id TEXT NOT NULL, name TEXT NOT NULL, slug TEXT NOT NULL, url TEXT NOT NULL, published_at TEXT NOT NULL, PRIMARY KEY (conversation_id, name))");
 
@@ -66,6 +70,20 @@ export function registerSitePublishRoutes(app: FastifyInstance, opts: { isAuthed
     const p = publicationOf(id, page.name);
     return { ok: true, url: p?.url ?? null, published_at: p?.published_at ?? null };
   });
+  // Projet de plusieurs fichiers : mis en ligne assemblé en une page, sous le nom réservé « projet ».
+  app.get("/api/conversations/:id/project/publication", async (req, reply) => {
+    if (!(await allowed(req))) return reply.code(401).send({ ok: false, error: "unauthorized" });
+    const p = publicationOf((req.params as { id: string }).id, PROJECT_NAME);
+    return { ok: true, url: p?.url ?? null, published_at: p?.published_at ?? null };
+  });
+  app.post("/api/conversations/:id/project/publish", async (req, reply) => {
+    if (!(await allowed(req))) return reply.code(401).send({ ok: false, error: "unauthorized" });
+    const { id } = req.params as { id: string };
+    if ((req.body as { confirm?: unknown } | null)?.confirm !== true) return reply.code(400).send({ ok: false, error: "Confirmation manquante." });
+    const html = bundleProject(readProject(id));
+    if (!html) return reply.code(404).send({ ok: false, error: "Ce projet n'a pas de page à mettre en ligne." });
+    return send(reply, id, PROJECT_NAME, html);
+  });
   app.post("/api/conversations/:id/files/:fileId/publish", async (req, reply) => {
     if (!(await allowed(req))) return reply.code(401).send({ ok: false, error: "unauthorized" });
     const { id, fileId } = req.params as { id: string; fileId: string };
@@ -73,6 +91,10 @@ export function registerSitePublishRoutes(app: FastifyInstance, opts: { isAuthed
     if ((req.body as { confirm?: unknown } | null)?.confirm !== true) return reply.code(400).send({ ok: false, error: "Confirmation manquante." });
     const page = await readDeliveredPage(id, fileId);
     if (!page) return reply.code(404).send({ ok: false, error: "Page introuvable" });
+    return send(reply, id, page.name, page.html);
+  });
+  async function send(reply: FastifyReply, id: string, name: string, html: string) {
+    const page = { name, html };
     if (redactText(page.html) !== page.html) return reply.code(400).send({ ok: false, error: "Cette page contient quelque chose qui ressemble à un mot de passe ou à une clé : elle n'est pas mise en ligne. Demandez à l'IA de le retirer." });
     const known = publicationOf(id, page.name);
     const slug = known?.slug ?? `${siteSlug(page.html)}-${id.replace(/[^a-z0-9]/gi, "").slice(0, 4).toLowerCase()}`;
@@ -86,5 +108,5 @@ export function registerSitePublishRoutes(app: FastifyInstance, opts: { isAuthed
       if (e instanceof PublishError) return reply.code(502).send({ ok: false, error: e.message });
       return reply.code(502).send({ ok: false, error: "La mise en ligne a échoué. Vérifiez votre connexion Internet et réessayez." });
     }
-  });
+  }
 }
