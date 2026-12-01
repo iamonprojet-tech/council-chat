@@ -2,7 +2,7 @@ import React, { useEffect, useRef, useState } from "react";
 import { api } from "../lib/api.ts";
 import type { McpServer, ToolRegistryItem } from "../lib/types.ts";
 import { mcpStatusBadge } from "../lib/mcp_status.ts";
-import { errorMessage, formatApiError, isApiOk } from "../lib/api_error.ts";
+import { errorMessage, formatApiError, friendlyServiceError, isApiOk } from "../lib/api_error.ts";
 import {
   mcpEndpointRejectedReason,
   mcpTransportAllowed,
@@ -10,7 +10,7 @@ import {
   serviceReadyForDisplay,
 } from "../lib/mcp_admin_honesty.ts";
 import { isLegacyFieldRequired, legacyCredentialFields, serverManagedServiceNote } from "../lib/legacy_credential_fields.ts";
-import { connectService, openAuthorizePage, waitForConnection } from "../lib/connect_service.ts";
+import { ADD_SERVICE_PREFILL, connectService, openAuthorizePage, waitForConnection } from "../lib/connect_service.ts";
 import { AppDialog } from "./AppDialog.tsx";
 import { useModelStore } from "../store/modelStore.ts";
 import {
@@ -103,6 +103,10 @@ function groupByService(tools: ToolRegistryItem[]): ServiceGroup[] {
 }
 
 /** Le site seulement : l'adresse complète d'un service peut valoir un mot de passe. */
+/** Mode Simple : un nom technique (com.exemple/mcp) se lit mieux comme l'adresse du site. */
+const shownServerName = (name: string, endpoint: string, expert: boolean): string =>
+  !expert && /^\S*[./]\S*$/.test(name) ? endpointHost(endpoint) : name;
+
 function endpointHost(endpoint: string): string {
   try { return new URL(endpoint).host; } catch { return "adresse enregistrée"; }
 }
@@ -124,6 +128,16 @@ export function ConnectorsAdmin(): React.ReactElement {
 
   // Form states — HTTP only : le serveur refuse stdio et les adresses locales, dans tous les cas.
   const [newMcp, setNewMcp] = useState({ name: "", transport: "http" as const, endpoint: "", auth_token: "" });
+  // Venu du Catalogue pour un service à clé : la boîte s'ouvre avec son adresse déjà collée.
+  useEffect(() => {
+    try {
+      const url = sessionStorage.getItem(ADD_SERVICE_PREFILL);
+      if (!url) return;
+      sessionStorage.removeItem(ADD_SERVICE_PREFILL);
+      setNewMcp((m) => ({ ...m, endpoint: url }));
+      setShowAddMcp(true);
+    } catch { /* stockage indisponible : on ouvre simplement l'écran */ }
+  }, []);
   const [addMcpError, setAddMcpError] = useState<string | null>(null);
   // Connexion par la page du service : adresse à ouvrir pendant qu'on attend le retour.
   const [authWait, setAuthWait] = useState<string | null>(null);
@@ -588,7 +602,7 @@ export function ConnectorsAdmin(): React.ReactElement {
                   </button>
                   <div className="mcp-admin-card__summary">
                     <div className="flex items-center gap-2">
-                      <span className="font-bold">{server.name}</span>
+                      <span className="font-bold">{shownServerName(server.name, server.endpoint, expert)}</span>
                       {(() => {
                         const badge = mcpStatusBadge(displayedServer);
                         return (
@@ -612,7 +626,7 @@ export function ConnectorsAdmin(): React.ReactElement {
                         rien d'exploitable (P1 #24). */}
                     {server.last_error && (
                       <div className="text-xs mt-1!" style={{ color: "var(--danger)" }}>
-                        Dernière erreur : {server.last_error}
+                        Dernière erreur : {expert ? server.last_error : friendlyServiceError(server.last_error)}
                       </div>
                     )}
                     {server.adapter_error && (
@@ -856,11 +870,6 @@ export function ConnectorsAdmin(): React.ReactElement {
               </div>
 
               <div className="space-y-1">
-                <label className="text-xs font-bold text-muted uppercase">Type d'adresse</label>
-                <p className="text-sm text-muted">Adresse web publique uniquement. Une adresse locale, comme localhost, n'est jamais acceptée, y compris sur ce Mac.</p>
-              </div>
-
-              <div className="space-y-1">
                 <label className="text-xs font-bold text-muted uppercase">Adresse du service</label>
                 <input
                   className="w-full bg-cc-bg-deep border border-border rounded-lg p-2! text-sm"
@@ -869,7 +878,7 @@ export function ConnectorsAdmin(): React.ReactElement {
                   placeholder="https://mcp.example.com/mcp"
                   required
                 />
-                <p className="text-xs text-muted">Ou collez l'adresse d'un service : boby voit seul s'il est ouvert, s'il faut vous connecter ou s'il faut une clé.
+                <p className="text-xs text-muted">Adresse web publique uniquement (pas localhost). Boby voit seul s'il est ouvert, s'il faut vous connecter ou s'il faut une clé.
                   {needsLogin && <strong className="text-text"> Ce service demande de se connecter : cliquez sur Connecter, une page du service s'ouvrira pour vous demander votre accord.</strong>}
                   {probeMode === "key" && !newMcp.auth_token.trim() && <strong className="text-text"> Ce service demande une clé d'accès : collez-la ci-dessous.</strong>}
                 </p>
@@ -929,7 +938,7 @@ export function ConnectorsAdmin(): React.ReactElement {
 
       <AppDialog
         open={deleteTarget !== null}
-        title="Supprimer ce serveur MCP ?"
+        title="Supprimer ce service ?"
         description={deleteTarget ? `${serviceLabel(deleteTarget)} sera retiré de Boby. Cette action ne contacte aucun service externe.` : undefined}
         confirmLabel="Supprimer"
         danger

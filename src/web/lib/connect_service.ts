@@ -1,6 +1,9 @@
 // Ajout d'un service d'outils par son adresse : ouvert, connexion par page, ou clé.
 import { api } from "./api.ts";
-import { formatApiError } from "./api_error.ts";
+import { formatApiError, friendlyServiceError } from "./api_error.ts";
+
+/** Clé de passage Catalogue -> boîte « Ajouter un service » (service à clé : adresse préremplie). */
+export const ADD_SERVICE_PREFILL = "boby.addService.prefill";
 
 export type ConnectOutcome =
   | { kind: "added" }
@@ -17,7 +20,6 @@ export async function connectService(name: string, endpoint: string, authToken =
   const label = name.trim() || nameFromEndpoint(endpoint);
   if (!authToken.trim()) {
     const probe = await api.probeMcpServer(endpoint.trim());
-    if (probe.mode === "unreachable") return { kind: "error", message: "Impossible de joindre ce service pour le moment. Vérifiez l'adresse." };
     if (probe.mode === "refused") return { kind: "error", message: `Boby ne peut pas se connecter à ce service (${probe.error ?? "connexion non sûre"}).` };
     if (probe.mode === "key") return { kind: "key" };
     if (probe.mode === "oauth") {
@@ -28,9 +30,8 @@ export async function connectService(name: string, endpoint: string, authToken =
   }
   const res = await api.addMcpServer({ name: label, transport: "http", endpoint: endpoint.trim(), auth_token: authToken.trim() || undefined });
   if (res.ok) return { kind: "added" };
-  const raw = formatApiError("Ajout du service", res);
-  // Certains services exigent une session qu'on ne sait pas encore ouvrir : message clair plutôt que du JSON brut.
-  return { kind: "error", message: /Mcp-Session-Id/i.test(raw) ? "Ce service demande un mode de dialogue que Boby ne gère pas encore." : raw };
+  // Sonde muette (404, http…) : l'ajout direct donne sa propre erreur ; les services à session reçoivent un message clair.
+  return { kind: "error", message: friendlyServiceError(formatApiError("Ajout du service", res)) };
 }
 
 /** N'ouvre que du https : l'adresse vient d'un service tiers. */

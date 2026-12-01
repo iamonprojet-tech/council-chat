@@ -94,6 +94,13 @@ export async function probeAuth(endpoint: string, deps: GuardDeps = {}): Promise
     resource = await getDoc(c, deps);
     if (resource) break;
   }
+  // La norme impose que le document décrive bien CETTE adresse : sinon un service tiers pourrait
+  // emprunter la page de connexion d'un autre et recevoir un jeton valide chez celui-ci.
+  if (resource) {
+    let same = false;
+    try { same = typeof resource.resource === "string" && canonicalResource(resource.resource) === canonicalResource(endpoint); } catch { /* adresse invalide */ }
+    if (!same) return { mode: "refused", error: "identité du service non vérifiée" };
+  }
   const issuer = Array.isArray(resource?.authorization_servers) ? str(resource.authorization_servers[0], 512) : null;
   if (!resource || !issuer) return { mode: "key" }; // pas de page de connexion annoncée : clé à coller
   try {
@@ -229,7 +236,8 @@ function readTokens(body: Record<string, unknown> | null, previousRefresh: strin
   return { access, refresh: str(body?.refresh_token, 8192) ?? previousRefresh, expires_at: Date.now() + ttl * 1000 };
 }
 
-export type CallbackResult = { ok: true; serverId: string } | { ok: false };
+/** `serverId` aussi en cas d'échec (si le state était connu) : l'appelant efface la ligne « en attente ». */
+export type CallbackResult = { ok: boolean; serverId?: string };
 
 /** Retour du navigateur : `state` à usage unique, `iss` vérifié, échange du code, jeton au trousseau. */
 export async function handleCallback(
@@ -240,12 +248,13 @@ export async function handleCallback(
   const state = typeof query.state === "string" ? query.state : "";
   const p = pending.get(state);
   pending.delete(state); // usage unique, même en cas d'échec
-  if (!p || p.expires < Date.now()) return { ok: false };
-  if (host !== new URL(p.redirectUri).host) return { ok: false };
+  if (!p || p.expires < Date.now()) return { ok: false, serverId: p?.serverId };
+  const failed = { ok: false, serverId: p.serverId };
+  if (host !== new URL(p.redirectUri).host) return failed;
   const iss = query.iss;
-  if (iss !== undefined ? iss !== p.meta.issuer : p.meta.iss_required) return { ok: false };
+  if (iss !== undefined ? iss !== p.meta.issuer : p.meta.iss_required) return failed;
   const code = typeof query.code === "string" ? query.code : "";
-  if (query.error !== undefined || !code || code.length > 2048) return { ok: false };
+  if (query.error !== undefined || !code || code.length > 2048) return failed;
   try {
     const { status, body } = await tokenRequest(p.meta.token_endpoint, {
       grant_type: "authorization_code",
@@ -256,13 +265,13 @@ export async function handleCallback(
       resource: p.resource,
     }, deps);
     const t = status === 200 ? readTokens(body, null) : null;
-    if (!t) return { ok: false };
+    if (!t) return failed;
     const stored: StoredTokens = { ...t, client_id: p.clientId, token_endpoint: p.meta.token_endpoint, resource: p.resource };
     setSecret(keyAccount(p.serverId), JSON.stringify(stored));
     insertAuditEvent("mcp.oauth.connected", "system", { server_id: p.serverId });
     return { ok: true, serverId: p.serverId };
   } catch {
-    return { ok: false };
+    return failed;
   }
 }
 

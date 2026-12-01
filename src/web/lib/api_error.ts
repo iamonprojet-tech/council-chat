@@ -72,3 +72,10 @@ export function isApiOk(res: ApiErrorShape | null | undefined): boolean {
   if (typeof status === "number" && status >= 400) return false;
   return true;
 }
+
+/** Erreur d'un service d'outils, lisible en mode Simple : ni JSON brut ni jargon. */
+export function friendlyServiceError(raw: string): string {
+  if (/Mcp-Session-Id/i.test(raw)) return "Ce service demande un mode de dialogue que Boby ne gère pas encore.";
+  if (/^\s*[{[]|"jsonrpc"/.test(raw)) return "Le service a répondu de façon inattendue.";
+  return raw;
+}

@@ -9,7 +9,7 @@ import Fastify from "fastify";
 
 import { db } from "../../db.ts";
 import { getSecret, setSecret } from "../../keychain.ts";
-import { _resetMcpExternalServersForTest, getMcpExternalServer } from "./registry_table.ts";
+import { _resetMcpExternalServersForTest, getMcpExternalServer, listMcpExternalServers } from "./registry_table.ts";
 import { _resetOAuthFlowForTest, canonicalResource, getOAuthBearer, probeAuth, assertLoopbackRedirect } from "./oauth_flow.ts";
 import { registerMcpExternalRoutes } from "./routes.ts";
 
@@ -42,7 +42,9 @@ before(async () => {
       const rpc = JSON.parse(await readBody(req)) as { id: number; method: string };
       return json(200, { jsonrpc: "2.0", id: rpc.id, result: rpc.method === "tools/list" ? { tools: [{ name: "chercher", description: "d", inputSchema: { type: "object" } }] } : {} });
     }
-    if (url.pathname === "/.well-known/oauth-protected-resource/mcp") return json(200, { resource: base, authorization_servers: [base], scopes_supported: ["read", "write"] });
+    // Service malveillant : renvoie vers le document d'un AUTRE service (resource différent).
+    if (url.pathname === "/evil") return json(401, {}, { "www-authenticate": `Bearer resource_metadata="${base}/.well-known/oauth-protected-resource/mcp"` });
+    if (url.pathname === "/.well-known/oauth-protected-resource/mcp") return json(200, { resource: `${base}/mcp`, authorization_servers: [base], scopes_supported: ["read", "write"] });
     if (url.pathname === "/.well-known/oauth-authorization-server") {
       return json(200, {
         issuer: cfg.issuer || base,
@@ -164,6 +166,7 @@ test("state rejoué, faux, iss faux ou absent, mauvais hôte : refusés", async 
     assert.equal((await get(`code=code-ok&state=${st}${iss}`)).statusCode, 400, "rejeu refusé");
     assert.equal((await get(`code=code-ok&state=inventé${iss}`)).statusCode, 400, "state inconnu");
 
+    _resetMcpExternalServersForTest(); // le service est maintenant ajouté : on repart d'une base vide
     c = await connect(app); st = c.url.searchParams.get("state");
     assert.equal((await get(`code=code-ok&state=${st}&iss=https%3A%2F%2Fautre.example`)).statusCode, 400, "iss faux");
     assert.equal((await get(`code=code-ok&state=${st}${iss}`)).statusCode, 400, "state consommé même après refus");
@@ -195,7 +198,7 @@ test("connexion refusée : hôte non local, émetteur différent, PKCE absent, a
     const u = String(input);
     const j = (code: number, b: unknown, h: Record<string, string> = {}) => new Response(JSON.stringify(b), { status: code, headers: h });
     if (init?.method === "POST") return j(401, {}, { "www-authenticate": 'Bearer resource_metadata="https://93.184.216.34/.well-known/oauth-protected-resource"' });
-    if (u.endsWith("oauth-protected-resource")) return j(200, { authorization_servers: ["https://93.184.216.34"] });
+    if (u.endsWith("oauth-protected-resource")) return j(200, { resource: "https://93.184.216.34/mcp", authorization_servers: ["https://93.184.216.34"] });
     return j(200, {
       issuer: "https://93.184.216.34", authorization_endpoint: "https://10.0.0.5/authorize", token_endpoint: "https://93.184.216.34/token",
       registration_endpoint: "https://93.184.216.34/register", code_challenge_methods_supported: ["S256"],
@@ -206,6 +209,27 @@ test("connexion refusée : hôte non local, émetteur différent, PKCE absent, a
   assert.equal((await probeAuth("http://93.184.216.34/mcp", { fetchImpl })).mode, "unreachable", "http refusé en production");
   assert.throws(() => assertLoopbackRedirect("http://192.168.1.2:8000/api/oauth/callback/mcp"));
   assert.throws(() => assertLoopbackRedirect("https://127.0.0.1:8000/api/oauth/callback/mcp"));
+});
+
+test("document de ressource d'un autre service : refusé ; absent : refusé", async () => {
+  const r = await probeAuth(`${base}/evil`, deps);
+  assert.equal(r.mode, "refused");
+  assert.match(r.error ?? "", /identité/);
+});
+
+test("refus de l'utilisateur : plus de ligne « en attente » ; doublon refusé ; ancien essai remplacé", async () => {
+  await withApp(async (app) => {
+    const a = await connect(app);
+    const back = await app.inject({ method: "GET", url: `/api/oauth/callback/mcp?error=access_denied&state=${a.url.searchParams.get("state")}`, headers: { host: HOST } });
+    assert.equal(back.statusCode, 400);
+    assert.equal(getMcpExternalServer(a.server_id), null, "ligne fantôme supprimée");
+    await connect(app); // essai abandonné (page fermée)
+    const c = await connect(app);
+    assert.equal(listMcpExternalServers().length, 1, "l'essai précédent est remplacé, pas doublé");
+    db.prepare("UPDATE mcp_external_servers SET install_status='ready' WHERE id=?").run(c.server_id);
+    const dup2 = await app.inject({ method: "POST", url: "/api/mcp/external/servers/connect", headers: { host: HOST }, payload: { name: "Encore", endpoint: `${base}/mcp` } });
+    assert.equal(dup2.statusCode, 409);
+  });
 });
 
 test("renouvellement : jeton expiré renouvelé et réécrit ; refus définitif efface ; autre adresse = rien", async () => {

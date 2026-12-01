@@ -1,16 +1,15 @@
 import React, { useState } from "react";
 import { api, type RegistryHit } from "../lib/api.ts";
+import { shownName } from "../lib/registry_name.ts";
 import { connectService, openAuthorizePage, waitForConnection } from "../lib/connect_service.ts";
 import { errorMessage } from "../lib/api_error.ts";
 import { useModelStore } from "../store/modelStore.ts";
 import { Search } from "lucide-react";
 
-// Le nom d'un service sans titre est un identifiant technique (com.exemple/mcp) : on lui préfère sa description.
-const shownName = (h: RegistryHit): string => (/[./]/.test(h.title) && h.description ? h.description.slice(0, 50) : h.title);
 const host = (url: string): string => { try { return new URL(url).host; } catch { return ""; } };
 
 /** Recherche dans l'annuaire public des services d'outils pour IA (interrogé par le serveur de Boby). */
-export function RegistrySearch(): React.ReactElement {
+export function RegistrySearch({ onNeedsKey }: { onNeedsKey?: (url: string) => void }): React.ReactElement {
   const expert = useModelStore((st) => st.expert);
   const [q, setQ] = useState("");
   const [hits, setHits] = useState<RegistryHit[] | null>(null);
@@ -19,7 +18,10 @@ export function RegistrySearch(): React.ReactElement {
   const [loading, setLoading] = useState(false);
   const [offline, setOffline] = useState(false);
   const [notes, setNotes] = useState<Record<string, string>>({});
+  const [reopen, setReopen] = useState<Record<string, string>>({}); // page de connexion à rouvrir si l'onglet a été bloqué
+  const [done, setDone] = useState<Set<string>>(() => new Set());
   const note = (url: string, text: string) => setNotes((n) => ({ ...n, [url]: text }));
+  const markDone = (url: string) => setDone((d) => new Set(d).add(url));
 
   const search = async (cursor?: string) => {
     const query = cursor ? lastQ : q.trim();
@@ -46,13 +48,16 @@ export function RegistrySearch(): React.ReactElement {
     note(hit.url, "Vérification en cours…");
     try {
       const out = await connectService(shownName(hit), hit.url);
-      if (out.kind === "added") note(hit.url, "Ajouté : retrouvez-le dans « Services connectés ».");
-      else if (out.kind === "key") note(hit.url, `Ce service demande une clé d'accès. Ajoutez-le depuis « Services connectés » en collant son adresse : ${hit.url}`);
+      if (out.kind === "added") { markDone(hit.url); note(hit.url, "Ajouté : retrouvez-le dans « Services connectés »."); }
+      else if (out.kind === "key") note(hit.url, "Ce service demande une clé d'accès : elle se colle dans la boîte « Ajouter un service ».");
       else if (out.kind === "error") note(hit.url, out.message);
       else {
         openAuthorizePage(out.url);
+        setReopen((r) => ({ ...r, [hit.url]: out.url }));
         note(hit.url, "Autorisez Boby sur la page du service, ouverte dans un autre onglet…");
         const end = await waitForConnection(out.serverId);
+        setReopen((r) => { const { [hit.url]: _gone, ...rest } = r; return rest; });
+        if (end === "ready") markDone(hit.url);
         note(hit.url, end === "ready" ? "Connecté : retrouvez-le dans « Services connectés »." : "La connexion n'a pas abouti. Vous pouvez recommencer.");
       }
     } catch (e) {
@@ -89,13 +94,19 @@ export function RegistrySearch(): React.ReactElement {
             <li key={h.url} className="border border-border rounded-xl p-3! bg-panel flex items-start justify-between gap-3">
               <div className="min-w-0">
                 <div className="font-bold text-text break-words">{shownName(h)}</div>
-                <p className="text-xs text-muted line-clamp-2">{h.description}</p>
+                {h.description !== shownName(h) && <p className="text-xs text-muted line-clamp-2">{h.description}</p>}
                 <div className="text-[11px] text-muted-dim mt-1!">
                   {host(h.url)}{h.needs_key ? " · peut demander une clé" : ""}
                 </div>
-                {notes[h.url] && <div className="text-xs text-text mt-1! break-words" role="status">{notes[h.url]}</div>}
+                {notes[h.url] && (
+                  <div className="text-xs text-text mt-1! break-words" role="status">
+                    {notes[h.url]}
+                    {reopen[h.url] && /^https:\/\//i.test(reopen[h.url]!) && <>{" "}<a className="underline" href={reopen[h.url]} target="_blank" rel="noopener noreferrer">Rouvrir la page de connexion</a></>}
+                    {onNeedsKey && notes[h.url]!.startsWith("Ce service demande une clé") && <>{" "}<button type="button" className="underline" onClick={() => onNeedsKey(h.url)}>Ouvrir la boîte d'ajout</button></>}
+                  </div>
+                )}
               </div>
-              <button type="button" className="btn btn--sm shrink-0" onClick={() => void add(h)} aria-label={`Ajouter ${shownName(h)}`}>Ajouter</button>
+              <button type="button" className="btn btn--sm shrink-0" disabled={done.has(h.url)} onClick={() => void add(h)} aria-label={done.has(h.url) ? `${shownName(h)} : déjà ajouté` : `Ajouter ${shownName(h)}`}>{done.has(h.url) ? "Déjà ajouté" : "Ajouter"}</button>
             </li>
           ))}
         </ul>

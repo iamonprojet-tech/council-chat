@@ -6,7 +6,7 @@ import { assertPublicHttpUrl } from "./ssrf_guard.ts";
 import { mcpExternalDisabledError, mcpExternalRoutesEnabled } from "./kill_switch.ts";
 import { isExternalMcpCallable } from "./callable.ts";
 import { resolveMcpExternalToken } from "./oauth_link.ts";
-import { forgetOAuthSecret, handleCallback, MCP_OAUTH_CALLBACK_PATH, probeAuth, startConnect } from "./oauth_flow.ts";
+import { canonicalResource, forgetOAuthSecret, handleCallback, MCP_OAUTH_CALLBACK_PATH, probeAuth, startConnect } from "./oauth_flow.ts";
 import type { GuardDeps } from "./guarded_fetch.ts";
 import {
   assertSecureMcpExternalAuthTransport,
@@ -87,6 +87,21 @@ function loopbackRedirect(req: FastifyRequest): string | null {
   }
 }
 
+const sameService = (a: string, b: string): boolean => {
+  try { return canonicalResource(a) === canonicalResource(b); } catch { return a === b; }
+};
+
+/**
+ * Un service ne s'ajoute qu'une fois : renvoie le message de refus s'il est déjà là et utilisable ;
+ * les restes d'essais ratés (en attente / en échec) à la même adresse sont retirés pour repartir propre.
+ */
+function claimEndpoint(endpoint: string): string | null {
+  const same = listMcpExternalServers().filter((s) => s.transport === "http" && sameService(s.endpoint, endpoint));
+  if (same.some((s) => s.install_status !== "pending" && s.install_status !== "failed")) return "Ce service est déjà ajouté.";
+  for (const s of same) { deleteMcpExternalServer(s.id); forgetOAuthSecret(s.id); }
+  return null;
+}
+
 const callbackPage = (ok: boolean): string =>
   `<!doctype html><html lang="fr"><meta charset="utf-8"><title>Boby</title><body style="font-family:system-ui;max-width:32rem;margin:4rem auto;padding:0 1rem"><h1>${
     ok ? "Connexion réussie" : "Connexion impossible"
@@ -140,6 +155,10 @@ export function registerMcpExternalRoutes(app: FastifyInstance, deps: GuardDeps 
       } catch (err) {
         return reply.code(400).send({ ok: false, error: (err as Error).message });
       }
+    }
+    if (b.transport === "http") {
+      const dup = claimEndpoint(b.endpoint);
+      if (dup) return reply.code(409).send({ ok: false, error: dup });
     }
     let server: MCPExternalServerRow;
     try {
@@ -263,6 +282,8 @@ export function registerMcpExternalRoutes(app: FastifyInstance, deps: GuardDeps 
     }
     try {
       const endpoint = b.endpoint.trim();
+      const dup = claimEndpoint(endpoint);
+      if (dup) return reply.code(409).send({ ok: false, error: dup });
       const server = upsertMcpExternalServer({ name: b.name, transport: "http", endpoint, auth_token: null, install_status: "pending" });
       try {
         const { authorize_url } = await startConnect(server.id, endpoint, redirectUri, deps);
@@ -280,7 +301,12 @@ export function registerMcpExternalRoutes(app: FastifyInstance, deps: GuardDeps 
     const result = await handleCallback((req.query ?? {}) as Record<string, unknown>, req.headers.host, deps);
     if (result.ok) {
       // Découverte des outils : le résultat (prêt / échec) se lit ensuite dans la liste des services.
-      await discoverTools(result.serverId, { allowInternalEndpoint: deps.allowInternal }).catch(() => undefined);
+      if (!getMcpExternalServer(result.serverId!)) { forgetOAuthSecret(result.serverId!); return reply.code(400).header("cache-control", "no-store").type("text/html; charset=utf-8").send(callbackPage(false)); }
+      await discoverTools(result.serverId!, { allowInternalEndpoint: deps.allowInternal }).catch(() => undefined);
+    } else if (result.serverId && getMcpExternalServer(result.serverId)?.install_status === "pending") {
+      // Refus, lien expiré ou échange raté : pas de service fantôme « en attente ».
+      deleteMcpExternalServer(result.serverId);
+      forgetOAuthSecret(result.serverId);
     }
     return reply.code(result.ok ? 200 : 400).header("cache-control", "no-store").type("text/html; charset=utf-8").send(callbackPage(result.ok));
   });
