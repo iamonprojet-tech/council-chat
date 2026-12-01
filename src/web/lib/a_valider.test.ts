@@ -2,7 +2,7 @@ import { strict as assert } from "node:assert";
 import { describe, it } from "node:test";
 import {
   agenticDecidable, agenticDecisionBody, agenticStale, findPendingTool, inTab, itemsFromDay, mergeItems, nextKey, parseAgenticRun, parseEngineRun,
-  listReply, liveConfirmIds, verifyCheckpoint, parseQuestions, parseToValidate, parseWorkflow, pausedWorkflowItems, planApprovable, planDecisionBody, planPending, prettyArgs, reversibleFact, riskLabel, shortAge, tabCounts, validUntil,
+  bannerCheckpoint, listReply, liveConfirmIds, verifyCheckpoint, parseQuestions, parseToValidate, parseWorkflow, pausedWorkflowItems, planApprovable, planDecisionBody, planPending, prettyArgs, reversibleFact, riskLabel, shortAge, tabCounts, validUntil,
   withDetails, workflowDecisionBody, workflowFacts, type EngineRun, type InboxItem,
 } from "./a_valider.ts";
 import type { DayItem } from "./my_day.ts";
@@ -241,4 +241,15 @@ describe("a_valider", () => {
     assert.equal(listReply({ ok: false, effects: [] }, "effects"), false);
     assert.equal(listReply(null, "effects"), false);
   });
+});
+
+it("bannerCheckpoint : les arguments signés remplacent ceux de la ligne d'étape, et lient l'accord à l'action", () => {
+  const signed = { id: "c1", tool_id: "filesystem.write_file", args_json: '{"path":"a","text":"résolu"}', risk_level: "", reason: "", estimated_cost: null, expires_at: "", action_sha256: "abc" };
+  const raw = { path: "a", text_from_step: 1 };
+  const ok = bannerCheckpoint("filesystem.write_file", raw, "c1", signed, "approved");
+  assert.equal(ok.args, '{"path":"a","text":"résolu"}');
+  assert.deepEqual(ok.body, { decision: "approved", confirm_id: "c1", strict: true, action_sha256: "abc" });
+  // Confirmation d'un autre outil ou introuvable : arguments de la ligne, accord non lié.
+  assert.equal(bannerCheckpoint("autre", raw, "c1", signed, "approved").args, JSON.stringify(raw));
+  assert.deepEqual(bannerCheckpoint("filesystem.write_file", raw, "c1", null, "denied").body, { decision: "denied", confirm_id: "c1" });
 });

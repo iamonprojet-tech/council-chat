@@ -46,3 +46,10 @@ export function findDirtyWorkspaceRun<T extends EngineWorkspaceRunState>(
 export function canRetryPaidWorkspacePlan(run: EngineWorkspaceRunState): boolean {
   return run.status === "error" && run.workspace_retry_available === true;
 }
+
+/** Phrase de la carte d'un plan en attente : ne jamais annoncer un « plan du conseil » qui n'existe pas. */
+export function planReadyText(plannedByCouncil: boolean | null | undefined): string {
+  return plannedByCouncil === false
+    ? "Aucun plan du conseil n'a été produit : approuver lance l'exécution directe de l'objectif."
+    : "Plan du conseil prêt — approuve pour lancer l'exécution.";
+}

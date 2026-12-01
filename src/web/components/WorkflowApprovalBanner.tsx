@@ -7,6 +7,7 @@
 
 import { useCallback, useEffect, useState } from "react";
 import { errorMessage } from "../lib/api_error.ts";
+import { bannerCheckpoint, findPendingTool, type PendingTool } from "../lib/a_valider.ts";
 
 interface WorkflowMeta {
   workflow_id?: string;
@@ -85,6 +86,8 @@ export function WorkflowApprovalBanner(props: {
   const [submitting, setSubmitting] = useState<"approve" | "reject" | null>(null);
   const [expanded, setExpanded] = useState<boolean>(false);
   const [errMsg, setErrMsg] = useState<string | null>(null);
+  // Confirmation signée de l'étape en pause : ses arguments sont ceux de l'accord.
+  const [signed, setSigned] = useState<PendingTool | null>(null);
 
   const fetchWf = useCallback(async () => {
     if (!workflowId) return;
@@ -95,6 +98,10 @@ export function WorkflowApprovalBanner(props: {
         setWf(j.workflow);
         setSteps(j.steps);
         setErrMsg(null);
+        if (j.workflow.status === "paused" && j.workflow.confirm_id) {
+          const p = await fetch("/api/tools/pending").then((x) => x.json()).catch(() => null);
+          setSigned(findPendingTool(p, j.workflow.confirm_id));
+        } else setSigned(null);
       } else {
         setErrMsg(j.error ?? "action introuvable");
       }
@@ -120,6 +127,7 @@ export function WorkflowApprovalBanner(props: {
   const decide = useCallback(
     async (decision: "approved" | "denied") => {
       if (!workflowId) return;
+      const stopped = wf && wf.status === "paused" && wf.confirm_id ? steps.find((x) => x.step_index === wf.current_step) : undefined;
       setSubmitting(decision === "approved" ? "approve" : "reject");
       try {
         const r = await fetch(`/api/workflows/${workflowId}/approve`, {
@@ -129,6 +137,7 @@ export function WorkflowApprovalBanner(props: {
             decision,
             confirm_id: wf?.confirm_id ?? undefined,
             payload_sha256: wfMeta.workflow_payload_sha256,
+            ...(wf && stopped ? bannerCheckpoint(stopped.tool_id, stopped.args, wf.confirm_id as string, signed, decision).body : {}),
           }),
         });
         const j = await r.json();
@@ -142,7 +151,7 @@ export function WorkflowApprovalBanner(props: {
         setSubmitting(null);
       }
     },
-    [workflowId, wfMeta.workflow_payload_sha256, wf?.confirm_id, fetchWf, onUpdated],
+    [workflowId, wfMeta.workflow_payload_sha256, wf, steps, signed, fetchWf, onUpdated],
   );
 
   if (!workflowId) return null;
@@ -233,7 +242,7 @@ export function WorkflowApprovalBanner(props: {
       {checkpointStep && (
         <div className="wf-banner__checkpoint">
           <strong>Action à juger :</strong>{" "}
-          étape {checkpointStep.step_index + 1} · <span className="mono">{checkpointStep.tool_id}</span>
+          étape {steps.indexOf(checkpointStep) + 1} · <span className="mono">{checkpointStep.tool_id}</span>
         </div>
       )}
 
@@ -280,7 +289,7 @@ export function WorkflowApprovalBanner(props: {
               {s.depends_on.length > 0 && (
                 <span className="wf-step__deps">← {s.depends_on.join(",")}</span>
               )}
-              <pre className="wf-step__args">{JSON.stringify(s.args, null, 0)}</pre>
+              <pre className="wf-step__args">{s === checkpointStep ? bannerCheckpoint(s.tool_id, s.args, wf.confirm_id as string, signed, "approved").args : JSON.stringify(s.args, null, 0)}</pre>
               {s.error && <div className="wf-step__err">{s.error}</div>}
               {s.status === "done" && s.result !== null && s.result !== undefined && (
                 <details className="wf-step__result" open>

@@ -702,8 +702,12 @@ function asPayload(value: unknown): Record<string, unknown> {
     : {};
 }
 
+// Une séquence d'emoji (sélecteur U+FE0F, joint U+200D, touche encadrée) se lit telle quelle : seuls ses
+// invisibles collés à un pictogramme sont tolérés, ceux placés ailleurs restent refusés.
+const EMOJI_SEQUENCE = /\p{Extended_Pictographic}\uFE0F?(?:\u200D\p{Extended_Pictographic}\uFE0F?)*|[0-9#*]\uFE0F\u20E3/gu;
+
 function assertHumanReviewText(label: string, value: string): void {
-  if (UNSAFE_REVIEW_TEXT.test(value)) {
+  if (UNSAFE_REVIEW_TEXT.test(value.replace(EMOJI_SEQUENCE, "x"))) {
     throw new Error(
       `Texte ${label} contenant des contrôles Unicode/terminal ambigus refusé`,
     );
