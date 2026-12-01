@@ -738,6 +738,7 @@ function runDocker(
       // git apply via stdin exige un patch terminé par "\n", sinon
       // il rejette le format comme "corrupt patch at line N".
       const payload = stdinData.endsWith("\n") ? stdinData : stdinData + "\n";
+      child.stdin.on("error", () => {}); // EPIPE : docker a quitté sans lire ; le code de sortie porte l'échec
       child.stdin.write(payload);
       child.stdin.end();
     }

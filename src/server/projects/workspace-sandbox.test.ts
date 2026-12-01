@@ -376,3 +376,27 @@ describe("MISSION-10 — porte de la cage de vérification", () => {
     assert.equal(vert.verification, "verified");
   });
 });
+
+describe("runDocker — docker qui se ferme sans lire le patch", () => {
+  it("n'arrête pas le serveur (EPIPE sur stdin) et rend un code d'échec", async () => {
+    const { writeFileSync, chmodSync } = await import("node:fs");
+    const bin = join(TMP, "fakebin");
+    mkdirSync(bin, { recursive: true });
+    writeFileSync(join(bin, "docker"), "#!/bin/sh\nexit 1\n");
+    chmodSync(join(bin, "docker"), 0o755);
+    const oldPath = process.env.PATH;
+    process.env.PATH = `${bin}:${oldPath}`;
+    const uncaught: Error[] = [];
+    const onUncaught = (e: Error) => { uncaught.push(e); };
+    process.on("uncaughtException", onUncaught);
+    try {
+      const r = await _internals.runDocker(["run", "x"], 10_000, "x".repeat(4 * 1024 * 1024));
+      await new Promise((res) => setTimeout(res, 200));
+      assert.notEqual(r.exitCode, 0);
+      assert.deepEqual(uncaught.map((e) => e.message), []);
+    } finally {
+      process.off("uncaughtException", onUncaught);
+      process.env.PATH = oldPath;
+    }
+  });
+});
