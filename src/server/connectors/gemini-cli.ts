@@ -40,7 +40,7 @@ import { resolveModel } from "./model_catalog.ts";
 
 // `agy` est dans ~/.local/bin (ajouté au PATH par safeEnv). Override via GEMINI_CLI.
 const CLI = process.env.GEMINI_CLI || "agy";
-export const DEFAULT_AGY_MODEL = "gemini-3.8-flash-low";
+export const DEFAULT_AGY_MODEL = "gemini-4-hydrogen-low";
 // La route SOCKS américaine ajoute une latence mesurée supérieure à 8 s.
 // Le contrôle reste borné, mais laisse assez de temps à `agy models` pour
 // terminer sans produire de faux négatif Telegram.

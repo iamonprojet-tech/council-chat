@@ -70,7 +70,7 @@ async function runScenario(name: string): Promise<void> {
         "#!/bin/sh",
         "case \"$1\" in",
         "  --version) echo 'agy 1.0.6' ;;",
-        "  models) printf 'gemini-3.8-flash-low\\tGemini local\\n' ;;",
+        "  models) printf 'gemini-4-hydrogen-low\\tGemini local\\n' ;;",
         "  *) printf 'gemini local' ;;",
         "esac",
         "",

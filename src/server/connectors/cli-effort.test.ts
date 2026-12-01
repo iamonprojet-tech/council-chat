@@ -33,7 +33,7 @@ test("les connecteurs CLI appliquent l'effort configuré sans option implicite",
   const geminiArgs = buildGeminiCliArgs("test");
   // Gemini est volontairement borné au profil Low vérifié en réel : le profil
   // High échoue actuellement avant toute génération et Low réduit le coût.
-  assert.equal(optionValue(geminiArgs, "--model"), "gemini-3.8-flash-low");
+  assert.equal(optionValue(geminiArgs, "--model"), "gemini-4-hydrogen-low");
   assert.ok(!geminiArgs.includes("--effort"));
   assert.equal(optionValue(buildGrokCliArgs("/tmp/prompt.txt"), "--reasoning-effort"), "high");
 
