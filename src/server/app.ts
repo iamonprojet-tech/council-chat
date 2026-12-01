@@ -128,6 +128,7 @@ import { configureQuestionsRuntime, type ResumeTurnInput } from "./questions/sto
 import { buildResumeCommand } from "./questions/resume.ts";
 import { notifyQuestion } from "./telegram/notify.ts";
 import { registerMemoryV2Routes } from "./routes/memory_v2.ts";
+import { registerUserMemoryRoutes } from "./user_memory.ts";
 import { registerSkillsRoutes } from "./routes/skills.ts";
 import { installBundledSkills } from "./skills/bundled.ts";
 import { rescanSkills } from "./skills/scan.ts";
@@ -2811,6 +2812,7 @@ export async function buildApp(opts: BuildAppOptions = {}): Promise<BuiltApp> {
   registerTerminalRoutes(app, { isAuthed, originAllowed, trackAuthedSocket });
   // PR-MEM-V2 — Mémoire massive auto-indexée (FTS5 BM25 + recency + CDC boost).
   registerMemoryV2Routes(app, { isAuthed });
+  registerUserMemoryRoutes(app, { isAuthed });
   // Spec 009 — Bibliothèque de skills : routes + balayage initial de data/skills.
   // Gate skills.enabled (défaut OFF) pour l'injection ; lecture/gestion toujours ouvertes.
   registerSkillsRoutes(app, { isAuthed });

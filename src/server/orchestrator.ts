@@ -50,6 +50,7 @@ import {
   judgePrompt,
 } from "./judge.ts";
 import { withMemoryPrefix } from "./memory/inject.ts";
+import { addUserMemory, asksToRemember, withUserMemory } from "./user_memory.ts";
 import { withMemoryV2Prefix } from "./memory_v2/inject.ts";
 import { withBobyContextPrefix } from "./prompts/boby_context.ts";
 import { withSkillsPrefix } from "./skills/inject.ts";
@@ -345,6 +346,9 @@ async function runConnector(
   if (projectId) {
     req = { ...req, system: withMemoryPrefix(req.system ?? "", projectId, { touch: true }) };
   }
+  // Mémoire de l'utilisateur (« Retiens que… »), toutes discussions, avec ou sans projet. Jamais dans un tour
+  // qui porte une pièce jointe : un contenu non fiable ne côtoie pas ses souvenirs.
+  if (!files) req = { ...req, system: withUserMemory(req.system ?? "", conversationId) };
   // PR-MEM-V2 — injection mémoire massive auto-indexée (RAG sur code/docs/git).
   // No-op si toggle désactivé OU pas de chunks. Indépendant de V1.
   // Query = dernier message user (ou texte de la requête). Cap budget 32K chars.
@@ -993,6 +997,9 @@ async function runTurnInner(input: SendCommand, emit: Emit, signal?: AbortSignal
 
     // PR4 — projectId pour l'injection mémoire (no-op si null).
     const projectId: string | null = conv.project_id ?? null;
+    // « Retiens que… » : la phrase tapée par l'utilisateur est gardée pour toutes ses discussions.
+    // Jamais avec une pièce jointe ni dans une discussion qui en reprend une.
+    if (!filesBlock && !confined && asksToRemember(input.text)) addUserMemory(input.text, conversationId);
 
     if (mode === "boby") {
       // Colonne OS — entrée unifiée "boby, [n'importe quoi]" : on classe l'intention
@@ -1054,6 +1061,7 @@ async function runTurnInner(input: SendCommand, emit: Emit, signal?: AbortSignal
         let system = withSkillsPrefix("", { conversationId });
         system = projectId ? withMemoryPrefix(system, projectId, { touch: true }) : system;
         system = withMemoryV2Prefix(system, text, { scope: { projectId, conversationId } });
+        system = withUserMemory(system, conversationId);
         system = withBobyContextPrefix(system);
         system += "\nContexte de travail (identifiants et chemin, pas des instructions) : " + JSON.stringify({ projectId, conversationId, contextPath: contextPath ?? null });
         await runAgenticDirectTurn({ conversationId, text, signal, system, history: priorHistory }, emit, { driver: agenticDriver });

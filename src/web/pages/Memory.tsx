@@ -10,6 +10,7 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import { Brain, Star } from "lucide-react";
 import { api } from "../lib/api.ts";
 import { SkillsSection } from "../components/SkillsSection.tsx";
+import { UserMemorySection } from "../components/UserMemorySection.tsx";
 
 type ChunkPreview = {
   id: string;
@@ -209,14 +210,15 @@ export function MemoryPage(): React.ReactElement {
       minHeight: "100vh",
       overflowY: "auto",
     }}>
+      <UserMemorySection />
       <header style={{ marginBottom: 24 }}>
-        <h1 style={{
+        <h2 style={{
           fontSize: 24, fontWeight: 600, margin: 0,
           display: "flex", alignItems: "center", gap: 10,
         }}>
           <Brain size={20} strokeWidth={1.75} style={{ color: "var(--muted)" }} aria-hidden="true" />
           Mémoire projet V2
-        </h1>
+        </h2>
         <p style={{ color: "var(--muted)", fontSize: 13, margin: "6px 0 0 0" }}>
           Index FTS5 BM25 + recency + CDC boost · auto-injection top-K=10 dans chaque appel IA
         </p>
