@@ -542,7 +542,7 @@ function jsonRpcErrorMessage(error: { code?: number; message?: string; data?: un
   return `${code}${message}`;
 }
 
-async function readResponseTextCapped(res: Response, maxBytes: number): Promise<string> {
+export async function readResponseTextCapped(res: Response, maxBytes: number): Promise<string> {
   if (!res.body) {
     const text = await res.text();
     if (Buffer.byteLength(text, "utf8") > maxBytes) {

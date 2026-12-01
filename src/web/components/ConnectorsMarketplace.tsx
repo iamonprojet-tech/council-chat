@@ -5,6 +5,7 @@ import { legacyCredentialFields, serverManagedServiceNote } from "../lib/legacy_
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from "./ui/dialog.tsx";
 import { splitCatalogue } from "../lib/catalogue.ts";
 import { useModelStore } from "../store/modelStore.ts";
+import { RegistrySearch } from "./RegistrySearch.tsx";
 import {
   Search,
   ExternalLink,
@@ -271,6 +272,8 @@ export function ConnectorsMarketplace({ onOpenConnectors }: { onOpenConnectors: 
           </button>
         ))}
       </div>
+
+      <RegistrySearch />
 
       {unavailable.length > 0 && (
         <details className="border border-border-soft rounded-xl px-4! py-3!">
