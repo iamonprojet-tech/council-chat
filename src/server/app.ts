@@ -1110,7 +1110,7 @@ export async function buildApp(opts: BuildAppOptions = {}): Promise<BuiltApp> {
           failuresInWindow: r.failuresInWindow,
         });
       }
-      return reply.code(401).send({ error: "Token invalide" });
+      return reply.code(401).send({ error: "Clé d'accès refusée" });
     }
 
     // AH2 : token expiré → on refuse le login, Bibi doit rotater.

@@ -29,7 +29,7 @@ export async function runLoginAttempt(
     if (r.ok) return { ok: true };
     return {
       ok: false,
-      error: r.message ?? r.error ?? "Token invalide",
+      error: r.message ?? r.error ?? "Clé d'accès refusée",
     };
   } catch {
     return {

@@ -13,11 +13,11 @@ test("succès → ok:true", async () => {
 
 test("échec serveur → affiche error", async () => {
   const r = await runLoginAttempt(
-    async () => ({ ok: false, error: "Token invalide" }),
+    async () => ({ ok: false, error: "Clé d'accès refusée" }),
     "bad",
   );
   assert.equal(r.ok, false);
-  assert.equal(r.error, "Token invalide");
+  assert.equal(r.error, "Clé d'accès refusée");
 });
 
 test("token expiré → préfère message humain au code machine", async () => {
@@ -42,10 +42,10 @@ test("réseau coupé (throw) → ne propage pas, message explicite", async () =>
   assert.match(r.error ?? "", /réseau|serveur/i);
 });
 
-test("réponse vide → fallback Token invalide", async () => {
+test("réponse vide → fallback Clé d'accès refusée", async () => {
   const r = await runLoginAttempt(async () => ({}), "tok");
   assert.equal(r.ok, false);
-  assert.equal(r.error, "Token invalide");
+  assert.equal(r.error, "Clé d'accès refusée");
 });
 
 test("429 lockout → affiche le message serveur", async () => {
