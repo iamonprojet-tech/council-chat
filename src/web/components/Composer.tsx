@@ -637,7 +637,7 @@ export function Composer(props: Props): React.ReactElement {
         <div className="composer__hint" role="status" style={{ display: "flex", flexWrap: "wrap", gap: 6 }}>
           <span className="v2-chip" title={props.contextPath} style={{ maxWidth: "100%" }}>
             <span style={{ overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>Dossier joint : {contextName(props.contextPath)}. Les IA y travaillent.</span>
-            <button type="button" aria-label={`Retirer le dossier ${contextName(props.contextPath)}`} onClick={() => void props.onClearContext?.()}>×</button>
+            <button type="button" aria-label={`Retirer le dossier ${contextName(props.contextPath)}`} onClick={() => { void props.onClearContext?.(); textareaRef.current?.focus(); }}>×</button>
           </span>
         </div>
       )}

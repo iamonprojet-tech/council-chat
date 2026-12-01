@@ -67,6 +67,11 @@ export function ProjectDashboard(props: ProjectDashboardProps = {}): React.React
   const [statusFilter, setStatusFilter] = useState<"all" | ProjectV2["status"]>("all");
   const [sortBy, setSortBy] = useState<"recent" | "oldest" | "name">("recent");
   const [pendingArchive, setPendingArchive] = useState<ProjectV2 | null>(null);
+  const archiveRef = useRef<HTMLDivElement>(null);
+  const cancelArchiveRef = useRef<HTMLButtonElement>(null);
+  useDrawerFocus(archiveRef, () => setPendingArchive(null), pendingArchive !== null);
+  // Déclaré après le hook : le focus initial va sur « Annuler », jamais sur le bouton destructif.
+  useEffect(() => { if (pendingArchive) cancelArchiveRef.current?.focus(); }, [pendingArchive]);
 
   // Heuristique : runs éphémères / eval / test à masquer par défaut (données réelles non pérennes).
   // `Crée (à|un) la racine` ne matchait AUCUN projet réel — le libellé produit
@@ -437,6 +442,7 @@ export function ProjectDashboard(props: ProjectDashboardProps = {}): React.React
           role="dialog"
           aria-modal="true"
           aria-label="Confirmer l'archivage"
+          ref={archiveRef}
         >
           <div className="bg-panel border border-border rounded-2xl w-full max-w-md p-6 space-y-4">
             <h3 className="text-lg font-semibold">Archiver ce projet ?</h3>
@@ -445,7 +451,7 @@ export function ProjectDashboard(props: ProjectDashboardProps = {}): React.React
               ses ordres de travail sont conservés — l'opération est réversible.
             </p>
             <div className="flex gap-3 pt-2">
-              <button className="btn flex-1" onClick={() => setPendingArchive(null)}>Annuler</button>
+              <button ref={cancelArchiveRef} className="btn flex-1" onClick={() => setPendingArchive(null)}>Annuler</button>
               {/* Confirmer un archivage n'est pas une action « primaire » :
                   icône + libellé, style destructif (P3 #47). */}
               <button
