@@ -197,6 +197,7 @@ export function CommandPalette(props: Props): ReactElement | null {
     const destinations: PaletteItem[] = navigation ? [
       ...SPACES.flatMap(space => v3Entries(space, navigation.showPacks, navigation.expert, navigation.here)
         .map(entry => ({ ...entry, group: spaceLabel(space) }))),
+      { nav: "settings" as const, label: "Réglages", group: "Compte et préférences" },
     ].map(entry => ({
       id: `nav:${entry.nav}`, kind: "command" as const, icon: "↗",
       label: entry.nav === "home" ? "Accueil" : entry.label, hint: entry.group,
