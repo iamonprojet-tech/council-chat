@@ -1,7 +1,7 @@
 import "./test_helpers/force_test_db.ts";
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { existsSync, mkdirSync, mkdtempSync, symlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, realpathSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
@@ -60,4 +60,36 @@ test("projet : refusé tant qu'une construction tourne", () => {
   db.prepare("INSERT INTO project_builds (id, project_id, status) VALUES ('b1', ?, 'running')").run(project.id);
   assert.deepEqual(deleteProjectForever(project.id), { outcome: "busy" });
   assert.ok(getProject(project.id) && existsSync(dir));
+});
+
+test("projet : la route DELETE exige l'accord, répond 404/409/200", async () => {
+  const { buildApp, SESSION_TTL, SESSION_COOKIE } = await import("./app.ts");
+  const { createAuthSession } = await import("./db.ts");
+  const { app } = await buildApp({ port: 9994 });
+  await app.ready();
+  const headers = { cookie: `${SESSION_COOKIE}=${createAuthSession(SESSION_TTL).id}`, "content-type": "application/json" };
+  const del = (id: string, payload?: unknown) => app.inject({ method: "DELETE", url: `/api/projects/${id}`, headers, payload: payload as object | undefined });
+  const { project, dir } = projetBoby("Par la route", "par-la-route");
+  assert.equal((await del(project.id)).statusCode, 400);
+  assert.equal((await del(project.id, { confirm: true })).statusCode, 409, "non archivé");
+  assert.equal((await del("inconnu-0000", { confirm: true })).statusCode, 404);
+  setProjectArchived(project.id, true);
+  const ok = await del(project.id, { confirm: true });
+  assert.equal(ok.statusCode, 200);
+  assert.equal(ok.json().keptFolder, null);
+  assert.equal(existsSync(dir), false);
+  await app.close();
+});
+
+test("projet : si le dossier résiste à l'effacement, la fiche part et le dossier est signalé", { skip: process.getuid?.() === 0 }, () => {
+  const { project, dir } = projetBoby("Verrouillé", "verrouille");
+  const verrou = join(dir, "repo", "verrou");
+  mkdirSync(verrou);
+  writeFileSync(join(verrou, "a.txt"), "x");
+  chmodSync(verrou, 0o500);
+  setProjectArchived(project.id, true);
+  try {
+    assert.deepEqual(deleteProjectForever(project.id), { outcome: "deleted", keptFolder: realpathSync.native(dir) });
+    assert.equal(getProject(project.id), null);
+  } finally { chmodSync(verrou, 0o700); }
 });

@@ -397,9 +397,9 @@ export function ProjectDashboard(props: ProjectDashboardProps = {}): React.React
           {archivedProjects.length === 0 ? (
             <p className="text-sm text-muted">Aucun projet archivé.</p>
           ) : (
-            <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+            <div className="grid grid-cols-1 gap-3">
               {archivedProjects.map((project) => (
-                <div key={project.id} className="bg-panel border border-border rounded-xl p-4 flex items-center gap-3">
+                <div key={project.id} className="bg-panel border border-border rounded-xl p-4! flex items-center gap-3">
                   <div className="min-w-0 flex-1">
                     <div className="font-semibold text-sm truncate" title={project.name}>{project.name}</div>
                     <div className="text-xs text-muted">

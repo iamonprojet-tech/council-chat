@@ -39,7 +39,8 @@ export function deleteProjectForever(id: string): ProjectDeleteResult {
   const folder = bobyFolder(p);
   try { db.prepare("DELETE FROM projects WHERE id = ?").run(id); }
   catch { return { outcome: "protected" }; } // historique de continuité : la base refuse, rien n'a bougé
-  if (folder) rmSync(folder, { recursive: true, force: true });
+  let stuck: string | null = null; // dossier que le système a refusé d'effacer : la fiche est partie, on le dit
+  if (folder) try { rmSync(folder, { recursive: true, force: true }); } catch { stuck = folder; }
   const kept = [p.root_path, p.repo_path].find((x) => x && !(folder && p.repo_path && resolve(x) === resolve(p.repo_path)));
-  return { outcome: "deleted", keptFolder: kept ?? null };
+  return { outcome: "deleted", keptFolder: stuck ?? kept ?? null };
 }
