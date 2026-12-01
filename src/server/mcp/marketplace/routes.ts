@@ -4,6 +4,8 @@ import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import { listSnapshotEntries, findSnapshotEntry } from "./snapshot.ts";
 import { installFromSnapshot } from "./install.ts";
 import { getSetting } from "../../db.ts";
+import { searchRegistry } from "./registry_search.ts";
+import type { GuardDeps } from "../external/guarded_fetch.ts";
 import { mcpExternalDisabledError, mcpExternalRoutesEnabled } from "../external/kill_switch.ts";
 
 function isMarketplaceEnabled(): boolean {
@@ -12,7 +14,18 @@ function isMarketplaceEnabled(): boolean {
   return s === "1" || s === "true";
 }
 
-export function registerMcpMarketplaceRoutes(app: FastifyInstance): void {
+export function registerMcpMarketplaceRoutes(app: FastifyInstance, deps: GuardDeps & { base?: string } = {}): void {
+  // Recherche dans l'annuaire public (interrogé par le serveur, jamais par la page).
+  app.get("/api/mcp/marketplace/registry", async (req: FastifyRequest, reply: FastifyReply) => {
+    if (!isMarketplaceEnabled()) return reply.code(503).send({ ok: false, error: "mcp marketplace désactivé" });
+    const { q, cursor } = (req.query ?? {}) as { q?: unknown; cursor?: unknown };
+    const query = typeof q === "string" ? q.trim() : "";
+    if (query.length < 2 || query.length > 80 || (cursor !== undefined && (typeof cursor !== "string" || cursor.length > 300))) {
+      return reply.code(400).send({ ok: false, error: "recherche de 2 à 80 caractères requise" });
+    }
+    return reply.send(await searchRegistry(query, cursor as string | undefined, deps));
+  });
+
   // Liste des entries du snapshot (catalogue curated mai 2026).
   app.get("/api/mcp/marketplace", async (_req: FastifyRequest, reply: FastifyReply) => {
     if (!isMarketplaceEnabled()) {

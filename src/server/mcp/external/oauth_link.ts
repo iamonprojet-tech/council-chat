@@ -11,6 +11,7 @@
 import { decryptMcpExternalAuthToken, type MCPExternalServerRow } from "./registry_table.ts";
 import { getOAuthProvider } from "../../oauth/providers.ts";
 import { getValidToken } from "../../oauth/store.ts";
+import { getOAuthBearer } from "./oauth_flow.ts";
 import type { OAuthProviderId } from "../../oauth/types.ts";
 
 // Mono-tenant boby : même fallback "bibi" que oauth/routes.ts (userIdFromReq).
@@ -66,9 +67,11 @@ function endpointMatchesProviderOrigin(endpoint: string, provider: OAuthProvider
 export async function resolveMcpExternalToken(server: MCPExternalServerRow): Promise<string | null> {
   const provider = oauthProviderForServer(server);
   if (provider) {
-    if (!endpointMatchesProviderOrigin(server.endpoint, provider)) return null;
+    // Endpoint tiers : jamais le jeton du fournisseur ; seul un jeton « en un clic » émis pour CETTE adresse passe.
+    if (!endpointMatchesProviderOrigin(server.endpoint, provider)) return getOAuthBearer(server.id, server.endpoint);
     const tokens = await getValidToken(OAUTH_USER, provider);
     return tokens?.access_token ?? null;
   }
-  return decryptMcpExternalAuthToken(server);
+  // Clé collée à la main d'abord ; sinon jeton de connexion « en un clic » rangé au trousseau.
+  return decryptMcpExternalAuthToken(server) ?? (await getOAuthBearer(server.id, server.endpoint));
 }

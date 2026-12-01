@@ -1,8 +1,8 @@
-import React, { useEffect, useState } from "react";
+import React, { useEffect, useRef, useState } from "react";
 import { api } from "../lib/api.ts";
 import type { McpServer, ToolRegistryItem } from "../lib/types.ts";
 import { mcpStatusBadge } from "../lib/mcp_status.ts";
-import { errorMessage, formatApiError, isApiOk } from "../lib/api_error.ts";
+import { errorMessage, formatApiError, friendlyServiceError, isApiOk } from "../lib/api_error.ts";
 import {
   mcpEndpointRejectedReason,
   mcpTransportAllowed,
@@ -10,6 +10,7 @@ import {
   serviceReadyForDisplay,
 } from "../lib/mcp_admin_honesty.ts";
 import { isLegacyFieldRequired, legacyCredentialFields, serverManagedServiceNote } from "../lib/legacy_credential_fields.ts";
+import { ADD_SERVICE_PREFILL, connectService, openAuthorizePage, waitForConnection } from "../lib/connect_service.ts";
 import { AppDialog } from "./AppDialog.tsx";
 import { useModelStore } from "../store/modelStore.ts";
 import {
@@ -102,6 +103,10 @@ function groupByService(tools: ToolRegistryItem[]): ServiceGroup[] {
 }
 
 /** Le site seulement : l'adresse complète d'un service peut valoir un mot de passe. */
+/** Mode Simple : un nom technique (com.exemple/mcp) se lit mieux comme l'adresse du site. */
+const shownServerName = (name: string, endpoint: string, expert: boolean): string =>
+  !expert && /^\S*[./]\S*$/.test(name) ? endpointHost(endpoint) : name;
+
 function endpointHost(endpoint: string): string {
   try { return new URL(endpoint).host; } catch { return "adresse enregistrée"; }
 }
@@ -123,7 +128,32 @@ export function ConnectorsAdmin(): React.ReactElement {
 
   // Form states — HTTP only : le serveur refuse stdio et les adresses locales, dans tous les cas.
   const [newMcp, setNewMcp] = useState({ name: "", transport: "http" as const, endpoint: "", auth_token: "" });
+  // Venu du Catalogue pour un service à clé : la boîte s'ouvre avec son adresse déjà collée.
+  useEffect(() => {
+    try {
+      const url = sessionStorage.getItem(ADD_SERVICE_PREFILL);
+      if (!url) return;
+      sessionStorage.removeItem(ADD_SERVICE_PREFILL);
+      setNewMcp((m) => ({ ...m, endpoint: url }));
+      setShowAddMcp(true);
+    } catch { /* stockage indisponible : on ouvre simplement l'écran */ }
+  }, []);
   const [addMcpError, setAddMcpError] = useState<string | null>(null);
+  // Connexion par la page du service : adresse à ouvrir pendant qu'on attend le retour.
+  const [authWait, setAuthWait] = useState<string | null>(null);
+  const authCancelled = useRef(false);
+  // Ce que l'adresse collée demande (page de connexion, clé…) : change le bouton et l'aide.
+  const [probeMode, setProbeMode] = useState<string | null>(null);
+  useEffect(() => {
+    setProbeMode(null);
+    const url = newMcp.endpoint.trim();
+    if (!showAddMcp || !/^https:\/\/[^\s/]+/i.test(url)) return;
+    const timer = setTimeout(() => {
+      api.probeMcpServer(url).then((r) => setProbeMode(r.mode ?? null)).catch(() => setProbeMode(null));
+    }, 600);
+    return () => clearTimeout(timer);
+  }, [newMcp.endpoint, showAddMcp]);
+  const needsLogin = probeMode === "oauth" && !newMcp.auth_token.trim();
   const [legacyFields, setLegacyFields] = useState<Record<string, string>>({});
   const [busy, setBusy] = useState(false);
   const [toast, setToast] = useState<React.ReactNode>(null);
@@ -212,9 +242,30 @@ export function ConnectorsAdmin(): React.ReactElement {
     }
     setBusy(true);
     try {
-      const res = await api.addMcpServer({ ...newMcp, transport: "http" });
-      if (!isApiOk(res)) {
-        setAddMcpError(formatApiError("Ajout du serveur MCP", res));
+      const out = await connectService(newMcp.name, newMcp.endpoint, newMcp.auth_token);
+      if (out.kind === "error") {
+        setAddMcpError(out.message);
+        return;
+      }
+      if (out.kind === "key") {
+        setAddMcpError("Ce service demande une clé d'accès. Collez-la dans le champ ci-dessous, puis cliquez sur Ajouter.");
+        return;
+      }
+      if (out.kind === "authorize") {
+        authCancelled.current = false;
+        setAuthWait(out.url);
+        openAuthorizePage(out.url);
+        setBusy(false);
+        const end = await waitForConnection(out.serverId, () => authCancelled.current);
+        if (authCancelled.current) return;
+        setAuthWait(null);
+        if (end === "ready") {
+          setShowAddMcp(false);
+          setNewMcp({ name: "", transport: "http", endpoint: "", auth_token: "" });
+        } else {
+          setAddMcpError("La connexion n'a pas abouti. Cliquez sur « Connecter » pour recommencer.");
+        }
+        fetchData();
         return;
       }
       setShowAddMcp(false);
@@ -551,7 +602,7 @@ export function ConnectorsAdmin(): React.ReactElement {
                   </button>
                   <div className="mcp-admin-card__summary">
                     <div className="flex items-center gap-2">
-                      <span className="font-bold">{server.name}</span>
+                      <span className="font-bold">{shownServerName(server.name, server.endpoint, expert)}</span>
                       {(() => {
                         const badge = mcpStatusBadge(displayedServer);
                         return (
@@ -575,7 +626,7 @@ export function ConnectorsAdmin(): React.ReactElement {
                         rien d'exploitable (P1 #24). */}
                     {server.last_error && (
                       <div className="text-xs mt-1!" style={{ color: "var(--danger)" }}>
-                        Dernière erreur : {server.last_error}
+                        Dernière erreur : {expert ? server.last_error : friendlyServiceError(server.last_error)}
                       </div>
                     )}
                     {server.adapter_error && (
@@ -800,24 +851,13 @@ export function ConnectorsAdmin(): React.ReactElement {
         open={showAddMcp}
         title="Ajouter un service"
         description="Collez l'adresse du service. boby vérifie ses outils avant de le déclarer prêt, et vos IA demandent votre accord avant de s'en servir."
-        confirmLabel="Ajouter"
+        confirmLabel={needsLogin ? "Connecter" : "Ajouter"}
         busy={busy}
-        confirmDisabled={!newMcp.name.trim() || !newMcp.endpoint.trim()}
-        onCancel={() => { setShowAddMcp(false); setAddMcpError(null); }}
+        confirmDisabled={!newMcp.endpoint.trim() || authWait !== null}
+        onCancel={() => { authCancelled.current = true; setAuthWait(null); setShowAddMcp(false); setAddMcpError(null); }}
         onConfirm={() => { void handleAddMcp(); }}
       >
         <div className="space-y-4">
-              {/* Le chemin le plus court vers des milliers d'applications : un service qui les regroupe. */}
-              <div className="rounded-lg border border-border bg-cc-bg-deep p-3! space-y-2 text-sm" role="note">
-                <strong className="text-text">Le plus simple : Zapier, plusieurs milliers d'applications d'un coup</strong>
-                <ol className="list-decimal pl-5! text-muted space-y-1">
-                  <li>Ouvrez Zapier et connectez-y vos applications (Gmail, Agenda, Notion…).</li>
-                  <li>Zapier vous donne une adresse personnelle : copiez-la.</li>
-                  <li>Collez-la ci-dessous. Cette adresse vaut un mot de passe : ne la partagez pas.</li>
-                </ol>
-                <a className="btn btn--sm inline-flex" href="https://mcp.zapier.com" target="_blank" rel="noreferrer"
-                  onClick={() => { if (!newMcp.name.trim()) setNewMcp({ ...newMcp, name: "Zapier" }); }}>Ouvrir Zapier</a>
-              </div>
               <div className="space-y-1">
                 <label className="text-xs font-bold text-muted uppercase">Nom</label>
                 <input
@@ -825,14 +865,8 @@ export function ConnectorsAdmin(): React.ReactElement {
                   className="w-full bg-cc-bg-deep border border-border rounded-lg p-2! text-sm"
                   value={newMcp.name}
                   onChange={e => setNewMcp({...newMcp, name: e.target.value})}
-                  placeholder="ex. Zapier"
-                  required
+                  placeholder="Facultatif : le nom du site par défaut"
                 />
-              </div>
-
-              <div className="space-y-1">
-                <label className="text-xs font-bold text-muted uppercase">Type d'adresse</label>
-                <p className="text-sm text-muted">Adresse web publique uniquement. Une adresse locale, comme localhost, n'est jamais acceptée, y compris sur ce Mac.</p>
               </div>
 
               <div className="space-y-1">
@@ -844,6 +878,10 @@ export function ConnectorsAdmin(): React.ReactElement {
                   placeholder="https://mcp.example.com/mcp"
                   required
                 />
+                <p className="text-xs text-muted">Adresse web publique uniquement (pas localhost). Boby voit seul s'il est ouvert, s'il faut vous connecter ou s'il faut une clé.
+                  {needsLogin && <strong className="text-text"> Ce service demande de se connecter : cliquez sur Connecter, une page du service s'ouvrira pour vous demander votre accord.</strong>}
+                  {probeMode === "key" && !newMcp.auth_token.trim() && <strong className="text-text"> Ce service demande une clé d'accès : collez-la ci-dessous.</strong>}
+                </p>
               </div>
 
               <div className="space-y-1">
@@ -857,6 +895,12 @@ export function ConnectorsAdmin(): React.ReactElement {
                 />
               </div>
 
+              {authWait && (
+                <div className="text-sm text-muted" role="status">
+                  En attente de votre accord sur la page du service, ouverte dans un autre onglet.{" "}
+                  <a className="underline" href={authWait} target="_blank" rel="noopener noreferrer">Rouvrir la page de connexion</a>
+                </div>
+              )}
               {addMcpError && (
                 <div className="text-sm" style={{ color: "var(--danger)" }} role="alert">
                   {addMcpError}
@@ -894,7 +938,7 @@ export function ConnectorsAdmin(): React.ReactElement {
 
       <AppDialog
         open={deleteTarget !== null}
-        title="Supprimer ce serveur MCP ?"
+        title="Supprimer ce service ?"
         description={deleteTarget ? `${serviceLabel(deleteTarget)} sera retiré de Boby. Cette action ne contacte aucun service externe.` : undefined}
         confirmLabel="Supprimer"
         danger

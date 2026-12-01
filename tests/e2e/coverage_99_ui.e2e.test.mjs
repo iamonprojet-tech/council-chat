@@ -199,7 +199,7 @@ describe("gate 99 — administration Connecteurs", () => {
       await page.getByText(/reconnecté : 2 outil/).waitFor();
 
       await failedCard.locator("button.btn--ghost").click();
-      const deleteDialog = page.getByRole("dialog", { name: /Supprimer ce serveur MCP/ });
+      const deleteDialog = page.getByRole("dialog", { name: /Supprimer ce service/ });
       await deleteDialog.waitFor();
       await page.keyboard.press("Escape");
       assert.equal(await deleteDialog.count(), 0);
@@ -301,7 +301,7 @@ describe("gate 99 — administration Connecteurs", () => {
       await page.getByText(/probe refusée/).waitFor();
 
       await card.locator("button.btn--ghost").click();
-      const deleteDialog = page.getByRole("dialog", { name: /Supprimer ce serveur MCP/ });
+      const deleteDialog = page.getByRole("dialog", { name: /Supprimer ce service/ });
       await deleteDialog.getByRole("button", { name: "Supprimer" }).click();
       await page.getByText(/Suppression.*delete refusé/s).waitFor();
       await deleteDialog.getByRole("button", { name: "Annuler" }).click();

@@ -33,6 +33,7 @@ async function readJson<T>(r: Response): Promise<T> {
   }
   return parsed as T;
 }
+export interface RegistryHit { name: string; title: string; description: string; url: string; website_url: string | null; needs_key: boolean }
 export const WHOAMI_TIMEOUT_MS = 8_000;
 export const USAGE_TIMEOUT_MS = 8_000;
 /** Le serveur peut relire Codex (8 s au plus) et les soldes (5 s, en parallèle). */
@@ -442,6 +443,13 @@ export const api = {
     jget<import("./types.ts").McpExternalServerList>("/api/mcp/external/servers"),
   addMcpServer: (body: { name: string; transport: "http" | "stdio"; endpoint: string; auth_token?: string }) =>
     jpost<{ ok: boolean; server: import("./types.ts").McpServer }>("/api/mcp/external/servers", body),
+  probeMcpServer: (endpoint: string) =>
+    jpost<{ ok: boolean; mode?: "public" | "oauth" | "key" | "unreachable" | "refused"; error?: string }>("/api/mcp/external/probe", { endpoint }, undefined, 15_000),
+  connectMcpServer: (name: string, endpoint: string) =>
+    jpost<{ ok: boolean; server_id?: string; authorize_url?: string; error?: string }>("/api/mcp/external/servers/connect", { name, endpoint }, undefined, 20_000),
+  searchMcpRegistry: (q: string, cursor?: string) =>
+    jget<{ ok: boolean; offline?: boolean; hits?: RegistryHit[]; next_cursor?: string | null }>(
+      `/api/mcp/marketplace/registry?q=${encodeURIComponent(q)}${cursor ? `&cursor=${encodeURIComponent(cursor)}` : ""}`, 15_000),
   testMcpServer: (id: string) =>
     jpost<{
       ok: boolean;
