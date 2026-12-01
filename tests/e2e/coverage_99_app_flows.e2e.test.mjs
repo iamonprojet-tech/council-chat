@@ -181,7 +181,7 @@ describe("gate 99 — parcours applicatifs de App", () => {
     try {
       const alert = page.getByRole("alert");
       await alert.waitFor({ timeout: 20_000 });
-      assert.match(await alert.innerText(), /whoami a échoué \(réseau, timeout ou 5xx\)/);
+      assert.match(await alert.innerText(), /Impossible de vérifier votre connexion/);
       assert.equal(await page.locator(".bclaude__top").count(), 0);
       assert.equal(await page.locator(".login-cl__input").count(), 0);
 

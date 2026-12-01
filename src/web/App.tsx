@@ -4,6 +4,7 @@ import { api, type Assistant, type GenerateResult, type Settings } from "./lib/a
 import { confirm as askConfirm } from "./lib/confirm.ts";
 import { errorMessage } from "./lib/api_error.ts";
 import { connectWs, onServerEvent, type WsClient } from "./lib/ws.ts";
+import { onSessionLost, SESSION_LOST_MESSAGE } from "./lib/session_lost.ts";
 import {
   matchesConfirmedProjectBinding,
   resolvePersistedProject,
@@ -477,6 +478,18 @@ export function App(): React.ReactElement {
   };
 
   // --- Vérification d'auth au montage ---
+  // Session perdue en cours d'usage (401, socket fermée par le serveur) : retour à la connexion, avec un mot simple.
+  const [sessionNotice, setSessionNotice] = useState("");
+  useEffect(
+    () =>
+      onSessionLost(() => {
+        setAuthState((s) => {
+          if (s === "authed") setSessionNotice(SESSION_LOST_MESSAGE);
+          return s === "authed" ? "anon" : s;
+        });
+      }),
+    [],
+  );
   const refreshAuth = async (): Promise<void> => {
     setAuthState("checking");
     const me = await api.whoami();
@@ -494,7 +507,9 @@ export function App(): React.ReactElement {
     clearTimeout(listRetry.current);
     try {
       const res = await api.listConversations();
-      setConversations(res.conversations ?? []);
+      // Réponse d'erreur (429, 500…) : la liste est illisible, pas vide.
+      if (!Array.isArray(res.conversations)) throw new Error("liste illisible");
+      setConversations(res.conversations);
       setListUnavailable(false);
     } catch (e) {
       console.error("Erreur listConversations :", e);
@@ -505,7 +520,7 @@ export function App(): React.ReactElement {
   const reloadArchivedConversations = async (): Promise<void> => {
     try {
       const res = await api.listConversations("archived");
-      setArchivedConversations(res.conversations ?? []);
+      if (Array.isArray(res.conversations)) setArchivedConversations(res.conversations);
     } catch (e) {
       console.error("Erreur listConversations archivées :", e);
     }
@@ -520,6 +535,7 @@ export function App(): React.ReactElement {
   const handleSelectConversation = async (id: string): Promise<boolean> => {
     landedRef.current = true;
     const seq = ++convSelectSeqRef.current;
+    let live = false;
     try {
       setBusy(true);
       const res = await api.conversation(id);
@@ -530,7 +546,10 @@ export function App(): React.ReactElement {
         return false;
       }
       setConversationId(id);
-      setMessages(res.messages ?? []);
+      setMessages(res.messages);
+      // Réponse encore en cours (rechargement de la page) : « Arrêter » est de nouveau proposé.
+      live = res.running === true;
+      setTurnRunning(live);
       const matchingConv = res.conversation;
       if (matchingConv) {
         setConversations((list) => {
@@ -570,7 +589,7 @@ export function App(): React.ReactElement {
       pushAlert("Impossible de charger la conversation.");
       return false;
     } finally {
-      if (seq === convSelectSeqRef.current) setBusy(false);
+      if (seq === convSelectSeqRef.current) setBusy(live);
     }
   };
 
@@ -773,6 +792,7 @@ export function App(): React.ReactElement {
         setConversationId(convIdToLoad);
         const res = await api.conversation(convIdToLoad);
         setMessages(res.messages ?? []);
+        if (res.running) { setBusy(true); setTurnRunning(true); }
         // update context path
         const matchingConv = convList.find((c) => c.id === convIdToLoad);
         if (matchingConv) {
@@ -829,12 +849,13 @@ export function App(): React.ReactElement {
       if (!conversationId) return;
       try {
         const res = await api.conversation(conversationId);
-        const msgs = res.messages ?? [];
-        setMessages(msgs);
+        // Réponse d'erreur (401, 429, 500) : on garde le fil affiché, on ne le vide pas.
+        if (!Array.isArray(res.messages)) return;
+        setMessages(res.messages);
         // Un tour a pu se terminer pendant la coupure : sans ça l'UI reste
         // bloquée en « occupé » et le composer refuse toute saisie.
-        setBusy(msgs.some((m) => m.status === "streaming"));
-        setTurnRunning(msgs.some((m) => m.status === "streaming"));
+        setBusy(res.running === true);
+        setTurnRunning(res.running === true);
       } catch {
         /* la prochaine reconnexion réessaiera */
       }
@@ -877,6 +898,7 @@ export function App(): React.ReactElement {
           "Session non enregistrée (cookie Secure). Ouvre https://myboby.org, ou en local HTTP mets COUNCIL_COOKIE_SECURE=false.",
       };
     }
+    setSessionNotice("");
     setAuthState("authed");
     return r;
   };
@@ -1172,7 +1194,10 @@ export function App(): React.ReactElement {
     if (turnMode === "debate" || turnMode === "discussion") {
       payload.shareThinking = useUIStore.getState().shareThinking;
     }
-    wsRef.current.send(payload);
+    if (!wsRef.current.send(payload)) {
+      pushAlert("Connexion perdue : votre message n'est pas parti. Il est conservé, renvoyez-le dans un instant.");
+      return false;
+    }
     for (const id of fileIds) usePendingFiles.getState().remove(target, id);
     setBusy(true);
     setTurnRunning(true);
@@ -1181,7 +1206,7 @@ export function App(): React.ReactElement {
 
   const stopDiscussion = (): void => {
     if (!conversationId || !wsRef.current) return;
-    wsRef.current.send({ type: "stop", conversationId });
+    if (!wsRef.current.send({ type: "stop", conversationId })) pushAlert("Connexion perdue : l'arrêt n'est pas parti, réessayez dans un instant.");
   };
 
   const toggle = (id: string): void => {
@@ -1853,13 +1878,13 @@ export function App(): React.ReactElement {
     if (classGate === "auth_error") {
       return (
         <div className="login__busy" role="alert">
-          Erreur d'authentification — whoami a échoué (réseau, timeout ou 5xx).
+          Impossible de vérifier votre connexion pour l'instant (réseau coupé ou serveur occupé).
           <button type="button" onClick={() => void refreshAuth()}>Réessayer</button>
         </div>
       );
     }
     if (classGate === "login") {
-      return <LoginScreen onLogin={handleLogin} />;
+      return <LoginScreen onLogin={handleLogin} notice={sessionNotice} />;
     }
     return <Suspense fallback={<LazyFallback />}><ClassroomPanel /></Suspense>;
   }
@@ -1873,13 +1898,13 @@ export function App(): React.ReactElement {
   if (authGate === "auth_error") {
     return (
       <div className="login__busy" role="alert">
-        Erreur d'authentification — whoami a échoué (réseau, timeout ou 5xx).
+        Impossible de vérifier votre connexion pour l'instant (réseau coupé ou serveur occupé).
         <button type="button" onClick={() => void refreshAuth()}>Réessayer</button>
       </div>
     );
   }
   if (authGate === "login") {
-    return <LoginScreen onLogin={handleLogin} />;
+    return <LoginScreen onLogin={handleLogin} notice={sessionNotice} />;
   }
   if (authGate === "preview") {
     return (

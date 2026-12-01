@@ -50,7 +50,7 @@ export function AddAiDialog(p: Props): ReactElement {
   const alive = useRef(true);
   useEffect(() => () => { alive.current = false; }, []);
   const load = (): void => {
-    api.iaCatalog().then((r) => { if (alive.current) { setIas(r.ias); setLoadError(null); } }, (e: unknown) => { if (alive.current) setLoadError(errorMessage(e)); });
+    api.iaCatalog().then((r) => { if (!alive.current) return; if (Array.isArray(r.ias)) { setIas(r.ias); setLoadError(null); } else setLoadError("le serveur n'a pas répondu comme prévu, réessayez dans un instant."); }, (e: unknown) => { if (alive.current) setLoadError(errorMessage(e)); });
   };
   useEffect(() => { if (p.open) { setCurrent(null); setKey(""); setOutcome(null); setProblem(null); load(); } }, [p.open]);
 

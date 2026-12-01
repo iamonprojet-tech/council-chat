@@ -5,6 +5,8 @@ import "../styles/login.css";
 
 interface Props {
   onLogin: (token: string) => Promise<LoginResponse>;
+  /** Pourquoi on revient ici (session expirée), dit avant le champ. */
+  notice?: string;
 }
 
 export function LoginScreen(props: Props): React.ReactElement {
@@ -49,6 +51,11 @@ export function LoginScreen(props: Props): React.ReactElement {
         <h1 className="login-cl__brand">
           🐶 boby
         </h1>
+        {props.notice && (
+          <p className="login-cl__err" role="status">
+            {props.notice}
+          </p>
+        )}
         <p className="login-cl__hint" id="login-cl-hint">
           {LOGIN_TOKEN_HINT}
         </p>
