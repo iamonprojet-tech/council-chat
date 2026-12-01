@@ -78,6 +78,7 @@ import { bootstrapToolsRegistry } from "./mcp/gateway/bootstrap.ts";
 import { registerMcpExternalRoutes } from "./mcp/external/routes.ts";
 import { registerMcpMarketplaceRoutes } from "./mcp/marketplace/routes.ts";
 import { registerMediaRoutes } from "./media/routes.ts";
+import { registerConversationDataRoutes } from "./conversation_data.ts";
 import { derivesFromAttachment, MAX_PENDING_FILES, registerConversationFileRoutes, SITE_PREVIEW_CSP } from "./conversation_files.ts";
 import { bootstrapMediaModels } from "./media/bootstrap.ts";
 import { registerIntegrationsRoutes } from "./integrations/routes.ts";
@@ -2765,6 +2766,7 @@ export async function buildApp(opts: BuildAppOptions = {}): Promise<BuiltApp> {
   registerMediaRoutes(app);
   // Plan v3 2.5 — pièces jointes d'une discussion (dépôt confiné, liste, retrait).
   registerConversationFileRoutes(app);
+  registerConversationDataRoutes(app);
   if (!opts.labIsolated) bootstrapMediaModels();
   // PR-OMEGA PR-3 v0.88.0 — Integrations max (Slack/Telegram/Pennylane live + 9 wired)
   registerIntegrationsRoutes(app);

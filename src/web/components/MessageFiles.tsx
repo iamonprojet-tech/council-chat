@@ -41,10 +41,11 @@ export function MessageFiles({ message }: { message: Message }): React.ReactElem
   const showProject = projectAt === message.id && project?.page === true;
   if (attached.length === 0 && !showProject) return null;
   const projectApi = `/api/conversations/${encodeURIComponent(conversationId)}/project`;
+  const dataApi = `/api/conversations/${encodeURIComponent(conversationId)}/donnees`;
   const url = (f: AttachedFile): string => `/api/conversations/${encodeURIComponent(conversationId)}/files/${encodeURIComponent(f.id)}`;
   return <>
-    {showProject && <SitePreview name={`${project?.files ?? ""} fichiers`} title="Votre projet, en vrai" src={`${projectApi}/preview?v=${encodeURIComponent(message.id)}`} download={`${projectApi}/download`} storeKey={`boby.apercu.${conversationId}.projet`} api={projectApi} />}
-    {attached.filter((f) => f.type === "text/html").map((f) => <SitePreview key={f.id} name={f.name} src={`${url(f)}/preview`} download={url(f)} storeKey={`boby.apercu.${conversationId}.${f.name}`} api={url(f)} />)}
+    {showProject && <SitePreview name={`${project?.files ?? ""} fichiers`} title="Votre projet, en vrai" src={`${projectApi}/preview?v=${encodeURIComponent(message.id)}`} download={`${projectApi}/download`} storeKey={`boby.apercu.${conversationId}.projet`} api={projectApi} data={dataApi} />}
+    {attached.filter((f) => f.type === "text/html").map((f) => <SitePreview key={f.id} name={f.name} src={`${url(f)}/preview`} download={url(f)} storeKey={`boby.apercu.${conversationId}.${f.name}`} api={url(f)} data={dataApi} />)}
     {attached.filter((f) => f.type.startsWith("image/")).map((f) => (
       <figure key={f.id} className="delivered-media">
         <img src={`${url(f)}/inline`} alt={`Image livrée : ${f.name}`} loading="lazy" />
@@ -77,13 +78,19 @@ function savedData(key: string): Record<string, string> {
   } catch { return {}; }
 }
 
-function SitePreview({ name, src, download, storeKey, api, title = "Votre site, en vrai" }: { name: string; src: string; download: string; storeKey: string; api: string; title?: string }): React.ReactElement {
+function SitePreview({ name, src, download, storeKey, api, data, title = "Votre site, en vrai" }: { name: string; src: string; download: string; storeKey: string; api: string; data: string; title?: string }): React.ReactElement {
   const [big, setBig] = useState(false);
   const [phone, setPhone] = useState(false);
   const frame = useRef<HTMLIFrameElement>(null);
   // Lu une fois par montage : la page le reçoit dans `window.name` avant son premier script.
   const [seed] = useState(() => JSON.stringify({ boby: 1, ls: savedData(storeKey) }));
   // Mise en ligne : adresse publique déjà obtenue pour cette page, envoi en cours, ou refus à dire.
+  // « Mes données » : les listes que le logiciel a enregistrées dans boby, à emporter en tableur ou en sauvegarde.
+  const [mine, setMine] = useState<{ name: string; count: number }[] | null>(null);
+  const showData = (): void => {
+    if (mine) return setMine(null);
+    void fetch(data, { credentials: "same-origin" }).then((r) => r.json()).then((b: { collections?: { name: string; count: number }[] }) => setMine(b.collections ?? [])).catch(() => setMine([]));
+  };
   const [online, setOnline] = useState<{ url: string | null; busy: boolean; note: string | null }>({ url: null, busy: false, note: null });
   useEffect(() => {
     let current = true;
@@ -109,7 +116,16 @@ function SitePreview({ name, src, download, storeKey, api, title = "Votre site, 
     const onMessage = (e: MessageEvent): void => {
       // Seul notre cadre est écouté ; son contenu n'est jamais interprété, seulement rangé tel quel.
       if (!frame.current || e.source !== frame.current.contentWindow) return;
-      const d = e.data as { bobyPreview?: unknown; ls?: unknown } | null;
+      const d = e.data as { bobyPreview?: unknown; ls?: unknown; bobyData?: unknown; rid?: unknown; op?: unknown; collection?: unknown; id?: unknown; data?: unknown } | null;
+      if (d?.bobyData === 1 && typeof d.rid === "number") {
+        // Données du logiciel : seule la demande est transmise à boby, avec la session de l'utilisateur ; la page n'a ni jeton ni adresse.
+        const reply = (m: object): void => (e.source as Window | null)?.postMessage({ bobyDataRep: 1, rid: d.rid, ...m }, "*");
+        if (typeof d.op !== "string" || !["lister", "ajouter", "modifier", "supprimer"].includes(d.op)) return reply({ ok: false, error: "Action inconnue" });
+        void fetch(data, { method: "POST", credentials: "same-origin", headers: { "content-type": "application/json" }, body: JSON.stringify({ op: d.op, collection: d.collection, id: d.id, data: d.data }) })
+          .then((r) => r.json()).then((b: { ok?: boolean; value?: unknown; error?: string }) => reply(b.ok ? { ok: true, value: b.value } : { ok: false, error: b.error ?? "Données indisponibles" }))
+          .catch(() => reply({ ok: false, error: "Données indisponibles" }));
+        return;
+      }
       if (!d || d.bobyPreview !== 1 || !d.ls || typeof d.ls !== "object" || Array.isArray(d.ls)) return;
       if (!Object.values(d.ls).every((x) => typeof x === "string")) return;
       const json = JSON.stringify(d.ls);
@@ -118,7 +134,7 @@ function SitePreview({ name, src, download, storeKey, api, title = "Votre site, 
     };
     window.addEventListener("message", onMessage);
     return () => window.removeEventListener("message", onMessage);
-  }, [storeKey]);
+  }, [storeKey, data]);
   useEffect(() => {
     if (!big) return;
     const onKey = (e: KeyboardEvent): void => { if (e.key === "Escape") setBig(false); };
@@ -133,6 +149,7 @@ function SitePreview({ name, src, download, storeKey, api, title = "Votre site, 
         <span className="site-preview__name">{name}</span>
         <button type="button" className="site-preview__btn" aria-pressed={phone} onClick={() => setPhone(!phone)}>{phone ? "Vue ordinateur" : "Vue téléphone"}</button>
         <button type="button" className="site-preview__btn" onClick={() => setBig(!big)}>{big ? "Réduire" : "Agrandir"}</button>
+        <button type="button" className="site-preview__btn" aria-expanded={mine !== null} onClick={showData}>Mes données</button>
         <a className="site-preview__btn" href={download} download>Télécharger</a>
         <button type="button" className="site-preview__btn site-preview__btn--main" disabled={online.busy} onClick={publish}>{online.busy ? "Envoi…" : online.url ? "Mettre à jour en ligne" : "Mettre en ligne"}</button>
       </header>
@@ -140,6 +157,13 @@ function SitePreview({ name, src, download, storeKey, api, title = "Votre site, 
         <p className="site-preview__online" role="status">
           {online.url && <>En ligne : <a href={online.url} target="_blank" rel="noreferrer">{online.url}</a> <button type="button" className="site-preview__copy" onClick={() => void navigator.clipboard?.writeText(online.url as string)}>Copier l'adresse</button></>}
           {online.note && <span>{online.note}</span>}
+        </p>
+      )}
+      {mine && (
+        <p className="site-preview__online" role="status">
+          {mine.length === 0 ? "Ce logiciel n'a encore rien enregistré." : mine.map((c) => <span key={c.name}>
+            {c.name} ({c.count}) : <a href={`${data}/${encodeURIComponent(c.name)}/export`} download>tableur</a> · <a href={`${data}/${encodeURIComponent(c.name)}/export?format=json`} download>sauvegarde</a>{" "}
+          </span>)}
         </p>
       )}
       <p className="site-preview__note">Vous pouvez vous en servir ici : ce que vous y saisissez est gardé sur cet ordinateur, dans boby.</p>
