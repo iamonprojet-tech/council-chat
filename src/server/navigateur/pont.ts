@@ -46,6 +46,7 @@ async function demanderAccord(d: Description, conversationId: string, signal?: A
     conversationId,
     question: `Une IA veut cliquer sur « ${d.nom || "un bouton"} » sur ${d.site}. Cela peut envoyer un formulaire, payer ou supprimer quelque chose. L'autoriser ?`,
     options: [AUTORISER, "Refuser"],
+    accord: true,
   });
   if (!v.ok) return false;
   await deliverQuestion(v.question).catch(() => false);

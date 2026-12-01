@@ -44,6 +44,10 @@ describe("Pilote (vrai Chrome)", { skip: chrome ? false : "Chrome absent" }, () 
       const url = req.url ?? "/";
       vusA.push(url);
       if (req.method === "POST") { posts.push(url); res.setHeader("content-type", "text/html; charset=utf-8"); res.end("<title>Reçu</title>ok"); return; }
+      if (url === "/sw.js") { res.setHeader("content-type", "text/javascript"); res.end(`self.addEventListener("install", () => { fetch("http://127.0.0.1:${portB}/par-sw", { mode: "no-cors" }); fetch("/sw-get"); });`); return; }
+      if (url === "/avec-sw") { res.setHeader("content-type", "text/html; charset=utf-8"); res.end(`<title>SW</title><script>navigator.serviceWorker && navigator.serviceWorker.register("/sw.js")</script>`); return; }
+      if (url === "/rebond") { res.setHeader("content-type", "text/html; charset=utf-8"); res.end("<title>Rebond</title>contenu interne"); return; }
+      if (url === "/gros") { res.setHeader("content-type", "text/html; charset=utf-8"); res.end(`<title>${"T".repeat(3_000_000)}</title>${"x".repeat(50_000)}<button>${"B".repeat(500)}</button>`); return; }
       if (url === "/redir") { res.writeHead(302, { location: `http://127.0.0.1:${portB}/via-redirection` }); res.end(); return; }
       res.setHeader("content-type", "text/html; charset=utf-8");
       if (url === "/suite") { res.end("<title>Suite</title><h1>Deuxième page</h1>"); return; }
@@ -57,7 +61,8 @@ describe("Pilote (vrai Chrome)", { skip: chrome ? false : "Chrome absent" }, () 
     portA = await ecoute(a);
     dossier = mkdtempSync(join(tmpdir(), "nav-test-"));
     // Garde injectée : seul « B » est considéré comme réseau interne.
-    pilote = await Pilote.lancer({ dossier, garde: async (u) => { if (new URL(u).port === String(portB)) throw new Error("réseau interne"); } });
+    // « /rebond » joue un nom public qui, côté Chrome, aboutit à une adresse interne (rebinding DNS).
+    pilote = await Pilote.lancer({ dossier, garde: async (u) => { if (new URL(u).port === String(portB)) throw new Error("réseau interne"); }, ipInterdite: (_ip, u) => new URL(u).pathname === "/rebond" });
   });
   after(async () => { await pilote?.fermer(); a.close(); b.close(); });
 
@@ -120,6 +125,30 @@ describe("Pilote (vrai Chrome)", { skip: chrome ? false : "Chrome absent" }, () 
 
   it("n'envoie pas de données en cachette (balise POST d'une page)", () => {
     assert.equal(posts.includes("/beacon"), false);
+  });
+
+  it("un service worker ne contourne pas la garde (témoin : son appel permis arrive)", async () => {
+    await pilote.ouvrir(`http://127.0.0.1:${portA}/avec-sw`);
+    for (let i = 0; i < 40 && !vusA.includes("/sw-get"); i++) await new Promise((r) => setTimeout(r, 100));
+    assert.equal(vusA.includes("/sw-get"), true, "le service worker n'a pas tourné");
+    assert.equal(vusB.includes("/par-sw"), false);
+    assert.deepEqual(vusB, []);
+  });
+
+  it("ferme une page venue d'une adresse interne (rebinding) sans en rendre le contenu", async () => {
+    await assert.rejects(() => pilote.ouvrir(`http://127.0.0.1:${portA}/rebond`), /réseau interne/);
+    const page = await pilote.lire();
+    assert.equal(page.url, "about:blank");
+    assert.doesNotMatch(page.texte, /contenu interne/);
+  });
+
+  it("borne titre, texte et noms côté serveur", async () => {
+    await pilote.ouvrir(`http://127.0.0.1:${portA}/gros`);
+    const page = await pilote.lire();
+    assert.equal(page.titre.length, 300);
+    assert.equal(page.texte.length <= 20_000, true);
+    assert.equal(page.elements[0]!.nom.length, 80);
+    assert.equal((await pilote.decrire(1)).nom.length, 80);
   });
 
   it("ferme Chrome et efface le profil", async () => {

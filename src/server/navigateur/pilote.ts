@@ -9,15 +9,18 @@
 //   - une requête qui envoie des données (POST…) est coupée, sauf pendant un clic que l'utilisateur a accepté ;
 //   - aucun mot de passe ni numéro de carte n'est saisi ; pas de touche Entrée ; pas de téléchargement ni de fenêtre.
 //
-// Résiduel connu : le DNS peut changer entre la garde et la connexion de Chrome (rebinding) ; même limite que
-// la garde SSRF existante.
+// Rebinding DNS : Chrome résout le nom lui-même, après la garde. L'adresse réellement jointe est donc relue
+// sur la réponse (Network.responseReceived) ; si elle est interne, la page est fermée et jamais renvoyée à l'IA.
+// Résiduel : la requête (GET) est déjà partie, seule sa lecture est fermée.
 
 import { spawn, type ChildProcess } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, rmSync } from "node:fs";
 import { join } from "node:path";
-import { assertPublicHttpUrl } from "../mcp/external/ssrf_guard.ts";
+import { assertPublicHttpUrl, isBlockedIp } from "../mcp/external/ssrf_guard.ts";
 
 export type Garde = (url: string) => Promise<void>;
+/** Adresse réellement jointe par Chrome (après sa propre résolution DNS) : interne ou non. */
+export type IpInterdite = (ip: string, url: string) => boolean;
 /** Production : jamais d'option, seul un test passe sa propre garde. */
 const GARDE_PUBLIQUE: Garde = (url) => assertPublicHttpUrl(url);
 
@@ -103,15 +106,17 @@ export class Pilote {
   private cdp: Cdp;
   private session: string;
   private garde: Garde;
+  private ipInterdite: IpInterdite;
+  private interdit: string | null = null;
 
-  private constructor(proc: ChildProcess, profil: string, cdp: Cdp, session: string, garde: Garde) {
-    this.proc = proc; this.profil = profil; this.cdp = cdp; this.session = session; this.garde = garde;
+  private constructor(proc: ChildProcess, profil: string, cdp: Cdp, session: string, garde: Garde, ipInterdite: IpInterdite) {
+    this.proc = proc; this.profil = profil; this.cdp = cdp; this.session = session; this.garde = garde; this.ipInterdite = ipInterdite;
     this.minuteur = setTimeout(() => void this.fermer(), DUREE_MAX_MS);
     this.minuteur.unref();
     proc.once("exit", () => { this.ferme = true; });
   }
 
-  static async lancer(opts: { dossier: string; garde?: Garde; chrome?: string }): Promise<Pilote> {
+  static async lancer(opts: { dossier: string; garde?: Garde; ipInterdite?: IpInterdite; chrome?: string }): Promise<Pilote> {
     const chrome = opts.chrome ?? trouverChrome();
     if (!chrome) throw new Error("Google Chrome n'est pas installé sur cet ordinateur");
     mkdirSync(opts.dossier, { recursive: true, mode: 0o700 });
@@ -132,7 +137,7 @@ export class Pilote {
     try {
       const { targetId } = await cdp.envoyer("Target.createTarget", { url: "about:blank" });
       const { sessionId } = await cdp.envoyer("Target.attachToTarget", { targetId, flatten: true });
-      const p = new Pilote(proc, profil, cdp, sessionId, opts.garde ?? GARDE_PUBLIQUE);
+      const p = new Pilote(proc, profil, cdp, sessionId, opts.garde ?? GARDE_PUBLIQUE, opts.ipInterdite ?? ((ip) => isBlockedIp(ip)));
       await p.preparer();
       return p;
     } catch (e) {
@@ -147,19 +152,33 @@ export class Pilote {
   }
 
   private async preparer(): Promise<void> {
-    this.cdp.sur("Fetch.requestPaused", (p, s) => { if (s === this.session) void this.trier(p); });
+    this.cdp.sur("Fetch.requestPaused", (p, s) => { if (s) void this.trier(p, s); });
+    this.cdp.sur("Network.responseReceived", (p, s) => {
+      const ip = String(p.response?.remoteIPAddress ?? "").replace(/^\[|\]$/g, "");
+      if (s === this.session && p.type === "Document" && ip && this.ipInterdite(ip, String(p.response.url))) this.interdit = `${new URL(p.response.url).host} : adresse interne (${ip})`;
+    });
+    // Service workers et workers partagés ont leur propre session : sans elle, leurs requêtes échapperaient à la garde.
+    this.cdp.sur("Target.attachedToTarget", (p) => void this.surveiller(p));
+    await this.cdp.envoyer("Target.setAutoAttach", { autoAttach: true, waitForDebuggerOnStart: true, flatten: true });
     await this.cmd("Page.enable");
+    await this.cmd("Network.enable");
     await this.cmd("Fetch.enable", { patterns: [{ urlPattern: "*" }] });
     await this.cdp.envoyer("Browser.setDownloadBehavior", { behavior: "deny" });
     await this.cmd("Emulation.setDeviceMetricsOverride", { width: 1280, height: 800, deviceScaleFactor: 1, mobile: false });
   }
 
+  private async surveiller(p: { sessionId: string; waitingForDebugger: boolean; targetInfo: { type: string } }): Promise<void> {
+    try { if (p.targetInfo.type !== "page") await this.cdp.envoyer("Fetch.enable", { patterns: [{ urlPattern: "*" }] }, p.sessionId); }
+    catch { /* la cible a disparu */ }
+    finally { if (p.waitingForDebugger) await this.cdp.envoyer("Runtime.runIfWaitingForDebugger", {}, p.sessionId).catch(() => {}); }
+  }
+
   /** Une requête du navigateur : on la laisse partir ou on la coupe. */
-  private async trier(p: { requestId: string; request: { url: string; method: string } }): Promise<void> {
+  private async trier(p: { requestId: string; request: { url: string; method: string } }, session: string): Promise<void> {
     const { url, method } = p.request;
     const refus = await this.verdict(url, method);
     if (refus) this.coupees.push(refus);
-    await this.cdp.envoyer(refus ? "Fetch.failRequest" : "Fetch.continueRequest", refus ? { requestId: p.requestId, errorReason: "BlockedByClient" } : { requestId: p.requestId }, this.session).catch(() => {});
+    await this.cdp.envoyer(refus ? "Fetch.failRequest" : "Fetch.continueRequest", refus ? { requestId: p.requestId, errorReason: "BlockedByClient" } : { requestId: p.requestId }, session).catch(() => {});
   }
 
   private async verdict(url: string, method: string): Promise<string | null> {
@@ -205,6 +224,16 @@ export class Pilote {
       await this.cmd("Page.navigate", { url: "about:blank" });
       throw new Error("cette page n'est pas un site public : fermée");
     }
+    await this.verifier();
+  }
+
+  /** Une page venue d'une adresse interne (rebinding DNS) est fermée avant que son contenu ne soit lu. */
+  private async verifier(): Promise<void> {
+    if (!this.interdit) return;
+    const raison = this.interdit;
+    this.interdit = null;
+    await this.cmd("Page.navigate", { url: "about:blank" });
+    throw new Error(`cette page vient d'un réseau interne : fermée (${raison})`);
   }
 
   async ouvrir(adresse: string): Promise<string> {
@@ -218,7 +247,8 @@ export class Pilote {
   }
 
   async lire(): Promise<Page> {
-    const page = await this.evaluer<Page>(`(() => {
+    await this.verifier();
+    const p = await this.evaluer<Page>(`(() => {
       document.querySelectorAll('[data-boby]').forEach((e) => e.removeAttribute('data-boby'));
       const vus = [];
       const nom = (e) => (e.getAttribute('aria-label') || e.innerText || e.value || e.placeholder || e.name || e.title || e.alt || '').replace(/\\s+/g, ' ').trim().slice(0, 80);
@@ -230,9 +260,14 @@ export class Pilote {
         const sorte = e.tagName === 'A' ? 'lien' : e.tagName === 'TEXTAREA' || (e.tagName === 'INPUT' && !['button','submit','checkbox','radio','image','reset'].includes(e.type)) ? 'champ' : e.tagName === 'SELECT' ? 'liste' : 'bouton';
         vus.push({ numero: vus.length + 1, sorte: e.type === 'password' ? 'champ secret' : sorte, nom: nom(e) });
       }
-      return { url: location.href, titre: document.title, texte: (document.body ? document.body.innerText : '').slice(0, ${TEXTE_MAX}), elements: vus };
+      return { url: location.href, titre: document.title.slice(0, 300), texte: (document.body ? document.body.innerText : '').slice(0, ${TEXTE_MAX}), elements: vus };
     })()`);
-    return page;
+    // La page n'est pas fiable, y compris ses réponses à ce script (ex. String.prototype.slice redéfini) : les bornes sont reposées ici.
+    const t = (v: unknown, n: number): string => String(v ?? "").slice(0, n);
+    return {
+      url: t(p.url, 300), titre: t(p.titre, 300), texte: t(p.texte, TEXTE_MAX),
+      elements: (Array.isArray(p.elements) ? p.elements : []).slice(0, ELEMENTS_MAX).map((e, i) => ({ numero: i + 1, sorte: t(e?.sorte, 20), nom: t(e?.nom, 80) })),
+    };
   }
 
   async capture(): Promise<Buffer> {
@@ -256,7 +291,7 @@ export class Pilote {
 
   async decrire(numero: number): Promise<Description> {
     const d = await this.detail(numero);
-    return { envoi: ressembleAUnEnvoi(d), nom: d.nom, site: d.site };
+    return { envoi: ressembleAUnEnvoi(d), nom: String(d.nom ?? "").slice(0, 80), site: String(d.site ?? "").slice(0, 200) };
   }
 
   /** `accord` : l'utilisateur a accepté ce clic dans « À valider ». Sans lui, un clic d'envoi est refusé ici même. */

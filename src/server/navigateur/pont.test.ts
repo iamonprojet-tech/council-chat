@@ -107,7 +107,11 @@ describe("executeur", () => {
       for (let i = 0; i < 50 && !(q = questions.listQuestions({ status: "pending" })[0]); i++) await new Promise((r) => setTimeout(r, 100));
       assert.match(q!.question, /veut cliquer sur « Payer » sur https:\/\/exemple\.test\//);
       assert.deepEqual(q!.options, ["Autoriser", "Refuser"]);
-      questions.answerQuestion(q!.id, reponse, { actor: "test" });
+      const avant = db.listMessages(conversationId).length;
+      const r = questions.answerQuestion(q!.id, reponse, { actor: "test" });
+      // Un accord décide sans rien écrire dans le fil.
+      assert.equal(r.ok && r.message, null);
+      assert.equal(db.listMessages(conversationId).length, avant);
       assert.equal(await attente, attendu);
       assert.equal(appels.includes("cliquer 5 true"), attendu);
       await ex.fermer();
