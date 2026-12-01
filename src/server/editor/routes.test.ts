@@ -9,7 +9,7 @@
 
 import { test, before, after } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, mkdirSync, writeFileSync, symlinkSync, existsSync, rmSync } from "node:fs";
+import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, symlinkSync, existsSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
@@ -89,6 +89,27 @@ test("POST /file crée un fichier (sous-dossier) et le relit", async () => {
   assert.ok(existsSync(join(ROOT, "sub", "dir", "new.ts")));
   const back = await app.inject({ method: "GET", url: "/api/editor/file?path=" + encodeURIComponent("sub/dir/new.ts") });
   assert.equal(back.json().content, "const a = 2;");
+});
+
+test("POST /file : « Nouveau » sur un fichier existant est refusé (409) et le contenu reste intact", async () => {
+  writeFileSync(join(ROOT, "precieux.md"), "à garder\n");
+  const res = await app.inject({ method: "POST", url: "/api/editor/file", payload: { path: "precieux.md", content: "" } });
+  assert.equal(res.statusCode, 409);
+  assert.equal(readFileSync(join(ROOT, "precieux.md"), "utf8"), "à garder\n");
+});
+
+test("POST /file : deux fenêtres, la sauvegarde périmée est refusée (409), la bonne passe", async () => {
+  writeFileSync(join(ROOT, "duo.md"), "base\n");
+  const url = "/api/editor/file?path=duo.md";
+  const a = (await app.inject({ method: "GET", url })).json();
+  const b = (await app.inject({ method: "GET", url })).json();
+  const post = (content: string, base_revision: string) => app.inject({ method: "POST", url: "/api/editor/file", payload: { path: "duo.md", content, base_revision } });
+  const saved = await post("base\nligne de B\n", b.base_revision);
+  assert.equal(saved.statusCode, 200);
+  assert.equal((await post("base\nligne de A\n", a.base_revision)).statusCode, 409);
+  assert.equal(readFileSync(join(ROOT, "duo.md"), "utf8"), "base\nligne de B\n");
+  // Après relecture, A repart de la version actuelle ; et la réponse de B donne déjà la suite.
+  assert.equal((await post("suite\n", saved.json().base_revision)).statusCode, 200);
 });
 
 test("POST /file refuse la traversée et n'écrit RIEN hors racine", async () => {
