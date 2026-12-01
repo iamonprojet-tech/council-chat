@@ -52,7 +52,8 @@ test("redact : pas de régression sur les motifs existants", () => {
 
 test("redact : l'en-tête Authorization masque la valeur entière, pas seulement Bearer/Basic", () => {
   const tok = ["Zk3j", "abcdefghij1234567890", "wxyz"].join("");
-  for (const header of [`Authorization: Bearer ${tok}`, `Authorization: Basic ${tok}==`, `Authorization: Token ${tok}`, `Authorization: ${tok}`, `{"Authorization": "Bearer ${tok}"}`]) {
+  for (const header of [`Authorization: Bearer ${tok}`, `Authorization: Basic ${tok}==`, `Authorization: Token ${tok}`, `Authorization: ${tok}`, `{"Authorization": "Bearer ${tok}"}`,
+    `Authorization: Digest username="bob", realm="x", nonce="${tok}", response="${tok}"`]) {
     const out = redactText(`en-tête : ${header} fin`);
     assert.ok(!out.includes(tok), out);
     assert.ok(out.includes("[REDACTED"), out);

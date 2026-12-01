@@ -1,7 +1,7 @@
 // Mémoire de l'utilisateur, d'une discussion à l'autre et sans projet : quand il écrit « Retiens que… »,
 // sa phrase est gardée telle quelle, puis rappelée à chaque IA dans toutes les discussions.
 // Seuls ses propres mots entrent ici (jamais une réponse d'IA, jamais un tour avec pièce jointe) ; il les
-// voit et les efface dans l'écran Mémoire.
+// voit et les efface dans « Ce que boby a appris ».
 
 import { randomUUID } from "node:crypto";
 import type { FastifyInstance, FastifyRequest } from "fastify";
@@ -30,7 +30,7 @@ export function listUserMemory(): UserMemory[] {
 
 // « mon mot de passe est … », « mdp : … », « le code PIN de ma carte est … », « my password is … » : un mot de
 // passe écrit en phrase n'a aucune forme reconnaissable, donc on repère l'annonce elle-même.
-const PASSWORD_SENTENCE = /(?<![\p{L}\p{N}])(?:mots? de passe|mdp|password|passcode|passphrase|code pin|code secret|code d['’]acc[èe]s|cl[ée] (?:secr[èe]te|priv[ée]e|d['’]api|api)|jeton|token)(?![\p{L}\p{N}])(?:\s+[^\s:=]+){0,4}?\s*(?::|=|\best\b|\bc['’]est\b|\bvaut\b|\bis\b)\s*\S/iu;
+const PASSWORD_SENTENCE = /(?<![\p{L}\p{N}])(?:mots?[\s-]+de[\s-]+passe|mdp|password|passcode|passphrase|code[\s-]+pin|code[\s-]+secret|code d['’]acc[èe]s|cl[ée] (?:secr[èe]te|priv[ée]e|d['’]api|api)|jeton|token)(?![\p{L}\p{N}])(?:\s+[^\s:=]+){0,4}?[\s,;]*(?::|=|\best\b|\bsera\b|\bc['’]est\b|\bvaut\b|\bis\b)\s*\S/iu;
 
 const clean = (text: string): string =>
   // Caractères de contrôle et invisibles retirés : rien de caché dans ce qui sera redit aux IA.
@@ -48,7 +48,7 @@ export function userMemoryRefusal(text: string): string | null {
     return "Le texte ressemble à un mot de passe ou une clé : boby ne le garde pas.";
   }
   if (!findSame(content) && listUserMemory().length >= MAX_USER_MEMORY_ITEMS) {
-    return `La mémoire est pleine (${MAX_USER_MEMORY_ITEMS} souvenirs au plus). Oubliez-en un dans l'écran Mémoire pour en ajouter un nouveau.`;
+    return `La mémoire est pleine (${MAX_USER_MEMORY_ITEMS} souvenirs au plus). Oubliez-en un dans « Ce que boby a appris » (Bibliothèque) pour en ajouter un nouveau.`;
   }
   return null;
 }

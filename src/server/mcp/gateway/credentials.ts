@@ -75,10 +75,11 @@ function loadOrCreateMasterKey(): Buffer {
 
   // Hors production : le coffre de secrets d'abord, la base (ancien rangement) en repli.
   let vaultKey: string | null = null;
+  let vaultError: Error | null = null;
   try {
     vaultKey = getSecretStrict(VAULT_ACCOUNT);
-  } catch {
-    vaultKey = null; // coffre illisible ou interdit (tests sans BOBY_KEYCHAIN_FILE) : repli base
+  } catch (e) {
+    vaultError = e as Error; // coffre illisible (verrouillé, fichier tronqué) : ce n'est PAS « pas de clé »
   }
   const row = db
     .prepare("SELECT value FROM settings WHERE key = ?")
@@ -110,6 +111,11 @@ function loadOrCreateMasterKey(): Buffer {
       console.warn("[gateway/credentials] BOBY_GATEWAY_KEY absente, master key chargée depuis DB (dev only).");
     }
     return cachedKey;
+  }
+
+  if (vaultError) {
+    // La clé a pu être rangée là, seule : en générer une neuve l'écraserait et rendrait tous les secrets illisibles.
+    throw new Error(`coffre de secrets illisible, clé maître non créée pour ne rien écraser : ${vaultError.message}`);
   }
 
   const fresh = randomBytes(KEY_BYTES);

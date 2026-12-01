@@ -44,7 +44,8 @@ test("mémoire pleine : refus clair au 41e souvenir, rien n'est effacé en silen
 
 test("mot de passe écrit en phrase : refusé, comme une clé", () => {
   for (const bad of ["mon mot de passe est hunter2hunter2", "le mot de passe du wifi : Tr0ub4dor", "mdp = azerty1234", "my password is hunter2hunter2",
-    "Retiens que le code PIN de ma carte est 4821", "mon token=abcdef1234567890zzz"]) {
+    "Retiens que le code PIN de ma carte est 4821", "mon token=abcdef1234567890zzz",
+    "Retiens que mon mot de passe, c'est hunter2", "Retiens que mon mot-de-passe est hunter2", "Retiens que mon mot de passe wifi sera Zorglub12"]) {
     assert.equal(addUserMemory(bad), null, bad);
     assert.match(userMemoryRefusal(bad) ?? "", /mot de passe ou une clé/, bad);
   }

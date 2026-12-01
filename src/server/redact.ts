@@ -53,7 +53,7 @@ const BUILTIN: Pattern[] = [
     re: /eyJ[A-Za-z0-9_-]{10,}\.eyJ[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+/g,
   },
   // En-tête Authorization : toute la valeur (Bearer/Basic/Token + secret, ou secret nu), en texte comme en JSON.
-  { kind: "auth-header", re: /(?<=Authorization["']?\s*:\s*["']?)(?:(?:Bearer|Basic|Token)\s+)?[^\s"',;]+/gi },
+  { kind: "auth-header", re: /(?<=Authorization["']?\s*:\s*["']?)(?:Digest\s+(?:[^\r\n"']|"[^"]*")+|(?:(?:Bearer|Basic|Token)\s+)?[^\s"',;]+)/gi },
   // Bearer générique.
   { kind: "bearer", re: /Bearer\s+[A-Za-z0-9._\-=]{20,}/g },
   // Affectation explicite `password=...`, `secret=...`, `token=...`.

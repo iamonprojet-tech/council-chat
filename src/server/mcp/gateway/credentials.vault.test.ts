@@ -1,7 +1,7 @@
 // D10 : la clé maître qui chiffre les secrets ne reste plus dans la base qui contient les secrets chiffrés.
 import "../../test_helpers/force_test_db.ts";
 import { strict as assert } from "node:assert";
-import { mkdtempSync, writeFileSync } from "node:fs";
+import { mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { beforeEach, test } from "node:test";
@@ -73,4 +73,15 @@ test("le coffre porte la clé d'une autre base : la clé de cette base n'est ni 
   assert.equal(cred.decryptValue(enc), "propre-a-cette-base");
   assert.equal(getSecret(ACCOUNT), "cd".repeat(32));
   assert.equal(rowKey(), OLD_KEY);
+});
+
+test("coffre illisible et pas de clé en base : aucune clé neuve, le coffre n'est pas écrasé", () => {
+  cred.encryptValue("premier"); // clé rangée dans le coffre
+  setSecret("autre-secret", "valeur");
+  const file = process.env.BOBY_KEYCHAIN_FILE!;
+  writeFileSync(file, '{"tronq'); // écriture interrompue
+  cred._resetKeyCacheForTest();
+  assert.throws(() => cred.encryptValue("deuxieme"), /coffre de secrets illisible/);
+  assert.equal(readFileSync(file, "utf8"), '{"tronq', "fichier du coffre intact");
+  assert.equal(rowKey(), undefined);
 });
