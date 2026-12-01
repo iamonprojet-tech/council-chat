@@ -38,7 +38,7 @@ export function Statusbar({
     })
     .join(" ");
 
-  const budgetRatio = dailyCost === null ? 0 : Math.min(1, dailyCost / dailyBudget);
+  const budgetRatio = dailyCost === null ? 0 : dailyBudget > 0 ? Math.min(1, dailyCost / dailyBudget) : 0;
   const budgetCls =
     budgetRatio >= 1 ? "over" : budgetRatio >= 0.8 ? "warning" : "ok";
 
@@ -89,7 +89,7 @@ export function Statusbar({
           <span className="cc-statusbar__budget-text">
             {dailyCost === null
               ? usageError ? "Indisponible" : "Chargement…"
-              : formatEstimatedUsd(dailyCost)} / {formatEstimatedUsd(dailyBudget)}
+              : formatEstimatedUsd(dailyCost)} {dailyBudget > 0 ? `/ ${formatEstimatedUsd(dailyBudget)}` : "· sans plafond"}
           </span>
           <button
             type="button"

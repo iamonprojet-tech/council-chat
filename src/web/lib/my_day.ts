@@ -91,6 +91,7 @@ export function isOpenable(target: DayTarget, inbox = false): boolean {
 const usd = (n: number): string => `${n.toLocaleString("fr-FR", { minimumFractionDigits: 2, maximumFractionDigits: 2 })} $`;
 
 export function budgetLine(b: Day["budget"]): string {
+  if (b.limit_usd <= 0) return `${usd(b.spent_usd)} dépensés aujourd'hui, sans plafond`; // plafond désactivé côté serveur
   return `${usd(b.spent_usd)} dépensés sur ${usd(b.limit_usd)} aujourd'hui`;
 }
 

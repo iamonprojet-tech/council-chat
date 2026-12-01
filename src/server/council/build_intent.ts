@@ -12,3 +12,17 @@ export function wantsBuild(text: string): boolean {
   const t = text.toLowerCase().normalize("NFD").replace(/\p{M}/gu, "").replace(/[’`]/g, "'").trim();
   return t.length <= 2000 && !ABOUT.test(t) && BUILD.test(t);
 }
+
+const CHANGE = /(?<![a-z])(?:ajoute[rz]?|met(?:s|tre|tez)?|change[rz]?|modifie[rz]?|enleve[rz]?|retire[rz]?|supprime[rz]?|remplace[rz]?|agrandi[rs]?|reduis(?:ez)?|rend(?:s|re|ez)?|deplace[rz]?|ameliore[rz]?|augmente[rz]?|diminue[rz]?|centre[rz]?|renomme[rz]?|refai[st]|refaire|recommence[rz]?|continue[rz]?|termine[rz]?|complete[rz]?|add|change|remove|update|make it)(?![a-z])/;
+
+/** Suite d'une fabrication (« mets-le en vert », « ajoute un bouton ») : seule la demande de modification revient à l'IA qui a livré ; une question ordinaire va à tout le monde. */
+export function wantsChange(text: string): boolean {
+  const t = text.toLowerCase().normalize("NFD").replace(/\p{M}/gu, "").replace(/[’`]/g, "'").trim();
+  return t.length <= 2000 && !ABOUT.test(t) && CHANGE.test(t);
+}
+
+/** Qui construit dans « boby choisit » : l'IA qui a livré pour une modification, une IA d'atelier pour une fabrication, personne sinon. */
+export function chooseBuilder<P extends { id: string; supportsAtelier?: boolean }>(participants: P[], lastMaker: string | undefined, text: string): P | undefined {
+  return (wantsChange(text) ? participants.find((p) => p.id === lastMaker) : undefined)
+    ?? (wantsBuild(text) ? participants.find((p) => p.supportsAtelier) ?? participants[0] : undefined);
+}

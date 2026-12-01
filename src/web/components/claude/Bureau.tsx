@@ -830,7 +830,8 @@ function TaskBlock({ task, projectNames, onOpen, onCancelled }: TaskBlockProps):
   const [confirm, setConfirm] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const stop = async (): Promise<void> => {
-    const r = await api.bureau.cancelWorkflow(task.cancelId as string).catch(() => ({ ok: false, error: "réseau" }));
+    const id = task.cancelId as string;
+    const r = await (task.surface === "agentic" || task.surface === "engine" ? api.stopRun(task.surface, id) : api.bureau.cancelWorkflow(id)).catch(() => ({ ok: false, error: "réseau" }));
     setConfirm(false);
     if (r.ok) onCancelled();
     else setError("L'arrêt n'a pas abouti. Réessayez depuis l'écran du travail.");

@@ -284,6 +284,12 @@ export const api = {
     jget<{ conversations: Conversation[] }>(scope === undefined ? "/api/conversations" : `/api/conversations?scope=${scope}`),
   usageCosts: (timeoutMs = USAGE_TIMEOUT_MS) =>
     jget<unknown>("/api/usage/costs", timeoutMs),
+  /** Arrête une tâche autonome ou une mission ; `confirmed: false` = arrêt demandé, pas encore effectif. */
+  stopRun: (kind: "agentic" | "engine", id: string) =>
+    jpost<{ ok?: boolean; confirmed?: boolean; error?: string }>(`/api/${kind}/runs/${encodeURIComponent(id)}/stop`),
+  /** Plafond quotidien : réglage persistant du serveur (lu par le contrôle de budget). */
+  setDailyBudget: (dailyBudgetUsd: number) =>
+    jpost<{ ok?: boolean; error?: string }>("/api/usage/budget", { dailyBudgetUsd }),
   /** Jauges « Crédits et abonnements » (lecture seule) ; `quota.update` en WebSocket ensuite. */
   usageQuotas: (timeoutMs = USAGE_QUOTAS_TIMEOUT_MS) =>
     jget<UsageQuotas | { error: string; httpStatus?: number }>("/api/usage/quotas", timeoutMs),

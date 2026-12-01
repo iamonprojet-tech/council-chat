@@ -69,7 +69,7 @@ encore branché.
 
 | Budget | Défaut | Réglage |
 |---|---|---|
-| Budget quotidien des agents | 5 $ | `BOBY_DAILY_BUDGET_USD` (0 = sans plafond) |
+| Budget quotidien des agents | 5 $ | Réglages › Budget (prime) ; sinon `BOBY_DAILY_BUDGET_USD` (0 = sans plafond) |
 | Par run agentique | 2 $ | `agentic.cost.max_usd_per_run` (base) |
 | Par mission | 6 $ | `guard.engine.max_usd_per_mission` |
 | Par job | 0,50 $ | `guard.job.max_usd` |
@@ -78,10 +78,10 @@ encore branché.
 
 Les coûts sont des **estimations** forfaitaires par appel, pas des factures. Sur Telegram,
 `/budget` donne le coût du jour face au plafond. Le graphique « Usage estimé 7j » de
-l'interface trace le plafond réel du serveur (`BOBY_DAILY_BUDGET_USD`), sans ligne s'il est
+l'interface trace le plafond réel du serveur (réglage de l'écran, sinon `BOBY_DAILY_BUDGET_USD`), sans ligne s'il est
 à 0. Les barres montrent l'usage des conversations ; un jour passe en rouge quand la dépense
-des agents (jobs, routines, boucle agentique), celle que borne ce plafond, l'atteint. La limite affichée dans la barre d'état reste une alerte **réglée dans le navigateur** :
-elle ne change pas `BOBY_DAILY_BUDGET_USD`.
+des agents (jobs, routines, boucle agentique), celle que borne ce plafond, l'atteint. La barre d'état affiche ce même plafond : « Modifier le budget quotidien » (Réglages › Budget)
+l'enregistre sur le serveur, où il prime sur la variable d'environnement.
 
 ## Coupe-circuits
 

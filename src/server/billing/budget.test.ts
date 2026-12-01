@@ -14,11 +14,13 @@ const {
   BudgetExceededError,
   agentNameForModel,
   assertWithinBudget,
+  budgetRefusal,
   estimateCallCostUsd,
   getDailyBudgetBreakdown,
   getDailyBudgetUsd,
   getDailyCostUsd,
   recordAgentCall,
+  setDailyBudgetUsd,
 } = await import("./budget.ts");
 const { RunGuard, RunCostLedger } = await import("../guard/run_guard.ts");
 const { GUARD_DEFAULTS } = await import("../guard/config.ts");
@@ -120,6 +122,14 @@ describe("assertWithinBudget", () => {
     );
   });
 
+  it("budgetRefusal : null sous le plafond, message une fois dépassé", () => {
+    process.env.BOBY_DAILY_BUDGET_USD = "0.05";
+    assert.equal(budgetRefusal(), null);
+    recordAgentCall("claude", "pipeline");
+    recordAgentCall("claude", "chat");
+    assert.match(budgetRefusal() ?? "", /Budget quotidien dépassé/);
+  });
+
   it("no-op si BOBY_DAILY_BUDGET_USD=0 (désactivé)", () => {
     process.env.BOBY_DAILY_BUDGET_USD = "0";
     recordAgentCall("codex", "pipeline");
@@ -138,8 +148,8 @@ describe("assertWithinBudget", () => {
     } catch (err) {
       assert.ok(err instanceof BudgetExceededError);
       const e = err as InstanceType<typeof BudgetExceededError>;
-      assert.match(e.message, /0\.05/);
-      assert.match(e.message, /0\.01/);
+      assert.match(e.message, /0,05 \$/);
+      assert.match(e.message, /0,01 \$/);
     }
   });
 });
@@ -213,5 +223,23 @@ describe("getDailyBudgetBreakdown", () => {
     const b = getDailyBudgetBreakdown();
     assert.equal(b.totalUsd, 0);
     assert.equal(b.rows.length, 0);
+  });
+});
+
+describe("plafond réglé à l'écran (setting persistant)", () => {
+  afterEach(() => { db.prepare("UPDATE settings SET value = '' WHERE key = 'billing.daily_budget_usd'").run(); });
+
+  it("prime sur la variable d'environnement et est lu par le contrôle de budget", () => {
+    process.env.BOBY_DAILY_BUDGET_USD = "5";
+    assert.equal(setDailyBudgetUsd(0.05), 0.05);
+    assert.equal(getDailyBudgetUsd(), 0.05);
+    recordAgentCall("claude", "pipeline"); // 0.05
+    assert.throws(() => assertWithinBudget(0.01), (e: unknown) => e instanceof BudgetExceededError && /0,05 \$/.test(e.message));
+  });
+
+  it("refuse une valeur invalide et garde l'environnement par défaut", () => {
+    process.env.BOBY_DAILY_BUDGET_USD = "7";
+    for (const bad of [0, -1, Number.NaN, Infinity, "3", null, 1e9]) assert.equal(setDailyBudgetUsd(bad), null);
+    assert.equal(getDailyBudgetUsd(), 7);
   });
 });

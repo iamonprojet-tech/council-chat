@@ -70,7 +70,9 @@ describe("gate 99 — dialogues et état global", () => {
       assert.equal(await dialog.getByRole("button", { name: "Enregistrer" }).isDisabled(), true);
       await input.fill("9.75");
       await dialog.getByRole("button", { name: "Enregistrer" }).click();
-      assert.equal(await page.evaluate(() => localStorage.getItem("boby.dailyBudget")), "9.75");
+      // Le plafond est un réglage du serveur : relu par la route d'usage, plus écrit dans le navigateur.
+      await page.waitForFunction(() => fetch("/api/usage/costs").then((r) => r.json()).then((j) => j.dailyBudgetUsd === 9.75));
+      assert.equal(await page.evaluate(() => localStorage.getItem("boby.dailyBudget")), null);
     } finally {
       await ctx.close();
     }

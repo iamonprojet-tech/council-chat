@@ -725,8 +725,8 @@ describe("gate 99 — parcours applicatifs de App", () => {
       await drawer.getByRole("button", { name: "Fermer les réglages" }).click();
       assert.equal(await drawer.count(), 0);
 
-      // Budget quotidien : valeur par défaut 5,00 $ tant que rien n'est stocké.
-      assert.equal(await page.evaluate(() => localStorage.getItem("boby.dailyBudget")), null);
+      // Budget quotidien : valeur par défaut 5,00 $ tant que le serveur n'en a pas reçu d'autre.
+      assert.equal(await page.evaluate(() => fetch("/api/usage/costs").then((r) => r.json()).then((j) => j.dailyBudgetUsd)), 5);
       const budgetButton = page.getByRole("button", { name: "Modifier la limite de budget quotidien" });
       await budgetButton.click();
       const dialog = page.getByRole("dialog", { name: "Budget quotidien" });
@@ -745,7 +745,7 @@ describe("gate 99 — parcours applicatifs de App", () => {
       await page.keyboard.press("Escape");
       assert.equal(await dialog.count(), 0);
       assert.equal(await budgetButton.evaluate((element) => element === document.activeElement), true);
-      assert.equal(await page.evaluate(() => localStorage.getItem("boby.dailyBudget")), null);
+      assert.equal(await page.evaluate(() => fetch("/api/usage/costs").then((r) => r.json()).then((j) => j.dailyBudgetUsd)), 5);
 
       // Une valeur non positive laisse « Enregistrer » désactivé.
       await budgetButton.click();
@@ -756,11 +756,11 @@ describe("gate 99 — parcours applicatifs de App", () => {
       // Une valeur valide est persistée et relue à la réouverture.
       await amount.fill("7.25");
       await dialog.getByRole("button", { name: "Enregistrer" }).click();
-      assert.equal(await dialog.count(), 0);
-      assert.equal(await page.evaluate(() => localStorage.getItem("boby.dailyBudget")), "7.25");
+      await dialog.waitFor({ state: "hidden" });
+      await page.waitForFunction(() => fetch("/api/usage/costs").then((r) => r.json()).then((j) => j.dailyBudgetUsd === 7.25));
       await budgetButton.click();
       await dialog.waitFor({ timeout: 10_000 });
-      assert.equal(await amount.inputValue(), "7.25");
+      await page.waitForFunction(() => document.querySelector('[role="dialog"] input[type="number"]')?.value === "7.25");
     } finally {
       await ctx.close();
     }

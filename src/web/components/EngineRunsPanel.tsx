@@ -33,6 +33,7 @@ import {
   findDirtyWorkspaceRun,
 } from "../lib/engine_workspace_state.ts";
 import { SkeletonList } from "./Skeleton.tsx";
+import { StopRunButton } from "./StopRunButton.tsx";
 
 type IconComponent = typeof Circle;
 
@@ -76,6 +77,9 @@ const STATUS_LABEL: Record<string, { Icon: IconComponent; label: string; color: 
   error: { Icon: XCircle, label: "erreur", color: "var(--danger)" },
   interrupted: { Icon: AlertTriangle, label: "interrompu (redémarrage)", color: "var(--fg-muted)" },
 };
+
+/** Missions que l'on peut encore arrêter (les autres statuts sont terminaux). */
+const ACTIVE_STATUSES = new Set(["created", "planning", "awaiting_plan_approval", "executing", "reviewing", "delivering"]);
 
 function statusOf(s: string): { Icon: IconComponent; label: string; color: string } {
   return STATUS_LABEL[s] ?? { Icon: Circle, label: s, color: "var(--fg-muted)" };
@@ -669,6 +673,8 @@ export function EngineRunsPanel({
               </div>
 
               <GuardBadge level={run.guard_level} reason={run.guard_reason} />
+
+              {ACTIVE_STATUSES.has(run.status) && <StopRunButton kind="engine" id={run.id} onDone={() => void load()} />}
 
               {run.error && <div className="wf-banner__err">{run.error}</div>}
 

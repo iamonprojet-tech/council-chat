@@ -1,6 +1,7 @@
 import type { FastifyInstance, FastifyRequest } from "fastify";
 
-import { getDailyBudgetUsd, getDailyCostUsd } from "../billing/budget.ts";
+import { getDailyBudgetUsd, getDailyCostUsd, setDailyBudgetUsd } from "../billing/budget.ts";
+import { insertAuditEvent } from "../db.ts";
 import { getSevenDayUsage } from "../billing/usage.ts";
 import { getEnabledConnectors } from "../connectors/registry.ts";
 import type { ServerEvent } from "../protocol.ts";
@@ -35,6 +36,19 @@ export function registerUsageRoutes(
       dailyBudgetUsd: getDailyBudgetUsd(),
       agentCostsUsd: usage.days.map((day) => getDailyCostUsd(day.date)),
     };
+  });
+  // Plafond quotidien modifié à l'écran : réglage persistant lu par le contrôle de budget.
+  app.post("/api/usage/budget", async (req, reply) => {
+    if (!(await opts.isAuthed(req))) {
+      return reply.code(401).send({ error: "unauthorized" });
+    }
+    const previous = getDailyBudgetUsd();
+    const saved = setDailyBudgetUsd((req.body as { dailyBudgetUsd?: unknown } | null)?.dailyBudgetUsd);
+    if (saved === null) {
+      return reply.code(400).send({ error: "Le budget doit être un montant en dollars supérieur à 0." });
+    }
+    insertAuditEvent("budget.daily.set", "user", { usd: saved, previous_usd: previous });
+    return { ok: true, dailyBudgetUsd: saved };
   });
   // Jauges « Crédits et abonnements » : lecture seule (aucun réglage), relevés
   // fournisseurs en cache, dépense comptée au jour et au mois de Paris.

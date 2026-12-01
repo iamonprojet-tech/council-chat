@@ -220,3 +220,20 @@ test("route usage : la dépense des agents (périmètre du plafond) est jointe j
     await app.close();
   }
 });
+
+test("route usage : POST /api/usage/budget fixe le plafond relu par GET, refuse le reste", async () => {
+  const app = Fastify();
+  registerUsageRoutes(app, { isAuthed: () => true });
+  try {
+    const bad = await app.inject({ method: "POST", url: "/api/usage/budget", payload: { dailyBudgetUsd: -2 } });
+    assert.equal(bad.statusCode, 400);
+    const ok = await app.inject({ method: "POST", url: "/api/usage/budget", payload: { dailyBudgetUsd: 7.5 } });
+    assert.equal(ok.statusCode, 200);
+    const read = await app.inject({ method: "GET", url: "/api/usage/costs" });
+    assert.equal(read.json().dailyBudgetUsd, 7.5);
+  } finally {
+    const { db } = await import("../db.ts");
+    db.prepare("UPDATE settings SET value = '' WHERE key = 'billing.daily_budget_usd'").run();
+    await app.close();
+  }
+});
