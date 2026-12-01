@@ -19,7 +19,7 @@ export type ServerEvent =
       reason: string;
       until: number;
     }
-  | { type: "error"; message: string; conversationId?: string; detail?: string }
+  | { type: "error"; message: string; conversationId?: string; detail?: string; refused?: boolean }
   /** Titre dérivé du 1er message utilisateur (cf conversation_title.ts). */
   | { type: "conversation.renamed"; conversationId: string; title: string }
   /**

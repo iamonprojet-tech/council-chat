@@ -77,7 +77,7 @@ async function api(path: string, init?: RequestInit): Promise<any> {
   const res = await fetch(path, { credentials: "include", ...init });
   if (!res.ok) {
     const failure = await res.json().catch(() => ({}));
-    throw new Error(failure.message ?? failure.error ?? `HTTP ${res.status}`);
+    throw Object.assign(new Error(failure.message ?? failure.error ?? `HTTP ${res.status}`), { status: res.status });
   }
   return res.json();
 }
@@ -285,6 +285,8 @@ export function EditorPanel(props?: { embedded?: boolean; project?: { id: string
   const [aiProposal, setAiProposal] = useState<string | null>(null);
   const [newFileOpen, setNewFileOpen] = useState(false);
   const [newFilePath, setNewFilePath] = useState("nouveau.ts");
+  // Le serveur refuse de créer un fichier qui existe déjà : la fenêtre reste ouverte et propose de l'ouvrir.
+  const [newFileExists, setNewFileExists] = useState<string | null>(null);
   const [pendingOpenPath, setPendingOpenPath] = useState<string | null>(null);
   const [pendingDiscard, setPendingDiscard] = useState<{ path: string; version: number } | null>(null);
   const aiInstructionId = useId();
@@ -348,25 +350,27 @@ export function EditorPanel(props?: { embedded?: boolean; project?: { id: string
   // second dialogue bloquant (window.confirm).
   const createFile = useCallback(() => {
     setNewFilePath("nouveau.ts");
+    setNewFileExists(null);
     setNewFileOpen(true);
   }, []);
 
   const confirmCreateFile = useCallback(async () => {
     const path = newFilePath.trim();
     if (!path) return;
-    setNewFileOpen(false);
     try {
       await api("/api/editor/file", {
         method: "POST", headers: { "content-type": "application/json" },
         body: JSON.stringify({ path, content: "" }),
       });
+      setNewFileOpen(false);
       await refreshTree();
       await openFile(path);
       setStatus(`Créé : ${path}`);
     } catch (e) {
-      // Le serveur refuse les extensions non texte, les dotfiles et toute
-      // sortie de workspace : on relaie sa raison telle quelle.
-      setStatus(`Création KO : ${(e as Error).message}`);
+      if ((e as { status?: number }).status === 409) { setNewFileExists(path); return; }
+      // Le serveur ne dit que « chemin invalide » : on liste ce qu'il refuse (extension non texte, nom caché, sortie du dossier).
+      setNewFileOpen(false);
+      setStatus(`Création refusée : ${(e as Error).message}. Il faut un nom de fichier texte (.md, .txt, .ts, .json…), qui ne commence pas par un point et reste dans le dossier de l'éditeur.`);
     }
   }, [newFilePath, refreshTree, openFile]);
 
@@ -376,13 +380,24 @@ export function EditorPanel(props?: { embedded?: boolean; project?: { id: string
     if (conflict && !reconcile) return;
     setSaving(true);
     try {
-      const result = await api(apiBase + (reconcile ? "/file/reconcile" : "/file"), {
+      const result = await api(apiBase + (reconcile && project ? "/file/reconcile" : "/file"), {
         method: "POST", headers: { "content-type": "application/json" },
         body: JSON.stringify({ ...revision, path: openPath, content: code }),
       });
       if (project) setRevision(r => ({ ...r, draft_version: result.draft_version }));
+      else setRevision({ base_revision: result.base_revision });
       setDirty(false); setConflict(null); setStatus(`${reconcile ? "Résolution conservée dans le brouillon" : project ? "Brouillon enregistré" : "Sauvé"} : ${openPath}`); refreshTree();
-    } catch (e) { setStatus(`Sauvegarde KO : ${(e as Error).message}`); }
+    } catch (e) {
+      if (!project && (e as { status?: number }).status === 409) {
+        // Une autre fenêtre a modifié le fichier : rien n'est écrasé, la saisie reste, la version du disque est montrée.
+        try {
+          const disk = await api(`${apiBase}/file?path=${encodeURIComponent(openPath)}`);
+          setConflict({ original: code, current: disk.content ?? "" });
+          setRevision({ base_revision: disk.base_revision });
+          setStatus("Ce fichier a été modifié ailleurs. Rien n'a été écrasé : choisissez quelle version garder.");
+        } catch (e2) { setStatus(`Sauvegarde KO : ${(e2 as Error).message}`); }
+      } else setStatus(`Sauvegarde KO : ${(e as Error).message}`);
+    }
     finally { setSaving(false); }
   }, [openPath, code, refreshTree, apiBase, project, revision, saving, conflict, sourceUnavailable, dirty]);
 
@@ -517,7 +532,14 @@ export function EditorPanel(props?: { embedded?: boolean; project?: { id: string
             onClick={() => setPendingDiscard({ path: openPath, version: Number(revision.draft_version) })}>Supprimer ce brouillon</button>}
           <span role="status" aria-live="polite" style={{ marginLeft: "auto", flexBasis: project ? "100%" : undefined, color: "var(--fg-muted, #9aa1ad)", fontSize: 12 }}>{status}</span>
         </div>
-        {conflict && <section aria-label="Résolution du conflit" style={{ padding: 12, maxHeight: "40vh", overflow: "auto", borderBottom: "1px solid var(--border)" }}>
+        {conflict && !project && <section role="alert" aria-label="Fichier modifié ailleurs" style={{ padding: 12, maxHeight: "40vh", overflow: "auto", borderBottom: "1px solid var(--border)" }}>
+          <h3>Ce fichier a été modifié dans une autre fenêtre</h3>
+          <p>Votre texte est conservé dans l’éditeur. Rien n’a été écrasé.</p>
+          <details open><summary>Version actuellement enregistrée</summary><pre style={{ whiteSpace: "pre-wrap", overflowWrap: "anywhere" }}>{conflict.current}</pre></details>
+          <button type="button" style={btn} disabled={saving} onClick={() => void save(true)}>Garder ma version (remplace l’autre)</button>{" "}
+          <button type="button" style={btn} disabled={saving} onClick={() => { setCode(conflict.current ?? ""); setConflict(null); setDirty(false); }}>Prendre la version enregistrée</button>
+        </section>}
+        {conflict && project && <section aria-label="Résolution du conflit" style={{ padding: 12, maxHeight: "40vh", overflow: "auto", borderBottom: "1px solid var(--border)" }}>
           <h3>{conflict.current === null ? "Le fichier source est indisponible" : "Le fichier a changé dans le dépôt"}</h3>
           <p>{conflict.current === null ? "Ton brouillon est conservé et copiable. Restaure le fichier source dans le dépôt, puis utilise « Comparer avec le dépôt ». La sauvegarde et la revue restent bloquées." : "Ton brouillon est conservé dans l’éditeur. Ajuste-le après comparaison, puis confirme la résolution. Le fichier du dépôt restera intact."}</p>
           <details><summary>Base de ton brouillon</summary><pre style={{ whiteSpace: "pre-wrap", overflowWrap: "anywhere" }}>{conflict.original}</pre></details>
@@ -592,7 +614,7 @@ export function EditorPanel(props?: { embedded?: boolean; project?: { id: string
               id={newFilePathId}
               autoFocus
               value={newFilePath}
-              onChange={(e) => setNewFilePath(e.target.value)}
+              onChange={(e) => { setNewFilePath(e.target.value); setNewFileExists(null); }}
               onKeyDown={(e) => {
                 if (e.key === "Enter") void confirmCreateFile();
                 else if (e.key === "Escape") setNewFileOpen(false);
@@ -600,6 +622,12 @@ export function EditorPanel(props?: { embedded?: boolean; project?: { id: string
               placeholder="nouveau.ts"
               style={{ width: "100%", background: "var(--panel-2)", color: "var(--text)", border: "1px solid var(--border)", borderRadius: 6, padding: 8 }}
             />
+            {newFileExists && (
+              <p role="alert" className="text-sm" style={{ color: "var(--danger, #c0392b)" }}>
+                « {newFileExists} » existe déjà : il n'a pas été touché.{" "}
+                <button type="button" className="btn" onClick={() => { const p = newFileExists; setNewFileOpen(false); requestOpenFile(p); }}>Ouvrir ce fichier</button>
+              </p>
+            )}
             {dirty && (
               <p className="text-sm" style={{ color: "var(--warning, #e0a63c)" }}>
                 Le fichier ouvert a des modifications non sauvées : ouvrir un

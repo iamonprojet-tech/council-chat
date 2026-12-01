@@ -50,6 +50,23 @@ test("cycle de vie : créer, modifier le carnet, ouvrir une conversation, suppri
   assert.equal(getConversation(conv.id)?.assistant_id, null, "la conversation survit, sans lien");
 });
 
+test("deux fenêtres : modifier un champ déjà changé ailleurs est refusé (409), un autre champ passe", async () => {
+  const a = (await call("POST", "/api/assistants", { name: "Duo", role: "rôle initial", connectorId: realAi() })).json().assistant;
+  const patch = (body: object) => call("PATCH", `/api/assistants/${a.id}`, body);
+  const lu = { role: "rôle initial", notes: "" };
+  assert.equal((await patch({ role: "rôle de B", expected: lu })).statusCode, 200);
+  // A (restée sur l'ancienne carte) change le même champ : refusé, rien n'est écrasé, l'état actuel est rendu.
+  const refus = await patch({ role: "rôle de A", expected: lu });
+  assert.equal(refus.statusCode, 409);
+  assert.equal(refus.json().assistant.role, "rôle de B");
+  // A change seulement son carnet : le rôle de B reste.
+  const ok = await patch({ notes: "carnet de A", expected: lu });
+  assert.equal(ok.statusCode, 200);
+  assert.equal(ok.json().assistant.role, "rôle de B");
+  assert.equal(ok.json().assistant.notes, "carnet de A");
+  await call("DELETE", `/api/assistants/${a.id}`);
+});
+
 test("un tour : le serveur impose l'IA et le mode de l'assistant, et place rôle et carnet dans la consigne", async () => {
   const mock = getConnector("mock")!;
   const originalSend = mock.sendMessage;

@@ -1,7 +1,8 @@
 // Assistants personnels :
 //   GET    /api/assistants                    → liste ;
 //   POST   /api/assistants {name, role, connectorId}
-//   PATCH  /api/assistants/:id {name?, role?, connectorId?, notes?, canBuild?}
+//   PATCH  /api/assistants/:id {name?, role?, connectorId?, notes?, canBuild?, expected?: {role?, notes?}}
+//          expected = les valeurs que l'écran a lues : si un champ modifié a changé depuis, 409 + assistant actuel ;
 //   DELETE /api/assistants/:id                → ses conversations restent, sans lien ; ses horaires sont supprimés ;
 //   POST   /api/assistants/:id/conversations  → nouvelle conversation liée à l'assistant.
 
@@ -53,7 +54,14 @@ export function registerAssistantRoutes(app: FastifyInstance): void {
   app.patch("/api/assistants/:id", async (req, reply) => {
     const f = parseFields(req.body);
     if (typeof f === "string") return reply.code(400).send({ ok: false, error: f });
-    const assistant = updateAssistant((req.params as { id: string }).id, f);
+    const id = (req.params as { id: string }).id;
+    // Deux fenêtres : un champ qu'on s'apprête à remplacer ne doit pas avoir changé depuis qu'on l'a lu.
+    const expected = ((req.body ?? {}) as { expected?: Record<string, unknown> }).expected;
+    const current = getAssistant(id);
+    if (current && expected && typeof expected === "object" && (["role", "notes"] as const).some((k) => f[k] !== undefined && typeof expected[k] === "string" && expected[k] !== current[k])) {
+      return reply.code(409).send({ ok: false, error: "Cet assistant a été modifié dans une autre fenêtre depuis votre ouverture.", assistant: current });
+    }
+    const assistant = updateAssistant(id, f);
     return assistant ? { ok: true, assistant } : reply.code(404).send({ ok: false, error: "assistant introuvable" });
   });
 

@@ -14,8 +14,9 @@
 //
 // Routes (toutes derrière l'auth session globale d'app.ts) :
 //   GET  /api/editor/tree                      → arborescence des fichiers du workspace
-//   GET  /api/editor/file?path=rel             → { path, content } d'un fichier texte
-//   POST /api/editor/file { path, content }    → écrit/crée un fichier
+//   GET  /api/editor/file?path=rel             → { path, content, base_revision } d'un fichier texte
+//   POST /api/editor/file { path, content, base_revision? } → crée un fichier (409 s'il existe) ou
+//        remplace l'existant SI base_revision = empreinte de la version actuelle (sinon 409)
 //   POST /api/editor/ai-edit { path, content, instruction } → renvoie { edited } produit par l'IA boby
 
 import type { FastifyInstance, FastifyRequest, FastifyReply } from "fastify";
@@ -30,6 +31,7 @@ import {
   realpathSync,
   rmSync,
 } from "node:fs";
+import { createHash } from "node:crypto";
 import { resolve, join, relative, dirname, sep, basename } from "node:path";
 import { getConnector } from "../connectors/registry.ts";
 import { dataPath } from "../data_root.ts";
@@ -40,6 +42,8 @@ const EDITOR_ROOT = process.env.BOBY_EDITOR_ROOT
   : dataPath("editor-workspace");
 // Connecteur LLM utilisé par ai-edit. Défaut "claude" ; surchargeable (ex. "mock" en test).
 const EDITOR_CONNECTOR = process.env.BOBY_EDITOR_CONNECTOR ?? "claude";
+/** Empreinte d'un contenu : le client la renvoie à la sauvegarde pour prouver qu'il part de la version actuelle. */
+const sha = (text: string): string => createHash("sha256").update(text).digest("hex");
 const MAX_FILE_BYTES = 1_000_000; // 1 Mo : éditeur de code, pas de binaires/gros fichiers
 const MAX_TREE_ENTRIES = 2000;
 const MAX_TREE_DEPTH = 12; // borne la récursion (anti-DoS profondeur)
@@ -227,15 +231,23 @@ export function registerEditorRoutes(app: FastifyInstance): void {
     if (!target) return reply.code(400).send({ error: "chemin invalide" });
     if (!existsSync(target) || !statSync(target).isFile()) return reply.code(404).send({ error: "fichier introuvable" });
     if (statSync(target).size > MAX_FILE_BYTES) return reply.code(413).send({ error: "fichier trop gros (>1 Mo)" });
-    return reply.send({ path: rel, content: readFileSync(target, "utf8") });
+    const content = readFileSync(target, "utf8");
+    return reply.send({ path: rel, content, base_revision: sha(content) });
   });
 
   app.post("/api/editor/file", async (req: FastifyRequest, reply: FastifyReply) => {
-    const b = (req.body ?? {}) as { path?: string; content?: string };
+    const b = (req.body ?? {}) as { path?: string; content?: string; base_revision?: string };
     if (typeof b.content !== "string") return reply.code(400).send({ error: "content requis" });
     if (Buffer.byteLength(b.content, "utf8") > MAX_FILE_BYTES) return reply.code(413).send({ error: "contenu trop gros (>1 Mo)" });
     const target = safePath(String(b.path ?? ""), { forWrite: true });
     if (!target) return reply.code(400).send({ error: "chemin invalide" });
+    // Jamais d'écrasement à l'aveugle : un fichier existant ne se remplace que depuis la version
+    // qu'on a lue (même empreinte). Sans empreinte c'est une création : refusée s'il existe déjà.
+    // Synchrone jusqu'à l'écriture : aucune autre requête ne s'intercale.
+    if (existsSync(target)) {
+      if (typeof b.base_revision !== "string") return reply.code(409).send({ error: "Ce fichier existe déjà." });
+      if (sha(readFileSync(target, "utf8")) !== b.base_revision) return reply.code(409).send({ error: "Ce fichier a été modifié ailleurs depuis son ouverture." });
+    }
     // Toute erreur FS (ENOTDIR, EACCES, course…) → 400 générique, jamais le chemin/errno au client.
     try {
       const dir = dirname(target);
@@ -253,7 +265,7 @@ export function registerEditorRoutes(app: FastifyInstance): void {
       req.log.error({ err: e, path: String(b.path) }, "editor: écriture échouée");
       return reply.code(400).send({ error: "chemin invalide" });
     }
-    return reply.send({ ok: true, path: String(b.path) });
+    return reply.send({ ok: true, path: String(b.path), base_revision: sha(b.content) });
   });
 
   app.post("/api/editor/ai-edit", async (req: FastifyRequest, reply: FastifyReply) => {
