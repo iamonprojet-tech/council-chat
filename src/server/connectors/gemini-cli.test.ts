@@ -83,9 +83,9 @@ test("agyMeetsMinVersion : refuse < 1.0.6 (fail-closed), accepte >=", () => {
 });
 
 test("le modèle Gemini par défaut utilise un ID réellement accepté par agy", () => {
-  assert.equal(DEFAULT_AGY_MODEL, "gemini-3.8-flash-low");
+  assert.equal(DEFAULT_AGY_MODEL, "gemini-4-hydrogen-low");
   const args = buildGeminiCliArgs("test");
-  assert.deepEqual(args.slice(0, 2), ["--model", "gemini-3.8-flash-low"]);
+  assert.deepEqual(args.slice(0, 2), ["--model", "gemini-4-hydrogen-low"]);
   assert.equal(args.includes("Gemini 3.5 Flash (High)"), false);
 });
 
@@ -100,7 +100,7 @@ test("parseAgyModelIds ne confond jamais libellé humain et ID machine", () => {
 });
 
 test("classifyAgyModelList sépare liste inaccessible et modèle réellement absent", () => {
-  const listed = "gemini-3.8-flash-low\tGemini 3.8 Flash (Low)\n";
+  const listed = "gemini-4-hydrogen-low\tGemini 3.8 Flash (Low)\n";
   assert.equal(classifyAgyModelList({ code: 1, stdout: listed }, DEFAULT_AGY_MODEL), "unavailable");
   assert.equal(classifyAgyModelList({ code: 0, stdout: "sortie inattendue" }, DEFAULT_AGY_MODEL), "unavailable");
   assert.equal(classifyAgyModelList({ code: 0, stdout: listed }, "gemini-obsolete"), "invalid_model");
@@ -113,7 +113,7 @@ test("Gemini transporte le signal et streame via un faux agy local", () => {
   // Interpréteur = le node courant (pas `/usr/bin/node`, absent hors Linux).
   writeFileSync(fake, `#!${process.execPath}
 if (process.argv.includes("--version")) process.stdout.write("agy 1.1.24\\n");
-else if (process.argv.includes("models")) process.stdout.write("gemini-3.8-flash-low\\tGemini 3.8 Flash (Low)\\n");
+else if (process.argv.includes("models")) process.stdout.write("gemini-4-hydrogen-low\\tGemini 3.8 Flash (Low)\\n");
 else process.stdout.write("réponse locale");
 `, { mode: 0o700 });
   chmodSync(fake, 0o700);
@@ -151,7 +151,7 @@ else process.stdout.write("réponse locale");
       authenticated: null,
       inference_tested: false,
       failed: false,
-      detail: "CLI `" + fake + "` disponible, modèle gemini-3.8-flash-low reconnu.",
+      detail: "CLI `" + fake + "` disponible, modèle gemini-4-hydrogen-low reconnu.",
     });
   } finally {
     rmSync(root, { recursive: true, force: true });

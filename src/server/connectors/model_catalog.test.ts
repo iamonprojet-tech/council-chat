@@ -87,5 +87,5 @@ test("catalogue du 30 novembre 2026 : les modèles récents sont proposés, et G
   assert.equal(resolveModel("grok_api", "grok-4.5", "grok-4.7"), "grok-4.5");
   assert.equal(resolveModel("grok_api", "--dangerous", "grok-4.7"), "grok-4.7"); // la liste reste fermée
   // Les modèles par défaut de Claude, Codex et Gemini ne changent pas : c'est un choix de coût, laissé à l'utilisateur.
-  assert.deepEqual(["claude", "codex", "gemini"].map((ia) => catalogFor(ia, {})?.default), ["opus", "gpt-6-astra", "gemini-3.8-flash-low"]);
+  assert.deepEqual(["claude", "codex", "gemini"].map((ia) => catalogFor(ia, {})?.default), ["opus", "gpt-6-astra", "gemini-4-hydrogen-low"]);
 });
