@@ -12,6 +12,10 @@ test("Claude atelier : outils confinés, réseau fermé, aucun repli hors sandbo
   assert.equal(settings.sandbox.allowUnsandboxedCommands, false);
   assert.equal(settings.sandbox.network.strictAllowlist, true);
   assert.deepEqual(settings.sandbox.network.allowedDomains, []);
+  // Mac : le lien `/tmp` seul est lisible (l'outil Bash y note son dossier courant), jamais `/private/tmp`.
+  assert.equal(settings.sandbox.filesystem.allowRead.includes("/tmp"), process.platform === "darwin");
+  assert.equal(settings.sandbox.filesystem.allowRead.includes("/private/tmp"), false);
+  assert.deepEqual(settings.sandbox.filesystem.allowWrite, ["/private/tmp/atelier"]);
   assert.equal(settings.permissions.blockReadsOutsideWorkingDirectories, true);
   assert.ok(args.includes("Read,Write,Edit,Bash,Glob,Grep,WebSearch,WebFetch,Agent"));
 });
