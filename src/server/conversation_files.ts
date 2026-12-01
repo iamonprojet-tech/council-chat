@@ -40,9 +40,13 @@ const MIME: Record<string, string> = {
   docx: "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
   xlsx: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
   html: "text/html",
+  svg: "image/svg+xml",
+  gif: "image/gif",
+  mp4: "video/mp4",
+  webm: "video/webm",
 };
 /** Types qu'une IA peut livrer depuis l'atelier mais que l'utilisateur ne joint pas : une page web n'est jamais lue comme pièce jointe. */
-const DELIVERY_ONLY = new Set(["html"]);
+const DELIVERY_ONLY = new Set(["html", "svg", "gif", "mp4", "webm"]);
 /**
  * Aperçu d'une page livrée : bac à sable sans origine (ni cookie, ni API de boby), aucun réseau, scripts et styles
  * du fichier seulement. Les formulaires déclenchent le JavaScript de la page (un logiciel livré s'en sert) mais
@@ -54,6 +58,8 @@ const SIGNATURES: Record<string, number[]> = {
   png: [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a],
   jpg: [0xff, 0xd8, 0xff],
   jpeg: [0xff, 0xd8, 0xff],
+  gif: [0x47, 0x49, 0x46, 0x38], // GIF8
+  webm: [0x1a, 0x45, 0xdf, 0xa3],
   docx: [0x50, 0x4b, 0x03, 0x04], // zip, puis `word/` dans le contenu
   xlsx: [0x50, 0x4b, 0x03, 0x04], // zip, puis `xl/` dans le contenu
 };
@@ -106,7 +112,7 @@ function checked(ext: string, size: { n: number }) {
   return async function* (source: AsyncIterable<Buffer>) {
     const sig = SIGNATURES[ext] ?? [];
     const marker = ZIP_MARKER[ext] ?? "";
-    const decoder = TEXT_EXTS.has(ext) || ext === "html" ? new TextDecoder("utf-8", { fatal: true }) : null;
+    const decoder = TEXT_EXTS.has(ext) || ext === "html" || ext === "svg" ? new TextDecoder("utf-8", { fatal: true }) : null;
     let head = Buffer.alloc(0);
     let tail = Buffer.alloc(0);
     let markerSeen = marker === "";
@@ -212,10 +218,11 @@ const pieceName = (r: Pick<FileRow, "id" | "original_name" | "storage_name">): s
 
 /**
  * Dans l'aperçu, la page n'a pas d'origine : lire `localStorage` y lève une erreur, et un logiciel livré qui
- * enregistre ses données plantait au premier clic. On lui donne une mémoire provisoire (le temps de l'aperçu),
- * posée en tête de <head> pour ne pas changer le mode de rendu.
+ * enregistre ses données plantait au premier clic. On lui donne un `localStorage` de remplacement, posé en tête
+ * de <head> pour ne pas changer le mode de rendu. Il part de ce que boby lui passe dans `window.name` et renvoie
+ * chaque changement à boby (`postMessage`), qui le garde pour l'utilisateur : la page ne touche jamais au vrai stockage.
  */
-const PREVIEW_STORAGE = `<script>(function(){for(const k of["localStorage","sessionStorage"]){try{window[k].getItem("")}catch(e){const m=new Map();Object.defineProperty(window,k,{configurable:true,value:{getItem:(n)=>m.has(String(n))?m.get(String(n)):null,setItem:(n,v)=>{m.set(String(n),String(v))},removeItem:(n)=>{m.delete(String(n))},clear:()=>m.clear(),key:(i)=>[...m.keys()][i]??null,get length(){return m.size}}})}}})()</script>`;
+const PREVIEW_STORAGE = `<script>(function(){var seed={};try{var n=JSON.parse(window.name||"{}");if(n&&n.boby===1&&n.ls&&typeof n.ls==="object")seed=n.ls}catch(e){}function make(init,push){var m=new Map(Object.entries(init));return{getItem:function(k){k=String(k);return m.has(k)?m.get(k):null},setItem:function(k,v){m.set(String(k),String(v));push(m)},removeItem:function(k){m.delete(String(k));push(m)},clear:function(){m.clear();push(m)},key:function(i){return Array.from(m.keys())[i]??null},get length(){return m.size}}}function put(k,v){try{window[k].getItem("")}catch(e){Object.defineProperty(window,k,{configurable:true,value:v})}}put("localStorage",make(seed,function(m){try{parent.postMessage({bobyPreview:1,ls:Object.fromEntries(m)},"*")}catch(e){}}));put("sessionStorage",make({},function(){}))})()</script>`;
 export function withPreviewStorage(html: string): string {
   const at = /<head[^>]*>/i.exec(html) ?? /<html[^>]*>/i.exec(html) ?? /<!doctype[^>]*>/i.exec(html);
   const i = at ? at.index + at[0].length : 0;
@@ -296,6 +303,22 @@ export function registerConversationFileRoutes(app: FastifyInstance): void {
         .header("x-content-type-options", "nosniff")
         .header("cache-control", "private, no-store")
         .send(withPreviewStorage(html.toString("utf8")));
+    });
+
+    // Image ou vidéo livrée, montrée dans le fil par <img> ou <video> : son vrai type, et un bac à sable complet
+    // si quelqu'un l'ouvre directement (un SVG ouvert seul n'exécute rien).
+    scope.get("/api/conversations/:id/files/:fileId/inline", async (req, reply) => {
+      const { id, fileId } = req.params as { id: string; fileId: string };
+      const row = db.prepare("SELECT * FROM conversation_files WHERE conversation_id = ? AND id = ? AND message_id IS NOT NULL").get(id, fileId) as FileRow | undefined;
+      if (!row || !/^(?:image|video)\//.test(row.mime)) return fail(reply, 404, "FILE_NOT_FOUND", "Fichier introuvable");
+      let data: Buffer;
+      try { data = await readFile(join(conversationDir(id), row.storage_name)); } catch { return fail(reply, 404, "FILE_NOT_FOUND", "Fichier indisponible"); }
+      if (data.length !== row.size) return fail(reply, 404, "FILE_NOT_FOUND", "Fichier indisponible");
+      return reply.type(row.mime)
+        .header("content-security-policy", "sandbox; default-src 'none'; style-src 'unsafe-inline'")
+        .header("x-content-type-options", "nosniff")
+        .header("cache-control", "private, no-store")
+        .send(data);
     });
 
     scope.get("/api/conversations/:id/files/:fileId", async (req, reply) => {

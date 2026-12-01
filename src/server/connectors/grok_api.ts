@@ -125,7 +125,8 @@ export class GrokApiConnector implements Connector {
         buildGrokCliArgs(promptPath, (handle.internal as { noTools?: boolean }).noTools === true, (handle.internal as { model?: string }).model),
         {
           cwd: tmpdir(),
-          timeoutMs: 120_000,
+          // Grok rend sa réponse d'un bloc, à la fin : une page entière lui a pris entre 5 et 9 minutes (mesuré à la main).
+          timeoutMs: 600_000,
           env: safeEnv(ENV_PROFILES.grok),
           signal: (handle.internal as { signal?: AbortSignal }).signal,
         },

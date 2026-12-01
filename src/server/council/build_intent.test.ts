@@ -11,6 +11,9 @@ test("demande de fabrication : reconnue sans accents, pas une question sur le su
     "Développe un jeu de morpion",
     "Génère une page d'accueil pour mon restaurant",
     "Build me a landing page",
+    "Dessine-moi un logo pour ma boulangerie",
+    "crée une courte vidéo animée avec mon slogan",
+    "Fais-moi un devis en PDF pour une salle de bain",
   ]) assert.equal(wantsBuild(t), true, t);
   for (const t of [
     "Comment créer un site internet ?",

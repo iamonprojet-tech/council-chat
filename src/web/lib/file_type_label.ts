@@ -6,6 +6,8 @@ const labels: Record<string, string> = {
   "text/plain": "Texte",
   "text/markdown": "Texte",
   "text/html": "Page web",
+  "video/mp4": "Vidéo",
+  "video/webm": "Vidéo",
 };
 
 export function fileTypeLabel(mime: string): string {
