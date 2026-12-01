@@ -383,8 +383,9 @@ export const api = {
   listAssistants: () => jget<{ assistants: Assistant[] }>("/api/assistants"),
   createAssistant: (fields: { name: string; role: string; connectorId: string }) =>
     jpost<{ ok: boolean; assistant?: Assistant; error?: string }>("/api/assistants", fields),
-  updateAssistant: (id: string, fields: { role?: string; notes?: string; canBuild?: boolean }) =>
-    jpatch<{ ok: boolean; assistant?: Assistant; error?: string }>(`/api/assistants/${encodeURIComponent(id)}`, fields),
+  /** `expected` : ce que l'écran a lu ; si un champ modifié a changé ailleurs entre-temps, le serveur répond 409 avec l'assistant actuel. */
+  updateAssistant: (id: string, fields: { role?: string; notes?: string; canBuild?: boolean; expected?: { role: string; notes: string } }) =>
+    jpatch<{ ok: boolean; assistant?: Assistant; error?: string; httpStatus?: number }>(`/api/assistants/${encodeURIComponent(id)}`, fields),
   deleteAssistant: (id: string) => jdel<{ ok: boolean; error?: string }>(`/api/assistants/${encodeURIComponent(id)}`),
   /** Nouvelle conversation liée à l'assistant : le serveur y impose son IA, son rôle et son carnet. */
   talkToAssistant: (id: string) => jpost<Conversation>(`/api/assistants/${encodeURIComponent(id)}/conversations`, {}),
