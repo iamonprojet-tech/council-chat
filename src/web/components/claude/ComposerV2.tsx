@@ -1,3 +1,4 @@
+import { useModelStore } from "../../store/modelStore.ts";
 import { estimateTurnCost, MODEL_PRICE_DATE, MODEL_PRICE_SOURCE } from "../../lib/turn_estimate.ts";
 // Interface v2, zone de saisie (maquette design-v2 : .composer, .route, .dock) :
 // la zone de texte, « Joindre », « Dicter », le bouton d'aiguillage qui ouvre
@@ -72,6 +73,7 @@ export interface ComposerV2Props {
 const OVERLAYS = '[role="dialog"], [role="menu"], .composer__suggestions, .v2-adv';
 
 export function ComposerV2(p: ComposerV2Props): React.ReactElement {
+  const expert = useModelStore((st) => st.expert);
   const [open, setOpen] = useState(false);
   const [attachPath, setAttachPath] = useState<string | null>(null);
   const root = useRef<HTMLDivElement>(null);
@@ -324,7 +326,8 @@ export function ComposerV2(p: ComposerV2Props): React.ReactElement {
       </div>
       <div className="v2-composer__feedback">
         {shownCost && moneyDetail(shownCost) && <p className="v2-muted" data-money="composer">{moneyDetail(shownCost)}</p>}
-        {cost && <details className="v2-muted" style={{ padding: "0 12px 8px", fontSize: ".75rem" }}>
+        {/* Mode Simple : le coût est déjà écrit dans le sélecteur d'IA, pas une seconde fois ici. */}
+        {cost && expert && <details className="v2-muted" style={{ padding: "0 12px 8px", fontSize: ".75rem" }}>
           <summary>Base du coût : {cost}</summary>
           <p>{estimate.subscription ? "Abonnement/quota ou API : " : ""}Montant facturé inconnu. Le repère API n’est pas un supplément facturé.</p>
           <p>Hypothèse : 4 caractères par jeton, 700 jetons de réponse par appel ; hors outils, cache et raisonnement supplémentaire.</p>

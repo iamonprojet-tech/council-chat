@@ -15,7 +15,7 @@ test("alias, tarif absent et mélange partiel restent inconnus", () => {
 
 test("le libellé et la conversion gardent la distinction abonnement et repère API", async () => {
   const { routeCost } = await import("./discuter_v2.ts");
-  assert.equal(routeCost(input), "abonnement/API · coût inconnu");
+  assert.equal(routeCost(input), "abonnement · coût non mesuré");
   assert.match(routeCost({ ...input, models: { claude: "claude-opus-5-5" } }, () => "montant converti")!, /repère API ≈ montant converti · abonnement/);
 });
 

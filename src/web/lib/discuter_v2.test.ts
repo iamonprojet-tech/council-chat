@@ -122,7 +122,7 @@ test("routeCost : l'estimation existante, rien sans participant", () => {
   assert.equal(routeCost({ ...base, participantIds: [] }), null);
   assert.equal(routeCost({ ...base, mode: "direct", participantIds: ["mock"] }), "coût inconnu");
   // Alias non résolu : aucun tarif emprunté à un autre modèle.
-  assert.equal(routeCost({ ...base, participantIds: ["claude", "claude", "claude"] }), "abonnement/API · coût inconnu");
+  assert.equal(routeCost({ ...base, participantIds: ["claude", "claude", "claude"] }), "abonnement · coût non mesuré");
 });
 
 test("progressText : tour du débat, qui répond, sans jargon", () => {
@@ -183,7 +183,7 @@ test("relaunchCost : la demande et l'historique qui la précède seulement, au p
   // Ce qui suit la demande (a2) ne compte pas : la variante est coupée avant elle.
   assert.equal(relaunchCost(all, u2, solo), relaunchCost([u1, a1, u2], u2, solo));
   const debate = { mode: "debate" as const, participantIds: ["claude", "gemini", "codex"] };
-  assert.equal(relaunchCost(all, u2, debate), "abonnement/API · coût inconnu");
+  assert.equal(relaunchCost(all, u2, debate), "abonnement · coût non mesuré");
   assert.equal(relaunchCost(all, u2, { mode: "direct", participantIds: [] }), null);
 });
 
