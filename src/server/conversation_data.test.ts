@@ -60,6 +60,17 @@ test("limites : taille d'un enregistrement, nombre de listes, nombre d'enregistr
   assert.throws(() => addRecord(e, "autre", {}), refused("DATA_FULL"));
 });
 
+test("modifier : refuse ce qui n'est pas un objet et respecte l'espace total", () => {
+  const c = conv();
+  const r = addRecord(c, "l", { a: 1 });
+  for (const bad of ["abc", [5, 6], 7, null, undefined]) assert.throws(() => updateRecord(c, "l", r.id, bad), refused("DATA_RECORD_INVALID"));
+  assert.deepEqual(listRecords(c, "l")[0], { a: 1, id: r.id }, "enregistrement intact");
+  // L'espace est presque plein : une modification qui grossit est refusée, une qui réduit passe.
+  db.prepare("INSERT INTO conversation_data VALUES (?, 'gros', 'a', ?, 'x')").run(c, "x".repeat(DATA_LIMITS.totalBytes - 100));
+  assert.throws(() => updateRecord(c, "l", r.id, { a: "y".repeat(500) }), refused("DATA_FULL"));
+  assert.equal(updateRecord(c, "l", r.id, { a: 2 }).a, 2);
+});
+
 test("export CSV : séparateur français, pas de formule, guillemets", () => {
   const csv = toCsv([{ id: "a1", nom: "=HYPERLINK(\"x\")", note: "a;b\n\"c\"", total: -5 }, { id: "a2", nom: "+33", total: 2 }]);
   assert.ok(csv.startsWith("﻿id;nom;note;total\r\n"));

@@ -61,7 +61,11 @@ export function updateRecord(conv: string, collection: unknown, id: unknown, dat
   const name = collectionName(collection); const rid = recordId(id);
   const old = db.prepare("SELECT json FROM conversation_data WHERE conversation_id = ? AND collection = ? AND id = ?").get(conv, name, rid) as { json: string } | undefined;
   if (!old) return refuse(404, "DATA_NOT_FOUND", "Enregistrement introuvable");
-  const json = recordJson({ ...(JSON.parse(old.json) as object), ...(data as object ?? {}) });
+  if (!data || typeof data !== "object" || Array.isArray(data)) refuse(400, "DATA_RECORD_INVALID", "Un enregistrement doit être un objet");
+  const json = recordJson({ ...(JSON.parse(old.json) as object), ...(data as object) });
+  // Le plafond total vaut aussi pour une modification : sans cela, 5 000 enregistrements de 64 Ko le dépasseraient.
+  const t = db.prepare("SELECT COALESCE(SUM(LENGTH(json)), 0) AS n FROM conversation_data WHERE conversation_id = ?").get(conv) as { n: number };
+  if (t.n - old.json.length + json.length > DATA_LIMITS.totalBytes && json.length > old.json.length) refuse(413, "DATA_FULL", "Espace de données plein (20 Mo)");
   db.prepare("UPDATE conversation_data SET json = ?, updated_at = ? WHERE conversation_id = ? AND collection = ? AND id = ?").run(json, now(), conv, name, rid);
   return row({ id: rid, json });
 }

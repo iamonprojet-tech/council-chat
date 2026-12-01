@@ -122,7 +122,11 @@ function SitePreview({ name, src, download, storeKey, api, data, title = "Votre 
         const reply = (m: object): void => (e.source as Window | null)?.postMessage({ bobyDataRep: 1, rid: d.rid, ...m }, "*");
         if (typeof d.op !== "string" || !["lister", "ajouter", "modifier", "supprimer"].includes(d.op)) return reply({ ok: false, error: "Action inconnue" });
         void fetch(data, { method: "POST", credentials: "same-origin", headers: { "content-type": "application/json" }, body: JSON.stringify({ op: d.op, collection: d.collection, id: d.id, data: d.data }) })
-          .then((r) => r.json()).then((b: { ok?: boolean; value?: unknown; error?: string }) => reply(b.ok ? { ok: true, value: b.value } : { ok: false, error: b.error ?? "Données indisponibles" }))
+          .then((r) => r.json()).then((b: { ok?: boolean; value?: unknown; error?: string }) => {
+            reply(b.ok ? { ok: true, value: b.value } : { ok: false, error: b.error ?? "Données indisponibles" });
+            // Le panneau « Mes données », s'il est ouvert, suit ce que le logiciel vient d'enregistrer.
+            if (b.ok && d.op !== "lister") void fetch(data, { credentials: "same-origin" }).then((x) => x.json()).then((l: { collections?: { name: string; count: number }[] }) => setMine((m) => (m ? l.collections ?? m : m))).catch(() => undefined);
+          })
           .catch(() => reply({ ok: false, error: "Données indisponibles" }));
         return;
       }
