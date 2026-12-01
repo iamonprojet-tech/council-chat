@@ -23,7 +23,7 @@ export function LoginScreen(props: Props): React.ReactElement {
     // pas rester bloqué sur « … » sans message (bug login UI).
     try {
       const r = await runLoginAttempt(props.onLogin, t);
-      if (!r.ok) setErr(r.error ?? "Token invalide");
+      if (!r.ok) setErr(r.error ?? "Clé d'accès refusée");
     } finally {
       setBusy(false);
     }
@@ -60,7 +60,7 @@ export function LoginScreen(props: Props): React.ReactElement {
           {LOGIN_TOKEN_HINT}
         </p>
         <label className="login-cl__label" htmlFor="login-cl-token">
-          Token d'accès
+          Clé d'accès
         </label>
         <input
           id="login-cl-token"
@@ -70,7 +70,7 @@ export function LoginScreen(props: Props): React.ReactElement {
           autoComplete="current-password"
           aria-describedby="login-cl-hint"
           aria-invalid={err ? true : undefined}
-          placeholder="Token d'accès"
+          placeholder="Clé d'accès"
           value={token}
           onChange={(e) => setToken(e.target.value)}
           autoFocus
