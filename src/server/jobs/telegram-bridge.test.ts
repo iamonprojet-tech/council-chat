@@ -112,6 +112,23 @@ describe("telegram-bridge.sendApprovalToTelegram", () => {
   });
 });
 
+describe("telegram-bridge : emoji dans l'intention", () => {
+  it("crée l'approval pour des emoji à sélecteur ou à joint, refuse les invisibles isolés", async () => {
+    for (const intent of ["ajoute un bouton \u26A0\uFE0F d'alerte", "\u2764\uFE0F", "\u{1F468}\u200D\u{1F4BB} code", "1\uFE0F\u20E3 d'abord"]) {
+      const jobId = setupJobAtPlanReady({ intent });
+      appendRunEvent(jobId, "AWAITING_APPROVAL");
+      await sendApprovalToTelegram(jobId, intent);
+      const n = db.prepare("SELECT COUNT(*) AS n FROM approvals WHERE subject = ?").get(`boby-job:${jobId}`) as { n: number };
+      assert.equal(n.n, 1, intent);
+    }
+    for (const intent of ["a\u200Bb", "a\uFE0Fb", "\u200D\u26A0\uFE0F", "x\u202E\u26A0\uFE0F"]) {
+      const jobId = setupJobAtPlanReady({ intent });
+      appendRunEvent(jobId, "AWAITING_APPROVAL");
+      await assert.rejects(sendApprovalToTelegram(jobId, intent), /ambigus/);
+    }
+  });
+});
+
 describe("telegram-bridge.onApprovalDecided", () => {
   it("approve → ROUTED", async () => {
     const jobId = setupJobAtPlanReady({});

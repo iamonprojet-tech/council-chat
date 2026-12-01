@@ -31,6 +31,7 @@ import { displayMissionIdentityBadge } from "../lib/mission_identity_badge.ts";
 import {
   canRetryPaidWorkspacePlan,
   findDirtyWorkspaceRun,
+  planReadyText,
 } from "../lib/engine_workspace_state.ts";
 import { SkeletonList } from "./Skeleton.tsx";
 import { StopRunButton } from "./StopRunButton.tsx";
@@ -63,6 +64,7 @@ interface EngineRun {
   finished_at: string | null;
   identity_badge?: string;
   plan_preview?: string | null;
+  planned_by_council?: boolean | null;
 }
 
 const STATUS_LABEL: Record<string, { Icon: IconComponent; label: string; color: string }> = {
@@ -250,6 +252,8 @@ export function EngineRunsPanel({
   // WebSocket/polling, pas dans la réponse du bouton d'approbation.
   useEffect(() => {
     const blocked = findDirtyWorkspaceRun(runs);
+    // Un plan en attente refusé pour dépôt non propre (409) n'est pas en erreur : sa fiche reste jusqu'au remisage.
+    if (!blocked && runs.some((r) => r.status === "awaiting_plan_approval")) return;
     if (!blocked) {
       dirtyReqSeq.current += 1;
       setDirty(null);
@@ -389,6 +393,7 @@ export function EngineRunsPanel({
       if (inFlight.current.has(run.id)) return;
       inFlight.current.add(run.id);
       setBusy(run.id);
+      let refusal: string | null = null;
       try {
         const r = await fetch(`/api/engine/runs/${run.id}/approve-plan`, {
           method: "POST",
@@ -397,6 +402,7 @@ export function EngineRunsPanel({
         });
         const j = (await r.json()) as { ok?: boolean; error?: string };
         if (!j.ok && j.error) {
+          refusal = j.error;
           setErr(j.error);
           // Le moteur refuse un repo sale. Plutôt qu'un cul-de-sac, on va
           // chercher QUELS fichiers bloquent et on propose le remisage
@@ -404,11 +410,12 @@ export function EngineRunsPanel({
           if (/non propre/i.test(j.error)) void loadDirtyState(run);
         }
       } catch (e) {
-        setErr(e instanceof Error ? e.message : String(e));
+        refusal = e instanceof Error ? e.message : String(e);
       } finally {
         inFlight.current.delete(run.id);
         setBusy(null);
-        await load();
+        await load(); // load() efface l'erreur affichée : le refus du serveur est reposé après
+        if (refusal) setErr(refusal);
       }
     },
     [load, conversationId],
@@ -728,7 +735,7 @@ export function EngineRunsPanel({
                     <PauseCircle size={14} aria-hidden="true" style={{ color: "var(--fg-muted)", flexShrink: 0 }} />
                     {run.legacy_plan_upgrade_available
                       ? "Plan historique signé — sécurise d'abord sa cible, sans nouvel appel IA."
-                      : "Plan du conseil prêt — approuve pour lancer l'exécution."}
+                      : planReadyText(run.planned_by_council)}
                   </div>
                   {run.legacy_plan_upgrade_available ? (
                     <div className="wf-banner__summary" style={{ marginTop: 4 }}>

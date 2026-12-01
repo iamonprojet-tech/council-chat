@@ -31,6 +31,7 @@ import {
   listSteps,
   updateStep,
   updateWorkflow,
+  workflowProjectIds,
   type CreateWorkflowInput,
 } from "./store.ts";
 import type { WorkflowRow, WorkflowStepRow, WorkflowStepSpec } from "./types.ts";
@@ -42,7 +43,7 @@ import {
   dispatchToServer,
   type DispatchCtx,
 } from "./dispatch.ts";
-import { setConvServerState } from "../mcp/gateway/state.ts";
+import { getExistingFilesystemAdapter, getOrCreateFilesystemAdapter, setConvServerState } from "../mcp/gateway/state.ts";
 import { listAll as listAllRegistryEntries } from "../mcp/gateway/tools_registry.ts";
 import type { McpServerId } from "../mcp/gateway/types.ts";
 
@@ -500,6 +501,19 @@ async function executeInner(workflow_id: string, quietCheckpoint = false): Promi
           payload: { error: warning },
         });
         return { ok: false, workflow: getWorkflow(workflow_id)!, error: warning };
+      }
+
+      // Le gateway n'ouvre pas de filesystem de lui-même pour une conversation workflow : sans adaptateur, l'étape
+      // échoue APRÈS la validation humaine (accord consommé pour rien). Hors projet : l'atelier de la conversation,
+      // comme en discussion. Projet : son dépôt isolé a disparu, on le dit avant de demander quoi que ce soit.
+      if (entry.server_id === "filesystem" && !getExistingFilesystemAdapter(convId)) {
+        if (workflowProjectIds(wf).length === 0) getOrCreateFilesystemAdapter(convId);
+        else {
+          const lost = "le dossier isolé de ce projet n'est plus ouvert : relance le projet pour exécuter cette étape";
+          updateStep(workflow_id, s.step_index, { status: "failed", error: lost });
+          updateWorkflow(workflow_id, { status: "failed", error: lost, finished_at: new Date().toISOString() });
+          return { ok: false, workflow: getWorkflow(workflow_id)!, error: lost };
+        }
       }
 
       // requires_confirm calculé côté serveur depuis registry (bloquant #2).

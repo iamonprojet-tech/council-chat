@@ -290,6 +290,20 @@ export function verifyCheckpoint(c: WorkflowCheckpoint, pending: PendingTool | n
 }
 
 /**
+ * Bandeau d'une étape en pause : ce que l'accord porte, ce sont les arguments signés de la confirmation
+ * (résolus par l'exécuteur), pas ceux de la ligne d'étape ; l'accord y est lié par l'empreinte de l'action.
+ */
+export function bannerCheckpoint(
+  toolId: string, rawArgs: unknown, confirmId: string, pending: PendingTool | null, decision: "approved" | "denied",
+): { args: string; body: Record<string, unknown> } {
+  const signed = pending && pending.id === confirmId && pending.tool_id === toolId ? pending : null;
+  return {
+    args: signed ? signed.args_json : JSON.stringify(rawArgs ?? {}),
+    body: signed && signed.action_sha256 ? { decision, confirm_id: confirmId, strict: true, action_sha256: signed.action_sha256 } : { decision, confirm_id: confirmId },
+  };
+}
+
+/**
  * Décision d'un workflow : la proposition par son empreinte, un point de contrôle par sa
  * confirmation affichée. Pour une proposition, `confirm_id: ""` : ignoré tant qu'elle est en
  * attente, il fait refuser (409) par le serveur la décision si, entre-temps, le workflow s'est

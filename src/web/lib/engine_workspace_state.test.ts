@@ -4,6 +4,7 @@ import {
   canRetryPaidWorkspacePlan,
   findDirtyWorkspaceRun,
   matchesConfirmedProjectBinding,
+  planReadyText,
   resolvePersistedProject,
 } from "./engine_workspace_state.ts";
 
@@ -57,4 +58,11 @@ test("un plan payé reste reprenable quand le repo a déjà été nettoyé", () 
     error: "repo projet non propre : aucun plan",
     workspace_retry_available: false,
   }), false);
+});
+
+test("planReadyText : « plan du conseil prêt » seulement si un plan du conseil existe", () => {
+  assert.match(planReadyText(true), /Plan du conseil prêt/);
+  assert.match(planReadyText(null), /Plan du conseil prêt/); // ancien serveur : champ absent
+  assert.doesNotMatch(planReadyText(false), /Plan du conseil prêt/);
+  assert.match(planReadyText(false), /exécution directe/);
 });
