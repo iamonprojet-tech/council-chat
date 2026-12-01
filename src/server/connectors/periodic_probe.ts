@@ -1,18 +1,17 @@
-// Test réel et léger de chaque IA : au démarrage, puis toutes les 12 minutes
-// (la preuve d'une réponse vaut 15 min). Une IA déjà prouvée il y a moins de
-// 6 minutes n'est pas retestée ; une IA non connectée échoue avant tout appel
-// payant (préflight). BOBY_PROBE_INTERVAL_MS=0 désactive la boucle.
+// Vérification GRATUITE et périodique de chaque IA : présence, version, connexion de la CLI (préflight).
+// Aucune demande d'inférence ici : une vraie demande consomme l'abonnement de l'utilisateur, elle ne part que
+// d'un geste (« Tester », un message). Rien ne tourne pendant l'arrêt d'urgence.
+// BOBY_PROBE_INTERVAL_MS=0 désactive la boucle.
 import { log } from "../logger.ts";
 import { emitLive } from "../live.ts";
-import { getEnabledConnectors, hasRecentInferenceSuccess, probeConnectorInference } from "./registry.ts";
-
-const SKIP_IF_FRESH_MS = 6 * 60_000;
+import { isAutonomyHalted } from "../autonomy/halt.ts";
+import { connectorInfo, getEnabledConnectors } from "./registry.ts";
 
 export async function probeConnectorsOnce(): Promise<void> {
+  if (isAutonomyHalted()) return;
   await Promise.all(
-    getEnabledConnectors()
-      .filter((c) => !hasRecentInferenceSuccess(c.id, SKIP_IF_FRESH_MS))
-      .map((c) => probeConnectorInference(c).catch((e: unknown) => log("event", { msg: "connector.probe.error", id: c.id, error: String(e).slice(0, 200) }))),
+    // Tier 2 = navigateur : jamais lancé sans demande.
+    getEnabledConnectors().filter((c) => c.tier < 2).map((c) => connectorInfo(c, true).catch((e: unknown) => log("event", { msg: "connector.probe.error", id: c.id, error: String(e).slice(0, 200) }))),
   );
   // Sans cela l'écran gardait l'état du lancement : une IA non connectée restait « prête » et dans l'équipe par défaut.
   emitLive({ type: "connectors.changed" });

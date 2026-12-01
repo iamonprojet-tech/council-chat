@@ -1,5 +1,5 @@
 // Helper de lancement de processus pour les connecteurs Tier 1 (CLI).
-import { spawn } from "node:child_process";
+import { spawn, type ChildProcess } from "node:child_process";
 
 export interface CliResult {
   code: number | null;
@@ -111,6 +111,19 @@ export function killTree(pid: number | undefined): void {
   }
 }
 
+const enfantsVivants = new Set<ChildProcess>();
+
+/** Enregistre un programme d'IA lancé en groupe de processus, pour l'arrêter avec le serveur. */
+export function suivreEnfant(child: ChildProcess): void {
+  enfantsVivants.add(child);
+  child.once("close", () => enfantsVivants.delete(child));
+}
+
+/** À l'arrêt du serveur : aucune IA ne continue de tourner (ni ses descendants) une fois Boby fermé. */
+export function killAllCliTrees(): void {
+  for (const c of enfantsVivants) killTree(c.pid);
+}
+
 /** Lance une commande, collecte stdout/stderr, renvoie le résultat complet. */
 export function runCli(
   cmd: string,
@@ -124,6 +137,7 @@ export function runCli(
       env: opts.env ?? safeEnv(),
       detached: true, // groupe de processus dédié → kill de l'arbre possible
     });
+    suivreEnfant(child);
     let aborted = opts.signal?.aborted === true;
     const abortTree = (): void => {
       aborted = true;
@@ -162,6 +176,8 @@ export function runCli(
       } else resolvePromise({ code, stdout, stderr });
     });
 
+    // EPIPE : la CLI s'est fermée sans lire sa demande ; son code de sortie porte l'échec, sans EPIPE non géré (qui arrêterait tout le serveur).
+    child.stdin.on("error", () => {});
     if (opts.input !== undefined) child.stdin.end(opts.input);
     else child.stdin.end();
   });
@@ -187,6 +203,7 @@ export async function* runCliStream(
     env: opts.env ?? safeEnv(),
     detached: true,
   });
+  suivreEnfant(child);
   const abortTree = (): void => killTree(child.pid);
   const signal = opts.signal;
   if (signal) {
@@ -209,6 +226,8 @@ export async function* runCliStream(
   child.on("error", (err: NodeJS.ErrnoException) => {
     spawnErr = err.code === "ENOENT" ? new CliNotFoundError(cmd) : err;
   });
+  // EPIPE : la CLI s'est fermée sans lire sa demande ; son code de sortie porte l'échec, sans EPIPE non géré (qui arrêterait tout le serveur).
+  child.stdin.on("error", () => {});
   if (opts.input !== undefined) child.stdin.end(opts.input);
   else child.stdin.end();
   let stdoutEnded = false;

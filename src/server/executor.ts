@@ -950,6 +950,7 @@ async function execute(
     }, EXEC_TIMEOUT_MS);
     child.stdout?.on("data", pump("stdout"));
     child.stderr?.on("data", pump("stderr"));
+    child.stdin?.on("error", () => {}); // EPIPE : la CLI a quitté sans lire ; le code de sortie dit l'échec
     child.stdin?.end(prompt);
     code = await new Promise((res) => {
       child.on("error", (err) => {

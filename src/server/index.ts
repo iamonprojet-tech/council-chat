@@ -25,6 +25,7 @@ import {
   pruneClientCommands,
   reconcileOrphanWorkOrderConversations,
   reconcileRunningRunsAtBoot,
+  reconcileStreamingMessagesAtBoot,
   reconcileStaleAttempts,
   verifyAuditChain,
 } from "./db.ts";
@@ -43,6 +44,8 @@ import {
 import { closeAllFilesystemAdapters } from "./mcp/gateway/state.ts";
 import { fermerTousLesNavigateurs } from "./navigateur/pont.ts";
 import { reconcileRunningWorkflowsAtBoot } from "./workflows/store.ts";
+import { reconcileRunningAgenticRunsAtBoot } from "./agentic/store.ts";
+import { killAllCliTrees } from "./connectors/process.ts";
 import { log } from "./logger.ts";
 import {
   awaitActiveRunsDrain,
@@ -241,6 +244,9 @@ async function gracefulShutdown(sig: string, requestedExitCode?: number): Promis
       exitCode = 1;
       log("error", { msg: "shutdown incomplet", error: String(error) });
     }
+    // Les IA en ligne de commande ne survivent pas à Boby ; tuées juste avant la sortie pour que leur échec
+    // n'ait pas le temps d'être compté contre elles (disjoncteur, santé).
+    killAllCliTrees();
     // Le flock est libéré atomiquement par la mort du processus.
     process.exit(exitCode);
   })();
@@ -422,6 +428,13 @@ if (workflowsInterrompus > 0) {
   log("event", {
     msg: `workflows interrompus par un redémarrage : ${workflowsInterrompus} clos en failed`,
   });
+}
+
+// Réponses « en train de répondre » et tâches autonomes « en cours » : leur processus est mort avec le serveur.
+{
+  const messages = reconcileStreamingMessagesAtBoot();
+  const taches = reconcileRunningAgenticRunsAtBoot();
+  if (messages + taches > 0) log("event", { msg: `interrompus par un redémarrage : ${messages} réponse(s), ${taches} tâche(s) autonome(s)` });
 }
 
 // PR-B v0.96 — Réconciliation projets building/review au boot.

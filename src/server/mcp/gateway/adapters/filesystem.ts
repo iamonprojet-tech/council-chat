@@ -286,6 +286,7 @@ export class FilesystemAdapter implements ToolAdapter {
         },
       );
 
+      this.child.stdin!.on("error", () => {}); // EPIPE : l'événement exit rejette les requêtes en attente
       // Réception ligne par ligne sur stdout.
       this.child.stdout!.setEncoding("utf8");
       this.child.stdout!.on("data", (chunk: string) => {

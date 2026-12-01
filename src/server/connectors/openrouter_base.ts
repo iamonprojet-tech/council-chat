@@ -138,24 +138,25 @@ export function resolveRoute(p: ResolveRouteParams): ResolvedRoute {
 export async function* streamOpenAICompatible(
   opts: OpenAIChatOptions,
 ): AsyncIterable<ReplyChunk> {
-  // PR-V099 — Timeout dynamique : si includeReasoning != false ET on tape
-  // OpenRouter (qui ajoute la latence reasoning), on bump à 90s. Sinon 30s.
-  // Audit 3-IA : Qwen3.6/DeepSeek/GLM avec reasoning dépassent souvent 30s,
-  // d'où les abort timeouts visibles à Bibi en plein débat.
-  //
-  // Audit Codex PR-V099 P1.1 : on ne capture PAS le timeout signal ici car
-  // il serait réutilisé entre tentatives (et l'AbortSignal.timeout reste
-  // aborted après son déclenchement). À la place, on crée un signal frais
-  // dans CHAQUE tentative via makePerAttemptSignal(). Le opts.signal user
-  // est combiné à chaque fois pour préserver l'abort utilisateur.
-  const isReasoningCall =
-    opts.includeReasoning !== false && isOpenRouter(opts.baseUrl);
-  const defaultTimeoutMs = isReasoningCall ? REASONING_TIMEOUT_MS : DEFAULT_TIMEOUT_MS;
+  // Délai d'INACTIVITÉ (première réponse, puis chaque morceau du flux), pas durée
+  // totale : une longue réponse qui avance n'est jamais coupée. 90 s pour un modèle
+  // à raisonnement (OpenRouter comme DeepSeek/GLM en direct), 30 s sinon.
+  // Signal frais à CHAQUE tentative (un signal expiré ne se réarme pas) ; l'abort
+  // utilisateur y est combiné.
+  const defaultTimeoutMs = opts.includeReasoning !== false ? REASONING_TIMEOUT_MS : DEFAULT_TIMEOUT_MS;
   const attemptTimeoutMs = opts.timeoutMs ?? defaultTimeoutMs;
-
+  let idleTimer: NodeJS.Timeout | undefined;
+  let attemptCtl = new AbortController();
+  function armIdle(): void {
+    clearTimeout(idleTimer);
+    const ctl = attemptCtl;
+    idleTimer = setTimeout(() => ctl.abort(new DOMException("The operation was aborted due to timeout", "TimeoutError")), attemptTimeoutMs);
+    idleTimer.unref();
+  }
   function makePerAttemptSignal(): AbortSignal {
-    const timeout = AbortSignal.timeout(attemptTimeoutMs);
-    return opts.signal ? AbortSignal.any([opts.signal, timeout]) : timeout;
+    attemptCtl = new AbortController();
+    armIdle();
+    return opts.signal ? AbortSignal.any([opts.signal, attemptCtl.signal]) : attemptCtl.signal;
   }
 
   const headers: Record<string, string> = {
@@ -206,18 +207,13 @@ export async function* streamOpenAICompatible(
   // si fourni), AbortError quand abort vient du timeout interne (pas de
   // l'utilisateur — détecté via opts.signal.aborted).
   // Audit 3-IA : sans retry sur 429, OpenRouter rate-limit kill l'IA.
-  // Audit Codex P1.1 fix : on capture le signal "actif" en cours pour la
-  // lecture SSE post-retry. Mis à jour à chaque tentative.
-  let streamSignal: AbortSignal = makePerAttemptSignal();
   const res = await retryWithBackoff(
     () => {
-      // Signal frais à CHAQUE tentative — sinon timeout reste aborté.
-      streamSignal = makePerAttemptSignal();
       return fetch(url, {
         method: "POST",
         headers,
         body: JSON.stringify(body),
-        signal: streamSignal,
+        signal: makePerAttemptSignal(),
       }).then(async (r) => {
         if (!r.ok && (r.status >= 500 || r.status === 408 || r.status === 429)) {
           // 429 : respecter Retry-After si présent (limite à 30s pour pas bloquer trop longtemps)
@@ -245,6 +241,7 @@ export async function* streamOpenAICompatible(
 
   if (!res.ok || !res.body) {
     const errText = await res.text().catch(() => "");
+    clearTimeout(idleTimer);
     throw new Error(
       `OpenAI-compat API (${opts.baseUrl}) a répondu ${res.status}: ${errText.slice(0, 300)}`,
     );
@@ -260,6 +257,7 @@ export async function* streamOpenAICompatible(
     while (true) {
       const { done, value } = await reader.read();
       if (done) break;
+      armIdle();
       buffer += decoder.decode(value, { stream: true });
       const lines = buffer.split("\n");
       buffer = lines.pop() ?? "";
@@ -305,6 +303,7 @@ export async function* streamOpenAICompatible(
       }
     }
   } finally {
+    clearTimeout(idleTimer);
     reader.releaseLock();
   }
 }

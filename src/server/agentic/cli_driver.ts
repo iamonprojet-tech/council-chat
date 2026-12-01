@@ -34,6 +34,7 @@ import type {
 import { runInSandbox, type SandboxRunOptions, type SandboxRunResult } from "../jobs/docker-sandbox.ts";
 import { EgressContainmentError, isEgressEnabled } from "../sandbox/egress.ts";
 import { dataPath } from "../data_root.ts";
+import { suivreEnfant } from "../connectors/process.ts";
 import { registerCliRun } from "../cli_hooks/bridge.ts";
 import type { CliRunHandle } from "../cli_hooks/server.ts";
 
@@ -354,6 +355,7 @@ export class ClaudeCliToolDriver implements ToolDriver {
         stdio: ["pipe", "pipe", "pipe"],
         ...(hooks ? { env: { ...process.env, ...hooks.host.env } } : {}),
       });
+      suivreEnfant(child);
       const pid = child.pid;
       let buffer = "";
       const events: Array<Record<string, unknown>> = [];
@@ -445,6 +447,7 @@ export class ClaudeCliToolDriver implements ToolDriver {
       });
 
       // Prompt sur stdin (évite un argv géant), puis EOF.
+      child.stdin.on("error", () => {}); // EPIPE : le code de sortie porte l'échec
       try {
         child.stdin.end(stdinPrompt);
       } catch (err) {
