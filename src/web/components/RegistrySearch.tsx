@@ -78,7 +78,7 @@ export function RegistrySearch({ onNeedsKey }: { onNeedsKey?: (url: string) => v
           value={q}
           onChange={(e) => setQ(e.target.value)}
         />
-        <button type="submit" className="btn" disabled={loading || q.trim().length < 2}>
+        <button type="submit" className="btn inline-flex items-center gap-2 whitespace-nowrap" disabled={loading || q.trim().length < 2}>
           <Search size={14} /> {loading ? "Recherche…" : "Chercher"}
         </button>
       </form>
