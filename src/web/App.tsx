@@ -97,6 +97,13 @@ interface WoState {
   decisionError?: string;
 }
 
+const TEAM_KEY = "boby.equipe";
+/** Équipe d'IA choisie la dernière fois sur cet appareil. */
+function savedTeam(): string[] {
+  try { const v: unknown = JSON.parse(localStorage.getItem(TEAM_KEY) ?? "[]"); return Array.isArray(v) ? v.filter((x): x is string => typeof x === "string") : []; }
+  catch { return []; }
+}
+
 export function App(): React.ReactElement {
   const selectedModels = useModelStore(s => s.models);
   // Feature flag refonte UI V3 (cf docs/boby_claude_theme_v3.jsx).
@@ -480,12 +487,19 @@ export function App(): React.ReactElement {
     void refreshAuth();
   }, []);
 
+  // Serveur saturé ou momentanément injoignable : la liste n'est pas « vide », elle est illisible. On réessaie.
+  const [listUnavailable, setListUnavailable] = useState(false);
+  const listRetry = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   const reloadConversations = async (): Promise<void> => {
+    clearTimeout(listRetry.current);
     try {
       const res = await api.listConversations();
       setConversations(res.conversations ?? []);
+      setListUnavailable(false);
     } catch (e) {
       console.error("Erreur listConversations :", e);
+      setListUnavailable(true);
+      listRetry.current = setTimeout(() => void reloadConversations(), 4000);
     }
   };
   const reloadArchivedConversations = async (): Promise<void> => {
@@ -621,6 +635,11 @@ export function App(): React.ReactElement {
   // l'écran et du mode de la nouvelle demande, qui sinon serait remplacée ou mal réglée).
   const [navLink, setNavLink] = useState<NavLink | null>(null);
   const [startupReady, setStartupReady] = useState(false);
+  // Garde l'équipe à chaque changement, une fois le démarrage fini (avant, `selected` n'est pas encore le choix de l'utilisateur).
+  useEffect(() => {
+    if (!startupReady) return;
+    try { localStorage.setItem(TEAM_KEY, JSON.stringify(selected)); } catch { /* stockage indisponible : l'équipe repartira du défaut */ }
+  }, [selected, startupReady]);
   useEffect(() => {
     if (!startupReady) return;
     if (conversationId) localStorage.setItem("boby.currentConversationId", conversationId);
@@ -704,7 +723,9 @@ export function App(): React.ReactElement {
     void (async () => {
       const list = await reloadConnectors();
       const ok = selectableConnectorIds(list);
-      setSelected(ok);
+      // L'équipe choisie la dernière fois est reprise (moins les IA devenues indisponibles) ; sinon toutes.
+      const kept = savedTeam().filter((id) => ok.includes(id));
+      setSelected(kept.length > 0 ? kept : ok);
       setJudgeId(ok[0] ?? "");
       const loadedSettings = await api.settings();
       setSettings(loadedSettings);
@@ -1965,6 +1986,7 @@ export function App(): React.ReactElement {
           onSelectNav={(id) => { landedRef.current = true; setActiveNav(id); }}
           alertCount={alerts.length}
           conversations={conversations}
+          listUnavailable={listUnavailable}
           archivedConversations={archivedConversations}
           conversationId={conversationId}
           onSelectConversation={handleSelectConversation}

@@ -1,5 +1,5 @@
 import type React from "react";
-import { useState } from "react";
+import { useRef, useState } from "react";
 import type { ConnectorInfo } from "../../lib/types.ts";
 import { CheckCircle, AlertTriangle, Play, RefreshCw } from "lucide-react";
 import { AILogo } from "../../components/AILogo.tsx";
@@ -25,6 +25,22 @@ interface Props {
 const PROVIDER = CONNECTOR_PROVIDER;
 
 export function Council(props: Props): React.ReactElement {
+  // Un interrupteur change une fois à la fois ; un clic reçu pendant ce temps est rejoué ensuite. Avant, deux clics
+  // rapides envoyaient deux fois « désactiver » et l'IA restait éteinte.
+  const [switching, setSwitching] = useState<ReadonlySet<string>>(new Set());
+  const again = useRef(new Set<string>());
+  const run = (id: string, enabled: boolean): void => {
+    setSwitching((s) => new Set(s).add(id));
+    void Promise.resolve(props.onKill(id, enabled)).catch(() => undefined).finally(() => {
+      if (again.current.delete(id)) { run(id, !enabled); return; }
+      setSwitching((s) => { const n = new Set(s); n.delete(id); return n; });
+    });
+  };
+  const flip = (id: string, enabled: boolean): void => {
+    if (!switching.has(id)) { run(id, enabled); return; }
+    // Second clic pendant le premier : on l'annule s'il y en a un troisième, sinon on le rejoue.
+    if (!again.current.delete(id)) again.current.add(id);
+  };
   const [testingAll, setTestingAll] = useState(false);
   const [testSummary, setTestSummary] = useState<string | null>(null);
   const [testing, setTesting] = useState<string | null>(null);
@@ -139,7 +155,8 @@ export function Council(props: Props): React.ReactElement {
                   </div>
 
                   <button
-                    onClick={() => props.onKill(c.id, c.enabled)}
+                    onClick={() => flip(c.id, c.enabled)}
+                    aria-busy={switching.has(c.id)}
                     className={`switch ${c.enabled ? "switch--on" : ""}`}
                     role="switch"
                     aria-checked={c.enabled}

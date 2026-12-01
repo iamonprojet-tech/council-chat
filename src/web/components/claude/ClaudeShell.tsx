@@ -120,6 +120,8 @@ export interface ClaudeShellProps {
   onSelectNav: (id: NavId) => void;
   alertCount: number;
   conversations: Conversation[];
+  /** La liste n'a pas pu être lue (serveur saturé) : ce n'est pas « aucune discussion ». */
+  listUnavailable?: boolean;
   archivedConversations: Conversation[];
   conversationId: string | null;
   /** `false` : la discussion n'a pas pu être chargée. */
@@ -475,6 +477,8 @@ export function ClaudeShell(props: ClaudeShellProps): React.ReactElement {
                   </EmptyState>
                 ) : showArchived ? (
                   <EmptyState className="min-h-0" title="Aucune discussion archivée." />
+                ) : props.listUnavailable ? (
+                  <EmptyState className="min-h-0" title="Discussions momentanément illisibles." description="boby réessaie tout seul dans quelques secondes. Vos discussions ne sont pas perdues." />
                 ) : (
                   <EmptyState className="min-h-0" title="Aucune discussion." description="Posez une question à une ou plusieurs IA.">
                     <Button variant="text" onClick={newRequest}>Nouvelle demande</Button>
