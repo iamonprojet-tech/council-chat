@@ -373,6 +373,8 @@ it("arrêt visible : une commande, accusé serveur puis nouveau tour", async () 
     await input.fill("E2E_STOP_PROBE");
     await page.getByRole("button", {name: "Envoyer", exact: true}).click();
     await page.getByText("Génération simulée en cours.", {exact: true}).waitFor();
+    // Un clic sur Arrêter moins de 400 ms après Envoyer est le second clic d'un double clic : ignoré (stop_guard).
+    await page.waitForTimeout(500);
     await page.getByRole("button", {name: "Arrêter", exact: true}).click();
     await page.getByRole("button", {name: /^(Arrêter|Arrêt en cours…)$/}).waitFor({state: "hidden"});
     assert.equal(commands.filter(command => command.type === "stop").length, 1);
