@@ -70,7 +70,7 @@ export interface BureauView {
   unattributed: Task[];
   /** Demandes à valider qu'aucune donnée ne rattache à une IA. */
   pendingOther: number;
-  pendingTotal: number;
+  pendingTotal: number | null;
   /** Vue d'un projet : demandes de votre accord hors de ce projet (travaux et demandes sans IA ; 0 dans « Tous »). */
   waitingElsewhere: number;
   /** Demandes dont le projet reste inconnu, jamais annoncées comme extérieures. */
@@ -555,9 +555,9 @@ export function deriveBureau(src: Sources): BureauView {
   // Demandes à valider déjà montrées par leur travail : comptées une seule fois (un travail à
   // plusieurs IA aussi), depuis le total non plafonné de « À valider » (sa liste s'arrête à 20).
   const shownWaiting = new Set([...agents.flatMap((a) => a.tasks), ...unattributed].filter((t) => t.status === "attend votre accord").map((t) => t.id)).size;
-  const pendingTotal = src.day ? src.day.total : 0;
+  const pendingTotal = src.day?.total ?? null;
   // Les demandes à valider ne disent pas leur projet : comptées seulement dans « Tous ».
-  const pendingOther = project === null ? Math.max(0, pendingTotal - shownWaiting) : 0;
+  const pendingOther = project === null ? Math.max(0, (pendingTotal ?? 0) - shownWaiting) : 0;
   let waitingHere = shownWaiting, waitingElsewhere = 0, waitingUnknown = 0;
   if (project !== null) {
     const all = deriveBureau({ ...src, project: null });

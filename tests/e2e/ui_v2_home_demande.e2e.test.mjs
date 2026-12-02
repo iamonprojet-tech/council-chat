@@ -5,9 +5,10 @@
 //
 // Garantie « l'envoi n'autorise rien à lui seul » : la commande WebSocket partie de
 // l'Accueil est comparée à celle du composer dans la même conversation ; elles ne
-// diffèrent que par le texte et ne portent que les champs que le serveur lit
+// diffèrent que par le texte et le reçu propre à chaque envoi, et ne portent que les champs que le serveur lit
 // (parseSendCommand, app.ts), dont aucun n'est une autorisation.
 
+import { DatabaseSync } from "node:sqlite";
 import { strict as assert } from "node:assert";
 import { after, before, describe, it } from "node:test";
 
@@ -17,6 +18,15 @@ let harness;
 
 before(async () => {
   harness = await startHarness({ v3: false, port: 8943, fixtureConnector: true });
+  // Le serveur réutilise un brouillon vide. Un historique non vide rend la création suivante observable.
+  const db = new DatabaseSync(harness.dbPath);
+  try {
+    const now = new Date().toISOString();
+    db.prepare("INSERT INTO conversations (id,title,mode,created_at,updated_at) VALUES (?,?,?,?,?)")
+      .run("demande-existante", "Historique de la fixture", "direct", now, now);
+    db.prepare("INSERT INTO messages (id,conversation_id,role,author_id,author_name,content,status,created_at) VALUES (?,?,?,?,?,?,?,?)")
+      .run("historique-demande", "demande-existante", "user", "user", "Vous", "Demande précédente de la fixture", "done", now);
+  } finally { db.close(); }
 }, { timeout: 120_000 });
 
 after(async () => {
@@ -28,6 +38,7 @@ let v2On = false;
 async function openHome(commands, beforeGoto) {
   const opened = await harness.newPage({
     beforeGoto: async (p) => {
+      await p.addInitScript(() => localStorage.setItem("boby.currentConversationId", "demande-existante"));
       p.on("websocket", (socket) => socket.on("framesent", (frame) => commands.push(JSON.parse(String(frame.payload)))));
       if (beforeGoto) await beforeGoto(p);
     },
@@ -56,18 +67,24 @@ describe("interface v2 : nouvelle demande depuis l'Accueil", () => {
     const commands = [];
     const { ctx, page } = await openHome(commands);
     try {
+      await page.locator(".v2-side").getByRole("button", { name: "Discuter", exact: true }).click();
+      await page.getByText("Demande précédente de la fixture", { exact: true }).waitFor();
+      await page.getByRole("button", { name: /^Réglages avancés, / }).click();
+      await page.getByRole("group", { name: "Mode de session" }).getByRole("button", { name: /^Chacun répond/ }).click();
+      await page.keyboard.press("Escape");
+      await toHome(page);
       let posts = 0;
       page.on("request", (r) => { if (r.method() === "POST" && new URL(r.url()).pathname === "/api/conversations") posts += 1; });
       const ask = page.getByRole("textbox", { name: "Nouvelle demande" });
       assert.equal(await page.locator(".v2h-ask__cost").count(), 0, "rien à estimer sans texte");
       await ask.fill("Comparer trois devis de carrelage");
-      assert.equal(await text(page.locator(".v2h-ask__cost")), "coût estimé : environ 0,01 $");
+      assert.equal(await text(page.locator(".v2h-ask__cost")), "coût estimé : abonnement · coût non mesuré");
       await ask.press("Enter");
       await reply(page).waitFor();
       assert.equal(posts, 1, "une seule conversation créée");
       assert.equal(sends(commands).length, 1);
       const home = sends(commands)[0];
-      assert.deepEqual(Object.keys(home).sort(), ["conversationId", "judgeId", "mode", "participantIds", "text", "type"]);
+      assert.deepEqual(Object.keys(home).sort(), ["clientRequestId", "conversationId", "judgeId", "mode", "participantIds", "text", "type"]);
       assert.equal(home.text, "Comparer trois devis de carrelage");
       assert.equal(home.mode, "direct");
       assert.deepEqual(home.participantIds, ["claude"]);
@@ -79,7 +96,16 @@ describe("interface v2 : nouvelle demande depuis l'Accueil", () => {
       await page.getByRole("button", { name: "Envoyer", exact: true }).click();
       await reply(page).nth(1).waitFor();
       const manual = sends(commands)[1];
-      assert.deepEqual({ ...home, text: manual.text }, manual, "la commande de l'Accueil est celle du composer");
+      for (const command of [home, manual]) assert.match(command.clientRequestId, /^[A-Za-z0-9._-]{1,64}$/);
+      assert.notEqual(home.clientRequestId, manual.clientRequestId, "chaque demande a un reçu distinct");
+      assert.deepEqual({ ...home, text: manual.text, clientRequestId: manual.clientRequestId }, manual, "les réglages de l'Accueil sont ceux du composer");
+      const receipts = await page.evaluate(async id => {
+        const response = await fetch(`/api/conversations/${id}`);
+        if (!response.ok) throw new Error(`Relecture HTTP ${response.status}`);
+        const { messages } = await response.json();
+        return messages.filter(m => m.role === "user").map(m => [m.content, m.meta?.client_request_id]);
+      }, home.conversationId);
+      assert.deepEqual(receipts, [home, manual].map(command => [command.text, command.clientRequestId]));
 
       // Un tour long lancé de l'Accueil s'arrête dans Discuter, par Arrêter du composer.
       await toHome(page);
@@ -107,11 +133,14 @@ describe("interface v2 : nouvelle demande depuis l'Accueil", () => {
 
   it("au-delà du seuil : confirmation ; annuler la confirmation ou la création n'envoie rien", async () => {
     const commands = [];
-    const { ctx, page } = await openHome(commands);
+    const { ctx, page } = await openHome(commands, (p) => p.addInitScript(() => {
+      localStorage.setItem("boby.models", JSON.stringify({ claude: "claude-opus-5-5" }));
+    }));
     try {
       // Discussion en dix prises de parole : le réglage du composer, repris par l'Accueil.
-      await page.locator(".v2-side").getByRole("button", { name: "Nouvelle demande" }).click();
-      await page.locator(".v2-route").click();
+      await page.locator(".v2-side").getByRole("button", { name: "Discuter", exact: true }).click();
+      await page.getByText("Demande précédente de la fixture", { exact: true }).waitFor();
+      await page.getByRole("button", { name: /^Réglages avancés, / }).click();
       const panel = page.getByRole("region", { name: "Réglages avancés" });
       await panel.getByRole("group", { name: "Mode de session" }).getByRole("button", { name: /^Discussion/ }).click();
       await panel.getByLabel(/^Prises de parole max : \d+$/).fill("10");
@@ -121,10 +150,15 @@ describe("interface v2 : nouvelle demande depuis l'Accueil", () => {
 
       const ask = page.getByRole("textbox", { name: "Nouvelle demande" });
       await ask.fill("Planifier la semaine");
-      assert.match(await text(page.locator(".v2h-ask__cost")), /^coût estimé : environ 0,1\d \$$/);
+      // 10 appels × (5 jetons d'entrée à 4 $/M + 700 jetons de sortie à 20 $/M).
+      assert.equal(await text(page.locator(".v2h-ask__cost")), "Repère API : 0,1402 $ estimé · facture inconnue · abonnement/API");
       await ask.press("Enter");
       const dialog = page.getByRole("dialog", { name: "Confirmer le coût estimé" });
-      await dialog.getByText(/mode « discussion » va déclencher 10 appels/).waitFor();
+      await dialog.waitFor();
+      const confirmation = await text(dialog.locator(".boby-dialog__description"));
+      assert.match(confirmation, /mode « discussion » va déclencher 10 appels/i);
+      assert.match(confirmation, /repère API estimé à environ 0,14 \$/);
+      assert.match(confirmation, /coût facturé inconnu/);
       await dialog.getByRole("button", { name: "Annuler" }).click();
       await dialog.waitFor({ state: "detached" });
       assert.equal(await ask.inputValue(), "Planifier la semaine");
@@ -156,6 +190,7 @@ describe("interface v2 : nouvelle demande depuis l'Accueil", () => {
       assert.equal(sends(commands).length, 1);
       assert.equal(sends(commands)[0].mode, "discussion");
       assert.equal(sends(commands)[0].maxRounds, 10);
+      assert.deepEqual(sends(commands)[0].models, { claude: "claude-opus-5-5" });
     } finally {
       await ctx.close();
     }

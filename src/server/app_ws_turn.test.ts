@@ -39,10 +39,11 @@ test("un tour WebSocket avec le connecteur mock aboutit, un second envoi concurr
   });
   try {
     const conv = createConversation("ws", "direct", null);
-    const send = { type: "send", conversationId: conv.id, mode: "direct", text: "Bonjour mock", participantIds: ["mock"] };
+    const requestId = "fe3f86c3-357d-4c93-bde9-d285d0ff53b5";
+    const send = { clientRequestId: requestId, type: "send", conversationId: conv.id, mode: "direct", text: "Bonjour mock", participantIds: ["mock"] };
     ws.send(JSON.stringify(send));
     // Second envoi immédiat : le tour est actif, il doit être refusé sans écriture.
-    ws.send(JSON.stringify({ ...send, text: "Doublon" }));
+    ws.send(JSON.stringify({ ...send, clientRequestId: undefined, text: "Doublon" }));
 
     const deadline = Date.now() + 15_000;
     while (Date.now() < deadline && !events.some((e) => e.type === "turn.complete")) {
@@ -57,6 +58,14 @@ test("un tour WebSocket avec le connecteur mock aboutit, un second envoi concurr
     const msgs = listMessages(conv.id);
     assert.deepEqual(msgs.map((m) => [m.role, m.author_id]), [["user", "user"], ["assistant", "mock"]]);
     assert.equal(msgs[0]!.content, "Bonjour mock");
+    assert.equal(msgs[0]!.meta.client_request_id, requestId);
+    ws.send(JSON.stringify(send));
+    const deadlineReplay = Date.now() + 3000;
+    while (Date.now() < deadlineReplay && events.filter(e => e.type === "message.created" && e.message?.role === "user").length < 2) {
+      await new Promise(resolve => setTimeout(resolve, 20));
+    }
+    assert.equal(events.filter(e => e.type === "message.created" && e.message?.role === "user").length, 2);
+    assert.deepEqual(listMessages(conv.id).map(m => m.id), msgs.map(m => m.id));
     assert.equal(msgs[1]!.status, "done");
     assert.ok(events.some((e) => e.type === "message.created" && e.message?.role === "user"));
   } finally {

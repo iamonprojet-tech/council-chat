@@ -6,6 +6,7 @@
 import { strict as assert } from "node:assert";
 import { describe, it } from "node:test";
 
+import { DESKS, deskSpot, SCENE_H } from "../../src/web/lib/office_scene.ts";
 import { setupLab, openBureau, playScenario, tag, row, json } from "./ui_v2_bureau_lab.mjs";
 
 setupLab(8891);
@@ -16,7 +17,7 @@ const bubbleIs = (page, key, text) => page.waitForFunction(([k, t]) => {
 }, [key, text], { timeout: 2_000, polling: "raf" });
 /** Paires de bulles visibles qui se recouvrent. */
 const overlapCount = (page) => page.evaluate(() => {
-  const rs = [...document.querySelectorAll(".v2-obub")].filter((el) => !el.hidden && el.style.opacity !== "0").map((el) => el.getBoundingClientRect());
+  const rs = [...document.querySelectorAll(".v2-obub")].filter((el) => !el.hidden && el.style.opacity !== "0" && getComputedStyle(el).visibility !== "hidden").map((el) => el.getBoundingClientRect());
   return rs.flatMap((a, i) => rs.slice(i + 1).filter((b) => a.left < b.right && a.right > b.left && a.top < b.bottom && a.bottom > b.top)).length;
 });
 
@@ -66,25 +67,30 @@ describe("interface v2 — Le bureau, bulles d'action", () => {
         return { text: b.textContent, shown: !b.hidden && b.style.opacity !== "0" };
       });
       // La bulle (pointe comprise, 8 px sous son cadre) reste au-dessus de l'écran du poste (y − 9 du bureau).
-      const clear = (key, deskY) => page.evaluate(([k, top]) => {
+      const clear = (key) => page.evaluate(([k, top, height]) => {
         const c = document.querySelector(".v2-office canvas").getBoundingClientRect();
         const b = document.querySelector(`.v2-otag[data-agent="${k}"]`).parentElement.previousElementSibling.getBoundingClientRect();
-        return Math.round(c.top + ((top - 9) / 368) * c.height - (b.bottom + 8));
-      }, [key, deskY]);
+        return Math.round(c.top + ((top - 9) / height) * c.height - (b.bottom + 8));
+      }, [key, DESKS[deskSpot(key).desk][1], SCENE_H]);
       await bubbleIs(page, "claude", "Rédiger le devis Perrin");
       await bubbleIs(page, "kimi", "répond");
-      // Sans place au-dessus de l'écran (plaque de Claude au-dessus du poste de Kimi), la bulle s'efface plutôt que de
-      // coiffer une tête : son texte reste dans l'info-bulle et la liste. Claude, qui a sa place, garde la sienne.
-      const hidden = (key) => tag(page, key).evaluate((el) => getComputedStyle(el.parentElement.previousElementSibling).visibility === "hidden");
-      assert.equal(await hidden("claude"), false, "claude");
-      assert.equal(await hidden("kimi"), true, "kimi");
+      // Une action dont la bulle cède sa place demeure consultable au clavier et dans la liste.
+      for (const [key, detail] of [["claude", /Rédiger le devis Perrin/], ["kimi", /Répond dans une discussion/]]) {
+        await tag(page, key).focus();
+        const tip = page.locator("#v2-otip-" + key);
+        await tip.waitFor();
+        assert.match(await tip.innerText(), detail);
+        assert.match(await row(page, key).innerText(), detail);
+      }
+      await page.keyboard.press("Escape");
+      assert.ok(await page.locator(".v2-obub:visible").count() > 0, "la scène conserve ses bulles quand il y a de la place");
       // Codex, sans tâche suivie : pas de bulle (l'état d'avant le chargement s'efface).
       await page.waitForFunction(() => document.querySelector('.v2-otag[data-agent="codex"]').parentElement.previousElementSibling.hidden, null, { timeout: 2_500 })
         .catch(async () => assert.fail(JSON.stringify(await bubble("codex"))));
       const hook = (toolName, object) => ({ type: "cli.hook", runId: "chat-codex", kind: "chat", agent: "codex", seq: 1, ts: new Date().toISOString(), event: "PreToolUse", toolName, decision: "allow", object });
       box.socket.send(JSON.stringify(hook("Read", "notes.md")));
       await bubbleIs(page, "codex", "lit notes.md");
-      assert.ok(await clear("codex", 206) >= 0, `codex : ${await clear("codex", 206)} px`);
+      assert.ok(await clear("codex") >= 0, `codex : ${await clear("codex")} px`);
       await page.waitForTimeout(1_600);
       box.socket.send(JSON.stringify({ type: "cli.state", runId: "chat-codex", agent: "codex", state: "stopped" }));
       await bubbleIs(page, "codex", "a terminé, à relire");

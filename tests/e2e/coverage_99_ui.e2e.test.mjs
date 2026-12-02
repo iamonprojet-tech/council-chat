@@ -134,6 +134,7 @@ describe("gate 99 — administration Connecteurs", () => {
     ];
     const { ctx, page } = await harness.newPage({
       beforeGoto: async (p) => {
+        await p.route("**/api/mcp/external/probe", (route) => route.fulfill({ json: { ok: true, mode: "public" } }));
         await p.route("**/api/mcp/external/servers", async (route) => {
           if (route.request().method() === "GET") {
             return route.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify({ ok: true, servers }) });
@@ -211,7 +212,7 @@ describe("gate 99 — administration Connecteurs", () => {
       await page.waitForTimeout(200);
       assert.equal(deleted.length, 1);
 
-      await page.getByRole("button", { name: "Ajouter un service" }).click();
+      await page.getByRole("button", { name: /^Ajouter un (premier )?service$/ }).click();
       const addDialog = page.getByRole("dialog", { name: "Ajouter un service" });
       await addDialog.getByPlaceholder("Facultatif : le nom du site par défaut").fill("Nouveau MCP");
       await addDialog.getByPlaceholder("https://mcp.example.com/mcp").fill("http://localhost:3000/mcp");
@@ -226,7 +227,7 @@ describe("gate 99 — administration Connecteurs", () => {
       assert.equal(addAttempts, 2);
       assert.equal(await addDialog.count(), 0);
 
-      const slackCard = page.locator(".connectors-admin .bg-panel.p-4").filter({ hasText: "Slack" });
+      const slackCard = page.locator(".connectors-admin .bg-panel.rounded-xl").filter({ has: page.getByTitle("Slack", { exact: true }) });
       assert.match(await slackCard.innerText(), /\+2 autres outils/);
       await slackCard.getByRole("button", { name: "Configurer" }).click();
       const credentialDialog = page.getByRole("dialog", { name: /Configurer slack/i });
@@ -239,7 +240,7 @@ describe("gate 99 — administration Connecteurs", () => {
       await slackCard.getByRole("button", { name: "Révoquer Slack" }).click();
       const revokeDialog = page.getByRole("dialog", { name: /Révoquer ces identifiants/ });
       await revokeDialog.getByRole("button", { name: "Révoquer" }).click();
-      await page.getByText(/Identifiants révoqués.*PENDING/).waitFor();
+      await page.getByText(/Identifiants supprimés.*plus connecté/).waitFor();
       assert.deepEqual(revokedCredentials, [{ service_name: "slack" }]);
     } finally {
       await ctx.close();
@@ -253,6 +254,7 @@ describe("gate 99 — administration Connecteurs", () => {
     const tools = [tool("pennylane", 0), tool("telegram", 0)];
     const { ctx, page } = await harness.newPage({
       beforeGoto: async (p) => {
+        await p.route("**/api/mcp/external/probe", (route) => route.fulfill({ json: { ok: true, mode: "public" } }));
         await p.route("**/api/mcp/external/servers", async (route) => {
           if (route.request().method() === "GET") {
             return route.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify({ ok: true, servers }) });
@@ -292,8 +294,8 @@ describe("gate 99 — administration Connecteurs", () => {
       await openConnectors(page);
       const card = page.locator(".connectors-admin .bg-panel.rounded-xl").filter({ hasText: "MCP à réparer" });
       await card.getByRole("button", { name: "Test" }).click();
-      await page.getByText(/0 outil — PENDING/).waitFor();
-      await page.getByText(/0 outil — PENDING/).click();
+      await page.getByText(/Aucun outil trouvé : ce serveur n.est pas utilisable/).waitFor();
+      await page.getByText(/Aucun outil trouvé : ce serveur n.est pas utilisable/).click();
       await card.getByRole("button", { name: "Test" }).click();
       await page.getByText(/probe refusée/).waitFor();
       await page.getByText(/probe refusée/).click();
@@ -309,7 +311,7 @@ describe("gate 99 — administration Connecteurs", () => {
       await page.getByText(/Suppression.*delete refusé/s).waitFor();
       await deleteDialog.getByRole("button", { name: "Annuler" }).click();
 
-      await page.getByRole("button", { name: "Ajouter un service" }).click();
+      await page.getByRole("button", { name: /^Ajouter un (premier )?service$/ }).click();
       const addDialog = page.getByRole("dialog", { name: "Ajouter un service" });
       await addDialog.getByPlaceholder("Facultatif : le nom du site par défaut").fill("Réseau KO");
       await addDialog.getByPlaceholder("https://mcp.example.com/mcp").fill("https://down.example.test/mcp");
@@ -317,16 +319,21 @@ describe("gate 99 — administration Connecteurs", () => {
       await addDialog.getByRole("alert").waitFor();
       await addDialog.getByRole("button", { name: "Annuler" }).click();
 
-      for (const service of ["Pennylane", "Telegram", "Pennylane"]) {
-        const serviceCard = page.locator(".connectors-admin .bg-panel.p-4").filter({ hasText: service });
+      for (const [service, expected] of [
+        ["Pennylane", /Pas encore vérifié : clé seule/],
+        ["Telegram", /Erreur : sonde KO/],
+        ["Pennylane", /Test pennylane/],
+      ]) {
+        const serviceCard = page.locator(".connectors-admin .bg-panel.rounded-xl").filter({ has: page.getByTitle(service, { exact: true }) });
         await serviceCard.getByRole("button", { name: "Tester" }).click();
-        await page.waitForTimeout(120);
-        const toast = page.locator('[title="Cliquer pour fermer"]');
+        const toast = page.locator('[title="Cliquer pour fermer"]').filter({ hasText: expected });
+        await toast.waitFor();
         assert.equal(await toast.count(), 1);
         await toast.click();
       }
+      assert.equal(toolTestAttempt, 3);
 
-      const pennylane = page.locator(".connectors-admin .bg-panel.p-4").filter({ hasText: "Pennylane" });
+      const pennylane = page.locator(".connectors-admin .bg-panel.rounded-xl").filter({ has: page.getByTitle("Pennylane", { exact: true }) });
       await pennylane.getByRole("button", { name: "Configurer" }).click();
       const credentialDialog = page.getByRole("dialog", { name: /Configurer pennylane/i });
       await credentialDialog.locator('[data-field="api_token"]').fill("token-laboratoire");
@@ -401,8 +408,8 @@ describe("gate 99 — installations Marketplace", () => {
   it("ferme proprement les installations MCP READY et clé API acceptée", async () => {
     let installs = 0;
     const entries = [
-      { id: "gitlab", name: "GitLab", description: "Dépôts", category: "dev", icon_url: "🦊", auth_type: "mcp_url", mcp_url: "https://gitlab.example.test/mcp", mcp_transport: "http", tools_preview: ["gitlab.read"], free_tier: true, status: "not_installed" },
-      { id: "demo_api", name: "Demo API", description: "Service test", category: "dev", icon_url: "🔑", auth_type: "api_key", tools_preview: ["demo.read"], free_tier: true, status: "not_installed" },
+      { id: "gitlab", name: "GitLab", connectable: true, description: "Dépôts", category: "dev", icon_url: "🦊", auth_type: "mcp_url", mcp_url: "https://gitlab.example.test/mcp", mcp_transport: "http", tools_preview: ["gitlab.read"], free_tier: true, status: "not_installed" },
+      { id: "demo_api", name: "Demo API", connectable: true, description: "Service test", category: "dev", icon_url: "🔑", auth_type: "api_key", tools_preview: ["demo.read"], free_tier: true, status: "not_installed" },
     ];
     const { ctx, page } = await harness.newPage({
       beforeGoto: async (p) => {
@@ -425,7 +432,7 @@ describe("gate 99 — installations Marketplace", () => {
       await goTo(page, "Catalogue");
       await page.getByRole("heading", { name: "GitLab", level: 3 }).click();
       await page.getByRole("button", { name: "Installer le serveur MCP" }).click();
-      await page.getByRole("heading", { name: "GitLab", level: 3 }).waitFor();
+      await page.getByRole("dialog").waitFor({ state: "hidden" });
 
       await page.getByRole("heading", { name: "Demo API", level: 3 }).click();
       await page.getByPlaceholder("sk-...").fill("clé-laboratoire");

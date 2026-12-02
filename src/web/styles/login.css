@@ -62,7 +62,7 @@
   font-size: 14px;
   transition: border-color 0.15s ease, box-shadow 0.15s ease;
 }
-.login-cl__input::placeholder { color: #9C988E; }
+.login-cl__input::placeholder { color: #716C65; }
 .login-cl__input:focus {
   outline: none;
   border-color: #C75E3A;
@@ -84,7 +84,7 @@
   width: 100%;
   margin-top: 16px;
   padding: 11px 14px;
-  background: #C75E3A;
+  background: #B45130;
   color: #FFFFFF;
   border: 1px solid transparent;
   border-radius: 10px;

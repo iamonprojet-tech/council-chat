@@ -119,12 +119,42 @@ async function waitForChildExit(child, timeoutMs = 8_000) {
   });
 }
 
+/** Garder une demi-fenêtre de marge pour le travail déclenché par la prochaine page.
+ * Les trois budgets correspondent aux seaux de buildApp (src/server/app.ts).
+ * Le compteur ne modifie ni les requêtes ni les réponses du serveur.
+ */
+export function createPageRateTracker(now = Date.now) {
+  const buckets = {
+    read: { hits: [], threshold: 3000 },
+    write: { hits: [], threshold: 120 },
+    login: { hits: [], threshold: 4 },
+  };
+  const windowMs = 60_000;
+  return {
+    record(path, method) {
+      if (!path.startsWith("/api/")) return;
+      const reads = method === "GET" || method === "HEAD";
+      const bucket = path === "/api/auth/login" ? buckets.login : reads ? buckets.read : buckets.write;
+      bucket.hits.push(now());
+    },
+    remainingWaitMs() {
+      const time = now();
+      let wait = 0;
+      for (const { hits, threshold } of Object.values(buckets)) {
+        while (hits.length && hits[0] + windowMs < time) hits.shift();
+        if (hits.length > threshold) wait = Math.max(wait, hits[hits.length - threshold - 1] + windowMs + 1 - time);
+      }
+      return wait;
+    },
+  };
+}
+
 /**
  * Démarre le serveur laboratoire + le navigateur. Renvoie de quoi ouvrir des
  * pages déjà authentifiées, et un `close()` qui range tout.
  */
 // `v3: false` : les tests de l'interface v2 (`.v2-side`, `.v2-sbar`…) l'obtiennent en éteignant la v3, allumée par défaut.
-export async function startHarness({ port = 8791, fixtureConnector = false, fixtureDecisions = false, uiBuildCache, v3 = true } = {}) {
+export async function startHarness({ port = 8791, fixtureConnector = false, fixtureDecisions = false, classroomEnabled = false, uiBuildCache, v3 = true } = {}) {
   const scratch = realpathSync.native(mkdtempSync(join(tmpdir(), "boby-e2e-")));
   const deployableRoot = join(REPO, "dist", "web");
   const deployableBefore = snapshotTreeSha256(deployableRoot);
@@ -191,7 +221,11 @@ export async function startHarness({ port = 8791, fixtureConnector = false, fixt
   // Relançable à l'identique (même base, même env) pour prouver la persistance
   // à travers un vrai redémarrage de l'instance laboratoire.
   const spawnServer = () => {
-    const child = spawn(process.execPath, [LAB_SERVER, ...(fixtureConnector ? ["--fixture-connector"] : []), ...(fixtureDecisions ? ["--fixture-decisions"] : [])], {
+    const args = [LAB_SERVER];
+    if (fixtureConnector) args.push("--fixture-connector");
+    if (fixtureDecisions) args.push("--fixture-decisions");
+    if (classroomEnabled) args.push("--enable-classroom");
+    const child = spawn(process.execPath, args, {
       cwd: REPO,
       env: labSpawnEnv({
         port,
@@ -270,21 +304,17 @@ export async function startHarness({ port = 8791, fixtureConnector = false, fixt
       for (const page of ctx.pages()) await collectPageCoverage(page);
     }
 
-    // Le serveur limite la session à 240 requêtes /api par minute et la session est commune à tout le
-    // fichier : une page ouverte en pleine rafale tombait sur « Erreur d'authentification » (429).
-    // On compte les requêtes des pages et on attend que la minute se vide avant d'en ouvrir une autre.
-    const apiHits = [];
-    const apiHitsLastMinute = () => {
-      const since = Date.now() - 60_000;
-      while (apiHits.length > 0 && apiHits[0] < since) apiHits.shift();
-      return apiHits.length;
-    };
+    const rateTracker = createPageRateTracker();
+    rateTracker.record("/api/auth/login", "POST");
 
-    /** Ouvre une page déjà authentifiée (cookie de session réinjecté). */
+    /** Ouvre une page authentifiée et attend le signal visible propre à cet écran. */
     async function newPage({ width = 1440, height = 900, beforeGoto, readySelector = ".bclaude__top", path = "/" } = {}) {
-      while (apiHitsLastMinute() > 120) await new Promise((r) => setTimeout(r, 1_000));
+      if (typeof readySelector !== "string" || !readySelector.trim()) throw new Error("sélecteur de disponibilité manquant");
+      for (let wait = rateTracker.remainingWaitMs(); wait > 0; wait = rateTracker.remainingWaitMs()) {
+        await new Promise((resolve) => setTimeout(resolve, wait));
+      }
       const ctx = await browser.newContext({ viewport: { width, height } });
-      ctx.on("request", (request) => { if (new URL(request.url()).pathname.startsWith("/api/")) apiHits.push(Date.now()); });
+      ctx.on("request", (request) => rateTracker.record(new URL(request.url()).pathname, request.method()));
       openContexts.add(ctx);
       const closeContext = ctx.close.bind(ctx);
       ctx.close = async (...args) => {
@@ -305,15 +335,18 @@ export async function startHarness({ port = 8791, fixtureConnector = false, fixt
           return navigate(...args);
         };
       }
-      if (typeof beforeGoto === "function") await beforeGoto(page);
-      const dest = path.startsWith("http") ? path : `${baseUrl}${path.startsWith("/") ? path : `/${path}`}`;
-      await page.goto(dest, { waitUntil: "networkidle" });
-      // `networkidle` ne dit rien du montage React : sans cette attente, les
-      // tests qui mesurent le header couraient contre une page encore vide.
-      if (readySelector) {
-        await page.waitForSelector(readySelector, { timeout: 30_000 });
+      try {
+        if (typeof beforeGoto === "function") await beforeGoto(page);
+        const dest = path.startsWith("http") ? path : `${baseUrl}${path.startsWith("/") ? path : `/${path}`}`;
+        const response = await page.goto(dest, { waitUntil: "domcontentloaded" });
+        if (!response) throw new Error(`aucune réponse de navigation pour ${dest}`);
+        if (!response.ok()) throw new Error(`navigation vers ${dest} : HTTP ${response.status()}`);
+        await page.waitForSelector(readySelector, { state: "visible", timeout: 30_000 });
+        return { ctx, page };
+      } catch (error) {
+        await ctx.close().catch(() => {});
+        throw error;
       }
-      return { ctx, page };
     }
 
     return {

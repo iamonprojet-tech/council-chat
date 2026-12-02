@@ -77,11 +77,10 @@ describe("#36 état vide des Propositions", () => {
     const { ctx, page } = await harness.newPage();
     try {
       await goTo(page, "Propositions");
-      await page.waitForTimeout(1200);
-
-      const texte = await page.locator(".cc-panel").innerText();
-      assert.match(texte, /Aucune proposition en attente/);
-      assert.match(texte, /daemon autonomie/, "l'état vide doit dire d'où viendront les propositions");
+      const panel = page.locator('[data-slot="a-valider"]');
+      await panel.getByText("Rien à valider.", {exact:true}).waitFor();
+      const texte = await panel.innerText();
+      assert.match(texte, /propositions de la surveillance autonome/i, "l’état vide doit nommer la source des propositions");
     } finally {
       await ctx.close();
     }
@@ -94,25 +93,25 @@ describe("#37 squelettes de chargement", () => {
     try {
       // On retarde la réponse pour observer l'état de chargement, qui passe
       // trop vite en local pour être attrapé autrement.
-      await page.route("**/api/workflows?**", async (route) => {
-        await new Promise((r) => setTimeout(r, 2500));
-        await route.continue();
-      });
-
+      let release;
+      const hold = new Promise(resolve => { release = resolve; });
+      await page.route("**/api/workflows?**", async route => { await hold; await route.continue(); });
       await goTo(page, "Propositions");
-      await page.waitForSelector(".skeleton-list", { timeout: 10_000 });
-
-      const etat = await page.evaluate(() => {
-        const liste = document.querySelector(".skeleton-list");
-        const barre = document.querySelector(".skeleton");
-        const s = getComputedStyle(barre);
-        return {
-          busy: liste.getAttribute("aria-busy"),
-          hauteur: barre.getBoundingClientRect().height,
-          anime: s.animationName !== "none",
-          motChargement: /Chargement…/.test(document.body.innerText),
-        };
-      });
+      const list = page.locator('[data-slot="a-valider"] [aria-busy="true"]').filter({has:page.locator('[data-slot="skeleton"]')}).first();
+      let etat;
+      try {
+        await list.waitFor({timeout:10_000});
+        etat = await list.evaluate(el => {
+          const barre = el.querySelector('[data-slot="skeleton"]');
+          return {
+            busy: el.getAttribute("aria-busy"),
+            hauteur: barre.getBoundingClientRect().height,
+            anime: getComputedStyle(barre).animationName !== "none",
+            motChargement: /Chargement…/.test(document.body.innerText),
+          };
+        });
+      } finally { release(); }
+      await page.locator('[data-slot="a-valider"]').getByText("Rien à valider.", {exact:true}).waitFor();
 
       assert.equal(etat.busy, "true", "le squelette doit s'annoncer comme un chargement");
       assert.ok(etat.hauteur > 0, "le squelette doit occuper la place des vraies lignes");

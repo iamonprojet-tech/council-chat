@@ -25,6 +25,13 @@ after(async () => { if (harness) await harness.close(); });
 for (const width of [1440, 390]) for (const count of [12, 80]) {
   it(`saisie : position conservée, ${count} messages, ${width}px`, async () => {
     const { ctx, page } = await harness.newPage({ width, height: 900 });
+    const progress = new Map();
+    page.on("websocket", socket => socket.on("framereceived", frame => {
+      const event = JSON.parse(String(frame.payload));
+      if (["message.chunk", "message.chunk.batch"].includes(event.type) && event.delta.includes("Avancement du devis")) {
+        progress.set(event.messageId, (progress.get(event.messageId) ?? 0) + 1);
+      }
+    }));
     try {
       await page.evaluate(async () => {
         for (const key of ["ui.v2.enabled", "ui.v3.enabled"]) await fetch("/api/settings/features", {
@@ -54,23 +61,32 @@ for (const width of [1440, 390]) for (const count of [12, 80]) {
         const initial = await box.evaluate(el => el.scrollTop);
         if (!position.endsWith("bas")) assert.ok(await box.evaluate(el => el.scrollHeight - el.clientHeight - el.scrollTop > 160), `${position} : lecture hors de la zone de suivi automatique`);
         assert.ok(initial > 200, "historique effectivement défilé");
+        const currentStream = position.startsWith("streaming") ? [...progress.keys()].at(-1) : undefined;
+        const chunksBeforeTyping = progress.get(currentStream) ?? 0;
+        let expected = "";
         for (const char of "Merci de modifier le prix du devis et l’adresse du chantier. ".repeat(2)) {
-          const before = await input.inputValue();
           await page.keyboard.type(char);
-          await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
-          assert.equal(await input.inputValue(), before + char);
-          // Le virtualiseur mesure les chunks après le rendu ; attendre son recalage, borné à 500 ms.
-          if (position.endsWith("bas")) await page.waitForFunction(() => {
-            const el = document.querySelector(".bclaude__scroll");
-            return el && el.scrollHeight - el.clientHeight - el.scrollTop < 3;
-          }, null, { timeout: 500 });
-          else {
-            const current = await box.evaluate(el => el.scrollTop);
-            assert.ok(Math.abs(current - initial) < 3,
-              `${position}, caractère ${JSON.stringify(char)} : avant=${initial}, après=${current}`);
-          }
+          expected += char;
+          // Mesurer le recalage dans le moteur de rendu, sans facturer au navigateur
+          // le temps de planification de commandes Playwright entre deux mesures.
+          const sample = await box.evaluate(async (el, bottom) => {
+            const frame = () => new Promise(requestAnimationFrame);
+            const gap = () => el.scrollHeight - el.clientHeight - el.scrollTop;
+            await frame();
+            await frame();
+            const started = performance.now();
+            while (bottom && gap() >= 3 && performance.now() - started < 500) await frame();
+            return { top: el.scrollTop, gap: gap(), text: document.querySelector(".bclaude__dock textarea").value };
+          }, position.endsWith("bas"));
+          assert.equal(sample.text, expected);
+          if (position.endsWith("bas")) assert.ok(sample.gap < 3,
+            `${position}, caractère ${JSON.stringify(char)} : écart au bas ${sample.gap} px`);
+          else assert.ok(Math.abs(sample.top - initial) < 3,
+            `${position}, caractère ${JSON.stringify(char)} : avant=${initial}, après=${sample.top}`);
         }
         if (position.startsWith("streaming")) {
+          assert.ok(currentStream && progress.get(currentStream) > chunksBeforeTyping,
+            "le flux a transmis au moins un nouveau fragment pendant la saisie");
           assert.ok(await page.getByRole("button", { name: "Arrêter", exact: true }).isVisible(), "réponse encore en streaming après la saisie");
           await page.getByRole("button", { name: "Arrêter", exact: true }).click();
           await page.getByRole("button", { name: "Envoyer", exact: true }).waitFor();

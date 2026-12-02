@@ -3,6 +3,7 @@
 //
 // Utilise BOBY_DB_PATH = ./tmp pour isoler la DB de test.
 
+import { generateKeyPairSync, randomBytes } from "node:crypto";
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { mkdtempSync, rmSync, writeFileSync, mkdirSync } from "node:fs";
@@ -105,10 +106,11 @@ test("indexer.containsSecretHeuristic — détecte AWS, OpenAI, Slack, GitHub", 
   assert.equal(indexer.containsSecretHeuristic("xoxb-1234-abcd-efghijklmnop"), true);
   assert.equal(indexer.containsSecretHeuristic('password: "S3cr3tP4ssw0rd"'), true);
   assert.equal(indexer.containsSecretHeuristic("normal code = const a = 1"), false);
-  const tok = ["Zk3j", "abcdefghij1234567890", "wxyz"].join("");
-  for (const s of [["sk", "ant", "api03", tok].join("-"), ["sk", "proj", tok].join("-"), "-----BEGIN PRIVATE KEY-----\nMIIabc\n-----END PRIVATE KEY-----",
-    `Authorization: Bearer ${tok}`, "password=abcdefgh12345678 api_key=QWERTYUIOP123456"]) {
-    assert.equal(indexer.containsSecretHeuristic(s), true, s.slice(0, 24));
+  const tok = "Exemple9" + randomBytes(18).toString("hex");
+  const pem = generateKeyPairSync("ed25519").privateKey.export({ type: "pkcs8", format: "pem" }).toString();
+  for (const s of [["sk", "ant", "api03", tok].join("-"), ["sk", "proj", tok].join("-"), pem,
+    `Authorization: Bearer ${tok}`, `password=${tok} api_key=${tok}`]) {
+    assert.equal(indexer.containsSecretHeuristic(s), true);
   }
 });
 
@@ -280,6 +282,16 @@ test("retrieval.searchV2 — trouve chunk par mot-clé via FTS5 BM25", async () 
   assert.ok(results.length >= 1, `attendu >=1 résultat (got ${results.length})`);
   // chunk pertinent doit avoir helloWorld dans le contenu
   assert.ok(results.some((r) => r.content.includes("helloWorld")), "match contenu");
+});
+
+test("retrieval.searchV2 — recherche mémoire avec et sans accents", async () => {
+  const { insertChunk } = await import("./schema.ts");
+  const { searchV2 } = await import("./retrieval.ts");
+  insertChunk({ id: "fr-fts", source: "doc", source_path: "fr-notes.md", chunk_idx: 0, title: "Affaires", content: "Préparer une mémoire de soutenance." });
+  for (const term of ["mémoire", "memoire", "ME\u0301MOIRE", "soutenance"]) {
+    assert.ok(searchV2(term, { unscoped: true }).some((r) => r.id === "fr-fts"), term);
+  }
+  assert.ok(!searchV2("dix-sept-introuvable", { unscoped: true }).some((r) => r.id === "fr-fts"));
 });
 
 test("retrieval.searchV2 — CDC chunks ont priority_boost > 0", async () => {

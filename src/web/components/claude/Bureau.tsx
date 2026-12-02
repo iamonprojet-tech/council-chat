@@ -878,13 +878,14 @@ interface RosterProps {
 const superseded = (a: AgentView, act: LiveAction | undefined): boolean => !!act && (a.status === "idle" || a.status === "cooldown" || (a.status === "waiting" && !WAIT_VERBS.has(act.verb)));
 const rosterAction = (act: LiveAction): string => `En ce moment : ${act.verb === "reflechit" ? "réfléchit" : actionText(act)}`;
 
-function waitingText(n: number): string {
-  return n === 0 ? "personne ne vous attend" : `${n} vous attend${n > 1 ? "ent" : ""}`;
+function waitingText(n: number | null): string {
+  if (n === null) return "Demandes à valider indisponibles";
+  if (n === 0) return "Aucune demande à valider";
+  return n === 1 ? "1 demande à valider" : `${n} demandes à valider`;
 }
 
 function Roster(props: RosterProps): React.ReactElement {
   const { view } = props;
-  const waiting = view.agents.filter((a) => a.status === "waiting").length;
   const label = props.projectLabel;
   // « Rien en cours » seulement si c'est établi : travaux lus, aucune tâche, toutes les IA connues au repos.
   const nothing = view.waitingHere === 0 && view.tasksKnown && view.unattributed.length === 0 && view.agents.length > 0 && view.agents.every((a) => a.status === "idle" && a.tasks.length === 0);
@@ -893,7 +894,7 @@ function Roster(props: RosterProps): React.ReactElement {
     <aside className="v2-roster" aria-labelledby="v2-roster-h">
       <div className="v2-roster__head">
         <h2 id="v2-roster-h">Qui fait quoi</h2>
-        {label === null && <span>{waitingText(waiting)}</span>}
+        {label === null && <span>{waitingText(view.pendingTotal)}</span>}
       </div>
       {label !== null && (
         <p className="v2-roster__note v2-roster__scope">

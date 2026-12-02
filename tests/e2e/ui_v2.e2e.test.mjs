@@ -56,6 +56,7 @@ async function openV2(opts = {}) {
   const opened = await harness.newPage(opts);
   if (!v2On) {
     await setFeature(opened.page, "ui.v2.enabled", true);
+    await setFeature(opened.page, "day.screen.enabled", true);
     v2On = true;
     await opened.page.reload({ waitUntil: "networkidle" });
   }
@@ -147,9 +148,11 @@ const toolbar = (page) => page.locator(".v2-tbar");
 const space = (page, name) => page.locator(".v2-side").getByRole("button", { name, exact: true });
 
 describe("interface v2", () => {
-  it("éteinte par défaut : shell actuel, mêmes libellés, aucune classe v2", async () => {
+  it("éteinte explicitement : shell actuel, mêmes libellés, aucune classe v2", async () => {
     const { ctx, page } = await harness.newPage();
     try {
+      await setFeature(page, "ui.v2.enabled", false);
+      await page.reload({ waitUntil: "networkidle" });
       assert.equal(await page.locator(".bclaude--v2, .v2-sbar").count(), 0);
       await page.getByRole("button", { name: "Discussions", exact: true }).waitFor();
       await page.getByRole("button", { name: "Nouvelle conversation", exact: true }).waitFor();
@@ -243,7 +246,7 @@ describe("interface v2", () => {
       await page.locator(".v2-side").getByRole("button", { name: /^Discussions actives \(\d+\)$/ }).click();
       await page.locator(".v2-side").getByRole("button", { name: "Fournisseur de chêne", exact: true }).click();
       await toolbar(page).locator(".v2-tbar__h", { hasText: /^Fournisseur de chêne$/ }).waitFor();
-      assert.match(await toolbar(page).locator(".v2-tbar__meta").textContent(), /^\d+ jetons \(\d+\u00a0% du contexte\) · \d+,\d\d\u00a0\$$/);
+      assert.match(await toolbar(page).locator(".v2-tbar__meta").textContent(), /^\d+ jetons \(\d+\u00a0% du contexte\) · moins de 0,01\u00a0\$ estimé$/);
 
       const ai = page.locator('.msg[data-author="deepseek_api"]');
       await ai.waitFor();

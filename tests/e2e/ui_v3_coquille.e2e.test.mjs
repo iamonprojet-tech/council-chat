@@ -29,7 +29,7 @@ const createConversation = (page, title) => page.evaluate(async (t) => (await fe
 })).json(), title);
 
 async function openV3(page, expert) {
-  for (const [k, v] of [["ui.v2.enabled", true], ["ui.v3.enabled", true], ["ui.expert.enabled", expert]]) {
+  for (const [k, v] of [["day.screen.enabled", true], ["ui.v2.enabled", true], ["ui.v3.enabled", true], ["ui.expert.enabled", expert]]) {
     assert.equal((await setFeature(page, k, v)).ok, true, k);
   }
   await page.reload({ waitUntil: "networkidle" });
@@ -163,7 +163,7 @@ describe("interface v3 : coquille", () => {
       await page.route("**/api/autonomy/halt", (route) => route.abort("failed"));
       await page.keyboard.press("ControlOrMeta+Shift+Period");
       await dialog.getByRole("button", { name: "Tout arrêter" }).click();
-      await dialog.getByText("Le serveur ne répond pas : rien n’a changé. Réessayez.").waitFor();
+      await dialog.getByRole("alert").filter({ hasText: /arrêt non confirmé/i }).waitFor();
       await dialog.getByRole("button", { name: "Annuler" }).click();
       await dialog.waitFor({ state: "detached" });
       await page.unroute("**/api/autonomy/halt");

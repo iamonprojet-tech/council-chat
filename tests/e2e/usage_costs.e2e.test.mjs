@@ -9,7 +9,16 @@ import { startHarness } from "./harness.mjs";
 let harness;
 
 before(async () => {
-  harness = await startHarness({ port: 8893 });
+  harness = await startHarness({ port: 8893, v3: false });
+  // Ce panneau et sa métrique de session appartiennent au shell classique.
+  const { ctx, page } = await harness.newPage();
+  try {
+    const changed = await page.evaluate(async () => (await fetch("/api/settings/features", {
+      method: "POST", headers: { "content-type": "application/json" },
+      body: JSON.stringify({ key: "ui.v2.enabled", value: false }),
+    })).json());
+    assert.equal(changed.ok, true);
+  } finally { await ctx.close(); }
 }, { timeout: 180_000 });
 
 after(async () => {
@@ -87,8 +96,8 @@ async function openUsagePanel(page) {
 describe("coûts 7j — contrat d'affichage", () => {
   it("affiche une session positive de 0,0004 USD sans faux zéro dans les deux shells", async () => {
     for (const shell of [
-      { path: "/", selector: ".bclaude__stat" },
-      { path: "/?ui=legacy", selector: ".cc-topbar__metric" },
+      { path: "/", selector: ".bclaude__stat", shown: "moins de 0,01 $ estimé" },
+      { path: "/?ui=legacy", selector: ".cc-topbar__metric", shown: "$0.0004" },
     ]) {
       const { ctx, page } = await harness.newPage({
         path: shell.path,
@@ -97,7 +106,7 @@ describe("coûts 7j — contrat d'affichage", () => {
       });
       try {
         const metric = page.locator(shell.selector).filter({ hasText: /session/i });
-        await metric.getByText("$0.0004", { exact: true }).waitFor({ timeout: 20_000 });
+        await metric.getByText(shell.shown, { exact: true }).waitFor({ timeout: 20_000 });
         assert.equal(await metric.getByText("$0.000", { exact: true }).count(), 0);
       } finally {
         await ctx.close();
@@ -106,36 +115,37 @@ describe("coûts 7j — contrat d'affichage", () => {
   });
 
   it("charge l'interface sans attendre qu'Usage réponde", async () => {
-    let releaseUsage;
-    let usageReleased = false;
-    let projectsRequestedBeforeRelease = false;
-    const { ctx, page } = await harness.newPage({
+    const usage = Promise.withResolvers();
+    const projects = Promise.withResolvers();
+    const release = Promise.withResolvers();
+    let loadingPage;
+    const opening = harness.newPage({
       beforeGoto: async (p) => {
+        loadingPage = p;
         await p.route("**/api/usage/costs", async (route) => {
-          await new Promise((resolve) => {
-            releaseUsage = resolve;
-            setTimeout(resolve, 750);
-          });
-          usageReleased = true;
+          usage.resolve();
+          await release.promise;
           return json(route, usageFixture);
         });
         await p.route("**/api/projects", (route) => {
           if (route.request().method() !== "GET") return route.continue();
-          projectsRequestedBeforeRelease = !usageReleased;
-          releaseUsage?.();
+          projects.resolve();
           return json(route, { projects: [] });
         });
       },
     });
+    opening.catch(error => { usage.reject(error); projects.reject(error); });
+    let timer;
     try {
-      await page.locator(".bclaude__top").waitFor({ timeout: 5_000 });
-      assert.equal(
-        projectsRequestedBeforeRelease,
-        true,
-        "le bootstrap ne doit pas attendre Usage avant de charger les projets",
-      );
+      await Promise.race([
+        Promise.all([usage.promise, projects.promise]),
+        new Promise((_, reject) => { timer = setTimeout(() => reject(new Error("Le chargement des projets attend le coût")), 15_000); }),
+      ]);
+      await loadingPage.locator(".bclaude__top").waitFor({ timeout: 5_000 });
     } finally {
-      releaseUsage?.();
+      clearTimeout(timer);
+      release.resolve();
+      const { ctx } = await opening;
       await ctx.close();
     }
   });
@@ -148,8 +158,10 @@ describe("coûts 7j — contrat d'affichage", () => {
     });
     try {
       const usage = await openUsagePanel(page);
-      await usage.getByText("$0.0040", { exact: true }).waitFor({ timeout: 20_000 });
-      assert.equal(await usage.getByText("$0.00", { exact: true }).count(), 0);
+      const aggregate = await page.evaluate(async () => (await (await fetch("/api/usage/costs")).json()).totalEstimatedUsd);
+      assert.equal(aggregate, 0.004);
+      await usage.getByText("moins de 0,01 $ estimé", { exact: true }).waitFor({ timeout: 20_000 });
+      assert.equal(await usage.getByText(/^0,00\s*\$/).count(), 0);
     } finally {
       await ctx.close();
     }
@@ -165,7 +177,7 @@ describe("coûts 7j — contrat d'affichage", () => {
     try {
       const usage = await openUsagePanel(page);
       await usage.getByText("Indisponible", { exact: true }).waitFor({ timeout: 20_000 });
-      assert.equal(await usage.getByText("$0.00", { exact: true }).count(), 0);
+      assert.equal(await usage.getByText(/^0,00\s*\$/).count(), 0);
     } finally {
       await ctx.close();
     }

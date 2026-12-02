@@ -1,5 +1,6 @@
 import { strict as assert } from "node:assert";
-import { spawnSync } from "node:child_process";
+import { fork, spawnSync } from "node:child_process";
+import { once } from "node:events";
 import { fileURLToPath } from "node:url";
 import { after, before, test } from "node:test";
 import { startHarness } from "./harness.mjs";
@@ -79,30 +80,66 @@ test("les erreurs de consultation sont visibles", async () => {
 
 test("les nouveaux résultats arrivent sans fermer la mission ouverte", async () => {
   const { ctx, page } = await harness.newPage();
+  const producer = fork(fileURLToPath(new URL("./fixtures/seed-tool-result.mjs", import.meta.url)), [harness.dbPath, "--deferred"], {
+    cwd: fileURLToPath(new URL("../..", import.meta.url)), execArgv: [], silent: true,
+    env: { PATH: process.env.PATH, NODE_V8_COVERAGE: process.env.NODE_V8_COVERAGE },
+  });
+  const finished = once(producer, "exit");
+  let diagnostic = "";
+  producer.stderr.on("data", data => { diagnostic += data; });
+  producer.stdout.resume();
   try {
-    let listCalls = 0;
-    let detailCalls = 0;
-    await page.route(`**/api/agentic/runs/${seed.run.id}/results`, async (route) => {
-      if (++listCalls === 1) return route.fulfill({ json: { ok: true, results: [] } });
-      return route.continue();
-    });
-    await page.route(`**/api/agentic/runs/${seed.run.id}`, async (route) => {
-      if (++detailCalls === 1) return route.fulfill({ json: { ok: true, events: [] } });
-      return route.continue();
-    });
+    const { runId, goal } = await Promise.race([
+      once(producer, "message").then(([ready]) => ready),
+      finished.then(([code]) => { throw new Error(`Préparation de la mission interrompue (${code}) : ${diagnostic}`); }),
+    ]);
+    const path = `/api/agentic/runs/${runId}`;
+    const readState = async () => {
+      const [detail, refs] = await Promise.all([
+        ctx.request.get(harness.baseUrl + path), ctx.request.get(harness.baseUrl + path + "/results"),
+      ]);
+      assert.equal(detail.status(), 200);
+      assert.equal(refs.status(), 200);
+      return Promise.all([detail.json(), refs.json()]);
+    };
+    const [initial, empty] = await readState();
+    assert.equal(initial.run.id, runId);
+    assert.equal(initial.run.status, "running");
+    assert.deepEqual(initial.events, []);
+    assert.deepEqual(empty.results, []);
     await goTo(page, "Runs agentiques");
-    await page.getByText("Retrouver la preuve centrale", { exact: true }).click();
+    await page.getByText(goal, { exact: true }).click();
     const results = page.getByRole("region", { name: "Résultats conservés" });
     await results.getByText("Aucun résultat long conservé pour cette mission.", { exact: true }).waitFor();
-    await page.getByRole("button", { name: "Rafraîchir", exact: true }).click();
-    await results.getByRole("button", { name: /Consulter filesystem.read_text_file/ }).click();
-    await results.locator("pre").waitFor();
-    const before = await results.locator("pre").innerText();
-    await results.getByRole("button", { name: "Actualiser les résultats" }).click();
-    await page.waitForLoadState("networkidle");
-    assert.equal(await results.locator("pre").innerText(), before, "l'actualisation garde le passage sélectionné");
-    assert.ok(listCalls >= 3);
-  } finally { await ctx.close(); }
+
+    producer.send("publish");
+    const [code] = await finished;
+    assert.equal(code, 0, diagnostic);
+    const [done, observed] = await readState();
+    assert.equal(done.run.id, runId);
+    assert.equal(done.run.status, "done");
+    assert.deepEqual(done.events.map(event => event.tool_id), ["filesystem.read_text_file", "boby.read_result"]);
+    assert.equal(observed.results.length, 1);
+    // Le polling de l'écran ouvert doit livrer la référence sans clic de rafraîchissement.
+    const reference = observed.results[0];
+    const consult = results.getByRole("button", { name: /Consulter filesystem.read_text_file/ });
+    await consult.waitFor({ timeout: 25_000 });
+    await consult.click();
+    const passage = results.locator("pre");
+    await passage.filter({ hasText: "début normal" }).waitFor();
+    await results.getByText("Provenance du passage", { exact: true }).click();
+    assert.ok((await results.innerText()).includes(reference.result_id));
+    const before = await passage.innerText();
+    await Promise.all([
+      page.waitForResponse(r => new URL(r.url()).pathname === path + "/results" && r.ok()),
+      results.getByRole("button", { name: "Actualiser les résultats" }).click(),
+    ]);
+    assert.equal(await passage.innerText(), before, "l'actualisation garde le passage sélectionné");
+  } finally {
+    if (producer.exitCode === null && producer.signalCode === null) producer.kill();
+    await finished;
+    await ctx.close();
+  }
 });
 
 test("une lecture tardive ne remplace pas le passage choisi ensuite", async () => {

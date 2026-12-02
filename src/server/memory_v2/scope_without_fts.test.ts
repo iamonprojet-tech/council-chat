@@ -28,3 +28,14 @@ test("sans FTS au démarrage, la recherche conserve les frontières projet et gl
  assert.deepEqual(searchV2("needle",{source:"doc",scope:{projectId:a.id,includeGlobal:true}}).map(x=>x.id),["global"]);
  assert.deepEqual(searchV2("needle",{scope:{}}),[]);
 });
+
+test("sans FTS, les accents et leurs variantes trouvent le même extrait existant", () => {
+  const project = createProject("Notes francophones", null);
+  const c = createConversation("Notes", "direct", project.id);
+  insertChunk({ id: "accent", source: "conversation", source_path: "notes", chunk_idx: 0,
+    title: "Soutenance", content: "Préparer une mémoire.", project_id: project.id, conversation_id: c.id });
+  for (const term of ["mémoire", "memoire", "ME\u0301MOIRE", "soutenance"]) {
+    assert.deepEqual(searchV2(term, { scope: { projectId: project.id } }).map((r) => r.id), ["accent"], term);
+  }
+  assert.deepEqual(searchV2("introuvable", { scope: { projectId: project.id } }), []);
+});

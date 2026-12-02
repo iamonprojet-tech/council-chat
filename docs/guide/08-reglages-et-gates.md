@@ -97,7 +97,7 @@ redémarrer le serveur.
 
 ## Ce que montre l'écran Réglages
 
-Fonctions (les 14 interrupteurs marqués « Réglages → Fonctions » ci-dessus, en deux groupes :
+Fonctions (la liste des interrupteurs disponibles sur cette version, en deux groupes :
 Essentiel, et Avancé qui demande confirmation), Mes IA (connexion Codex), Council (membres,
 tests, kill switch), Serveurs MCP, Questions à l'humain, Exécutant (dossiers autorisés),
 Session, Vérification croisée, Affichage des pensées, Notifications mobile.

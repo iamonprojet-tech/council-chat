@@ -40,10 +40,11 @@ import {
   insertProjectWorkOrder,
   listActiveAuthSessions,
   listAuditEventsPage,
-  listConversations,
+  listConversationsByScope,
   setConversationArchived,
   setProjectArchived,
   listMessages,
+  findSentRequest,
   listPatchProposals,
   listProjectWorkOrders,
   listProjects,
@@ -240,6 +241,11 @@ const PUBLIC_PATHS = new Set([
 // PR-CLEANUP v0.89.2 : version affichée via /health racine.
 // Source: tag git le plus récent au boot, fallback "dev".
 const BOBY_VERSION = process.env.BOBY_VERSION || "0.92.0";
+
+function parsePageInteger(value: unknown, fallback: number): number {
+  if (value === undefined) return fallback;
+  return typeof value === "string" && /^\d+$/.test(value) ? Number(value) : NaN;
+}
 
 const SESSION_TTL = 12 * 3600;
 const SESSION_COOKIE = "hermes_session";
@@ -451,6 +457,7 @@ function parseSendCommand(raw: unknown): SendCommand | string {
   if (c.type !== "send") return "type de commande inconnu";
   if (typeof c.conversationId !== "string" || !c.conversationId) return "conversationId manquant";
   if (typeof c.mode !== "string" || !MODES.has(c.mode)) return "mode invalide";
+  if (c.clientRequestId !== undefined && (typeof c.clientRequestId !== "string" || !/^[a-zA-Z0-9._-]{1,64}$/.test(c.clientRequestId))) return "clientRequestId invalide";
   if (typeof c.text !== "string" || c.text.trim() === "") return "message vide";
   if (c.text.length > MAX_TEXT) return `message trop long (max ${MAX_TEXT})`;
   if (!Array.isArray(c.participantIds)) return "participantIds invalide";
@@ -488,6 +495,7 @@ function parseSendCommand(raw: unknown): SendCommand | string {
   return {
     type: "send",
     conversationId: c.conversationId,
+    clientRequestId: c.clientRequestId as string | undefined,
     models,
     mode: c.mode as SendCommand["mode"],
     text: c.text,
@@ -1063,9 +1071,10 @@ export async function buildApp(opts: BuildAppOptions = {}): Promise<BuiltApp> {
       }
       // Refus avant tout tour : la conversation visée est dite, pour que le client relie le refus à sa commande.
       const sentTo = (payload as Record<string, unknown>)?.conversationId;
+      const requestId = (payload as Record<string, unknown>)?.clientRequestId;
       const refused = (message: string): void =>
         // `refused` : la demande n'a pas démarré ; l'interface rend le brouillon à son auteur.
-        socket.send(JSON.stringify({ type: "error", message, refused: true, ...(typeof sentTo === "string" ? { conversationId: sentTo } : {}) }));
+        socket.send(JSON.stringify({ type: "error", message, refused: true, ...(typeof requestId === "string" ? { clientRequestId: requestId } : {}), ...(typeof sentTo === "string" ? { conversationId: sentTo } : {}) }));
       const cmd = parseSendCommand(payload);
       if (typeof cmd === "string") {
         refused(`Commande rejetée : ${cmd}`);
@@ -1075,6 +1084,15 @@ export async function buildApp(opts: BuildAppOptions = {}): Promise<BuiltApp> {
         insertAuditEvent("ratelimit.hit", "system", { key: `ws:${wsSid}`, path: "/ws" });
         refused("Trop de demandes d’affilée : patientez quelques secondes.");
         return;
+      }
+      if (cmd.clientRequestId) {
+        const previous = findSentRequest(cmd.conversationId, cmd.clientRequestId);
+        if (previous) {
+          if (previous.content !== cmd.text) { refused("Cet identifiant désigne déjà une autre demande."); return; }
+          socket.send(JSON.stringify({ type: "message.created", message: previous }));
+          if (!discussionControllers.has(cmd.conversationId)) socket.send(JSON.stringify({ type: "turn.complete", conversationId: cmd.conversationId }));
+          return;
+        }
       }
       // One active turn per conversation, including Direct and Agentique.
       const turn = startServerTurn(cmd);
@@ -1558,22 +1576,32 @@ export async function buildApp(opts: BuildAppOptions = {}): Promise<BuiltApp> {
   });
 
   app.get("/api/conversations", async (req, reply) => {
-    const { scope } = { scope: "active" as unknown, ...(req.query as { scope?: unknown }) };
+    const { scope = "active", limit, offset } = req.query as { scope?: unknown; limit?: unknown; offset?: unknown };
     if (scope !== "active" && scope !== "archived") {
       return reply.code(400).send({ error: "scope doit valoir active ou archived" });
     }
-    const conversations = scope === "active"
-      ? listConversations()
-      : listConversations(true).filter((conversation) => conversation.archived_at != null);
-    return { conversations };
+    if (limit === undefined && offset === undefined) return { conversations: listConversationsByScope(scope) };
+    const pageSize = parsePageInteger(limit, 50);
+    const start = parsePageInteger(offset, 0);
+    if (!Number.isSafeInteger(pageSize) || pageSize < 1 || pageSize > 500) {
+      return reply.code(400).send({ error: "limit doit être un entier entre 1 et 500" });
+    }
+    if (!Number.isSafeInteger(start) || start < 0) {
+      return reply.code(400).send({ error: "offset doit être un entier positif ou nul dans la plage des entiers sûrs" });
+    }
+    return { conversations: listConversationsByScope(scope, { limit: pageSize, offset: start }) };
   });
 
-  app.post("/api/conversations", async (req) => {
+  app.post("/api/conversations", async (req, reply) => {
     const b = (req.body ?? {}) as {
       title?: string;
       mode?: "direct" | "group" | "debate" | "discussion";
       projectId?: string | null;
     };
+    if (b.projectId != null) {
+      const project = typeof b.projectId === "string" ? getProject(b.projectId) : null;
+      if (!project || project.archived_at) return reply.code(404).send({ error: "Projet actif introuvable." });
+    }
     return createConversation(
       b.title || "Nouvelle conversation",
       b.mode || "direct",
@@ -1630,6 +1658,7 @@ export async function buildApp(opts: BuildAppOptions = {}): Promise<BuiltApp> {
       try {
         slug = nextAvailableSlug(slugify(name));
       } catch (err) {
+        if (err instanceof SlugError) return reply.code(409).send({ error: "Les identifiants disponibles pour ce nom sont déjà pris. Choisissez un autre nom." });
         return reply.code(500).send({
           error: "impossible de générer un slug",
           detail: err instanceof Error ? err.message : String(err),

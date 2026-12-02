@@ -36,3 +36,29 @@ test("un flux qui se fige est coupé après le délai d'inactivité", async () =
     assert.ok(Date.now() - t0 < 2000);
   } finally { s.close(); }
 });
+
+test("une réponse partielle exige une fin réussie du fournisseur", async (t) => {
+  for (const [label, fin] of [
+    ["EOF sans confirmation", ""],
+    ["erreur de protocole", 'data: {"error":{"message":"fixture"}}\n\ndata: [DONE]\n\n'],
+    ["erreur dans le choix", 'data: {"choices":[{"delta":{},"finish_reason":"error"}]}\n\ndata: [DONE]\n\n'],
+    ["sortie limitée", 'data: {"choices":[{"delta":{},"finish_reason":"length"}]}\n\n'],
+    ["événement illisible", 'data: {incomplet}\n\ndata: [DONE]\n\n'],
+  ]) await t.test(label, async () => {
+    const s = await serveur((res) => res.end(sse("premier fragment") + fin));
+    try {
+      let texte = "";
+      await assert.rejects(async () => { for await (const chunk of appel(s.url)) texte += chunk.delta; });
+      assert.equal(texte, "premier fragment");
+    } finally { s.close(); }
+  });
+
+  for (const fin of ['data: [DONE]\n\n', 'data: {"choices":[{"delta":{},"finish_reason":"stop"}]}\n\n']) {
+    const s = await serveur((res) => res.end(sse("complet") + fin));
+    try {
+      let texte = "";
+      for await (const chunk of appel(s.url)) texte += chunk.delta;
+      assert.equal(texte, "complet");
+    } finally { s.close(); }
+  }
+});

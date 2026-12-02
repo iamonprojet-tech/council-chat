@@ -40,6 +40,7 @@ test("Mes IA : device login, annulation, expiration, vraie action de test indivi
     await card.getByText("Connexion annulée", { exact: true }).waitFor();
     assert.equal(await card.getByText("ABCD-1234", { exact: true }).count(), 0);
     await card.getByRole("button", { name: "Connecter Codex", exact: true }).click();
+    await card.getByText("Connexion en attente", { exact: true }).waitFor();
     connection = state("expired");
     await card.getByText("Code expiré — relancez la connexion", { exact: true }).waitFor();
     connection = state("connected", { type: "chatgpt", email: "boby@example.test", plan: "pro" });
@@ -57,6 +58,7 @@ test("Mes IA : device login, annulation, expiration, vraie action de test indivi
     await card.getByRole("button", { name: "Reconnecter Codex", exact: true }).click();
     await card.getByText("ABCD-1234", { exact: true }).waitFor();
     await card.getByRole("button", { name: "Annuler la connexion" }).click();
+    await card.getByText("Connexion annulée", { exact: true }).waitFor();
     connection = state("connected", { type: "chatgpt", email: "autre@example.test", plan: "pro" });
     await card.getByRole("button", { name: "Actualiser la connexion" }).click();
     await card.getByText("Compte connecté", { exact: true }).waitFor();

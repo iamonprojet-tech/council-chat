@@ -90,13 +90,14 @@ export function setSecret(account: string, value: string): void {
   }
   assertKeychainOverrideAllowed();
   if (IS_DARWIN) {
-    execFileSync(SECURITY, [
-      "add-generic-password",
-      "-a", account,
-      "-s", SERVICE,
-      "-w", value,
-      "-U", // met à jour si l'entrée existe déjà
-    ]);
+    try {
+      execFileSync(SECURITY, [
+        "add-generic-password", "-a", account, "-s", SERVICE, "-w", value, "-U",
+      ], { stdio: "ignore" });
+    } catch {
+      // Le message natif peut inclure tous les arguments de la commande.
+      throw new Error("KEYCHAIN_WRITE_FAILED");
+    }
     return;
   }
   const store = readStore();
@@ -130,18 +131,23 @@ export function getSecret(account: string): string | null {
 export function getSecretStrict(account: string): string | null {
   if (keychainUsesFileBackend() || !IS_DARWIN) {
     const { file } = fileBackendPaths();
-    if (!existsSync(file)) return null;
-    const store = JSON.parse(readFileSync(file, "utf8")) as unknown;
+    let store: unknown;
+    try {
+      store = JSON.parse(readFileSync(file, "utf8"));
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code === "ENOENT") return null;
+      throw new Error("KEYCHAIN_READ_FAILED");
+    }
     if (store === null || typeof store !== "object" || Array.isArray(store)) throw new Error("coffre illisible");
     const value = (store as Record<string, unknown>)[storeKey(SERVICE, account)];
     if (value !== undefined && typeof value !== "string") throw new Error("coffre illisible");
     return value ?? null;
   }
   try {
-    return execFileSync(SECURITY, ["find-generic-password", "-a", account, "-s", SERVICE, "-w"], { encoding: "utf8" }).trim();
+    return execFileSync(SECURITY, ["find-generic-password", "-a", account, "-s", SERVICE, "-w"], { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] }).trim();
   } catch (error) {
     if ((error as { status?: number }).status === 44) return null; // errSecItemNotFound
-    throw error;
+    throw new Error("KEYCHAIN_READ_FAILED");
   }
 }
 

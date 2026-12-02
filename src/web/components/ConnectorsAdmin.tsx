@@ -533,12 +533,14 @@ export function ConnectorsAdmin(): React.ReactElement {
             <Server className="text-accent" size={24} />
             <h2 className="text-xl font-bold">Services branchés</h2>
           </div>
-          <button
-            className="btn btn--primary flex items-center gap-2"
-            onClick={() => { setAddMcpError(null); setShowAddMcp(true); }}
-          >
-            <Plus size={16} /> Ajouter un service
-          </button>
+          {(mcpListError || mcpServers.length > 0) && (
+            <button
+              className="btn btn--primary flex items-center gap-2"
+              onClick={() => { setAddMcpError(null); setShowAddMcp(true); }}
+            >
+              <Plus size={16} /> Ajouter un service
+            </button>
+          )}
         </div>
 
         <div className="grid gap-4">
@@ -859,9 +861,9 @@ export function ConnectorsAdmin(): React.ReactElement {
       >
         <div className="space-y-4">
               <div className="space-y-1">
-                <label className="text-xs font-bold text-muted uppercase">Nom</label>
+                <label htmlFor="mcp-service-name" className="text-xs font-bold text-muted uppercase">Nom</label>
                 <input
-                  data-dialog-autofocus
+                  id="mcp-service-name"
                   className="w-full bg-cc-bg-deep border border-border rounded-lg p-2! text-sm"
                   value={newMcp.name}
                   onChange={e => setNewMcp({...newMcp, name: e.target.value})}
@@ -870,23 +872,27 @@ export function ConnectorsAdmin(): React.ReactElement {
               </div>
 
               <div className="space-y-1">
-                <label className="text-xs font-bold text-muted uppercase">Adresse du service</label>
+                <label htmlFor="mcp-service-endpoint" className="text-xs font-bold text-muted uppercase">Adresse du service</label>
                 <input
+                  id="mcp-service-endpoint"
+                  data-dialog-autofocus
+                  aria-describedby="mcp-service-address-help"
                   className="w-full bg-cc-bg-deep border border-border rounded-lg p-2! text-sm"
                   value={newMcp.endpoint}
                   onChange={e => setNewMcp({...newMcp, endpoint: e.target.value})}
                   placeholder="https://mcp.example.com/mcp"
                   required
                 />
-                <p className="text-xs text-muted">Adresse web publique uniquement (pas localhost). Boby voit seul s'il est ouvert, s'il faut vous connecter ou s'il faut une clé.
+                <p id="mcp-service-address-help" className="text-xs text-muted">Adresse web publique uniquement (pas localhost). Boby voit seul s'il est ouvert, s'il faut vous connecter ou s'il faut une clé.
                   {needsLogin && <strong className="text-text"> Ce service demande de se connecter : cliquez sur Connecter, une page du service s'ouvrira pour vous demander votre accord.</strong>}
                   {probeMode === "key" && !newMcp.auth_token.trim() && <strong className="text-text"> Ce service demande une clé d'accès : collez-la ci-dessous.</strong>}
                 </p>
               </div>
 
               <div className="space-y-1">
-                <label className="text-xs font-bold text-muted uppercase">Clé d'accès, si le service en donne une</label>
+                <label htmlFor="mcp-service-key" className="text-xs font-bold text-muted uppercase">Clé d'accès, si le service en donne une</label>
                 <input
+                  id="mcp-service-key"
                   type="password"
                   className="w-full bg-cc-bg-deep border border-border rounded-lg p-2! text-sm"
                   value={newMcp.auth_token}

@@ -5937,3 +5937,11 @@ Décision Bibi : Claude Code et Codex travaillent dans un dossier dédié sous B
 ### 18 octobre 2026 — corrections de la PR atelier 352, fusion bloquée
 
 L'admission sans outils est séparée de la capacité atelier : Codex est refusé pour la génération d'ordre de travail dérivée d'une pièce jointe, et le juge de débat ouvre son atelier. Les copies à nom multioctet utilisent un nom physique borné en octets tout en conservant le nom livré. Les fichiers du fil affichent PDF, Word, Excel, CSV, Image ou Texte. Les fixtures WebSocket retrouvent leurs tests d'arrêt sans prétendre implémenter un sandbox natif. Le test ajouté pour les enfants détachés échoue encore dans les deux modes CLI : l'arrêt du groupe ne garantit pas l'arrêt de tous les descendants. Ce P1 reste non résolu et bloque la fusion ; preuves hors dépôt dans le rapport atelier.
+
+### 2 décembre 2026 — réparations issues de l’audit de bout en bout
+
+Les demandes en attente gardent un identifiant jusqu’à la relecture du message utilisateur. Les modifications concurrentes des assistants se résolvent champ par champ. La disparition d’un fichier édité laisse le choix de le restaurer. Le flux d’une réponse incomplète et l’échec de la dernière écriture d’une mission conservent un état d’erreur.
+
+Les décisions portent sur le plan présenté. L’atelier réserve les budgets avant les appels concurrents, conserve les justificatifs et sépare ses exemples d’évaluation par commit. Une création de projet et la discussion ouverte depuis le repli de construction restent liées au projet demandé. Les suites de régression de l’édition, des projets, du design et du démarrage du navigateur figurent dans la sélection CI.
+
+La validation de distribution demande un paquet Mac signé testé sur un profil réel, les contrôles de publication du dépôt et la couverture de 99 % du diff. Le coffre et le transport Telegram disposent de contrôles simulés indépendants.

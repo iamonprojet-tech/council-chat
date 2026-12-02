@@ -10,6 +10,7 @@ test('L10 : destinations françaises et gates de la palette', { timeout: 120000 
    const { ctx,page } = await h.newPage({ width,height });
    page.setDefaultTimeout(5000);
    try {
+    assert.equal((await page.request.post(h.baseUrl + "/api/settings/features", { data: { key: "day.screen.enabled", value: true } })).ok(), true);
     await page.evaluate(t => localStorage.setItem("boby.claudeTheme", t), theme);
     await page.reload({ waitUntil: "networkidle" });
     await page.keyboard.press('ControlOrMeta+k');

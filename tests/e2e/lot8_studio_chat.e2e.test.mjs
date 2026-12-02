@@ -13,7 +13,7 @@ import { goTo } from "./nav.mjs";
 let harness;
 
 before(async () => {
-  harness = await startHarness({ port: 8871 });
+  harness = await startHarness({ port: 8871, fixtureConnector: true });
 }, { timeout: 240_000 });
 
 after(async () => {
@@ -183,19 +183,41 @@ describe("lot8 — fil de discussion : blocs de code", () => {
 
 describe("lot8 — composer : garde-fou de coût", () => {
   it("demande confirmation au-dessus du seuil, respecte l'annulation et le piège de focus", async () => {
-    const longPrompt = "x".repeat(240_000);
+    // Dix prises de parole dépassent le seuil de coût avec un message autorisé (< 16 000 caractères).
+    const longPrompt = "x".repeat(12_000);
+    const sends = [];
+    let liveSocket;
     const { ctx, page } = await harness.newPage({
       beforeGoto: async (p) => {
-        await mockConversations(p);
-        await mockConnectors(p, [connector("claude"), connector("codex")]);
+        p.on("websocket", socket => {
+          liveSocket = socket;
+          socket.on("framesent", frame => {
+            const command = JSON.parse(String(frame.payload));
+            if (command.type === "send") sends.push(command);
+          });
+        });
+
+        const model = "claude-sonnet-5-5";
+        await mockConnectors(p, [connector("claude", { models: { default: model, recommended: model, options: [{ id: model, label: "Sonnet" }] } }), connector("codex")]);
       },
     });
     try {
-      // Sélection d'un agent depuis les cartes de l'accueil.
-      const claudeCard = page.locator(".bclaude__cards--agents button").filter({ hasText: "claude" }).first();
-      await claudeCard.waitFor({ timeout: 30_000 });
-      await claudeCard.click();
-      await page.locator(".bclaude__cards--agents .bclaude__card--active").first().waitFor({ timeout: 10_000 });
+      await page.getByRole("button", { name: "Nouvelle demande", exact: true })
+        .filter({ has: page.locator("kbd") }).click();
+      await page.locator(".bclaude__dock .v2-route").waitFor();
+      await page.keyboard.press("ControlOrMeta+Shift+M");
+      const picker = page.getByRole("dialog", { name: "Choisir les IA" });
+      const codex = picker.getByRole("option", { name: /codex/i });
+      if (await codex.getAttribute("aria-selected") === "true") await codex.click();
+      const claude = picker.getByRole("option", { name: /claude/i });
+      if (await claude.getAttribute("aria-selected") !== "true") await claude.click();
+      assert.equal(await claude.getAttribute("aria-selected"), "true");
+      await picker.getByRole("button", { name: "Mode et réglages" }).click();
+      const settings = page.getByRole("region", { name: "Réglages avancés" });
+      await settings.getByRole("group", { name: "Mode de session" }).getByRole("button", { name: /^Discussion/ }).click();
+      await settings.getByLabel(/^Prises de parole max : \d+$/).fill("10");
+      await settings.getByText("Prises de parole max : 10", { exact: true }).waitFor();
+      await settings.getByRole("button", { name: "Fermer les réglages avancés" }).click();
 
       const textarea = page.locator(".bclaude__dock textarea").first();
       await textarea.fill(longPrompt);
@@ -211,7 +233,8 @@ describe("lot8 — composer : garde-fou de coût", () => {
       // Annuler : le texte reste dans le composer, rien n'est envoyé.
       await dialog.getByRole("button", { name: "Annuler" }).click();
       await dialog.waitFor({ state: "hidden", timeout: 10_000 });
-      assert.equal((await textarea.inputValue()).length, longPrompt.length);
+      assert.equal(await textarea.inputValue(), longPrompt);
+      assert.equal(sends.length, 0);
 
       // Où le focus retombe-t-il ? Constat mesuré, pas comportement souhaité :
       // le focus quitte le dialogue et n'est retenu par aucun dialogue.
@@ -227,11 +250,26 @@ describe("lot8 — composer : garde-fou de coût", () => {
       await textarea.press("Enter");
       await dialog.waitFor({ timeout: 20_000 });
 
-      await dialog.getByRole("button", { name: "Envoyer", exact: true }).click();
+      assert.ok(liveSocket, "connexion de la discussion active");
+      const stored = liveSocket.waitForEvent("framereceived", {
+        predicate: frame => {
+          const event = JSON.parse(String(frame.payload));
+          return event.type === "message.created" && event.message.role === "user" && event.message.content === longPrompt;
+        },
+        timeout: 15_000,
+      });
+      await Promise.all([stored, dialog.getByRole("button", { name: "Envoyer", exact: true }).click()]);
       await dialog.waitFor({ state: "hidden", timeout: 10_000 });
-      // Confirmer envoie vraiment : le composer est vidé.
-      await page.waitForTimeout(500);
+      // Une seule commande doit quitter le navigateur avec le texte confirmé.
+      await page.waitForFunction(() => document.querySelector(".bclaude__dock textarea")?.value === "", undefined, { timeout: 15_000 });
       assert.equal(await textarea.inputValue(), "");
+      assert.equal(sends.length, 1);
+      assert.equal(sends[0].text, longPrompt);
+      assert.deepEqual(sends[0].participantIds, ["claude"]);
+      const persisted = await page.request.get(harness.baseUrl + "/api/conversations/" + sends[0].conversationId);
+      assert.equal(persisted.status(), 200);
+      const { messages } = await persisted.json();
+      assert.equal(messages.filter(message => message.role === "user" && message.content === longPrompt).length, 1);
     } finally {
       await ctx.close();
     }
@@ -404,7 +442,7 @@ describe("lot8 — éditeur boby", () => {
       },
     });
     try {
-      await goTo(page, "Studio");
+      await page.getByRole("complementary", { name: "Navigation principale" }).getByRole("button", { name: "Studio", exact: true }).click();
       // Variante pleine page : le titre est un <h1>, pas un <h2> embarqué.
       await page.getByRole("heading", { level: 1, name: "Éditeur boby" }).waitFor({ timeout: 30_000 });
 

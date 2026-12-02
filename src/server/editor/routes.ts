@@ -26,6 +26,10 @@ import {
   readdirSync,
   readFileSync,
   writeFileSync,
+  openSync,
+  closeSync,
+  ftruncateSync,
+  writeSync,
   statSync,
   lstatSync,
   realpathSync,
@@ -241,18 +245,22 @@ export function registerEditorRoutes(app: FastifyInstance): void {
     if (Buffer.byteLength(b.content, "utf8") > MAX_FILE_BYTES) return reply.code(413).send({ error: "contenu trop gros (>1 Mo)" });
     const target = safePath(String(b.path ?? ""), { forWrite: true });
     if (!target) return reply.code(400).send({ error: "chemin invalide" });
-    // Jamais d'écrasement à l'aveugle : un fichier existant ne se remplace que depuis la version
-    // qu'on a lue (même empreinte). Sans empreinte c'est une création : refusée s'il existe déjà.
-    // Synchrone jusqu'à l'écriture : aucune autre requête ne s'intercale.
-    if (existsSync(target)) {
-      if (typeof b.base_revision !== "string") return reply.code(409).send({ error: "Ce fichier existe déjà." });
-      if (sha(readFileSync(target, "utf8")) !== b.base_revision) return reply.code(409).send({ error: "Ce fichier a été modifié ailleurs depuis son ouverture." });
-    }
-    // Toute erreur FS (ENOTDIR, EACCES, course…) → 400 générique, jamais le chemin/errno au client.
+    const editing = typeof b.base_revision === "string";
     try {
-      const dir = dirname(target);
-      if (!existsSync(dir)) mkdirSync(dir, { recursive: true });
-      writeFileSync(target, b.content, "utf8");
+      // Une sauvegarde ouvre exclusivement un fichier existant. Une création est exclusive.
+      if (!editing) mkdirSync(dirname(target), { recursive: true });
+      const fd = openSync(target, editing ? "r+" : "wx");
+      try {
+        if (editing && sha(readFileSync(fd, "utf8")) !== b.base_revision) {
+          return reply.code(409).send({ error: "Ce fichier a été modifié ailleurs depuis son ouverture." });
+        }
+        // La lecture a avancé le curseur. Écrire à des positions explicites sur le même fichier,
+        // sans rouvrir le chemin et sans laisser la fin de l’ancienne version.
+        const bytes = Buffer.from(b.content, "utf8");
+        let offset = 0;
+        while (offset < bytes.length) offset += writeSync(fd, bytes, offset, bytes.length - offset, offset);
+        ftruncateSync(fd, bytes.length);
+      } finally { closeSync(fd); }
       // Re-vérif post-écriture : un symlink créé entre-temps ne doit pas faire fuir hors racine.
       const root = realRoot();
       const real = realpathSync(target);
@@ -262,6 +270,9 @@ export function registerEditorRoutes(app: FastifyInstance): void {
         return reply.code(400).send({ error: "chemin invalide" });
       }
     } catch (e) {
+      const code = (e as NodeJS.ErrnoException).code;
+      if (code === "EEXIST") return reply.code(409).send({ error: "Ce fichier existe déjà." });
+      if (editing && code === "ENOENT") return reply.code(409).send({ error: "Ce fichier a été supprimé ou renommé." });
       req.log.error({ err: e, path: String(b.path) }, "editor: écriture échouée");
       return reply.code(400).send({ error: "chemin invalide" });
     }

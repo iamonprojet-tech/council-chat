@@ -14,6 +14,8 @@ Output is ChatML-like JSONL:
 from __future__ import annotations
 
 import argparse
+from collections import defaultdict
+from itertools import zip_longest
 import json
 import re
 import subprocess
@@ -85,8 +87,18 @@ def chat_record(
 def extract_commits(repo: Path, limit: int) -> list[dict[str, Any]]:
     fmt = "%H%x1f%ad%x1f%s%x1f%b%x1e"
     raw = run_git(repo, ["log", "--reverse", "--no-merges", f"--pretty=format:{fmt}", "--date=short"])
+    chunks = [c for c in raw.strip("\x1e\n").split("\x1e") if c.strip()]
+    if limit <= 0 or not chunks:
+        return []
+    if len(chunks) > limit:
+        # Échantillon régulier sur tout l'historique, y compris le commit le plus récent.
+        indices = [round(i * (len(chunks) - 1) / (limit - 1)) for i in range(limit)] if limit > 1 else [-1]
+        chunks = [chunks[i] for i in indices]
+    # Alterner les extrémités : même un petit quota Git représente deux époques.
+    middle = len(chunks) // 2
+    chunks = [c for pair in zip_longest(reversed(chunks[middle:]), chunks[:middle]) for c in pair if c is not None]
     records: list[dict[str, Any]] = []
-    for chunk in raw.strip("\x1e\n").split("\x1e"):
+    for chunk in chunks:
         if not chunk.strip():
             continue
         parts = chunk.strip().split("\x1f", 3)
@@ -174,9 +186,16 @@ def extract_commits(repo: Path, limit: int) -> list[dict[str, Any]]:
                     tags=["tests", "verification", *tag_files(file_list)],
                 )
             )
-        if len(records) >= limit:
-            break
-    return records[:limit]
+    # Le premier tour couvre les commits, les suivants ajoutent les autres
+    # formulations. Alterner les types évite de ne retenir que l'implémentation.
+    grouped: dict[str, list[dict[str, Any]]] = defaultdict(list)
+    for row in records:
+        grouped[row["metadata"]["commit"]].append(row)
+    variants = []
+    for index, group in enumerate(grouped.values()):
+        pivot = index % len(group)
+        variants.append(group[pivot:] + group[:pivot])
+    return [row for batch in zip_longest(*variants) for row in batch if row is not None]
 
 
 def tag_files(files: list[str]) -> list[str]:
@@ -344,11 +363,47 @@ def dedupe(records: list[dict[str, Any]]) -> list[dict[str, Any]]:
     return out
 
 
-def assign_split(records: list[dict[str, Any]], holdout_size: int) -> None:
-    # Deterministic holdout from the tail after source mixing.
-    holdout_ids = {rec["id"] for rec in records[-holdout_size:]} if holdout_size > 0 else set()
-    for rec in records:
-        rec["split"] = "holdout" if rec["id"] in holdout_ids else "train"
+def sample_dataset(sources: list[list[dict[str, Any]]], limit: int, holdout_size: int) -> list[dict[str, Any]]:
+    # Les sources minoritaires participent avant la troncature. Une seule section
+    # ou formulation d'un même fichier/commit ne doit pas trahir le jeu de test.
+    mixed = dedupe([row for batch in zip_longest(*sources) for row in batch if row is not None])
+    groups: dict[str, list[dict[str, Any]]] = defaultdict(list)
+    for row in mixed:
+        meta = row["metadata"]
+        key = meta.get("commit") or meta.get("path") or row["id"]
+        groups[key].append(row)
+    target = min(max(0, holdout_size), min(limit, len(mixed)) // 5)
+    train_quota = min(limit, len(mixed)) - target
+    by_source: dict[str, list[str]] = defaultdict(list)
+    for key, group in groups.items():
+        by_source[group[0]["source"]].append(key)
+    # Ordre stable indépendant de la position de la source dans le JSONL.
+    candidates = [sorted(keys, key=lambda key: stable_id(key)) for keys in by_source.values()]
+    candidates.sort(key=len, reverse=True)
+    held = set()
+    remaining = len(mixed)
+    holdout = []
+    for batch in zip_longest(*candidates):
+        for key in batch:
+            if key is None or len(holdout) == target:
+                continue
+            group = groups[key]
+            if remaining - len(group) < train_quota:
+                continue
+            held.add(key)
+            remaining -= len(group)
+            holdout.extend(group[:target - len(holdout)])
+        if len(holdout) == target:
+            break
+    # Petit corpus sans sous-ensemble de tailles exactes : garder au moins un
+    # groupe de chaque côté, même si le nombre total de lignes diminue.
+    if target and not held and len(groups) > 1:
+        key = min(groups, key=lambda k: len(groups[k]))
+        held.add(key)
+        holdout = groups[key][:target]
+    held_ids = {row["id"] for key in held for row in groups[key]}
+    training = [row for row in mixed if row["id"] not in held_ids][:limit - len(holdout)]
+    return [dict(row, split="train") for row in training] + [dict(row, split="holdout") for row in holdout]
 
 
 def main() -> int:
@@ -362,15 +417,12 @@ def main() -> int:
 
     repo = Path(args.repo).resolve()
     log_event("phase2", "extract_start", repo=str(repo), max=args.max, holdout=args.holdout)
-    records: list[dict[str, Any]] = []
-    records.extend(extract_commits(repo, limit=args.max))
-    records.extend(extract_training_tasks(repo))
-    records.extend(extract_evals(repo, limit=args.max))
-    records.extend(extract_docs(repo, limit=args.max))
-    if len(records) < args.max:
-        records.extend(extract_code_files(repo, limit=args.max - len(records)))
-    records = dedupe(records)[: args.max]
-    assign_split(records, min(args.holdout, max(0, len(records) // 5)))
+    if args.max <= 0 or args.holdout < 0:
+        parser.error("--max doit être positif et --holdout non négatif")
+    records = sample_dataset([
+        extract_commits(repo, args.max), extract_training_tasks(repo), extract_evals(repo, args.max),
+        extract_docs(repo, args.max), extract_code_files(repo, args.max),
+    ], args.max, args.holdout)
 
     out = Path(args.out)
     write_jsonl(out, records)

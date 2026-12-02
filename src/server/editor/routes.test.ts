@@ -91,6 +91,21 @@ test("POST /file crée un fichier (sous-dossier) et le relit", async () => {
   assert.equal(back.json().content, "const a = 2;");
 });
 
+test("une modification exige le fichier lu, même après suppression ; sa recréation doit être explicite", async () => {
+  const path = "supprime.md";
+  writeFileSync(join(ROOT, path), "Première version longue");
+  const original = (await app.inject({ method: "GET", url: "/api/editor/file?path=" + path })).json();
+  rmSync(join(ROOT, path));
+  const post = (body: { content: string; base_revision?: string }) =>
+    app.inject({ method: "POST", url: "/api/editor/file", payload: { path, ...body } });
+  assert.equal((await post({ content: "à garder", base_revision: original.base_revision })).statusCode, 409);
+  assert.equal(existsSync(join(ROOT, path)), false);
+  const restored = await post({ content: "Une nouvelle version longue" });
+  assert.equal(restored.statusCode, 200);
+  assert.equal((await post({ content: "Été", base_revision: restored.json().base_revision })).statusCode, 200);
+  assert.equal(readFileSync(join(ROOT, path), "utf8"), "Été");
+});
+
 test("POST /file : « Nouveau » sur un fichier existant est refusé (409) et le contenu reste intact", async () => {
   writeFileSync(join(ROOT, "precieux.md"), "à garder\n");
   const res = await app.inject({ method: "POST", url: "/api/editor/file", payload: { path: "precieux.md", content: "" } });

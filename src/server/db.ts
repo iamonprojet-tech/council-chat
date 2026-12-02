@@ -202,6 +202,8 @@ try { db.exec("ALTER TABLE auth_sessions ADD COLUMN interactive INTEGER NOT NULL
 // une app exposée sur Internet.
 try { db.exec("ALTER TABLE conversations ADD COLUMN archived_at TEXT"); } catch { /* déjà là */ }
 try { db.exec("CREATE INDEX IF NOT EXISTS idx_conversations_archived ON conversations(archived_at)"); } catch { /* déjà là */ }
+db.exec(`CREATE INDEX IF NOT EXISTS idx_conversations_active_order ON conversations(archived_at, updated_at DESC) WHERE archived_at IS NULL;
+         CREATE INDEX IF NOT EXISTS idx_conversations_archived_order ON conversations(updated_at DESC) WHERE archived_at IS NOT NULL;`);
 
 // Isolation sandbox : état du worktree (branche, baseSha, diff, stats) attaché
 // au run. NULL pour un run hôte. Sans cette colonne, le diff capturé n'aurait
@@ -1426,12 +1428,18 @@ export function setContextPath(id: string, contextPath: string | null): boolean 
 }
 
 export function listConversations(includeArchived = false): Conversation[] {
-  // Les conversations archivées sortent de la liste par défaut. `IS NULL`
-  // couvre aussi les lignes créées avant la migration (colonne absente → NULL).
-  const sql = includeArchived
-    ? "SELECT * FROM conversations ORDER BY updated_at DESC"
-    : "SELECT * FROM conversations WHERE archived_at IS NULL ORDER BY updated_at DESC";
-  return db.prepare(sql).all() as unknown as Conversation[];
+  return listConversationsByScope(includeArchived ? "all" : "active");
+}
+
+export function listConversationsByScope(
+  scope: "active" | "archived" | "all",
+  page?: { limit: number; offset: number },
+): Conversation[] {
+  const filter = { active: "WHERE archived_at IS NULL", archived: "WHERE archived_at IS NOT NULL", all: "" }[scope];
+  // Deux mises à jour dans la même milliseconde gardent leur ordre d’insertion à la frontière des pages.
+  const sql = `SELECT * FROM conversations ${filter} ORDER BY updated_at DESC, rowid ASC`;
+  const rows = page ? db.prepare(`${sql} LIMIT ? OFFSET ?`).all(page.limit, page.offset) : db.prepare(sql).all();
+  return rows as unknown as Conversation[];
 }
 
 /**
@@ -1539,6 +1547,15 @@ export function updateMessage(
 }
 
 interface RawMessage extends Omit<Message, "meta"> { meta: string; }
+
+/** Retrouve l’accusé d’un envoi après une reconnexion, y compris si le serveur a redémarré. */
+export function findSentRequest(conversationId: string, requestId: string): Message | null {
+  const row = db.prepare(
+    "SELECT * FROM messages WHERE conversation_id = ? AND role = 'user' " +
+    "AND CASE WHEN json_valid(meta) THEN json_extract(meta, '$.client_request_id') END = ? LIMIT 1",
+  ).get(conversationId, requestId) as RawMessage | undefined;
+  return row ? { ...row, meta: safeParse(row.meta), thinking: row.thinking ?? null } : null;
+}
 
 export function listMessages(conversationId: string): Message[] {
   const rows = db

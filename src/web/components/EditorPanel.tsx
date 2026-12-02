@@ -376,17 +376,17 @@ export function EditorPanel(props?: { embedded?: boolean; project?: { id: string
 
   const save = useCallback(async (reconcile = false) => {
     if (!openPath || saving || (!dirty && !reconcile)) return;
-    if (sourceUnavailable) return;
+    if (sourceUnavailable && (project || !reconcile)) return;
     if (conflict && !reconcile) return;
     setSaving(true);
     try {
       const result = await api(apiBase + (reconcile && project ? "/file/reconcile" : "/file"), {
         method: "POST", headers: { "content-type": "application/json" },
-        body: JSON.stringify({ ...revision, path: openPath, content: code }),
+        body: JSON.stringify({ ...(sourceUnavailable && !project ? {} : revision), path: openPath, content: code }),
       });
       if (project) setRevision(r => ({ ...r, draft_version: result.draft_version }));
       else setRevision({ base_revision: result.base_revision });
-      setDirty(false); setConflict(null); setStatus(`${reconcile ? "Résolution conservée dans le brouillon" : project ? "Brouillon enregistré" : "Sauvé"} : ${openPath}`); refreshTree();
+      setDirty(false); setConflict(null); setStatus(`${reconcile && project ? "Résolution conservée dans le brouillon" : project ? "Brouillon enregistré" : "Sauvé"} : ${openPath}`); refreshTree();
     } catch (e) {
       if (!project && (e as { status?: number }).status === 409) {
         // Une autre fenêtre a modifié le fichier : rien n'est écrasé, la saisie reste, la version du disque est montrée.
@@ -395,7 +395,12 @@ export function EditorPanel(props?: { embedded?: boolean; project?: { id: string
           setConflict({ original: code, current: disk.content ?? "" });
           setRevision({ base_revision: disk.base_revision });
           setStatus("Ce fichier a été modifié ailleurs. Rien n'a été écrasé : choisissez quelle version garder.");
-        } catch (e2) { setStatus(`Sauvegarde KO : ${(e2 as Error).message}`); }
+        } catch (e2) {
+          if ((e2 as { status?: number }).status === 404) {
+            setConflict({ original: code, current: null });
+            setStatus("Ce fichier a été supprimé ou renommé. Votre brouillon est conservé.");
+          } else setStatus(`Sauvegarde KO : ${(e2 as Error).message}`);
+        }
       } else setStatus(`Sauvegarde KO : ${(e as Error).message}`);
     }
     finally { setSaving(false); }
@@ -532,7 +537,11 @@ export function EditorPanel(props?: { embedded?: boolean; project?: { id: string
             onClick={() => setPendingDiscard({ path: openPath, version: Number(revision.draft_version) })}>Supprimer ce brouillon</button>}
           <span role="status" aria-live="polite" style={{ marginLeft: "auto", flexBasis: project ? "100%" : undefined, color: "var(--fg-muted, #9aa1ad)", fontSize: 12 }}>{status}</span>
         </div>
-        {conflict && !project && <section role="alert" aria-label="Fichier modifié ailleurs" style={{ padding: 12, maxHeight: "40vh", overflow: "auto", borderBottom: "1px solid var(--border)" }}>
+        {conflict && !project && sourceUnavailable && <section role="alert" style={{ padding: 12 }}>
+          <p>Le chemin est absent. Vous pouvez copier votre brouillon ou recréer ce fichier.</p>
+          <button type="button" style={btn} disabled={saving} onClick={() => void save(true)}>Recréer ce fichier avec mon brouillon</button>
+        </section>}
+        {conflict && !project && !sourceUnavailable && <section role="alert" aria-label="Fichier modifié ailleurs" style={{ padding: 12, maxHeight: "40vh", overflow: "auto", borderBottom: "1px solid var(--border)" }}>
           <h3>Ce fichier a été modifié dans une autre fenêtre</h3>
           <p>Votre texte est conservé dans l’éditeur. Rien n’a été écrasé.</p>
           <details open><summary>Version actuellement enregistrée</summary><pre style={{ whiteSpace: "pre-wrap", overflowWrap: "anywhere" }}>{conflict.current}</pre></details>

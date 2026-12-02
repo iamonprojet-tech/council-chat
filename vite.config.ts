@@ -160,6 +160,7 @@ export function originalSourceCoveragePlugin(): Plugin {
 // Le frontend vit dans src/web. En dev, Vite sert l'UI sur :5173 et
 // relaie /api + /ws vers le backend Node (:8787).
 // Tailwind v4 : plugin Vite + config CSS via @theme dans styles.css.
+const backendPort = Number(process.env.COUNCIL_PORT || 8787);
 export default defineConfig({
   root: "src/web",
   plugins: [
@@ -174,8 +175,8 @@ export default defineConfig({
     port: 5173,
     proxy: {
       // 127.0.0.1 explicite : le backend bind cette adresse (évite ::1 / IPv6).
-      "/api": "http://127.0.0.1:8787",
-      "/ws": { target: "ws://127.0.0.1:8787", ws: true },
+      "/api": `http://127.0.0.1:${backendPort}`,
+      "/ws": { target: `ws://127.0.0.1:${backendPort}`, ws: true },
     },
   },
   build: {

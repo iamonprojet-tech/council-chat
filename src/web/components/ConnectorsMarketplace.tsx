@@ -220,7 +220,7 @@ export function ConnectorsMarketplace({ onOpenConnectors }: { onOpenConnectors: 
               </div>
             </div>
             <div className="mt-6! flex items-center justify-between">
-              <span className="text-[10px] uppercase font-bold text-muted-dim tracking-widest">Services connectés</span>
+              <span className="text-[10px] uppercase font-bold text-muted tracking-widest">Services connectés</span>
               <div className="text-accent group-hover:translate-x-1 transition-transform"><PlusCircle size={18} /></div>
             </div>
           </button>
@@ -270,7 +270,7 @@ export function ConnectorsMarketplace({ onOpenConnectors }: { onOpenConnectors: 
             </div>
 
             <div className="mt-6! flex items-center justify-between">
-              <span className="text-[10px] uppercase font-bold text-muted-dim tracking-widest">{categoryLabel(item.category)}</span>
+              <span className="text-[10px] uppercase font-bold text-muted tracking-widest">{categoryLabel(item.category)}</span>
               <div className={item.coming_soon ? "text-muted-dim" : "text-accent group-hover:translate-x-1 transition-transform"}>
                 {item.coming_soon ? <Clock size={18} /> : item.status === 'ready' ? <CheckCircle2 size={18} /> : <PlusCircle size={18} />}
               </div>

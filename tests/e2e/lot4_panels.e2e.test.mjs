@@ -8,7 +8,7 @@ import { strict as assert } from "node:assert";
 import { after, before, describe, it } from "node:test";
 
 import { startHarness } from "./harness.mjs";
-import { goTo } from "./nav.mjs";
+import { expert, goTo } from "./nav.mjs";
 
 let harness;
 
@@ -248,6 +248,7 @@ describe("lot4 — catalogue de connecteurs", () => {
       await search.fill("zzz-aucun-connecteur-de-ce-nom");
       await page.getByText("Aucun résultat pour cette recherche.", { exact: true }).waitFor({ timeout: 10_000 });
       await search.fill("");
+      await page.locator("summary").filter({ hasText: "Pas encore disponible" }).click();
       await page.getByText("GitHub", { exact: true }).waitFor({ timeout: 10_000 });
     } finally {
       await ctx.close();
@@ -281,6 +282,7 @@ describe("lot4 — mémoire projet V2", () => {
       },
     });
     try {
+      await expert(page);
       await openNav(page, "Mémoire");
       await page.getByLabel("Rechercher dans la mémoire").fill("alpha");
       await page.getByRole("button", { name: "Chercher", exact: true }).click();
@@ -295,7 +297,7 @@ describe("lot4 — mémoire projet V2", () => {
       assert.equal(searchUrls.length, 2);
       assert.match(searchUrls[1], /source=code/);
 
-      const reindex = page.getByRole("button", { name: "Réindexer", exact: true });
+      const reindex = page.getByRole("button", { name: "Relire les projets", exact: true });
       await reindex.click();
       await page.getByText("HTTP 500", { exact: false }).waitFor({ timeout: 10_000 });
       assert.equal(reindexCalls, 1);
@@ -409,7 +411,7 @@ describe("lot4 — ordres de travail", () => {
       // message précis même si un dossier autorisé existe côté serveur.
       assert.equal(await generateButton.getAttribute("title"), "Choisis un dossier projet cible");
 
-      const pathField = page.locator('input[placeholder="/home/ubuntu/council-chat"]');
+      const pathField = page.getByRole("textbox", { name: "Dossier projet cible (project_path)" });
       await pathField.fill("/tmp/boby-proj-alpha");
       assert.equal(await generateButton.getAttribute("title"), null);
       await generateButton.click();

@@ -27,7 +27,7 @@ process.env.TELEGRAM_ALLOWED_CHAT_IDS = "999999";
 const { db } = await import("../db.ts");
 const { appendRunEvent, createJob, getJob, listJobEvents } = await import("./store.ts");
 const { createApproval, decideApproval, getApproval } = await import("../telegram/approvals.ts");
-const { planApprovalId } = await import("./telegram-bridge.ts");
+const { planApprovalId, describeApprovalAction } = await import("./telegram-bridge.ts");
 const {
   approvalReceiptKey,
   claimApplicationAttempt,
@@ -54,6 +54,7 @@ function summarizeTestIntent(intent: unknown): string {
 function decidedPlanApproval(
   label: string,
   decision: "approve" | "reject" | "defer" = "approve",
+  recordedSummary?: string,
 ): { jobId: string; approvalId: string } {
   const { job } = createJob({ reconcile: label });
   appendRunEvent(job.id, "PARSED");
@@ -74,7 +75,9 @@ function decidedPlanApproval(
     decision,
     jobId: job.id,
     target,
-    receiptKey: approvalReceiptKey(approval),
+    receiptKey: approvalReceiptKey(recordedSummary === undefined ? approval : {
+      ...approval, payload: { ...approval.payload, intent_summary: recordedSummary },
+    }),
   });
   assert.equal(decideApproval(approval.id, decision, { actor: "telegram:42" }), true);
   return { jobId: job.id, approvalId: approval.id };
@@ -221,5 +224,27 @@ describe("une décision inapplicable ne reste jamais silencieuse", () => {
     assert.deepEqual(statesOf(jobId), before);
     assert.equal(getApplication(approvalId)?.state, "failed");
     assert.equal(getApproval(approvalId)?.status, "expired");
+  });
+});
+
+
+describe("reprise sur l’empreinte du reçu conservé au clic", () => {
+  it("une ancienne fiche de report reste en attente si son reçu diffère de la version courante", () => {
+    const { approvalId, jobId } = decidedPlanApproval("carnet-bleu", "defer", "carnet-jaune");
+    const before = statesOf(jobId);
+    const recovery = applyApprovalDecision(approvalId, { includeStale: true });
+    assert.equal(recovery.code, "refused");
+    assert.equal(getApplication(approvalId)?.state, "failed");
+    assert.deepEqual(statesOf(jobId), before);
+    assert.equal(describeApprovalAction(getApproval(approvalId)!, "defer").ok, false);
+  });
+
+  it("un report cohérent garde le même reçu au clic, à la reprise et au second passage", () => {
+    const { approvalId, jobId } = decidedPlanApproval("carnet-vert", "defer");
+    assert.equal(getApplication(approvalId)?.receiptKey, approvalReceiptKey(getApproval(approvalId)!));
+    assert.equal(describeApprovalAction(getApproval(approvalId)!, "defer").ok, true);
+    assert.equal(applyApprovalDecision(approvalId, { includeStale: true }).code, "applied");
+    assert.equal(applyApprovalDecision(approvalId).code, "already_applied");
+    assert.equal(statesOf(jobId).filter(state => state === "FROZEN").length, 1);
   });
 });

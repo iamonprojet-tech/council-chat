@@ -202,7 +202,7 @@ it('raccourcis Studio : sauvegarde unique, saisie gelée pendant envoi et aucun 
   await input.press('Meta+s');assert.equal((await saved).status(),200);
   await page.goto(harness.baseUrl+'/?ui=legacy',{waitUntil:'networkidle'});
   await page.locator('.cc-shell').waitFor();
-  await goTo(page, "Studio");
+  await page.getByRole("complementary", { name: "Navigation principale" }).getByRole("button", { name: "Studio", exact: true }).click();
   await page.getByRole('heading',{level:1,name:'Éditeur boby',exact:true}).waitFor();
   await page.locator('.editor-panel__file').filter({hasText:'one.ts'}).click();
   assert.equal(await page.getByRole('textbox',{name:'Éditeur de code — one.ts',exact:true}).inputValue(),'export const one = 41;\n');
@@ -448,12 +448,16 @@ it('review25: unsaved text survives Studio tabs and project switches',async()=>{
   if(await input.count()===0)await page.locator('.editor-panel__file').filter({hasText:'one.ts'}).click();
   assert.equal(await input.inputValue(),text,'Studio tab change lost local text');
   await page.getByRole('button',{name:/^Changer de projet/}).click();
+  const change = page.waitForResponse(r => r.request().method() === 'GET' && new URL(r.url()).pathname === '/api/conversations');
   await page.getByRole('menuitem',{name:'Autre saisie',exact:true}).click();
+  await change;
+  await goTo(page, 'Studio');
   await page.getByText('Fichiers du projet « Autre saisie ». Brouillons conservés, puis proposition à relire.',{exact:true}).waitFor();
   assert.equal(await page.getByRole('textbox',{name:'Éditeur de code — aucun fichier ouvert',exact:true}).count(),1);
   assert.equal(await page.evaluate(()=>{const e=new Event('beforeunload',{cancelable:true});window.dispatchEvent(e);return e.defaultPrevented;}),true,'hidden unsaved project must still warn');
   await page.getByRole('button',{name:/^Changer de projet/}).click();
   await page.getByRole('menuitem',{name:project.name,exact:true}).click();
+  await goTo(page, 'Studio');
   await input.waitFor();assert.equal(await input.inputValue(),text);
   assert.equal((await (await page.request.get(harness.baseUrl+'/api/projects/'+project.id+'/editor/file?path=one.ts')).json()).draft_version,0);
   await page.getByRole('button',{name:'Enregistrer le brouillon',exact:true}).click();

@@ -7,6 +7,7 @@
 // ne pas déclencher gitleaks (ce ne sont pas des secrets), tout en restant assez
 // longues pour matcher les motifs de redaction.
 
+import { generateKeyPairSync, randomBytes } from "node:crypto";
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { looksLikeSecret, redact, redactText } from "./redact.ts";
@@ -61,10 +62,11 @@ test("redact : l'en-tête Authorization masque la valeur entière, pas seulement
 });
 
 test("looksLikeSecret : clés récentes, PEM, Bearer, mots de passe affectés ; pas le code ordinaire", () => {
-  const tok = ["Zk3j", "abcdefghij1234567890", "wxyz"].join("");
-  const secrets = [["sk", "ant", "api03", tok].join("-"), ["sk", "proj", tok].join("-"), "-----BEGIN PRIVATE KEY-----\nMIIabc\n-----END PRIVATE KEY-----",
-    `Authorization: Bearer ${tok}`, "password=abcdefgh12345678 api_key=QWERTYUIOP123456", "token=abcdefgh12345678", 'password: "S3cr3tP4ssw0rd"'];
-  for (const s of secrets) assert.equal(looksLikeSecret(s), true, s.slice(0, 30));
+  const tok = "Exemple9" + randomBytes(18).toString("hex");
+  const pem = generateKeyPairSync("ed25519").privateKey.export({ type: "pkcs8", format: "pem" }).toString();
+  const secrets = [["sk", "ant", "api03", tok].join("-"), ["sk", "proj", tok].join("-"), pem,
+    `Authorization: Bearer ${tok}`, `password=${tok} api_key=${tok}`, `token=${tok}`, `password: "${tok}"`];
+  for (const s of secrets) assert.equal(looksLikeSecret(s), true);
   for (const s of ["const token = getToken();", "normal code = const a = 1", "task-management-system-for-prod-users", "token: string", "secret = process.env.SECRET_VALUE"]) {
     assert.equal(looksLikeSecret(s), false, s);
   }

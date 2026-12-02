@@ -17,7 +17,7 @@
 //
 // L'orchestrateur côté boby concatène les deux flux séparément (cf. types.ts).
 
-import type { ReplyChunk } from "./types.ts";
+import { InterruptedReplyError, type ReplyChunk } from "./types.ts";
 import type { RoleMessage } from "./prompt.ts";
 import {
   isPerfModeEnabled,
@@ -252,33 +252,33 @@ export async function* streamOpenAICompatible(
   let buffer = "";
   // Détection inline <think>…</think> dans le contenu (Qwen, boby-local).
   let inThinkTag = false;
+  let confirmed = false;
 
   try {
     while (true) {
       const { done, value } = await reader.read();
-      if (done) break;
-      armIdle();
-      buffer += decoder.decode(value, { stream: true });
+      if (!done) armIdle();
+      buffer += done ? decoder.decode() : decoder.decode(value, { stream: true });
       const lines = buffer.split("\n");
-      buffer = lines.pop() ?? "";
+      buffer = done ? "" : lines.pop() ?? "";
 
       for (const line of lines) {
         const cleanLine = line.trim();
         if (!cleanLine) continue;
-        if (cleanLine === "data: [DONE]") return;
-        if (!cleanLine.startsWith("data: ")) continue;
-        const dataStr = cleanLine.slice(6);
+        if (!cleanLine.startsWith("data:")) continue;
+        const dataStr = cleanLine.slice(5).trimStart();
+        if (dataStr === "[DONE]") return;
         let data: Record<string, unknown>;
         try {
           data = JSON.parse(dataStr) as Record<string, unknown>;
         } catch {
-          continue; // chunk JSON incomplet — on saute
+          throw new InterruptedReplyError("Événement de réponse illisible.");
         }
+        if (data?.error) throw new InterruptedReplyError("Le fournisseur a interrompu sa réponse.");
         const choices = data.choices as Array<Record<string, unknown>> | undefined;
         const choice = choices?.[0];
         if (!choice) continue;
-        const delta = choice.delta as Record<string, unknown> | undefined;
-        if (!delta) continue;
+        const delta = (choice.delta ?? {}) as Record<string, unknown>;
 
         // 1) Reasoning explicite (OpenRouter standard + DeepSeek)
         const reasoningField =
@@ -300,8 +300,19 @@ export async function* streamOpenAICompatible(
         if (thinkingOut || deltaOut) {
           yield { delta: deltaOut ?? "", thinking: thinkingOut };
         }
+        if (choice.finish_reason != null) {
+          if (choice.finish_reason !== "stop") throw new InterruptedReplyError("Réponse incomplète du fournisseur.");
+          confirmed = true;
+        }
+      }
+      if (done) {
+        if (!confirmed) throw new InterruptedReplyError("Flux terminé sans confirmation du fournisseur.");
+        return;
       }
     }
+  } catch (error) {
+    if (opts.signal?.aborted || error instanceof InterruptedReplyError) throw error;
+    throw new InterruptedReplyError(error instanceof Error ? error.message : "Connexion interrompue.");
   } finally {
     clearTimeout(idleTimer);
     reader.releaseLock();

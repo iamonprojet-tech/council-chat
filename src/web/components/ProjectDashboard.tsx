@@ -47,6 +47,9 @@ export function ProjectDashboard(props: ProjectDashboardProps = {}): React.React
   const [archivedProjects, setArchivedProjects] = useState<ProjectV2[]>([]);
   const [templates, setTemplates] = useState<ProjectTemplate[]>([]);
   const [loading, setLoading] = useState(true);
+  const [hasSnapshot, setHasSnapshot] = useState(false);
+  const [listError, setListError] = useState<string | null>(null);
+  const latestRead = useRef(0);
   const [showLaunchModal, setShowLaunchModal] = useState(false);
   const launchRef = useRef<HTMLDivElement>(null);
   const closeLaunch = (): void => { setShowLaunchModal(false); setSelectedTemplate(null); };
@@ -99,6 +102,7 @@ export function ProjectDashboard(props: ProjectDashboardProps = {}): React.React
     }, {});
 
   const fetchData = async () => {
+    const sequence = ++latestRead.current;
     setLoading(true);
     try {
       const [projRes, archivedRes, tempRes] = await Promise.all([
@@ -106,19 +110,26 @@ export function ProjectDashboard(props: ProjectDashboardProps = {}): React.React
         api.listProjects("archived"),
         api.listProjectTemplates()
       ]);
-      // Note: api.listProjects returns Project[], but we expect ProjectV2 features from Kimi backend
-      setProjects((projRes.projects as unknown as ProjectV2[]) || []);
-      setArchivedProjects((archivedRes.projects as unknown as ProjectV2[]) || []);
-      setTemplates(tempRes.templates || []);
-    } catch (e) {
-      console.error("Failed to fetch projects/templates:", e);
+      if (sequence !== latestRead.current) return;
+      if (!isApiOk(projRes) || !isApiOk(archivedRes) || !isApiOk(tempRes)
+        || !Array.isArray(projRes.projects) || !Array.isArray(archivedRes.projects) || !Array.isArray(tempRes.templates)) {
+        throw new Error("Lecture des projets ou des modèles indisponible.");
+      }
+      setProjects(projRes.projects as unknown as ProjectV2[]);
+      setArchivedProjects(archivedRes.projects as unknown as ProjectV2[]);
+      setTemplates(tempRes.templates);
+      setHasSnapshot(true);
+      setListError(null);
+    } catch {
+      if (sequence === latestRead.current) setListError("Impossible de charger les projets et les modèles.");
     } finally {
-      setLoading(false);
+      if (sequence === latestRead.current) setLoading(false);
     }
   };
 
   useEffect(() => {
-    fetchData();
+    void fetchData();
+    return () => { latestRead.current++; };
   }, []);
 
   const handleLaunch = async (e: React.FormEvent) => {
@@ -216,10 +227,16 @@ export function ProjectDashboard(props: ProjectDashboardProps = {}): React.React
 
   const getStatusLabel = (status: ProjectV2["status"]) => STATUS_LABELS[status] ?? status;
 
-  if (loading) return <div className="p-8 text-muted">Chargement du tableau de bord...</div>;
+  const retryMessage = listError && <div role="alert" className="space-y-2 p-3 text-sm text-red">
+    <p>{listError}{hasSnapshot && " Les dernières données chargées restent affichées."}</p>
+    <button className="btn btn--sm" disabled={loading} onClick={() => void fetchData()}>Réessayer</button>
+  </div>;
+  if (!hasSnapshot && listError) return <section className="p-8"><h1>Projets</h1>{retryMessage}</section>;
+  if (!hasSnapshot && loading) return <div className="p-8 text-muted">Chargement du tableau de bord...</div>;
 
   return (
     <div className="project-dashboard p-6 max-w-6xl mx-auto space-y-8 overflow-y-auto h-full">
+      {retryMessage}
       <div className="flex flex-col gap-4">
         <div>
           <h1 className="text-2xl font-semibold flex items-center gap-3">
@@ -326,7 +343,7 @@ export function ProjectDashboard(props: ProjectDashboardProps = {}): React.React
                   ligne, le titre dispose de toute la largeur. */}
               <div className="space-y-2.5">
                 <div className="flex items-center gap-3 min-w-0">
-                  <div className="w-10 h-10 rounded-lg flex items-center justify-center text-sm font-semibold uppercase shrink-0 leading-none" style={{ backgroundColor: (project.color ?? "#6b7280") + "20", color: project.color ?? "#6b7280" }}>
+                  <div aria-hidden="true" className="w-10 h-10 rounded-lg flex items-center justify-center text-sm font-semibold text-muted uppercase shrink-0 leading-none" style={{ backgroundColor: (project.color ?? "#6b7280") + "20" }}>
                     {project.name.charAt(0)}
                   </div>
                   <div className="min-w-0 flex-1">
@@ -438,13 +455,13 @@ export function ProjectDashboard(props: ProjectDashboardProps = {}): React.React
 
       {pendingArchive && (
         <div
-          className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-cc-bg-deep/80 backdrop-blur-sm"
+          className="fixed inset-0 z-50 flex items-center justify-center p-4! bg-cc-bg-deep/80 backdrop-blur-sm"
           role="dialog"
           aria-modal="true"
           aria-label="Confirmer l'archivage"
           ref={archiveRef}
         >
-          <div className="bg-panel border border-border rounded-2xl w-full max-w-md p-6 space-y-4">
+          <div className="bg-panel border border-border rounded-2xl w-full max-w-md p-6! space-y-4">
             <h3 className="text-lg font-semibold">Archiver ce projet ?</h3>
             <p className="text-sm text-muted break-words">
               « {pendingArchive.name} » sortira de la liste. Sa mémoire, ses patches et
@@ -783,7 +800,7 @@ function ProjectDetail(props: {
           )}
 
           {state.project && state.project.template_id === "web-vitrine" && state.project.status === "failed" && !state.project.last_workflow_id && <p className="text-sm text-red" role="alert">La préparation a été interrompue ou refusée. Ses fichiers sont conservés. Utilisez « Lancer un projet » pour créer une nouvelle copie.</p>}
-          {state.project && state.project.repo_path && <ProjectBuildPanel projectId={props.projectId} name={state.project.name} description={state.description}
+          {state.project && state.project.repo_path && <ProjectBuildPanel key={props.projectId} projectId={props.projectId} name={state.project.name} description={state.description}
             preparing={["planning", "building"].includes(state.project.status) || (state.project.template_id === "web-vitrine" && state.project.status !== "completed")} />}
 
           {state.project && (

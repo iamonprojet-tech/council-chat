@@ -110,16 +110,17 @@ describe("classroom store", () => {
       id: "p10", runId: run.id, split: "train", source: "git",
       prompt: JSON.stringify([{ role: "user", content: "x" }]),
     });
-    store.insertResponse({
+    const original = store.insertResponse({
       runId: run.id, problemId: "p10", teacher: "claude",
       content: "v1", latencyMs: null, costUsd: null, error: null,
     });
     // Second insert avec mêmes coordonnées : doit être ignoré (pas de throw,
     // pas de duplication).
-    store.insertResponse({
+    const repeated = store.insertResponse({
       runId: run.id, problemId: "p10", teacher: "claude",
       content: "v2", latencyMs: null, costUsd: null, error: null,
     });
+    assert.deepEqual(repeated, original);
     const responses = store.listResponses(run.id, "p10");
     assert.equal(responses.length, 1);
     assert.equal(responses[0].content, "v1");

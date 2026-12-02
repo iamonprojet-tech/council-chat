@@ -24,7 +24,16 @@ const { setServerStateForConv } = await import("../../../src/server/mcp/gateway/
 const { upsertEntry } = await import("../../../src/server/mcp/gateway/tools_registry.ts");
 const { buildToolSpecs } = await import("../../../src/server/agentic/tool_specs.ts");
 setSetting("autonomy.halt", "0");
-const run = createRun({ user_id: "bibi", conversation_id: "agentic:context-visible", goal: "Retrouver la preuve centrale", model: "fixture déterministe" });
+const delayed = process.argv[3] === "--deferred";
+const goal = delayed ? "Observer la nouvelle preuve dans la mission ouverte" : "Retrouver la preuve centrale";
+const run = createRun({ user_id: "bibi", conversation_id: delayed ? "agentic:publication-visible" : "agentic:context-visible", goal, model: "fixture déterministe" });
+if (delayed) {
+  // La mission existe réellement, mais sa première observation attend que le navigateur la voie vide.
+  const permission = new Promise(resolve => process.once("message", resolve));
+  process.send({ runId: run.id, goal });
+  if (await permission !== "publish") throw new Error("Signal de publication de la fixture invalide");
+  process.disconnect();
+}
 const adapter = getOrCreateFilesystemAdapter(run.conversation_id, [root]);
 const recorder = dbRecorder(run.id);
 try {

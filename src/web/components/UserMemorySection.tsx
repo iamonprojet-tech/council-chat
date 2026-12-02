@@ -30,7 +30,14 @@ export function UserMemorySection(): ReactElement {
     title: "Oublier ce souvenir ?",
     description: `« ${i.content} » ne sera plus rappelé aux IA.`,
     confirmLabel: "Oublier", destructive: true,
-    onConfirm: async () => { await fetch(`/api/user-memory/${encodeURIComponent(i.id)}`, { method: "DELETE", credentials: "same-origin" }).catch(() => null); void load(); },
+    onConfirm: async () => {
+      const res = await fetch(`/api/user-memory/${encodeURIComponent(i.id)}`, { method: "DELETE", credentials: "same-origin" }).catch(() => null);
+      if (!res?.ok) {
+        const body = await res?.json().catch(() => null);
+        throw new Error(typeof body?.error === "string" ? body.error : "Le souvenir n’a pas pu être supprimé. Réessayez.");
+      }
+      await load();
+    },
   });
   return (
     <section aria-labelledby="umem-title" className="mb-10! max-w-3xl">

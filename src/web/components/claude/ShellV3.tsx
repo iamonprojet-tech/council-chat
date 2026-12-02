@@ -34,6 +34,7 @@ const HERE = "bg-fill-active text-ink-1 [&_svg]:text-ink-1";
 interface SideNavProps {
   activeNav: NavId;
   showPacks: boolean;
+  showDay: boolean;
   expert: boolean;
   inboxTotal: number | null;
   onSelectNav: (id: NavId) => void;
@@ -53,11 +54,11 @@ export function V3SideNav(props: SideNavProps): React.ReactElement {
       const space = SPACES[index];
       if (!space && e.code !== commaCode) return;
       e.preventDefault();
-      props.onSelectNav(space ? v3Entries(space, props.showPacks, props.expert, props.activeNav)[0].nav : "settings");
+      props.onSelectNav(space ? v3Entries(space, props.showPacks, props.expert, props.activeNav, props.showDay)[0].nav : "settings");
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [props.activeNav, props.showPacks, props.expert, props.onSelectNav]);
+  }, [props.activeNav, props.showPacks, props.showDay, props.expert, props.onSelectNav]);
   const here = spaceOf(props.activeNav);
   const badge = inboxBadge(props.inboxTotal);
   return (
@@ -90,7 +91,7 @@ export function V3SideNav(props: SideNavProps): React.ReactElement {
               className={cn(ROW, open && HERE)}
               aria-current={open ? "page" : undefined}
               aria-label={count ? `${label}, ${count.label}` : undefined}
-              onClick={() => props.onSelectNav(v3Entries(space, props.showPacks, props.expert, props.activeNav)[0].nav)}
+              onClick={() => props.onSelectNav(v3Entries(space, props.showPacks, props.expert, props.activeNav, props.showDay)[0].nav)}
             >
               <Icon aria-hidden="true" />
               <span className="flex-1 truncate">{label}</span>
@@ -118,8 +119,8 @@ export function V3SideNav(props: SideNavProps): React.ReactElement {
 }
 
 /** Onglets texte en tête des espaces à plusieurs écrans (36 px, soulignés d'encre, §5.6). */
-export function V3SpaceTabs({ activeNav, showPacks, expert, onSelectNav }: { activeNav: NavId; showPacks: boolean; expert: boolean; onSelectNav: (id: NavId) => void }): React.ReactElement | null {
-  const tabs = spaceTabs(activeNav, showPacks, expert);
+export function V3SpaceTabs({ activeNav, showPacks, showDay, expert, onSelectNav }: { activeNav: NavId; showPacks: boolean; showDay: boolean; expert: boolean; onSelectNav: (id: NavId) => void }): React.ReactElement | null {
+  const tabs = spaceTabs(activeNav, showPacks, expert, showDay);
   if (tabs.length === 0) return null;
   return (
     <nav aria-label="Écrans de l'espace" className="flex flex-none gap-5 overflow-x-auto border-b border-line px-[clamp(24px,3vw,48px)]!">
@@ -208,12 +209,7 @@ export function haltAll(halt: boolean, onHalted: (halted: boolean) => void): Pro
     doneLabel: halt ? "Arrêté" : "Arrêt levé",
     destructive: halt,
     onConfirm: async () => {
-      // Réseau coupé : une cause en clair, jamais le message brut du navigateur.
-      const r = await api.setAutonomyHalt(halt).catch(() => {
-        throw new Error("Le serveur ne répond pas : rien n’a changé. Réessayez.");
-      });
-      // Cause en clair ; le texte brut du serveur ne s'affiche pas.
-      if (typeof r.halted !== "boolean") throw new Error(halt ? "Le serveur n’a pas confirmé l’arrêt : rien n’a changé. Réessayez." : "Le serveur n’a pas confirmé la levée : rien n’a changé. Réessayez.");
+      const r = await api.setAutonomyHalt(halt);
       onHalted(r.halted);
     },
   });

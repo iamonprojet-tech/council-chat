@@ -103,9 +103,11 @@ export function WorkflowApprovalBanner(props: {
           setSigned(findPendingTool(p, j.workflow.confirm_id));
         } else setSigned(null);
       } else {
+        setSigned(null);
         setErrMsg(j.error ?? "action introuvable");
       }
     } catch (err) {
+      setSigned(null);
       setErrMsg(errorMessage(err));
     } finally {
       setLoading(false);
@@ -126,19 +128,21 @@ export function WorkflowApprovalBanner(props: {
 
   const decide = useCallback(
     async (decision: "approved" | "denied") => {
-      if (!workflowId) return;
-      const stopped = wf && wf.status === "paused" && wf.confirm_id ? steps.find((x) => x.step_index === wf.current_step) : undefined;
+      if (!wf || wf.id !== workflowId) return;
+      let body: Record<string, unknown> | null;
+      if (wf.status === "paused" && wf.confirm_id) {
+        const step = steps.find((x) => x.step_index === wf.current_step);
+        body = bannerCheckpoint(step?.tool_id ?? "", wf.confirm_id, signed, decision).body;
+      } else if (wf.status === "pending_approval" && (wf.payload_sha256 || decision === "denied")) {
+        body = { decision, payload_sha256: wf.payload_sha256, confirm_id: "" };
+      } else body = null;
+      if (!body) return;
       setSubmitting(decision === "approved" ? "approve" : "reject");
       try {
         const r = await fetch(`/api/workflows/${workflowId}/approve`, {
           method: "POST",
           headers: { "content-type": "application/json" },
-          body: JSON.stringify({
-            decision,
-            confirm_id: wf?.confirm_id ?? undefined,
-            payload_sha256: wfMeta.workflow_payload_sha256,
-            ...(wf && stopped ? bannerCheckpoint(stopped.tool_id, stopped.args, wf.confirm_id as string, signed, decision).body : {}),
-          }),
+          body: JSON.stringify(body),
         });
         const j = await r.json();
         // Une pause sur une étape à confirmer (needs_human) n'est pas un échec.
@@ -151,7 +155,7 @@ export function WorkflowApprovalBanner(props: {
         setSubmitting(null);
       }
     },
-    [workflowId, wfMeta.workflow_payload_sha256, wf, steps, signed, fetchWf, onUpdated],
+    [workflowId, wf, steps, signed, fetchWf, onUpdated],
   );
 
   if (!workflowId) return null;
@@ -185,6 +189,10 @@ export function WorkflowApprovalBanner(props: {
   const checkpointStep = awaitingCheckpoint
     ? steps.find((step) => step.step_index === wf.current_step) ?? null
     : null;
+  const checkpointReview = checkpointStep && wf.confirm_id
+    ? bannerCheckpoint(checkpointStep.tool_id, wf.confirm_id, signed, "approved")
+    : null;
+  const canApprove = awaitingCheckpoint ? Boolean(checkpointReview?.body) : Boolean(wf.payload_sha256);
   if (status === "pending_approval") {
     header = "Action proposée : votre accord est demandé";
     tone = "pending";
@@ -246,6 +254,9 @@ export function WorkflowApprovalBanner(props: {
         </div>
       )}
 
+      {awaitingCheckpoint && !canApprove && (
+        <p role="status">Les détails signés de cette étape sont indisponibles. L’approbation attend leur lecture.</p>
+      )}
       <div className="wf-banner__actions">
         {!awaitingHuman && (
           <button
@@ -259,7 +270,7 @@ export function WorkflowApprovalBanner(props: {
           <>
             <button
               className="wf-banner__btn-approve"
-              disabled={submitting !== null}
+              disabled={submitting !== null || !canApprove}
               onClick={() => decide("approved")}
             >
               {submitting === "approve" ? "…" : "Approuver"}
@@ -289,7 +300,7 @@ export function WorkflowApprovalBanner(props: {
               {s.depends_on.length > 0 && (
                 <span className="wf-step__deps">← {s.depends_on.join(",")}</span>
               )}
-              <pre className="wf-step__args">{s === checkpointStep ? bannerCheckpoint(s.tool_id, s.args, wf.confirm_id as string, signed, "approved").args : JSON.stringify(s.args, null, 0)}</pre>
+              <pre className="wf-step__args">{s === checkpointStep ? (checkpointReview?.args ?? "Arguments signés indisponibles") : JSON.stringify(s.args, null, 0)}</pre>
               {s.error && <div className="wf-step__err">{s.error}</div>}
               {s.status === "done" && s.result !== null && s.result !== undefined && (
                 <details className="wf-step__result" open>

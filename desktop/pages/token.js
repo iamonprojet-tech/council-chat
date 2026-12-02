@@ -12,15 +12,25 @@ void window.bobyDesktop.tokenInfo().then((m) => {
 });
 f.addEventListener("submit", async (e) => {
   e.preventDefault();
+  if (go.disabled) return;
   go.disabled = true;
   err.hidden = true;
-  const r = await window.bobyDesktop.submitToken(t.value);
+  const value = t.value;
   t.value = "";
-  go.disabled = false;
-  if (r) {
-    err.textContent = String(r);
+  t.disabled = true;
+  try {
+    const refusal = await window.bobyDesktop.submitToken(value);
+    if (refusal) {
+      err.textContent = String(refusal);
+      err.hidden = false;
+    }
+  } catch {
+    err.textContent = "Connexion interrompue. Saisissez de nouveau votre clé pour réessayer.";
     err.hidden = false;
-    t.focus();
+  } finally {
+    t.disabled = false;
+    go.disabled = false;
+    if (!err.hidden) t.focus();
   }
 });
 t.focus();

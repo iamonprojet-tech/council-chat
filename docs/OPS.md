@@ -19,7 +19,9 @@ Snapshot SQLite cohérent (gère le WAL) + chiffrement AES-256-CBC / PBKDF2
 cd ~/council-chat && doppler run -- scripts/backup.sh
 ```
 
-Sortie : `~/council-chat/data/backups/<timestamp>.sqlite.enc` en `600`, dossier
+Lors du passage depuis la version à verrou par répertoire, attendre la fin d’une éventuelle sauvegarde en cours avant de relancer la tâche planifiée. Un ancien répertoire `.backup.lock` abandonné ne bloque pas la nouvelle version. Une exécution concurrente renvoie 75 et doit être retentée. Une base introuvable renvoie une erreur. La supervision doit vérifier également l’âge de la dernière archive et de son HMAC.
+
+Sortie : `~/council-chat/data/backups/<timestamp>-<suffixe>.sqlite.enc` en `600`, dossier
 `data/backups/` en `700`, plus le `.hmac` associé. Rotation : 7 jours.
 
 ### Où vit la passphrase

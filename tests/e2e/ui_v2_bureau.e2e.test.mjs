@@ -25,12 +25,12 @@ describe("interface v2 — Le bureau", () => {
       assert.equal(await status("deepseek"), "cooldown");
       assert.equal(await tag(page, "grok").count(), 0, "une IA non connectée n'est pas dans la scène");
       // Bulles fixes : tâche, tour, accord, reprise.
-      const bubbles = await page.locator(".v2-obub").allInnerTexts();
+      const bubbles = await page.locator(".v2-obub").allTextContents();
       assert.ok(bubbles.includes("Rédiger le devis Perrin"), bubbles.join(" | "));
       assert.ok(bubbles.includes("tour 2"));
       assert.ok(bubbles.includes("en attente de votre accord"));
       assert.ok(bubbles.some((b) => /^en pause, reprise à \d+ h \d\d$/.test(b)), bubbles.join(" | "));
-      assert.match(await page.locator(".v2-obub--wait").innerText(), /votre accord/);
+      assert.match(await page.locator(".v2-obub--wait").textContent(), /votre accord/);
       // Liste « Qui fait quoi » : celle qui vous attend d'abord, les non connectées à part.
       assert.match(await row(page, "gemini").innerText(), /à votre porte[\s\S]*Trier les e-mails du matin : attend votre accord/);
       assert.match(await row(page, "deepseek").innerText(), /cuisine[\s\S]*reprise à/);
@@ -38,7 +38,7 @@ describe("interface v2 — Le bureau", () => {
       assert.match(await row(page, "claude").innerText(), /à son poste[\s\S]*Rédiger le devis Perrin/);
       assert.equal(await page.locator(".v2-rrow").first().getAttribute("data-agent"), "gemini");
       assert.match(await page.locator(".v2-roster").innerText(), /Non connectées\s*Grok/);
-      assert.match(await page.locator(".v2-roster__head").innerText(), /1 vous attend/);
+      assert.match(await page.locator(".v2-roster__head").innerText(), /1 demande à valider/);
       assert.match(await page.locator(".v2-office canvas").getAttribute("aria-label"), /Gemini, à votre porte : Trier les e-mails/);
       // Aucune validation depuis le bureau.
       assert.equal(await page.getByRole("button", { name: /^(Valider|Approuver|Accepter)/ }).count(), 0);

@@ -98,7 +98,7 @@ describe("lot2d isolé", () => {
       await page.getByRole("button", { name: "Annuler", exact: true }).click();
 
       await serviceCard(page, "Slack").getByRole("button", { name: "Tester" }).click();
-      await page.getByText("PENDING —", { timeout: 5_000 }).waitFor();
+      await page.getByRole("status").filter({hasText:/Pas encore vérifié.*connexion réseau non testée.*PENDING/}).waitFor({ timeout: 5_000 });
     } finally {
       await ctx.close();
     }
@@ -301,15 +301,15 @@ describe("lot2d isolé", () => {
     try {
       await goTo(page, "Réglages");
       await page.getByRole("navigation", { name: "Sections des réglages" }).getByRole("button", { name: "Avancé", exact: true }).click();
-      const serverBox = page.locator("input[type=checkbox]").first();
+      const serverBox = page.getByRole("switch", { name: /Tavily pour cette conversation/i });
       await serverBox.waitFor({ timeout: 10_000 });
       await serverBox.click();
       await page.waitForTimeout(50);
-      const disabledDuring = await page.locator("input[type=checkbox]").first().isDisabled();
+      const disabledDuring = await page.getByRole("switch", { name: /Tavily pour cette conversation/i }).isDisabled();
       assert.equal(disabledDuring, true);
       await page.getByRole("alert").waitFor({ timeout: 10_000 });
       assert.equal((await page.getByRole("alert").innerText()).includes("HTTP 403"), true);
-      await page.locator("input[type=checkbox]").nth(1).click();
+      await page.getByRole("checkbox", { name: /Accorder l’autorisation web:read à Tavily/i }).click();
       await page.getByRole("alert").waitFor({ timeout: 10_000 });
       const alert = await page.getByRole("alert").innerText();
       assert.equal(alert.includes("HTTP 403"), true);

@@ -52,8 +52,8 @@ export const SPACES: readonly Space[] = [
 ];
 
 /** « Packs » n'existe que si son réglage est allumé, comme dans le shell actuel. */
-export function spaceEntries(space: Space, showPacks: boolean): SpaceEntry[] {
-  return space.entries.filter((e) => e.nav !== "packs" || showPacks);
+export function spaceEntries(space: Space, showPacks: boolean, showDay = true): SpaceEntry[] {
+  return space.entries.filter((e) => (e.nav !== "packs" || showPacks) && (e.nav !== "day" || showDay));
 }
 
 export function spaceOf(nav: NavId): Space | null {

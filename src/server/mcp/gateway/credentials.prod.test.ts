@@ -3,8 +3,14 @@
 // Pas d'appel process.exit dans les tests : on mock + on inspecte.
 import { test, before, after, beforeEach } from "node:test";
 import assert from "node:assert/strict";
+import { mkdtempSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 
-process.env.BOBY_DB_PATH = process.env.BOBY_DB_PATH ?? "/tmp/boby-credentials-prod-test.sqlite";
+const scratch = mkdtempSync(join(tmpdir(), "boby-gateway-mode-"));
+process.env.BOBY_DB_PATH = join(scratch, "test.sqlite");
+process.env.BOBY_DATA_ROOT = scratch;
+process.env.BOBY_LOG_DIR = join(scratch, "logs");
 
 const restore: Array<[string, string | undefined]> = [];
 function setEnv(k: string, v: string | undefined): void {
@@ -74,25 +80,13 @@ test("encryptValue: prod avec BOBY_GATEWAY_KEY valide → fonctionne", async () 
   assert.equal(exitCode, null);
 });
 
-test("encryptValue: dev sans BOBY_GATEWAY_KEY et coffre indisponible → fallback DB avec warning", async () => {
+test("dev sans clé existante : coffre indisponible, aucune clé neuve dans SQLite", async () => {
   setEnv("NODE_ENV", "development");
   setEnv("BOBY_GATEWAY_KEY", undefined);
-  setEnv("BOBY_KEYCHAIN_FILE", "/dev/null/coffre.json"); // coffre injoignable : ancien rangement en base (le cas nominal est dans credentials.vault.test.ts)
-  // Capture console.warn aussi.
-  const warnMessages: string[] = [];
-  const origWarn = console.warn;
-  console.warn = (...args: unknown[]) => warnMessages.push(args.map((a) => String(a)).join(" "));
-  try {
-    const mod = await import("./credentials.ts");
-    mod._resetKeyCacheForTest();
-    const enc = mod.encryptValue("dev-secret");
-    assert.equal(mod.decryptValue(enc), "dev-secret");
-    assert.equal(exitCode, null);
-    assert.ok(
-      warnMessages.some((m) => /BOBY_GATEWAY_KEY absente.*dev only/.test(m)),
-      `Attendu warning dev-only, reçu: ${JSON.stringify(warnMessages)}`,
-    );
-  } finally {
-    console.warn = origWarn;
-  }
+  setEnv("BOBY_KEYCHAIN_FILE", "/dev/null/coffre.json");
+  const mod = await import("./credentials.ts");
+  const { db } = await import("../../db.ts");
+  mod._resetKeyCacheForTest();
+  assert.throws(() => mod.encryptValue("fiche de test"), /clé maître non créée/);
+  assert.equal(db.prepare("SELECT 1 FROM settings WHERE key = ?").get("gateway.master_key"), undefined);
 });

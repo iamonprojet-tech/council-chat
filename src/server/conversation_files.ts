@@ -225,7 +225,26 @@ const pieceName = (r: Pick<FileRow, "id" | "original_name" | "storage_name">): s
  * chaque changement à boby (`postMessage`), qui le garde pour l'utilisateur : la page ne touche jamais au vrai stockage.
  * `boby.donnees` (lister, ajouter, modifier, supprimer) passe par le même pont : boby garde les enregistrements dans sa base (conversation_data.ts).
  */
-export const PREVIEW_STORAGE = `<script>(function(){var seed={};try{var n=JSON.parse(window.name||"{}");if(n&&n.boby===1&&n.ls&&typeof n.ls==="object")seed=n.ls}catch(e){}function make(init,push){var m=new Map(Object.entries(init));return{getItem:function(k){k=String(k);return m.has(k)?m.get(k):null},setItem:function(k,v){m.set(String(k),String(v));push(m)},removeItem:function(k){m.delete(String(k));push(m)},clear:function(){m.clear();push(m)},key:function(i){return Array.from(m.keys())[i]??null},get length(){return m.size}}}function put(k,v){try{window[k].getItem("")}catch(e){Object.defineProperty(window,k,{configurable:true,value:v})}}put("localStorage",make(seed,function(m){try{parent.postMessage({bobyPreview:1,ls:Object.fromEntries(m)},"*")}catch(e){}}));put("sessionStorage",make({},function(){}));var q={},n=0;window.addEventListener("message",function(e){var d=e.data,p=d&&q[d.rid];if(!p||e.source!==parent||d.bobyDataRep!==1)return;delete q[d.rid];if(d.ok)p[0](d.value);else p[1](new Error(d.error||"Données indisponibles"))});function call(op,c,id,data){return new Promise(function(ok,ko){var rid=++n;q[rid]=[ok,ko];setTimeout(function(){if(q[rid]){delete q[rid];ko(new Error("Données indisponibles"))}},15000);try{parent.postMessage({bobyData:1,rid:rid,op:op,collection:c,id:id,data:data},"*")}catch(x){delete q[rid];ko(x)}})}window.boby={donnees:{lister:function(c){return call("lister",c)},ajouter:function(c,d){return call("ajouter",c,null,d)},modifier:function(c,i,d){return call("modifier",c,i,d)},supprimer:function(c,i){return call("supprimer",c,i)}}}})()</script>`;
+export const PREVIEW_STORAGE = `<script>(function(){var seed={};try{var n=JSON.parse(window.name||"{}");if(n&&n.boby===1&&n.ls&&typeof n.ls==="object")seed=n.ls}catch(e){}function make(init,push){var m=new Map(Object.entries(init));return{getItem:function(k){k=String(k);return m.has(k)?m.get(k):null},setItem:function(k,v){m.set(String(k),String(v));push(m)},removeItem:function(k){m.delete(String(k));push(m)},clear:function(){m.clear();push(m)},key:function(i){return Array.from(m.keys())[i]??null},get length(){return m.size}}}function put(k,v){try{window[k].getItem("")}catch(e){Object.defineProperty(window,k,{configurable:true,value:v})}}put("localStorage",make(seed,function(m){try{parent.postMessage({bobyPreview:1,ls:Object.fromEntries(m)},"*")}catch(e){}}));put("sessionStorage",make({},function(){}));
+var nextId=0;
+function call(op,collection,id,data){
+  return new Promise(function(resolve,reject){
+    var rid=++nextId;
+    var channel=new MessageChannel();
+    var timer=setTimeout(function(){close();reject(new Error("Données indisponibles"))},15000);
+    function close(){clearTimeout(timer);channel.port1.close()}
+    channel.port1.onmessage=function(event){
+      var reply=event.data;
+      if(!reply||reply.bobyDataRep!==1||reply.rid!==rid)return;
+      close();
+      if(reply.ok)resolve(reply.value);else reject(new Error(reply.error||"Données indisponibles"));
+    };
+    channel.port1.onmessageerror=function(){close();reject(new Error("Données indisponibles"))};
+    try{parent.postMessage({bobyData:1,rid:rid,op:op,collection:collection,id:id,data:data},"*",[channel.port2])}
+    catch(error){close();channel.port2.close();reject(error)}
+  });
+}
+window.boby={donnees:{lister:function(c){return call("lister",c)},ajouter:function(c,d){return call("ajouter",c,null,d)},modifier:function(c,i,d){return call("modifier",c,i,d)},supprimer:function(c,i){return call("supprimer",c,i)}}}})()</script>`;
 export function withPreviewStorage(html: string): string {
   const at = /<head[^>]*>/i.exec(html) ?? /<html[^>]*>/i.exec(html) ?? /<!doctype[^>]*>/i.exec(html);
   const i = at ? at.index + at[0].length : 0;

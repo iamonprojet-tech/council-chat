@@ -35,7 +35,7 @@ interface Props {
   onToggleSettings: () => void;
   /** Interface v3 : « Tout arrêter » (arrêt d'urgence, avec confirmation). */
   onHaltAll?: () => void;
-  navigation?: { here: NavId; expert: boolean; showPacks: boolean; select: (id: NavId) => void; newRequest: () => void; setExpert: (expert: boolean) => void };
+  navigation?: { here: NavId; expert: boolean; showPacks: boolean; showDay: boolean; select: (id: NavId) => void; newRequest: () => void; setExpert: (expert: boolean) => void };
 }
 
 type ItemKind = "conversation" | "project" | "mode" | "command";
@@ -195,7 +195,7 @@ export function CommandPalette(props: Props): ReactElement | null {
       actions.push({ id: "action:halt", kind: "command", icon: "■", label: "Tout arrêter", hint: "⌘⇧. · avec confirmation", run: () => { onHaltAll(); } });
     }
     const destinations: PaletteItem[] = navigation ? [
-      ...SPACES.flatMap(space => v3Entries(space, navigation.showPacks, navigation.expert, navigation.here)
+      ...SPACES.flatMap(space => v3Entries(space, navigation.showPacks, navigation.expert, navigation.here, navigation.showDay)
         .map(entry => ({ ...entry, group: spaceLabel(space) }))),
       { nav: "settings" as const, label: "Réglages", group: "Compte et préférences" },
     ].map(entry => ({

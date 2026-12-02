@@ -157,6 +157,7 @@ export interface PendingTool {
   expires_at: string;
   /** Empreinte serveur de l'action affichée (outil, arguments, serveur) ; `null` si absente. */
   action_sha256: string | null;
+  status?: string;
 }
 
 export interface EngineRun {
@@ -193,6 +194,7 @@ export interface WorkflowCheckpoint {
   args: string;
   /** Vrai seulement si la confirmation signée a été relue (outil identique) : ses arguments sont ceux affichés. */
   verified: boolean;
+  action_sha256?: string;
 }
 
 export interface Workflow {
@@ -225,7 +227,7 @@ export function findPendingTool(j: unknown, confirmId: string | null): PendingTo
   return {
     id: p.id as string, tool_id: p.tool_id as string, args_json: p.args_json, risk_level: str(p.risk_level) ?? "",
     reason: str(p.reason) ?? "", estimated_cost: str(p.estimated_cost), expires_at: str(p.expires_at) ?? "",
-    action_sha256: str(p.action_sha256),
+    action_sha256: str(p.action_sha256), ...(typeof p.status === "string" ? { status: p.status } : {}),
   };
 }
 
@@ -286,21 +288,24 @@ export function workflowFacts(wf: Workflow): Fact[] {
  * Outil différent ou confirmation absente : étape non vérifiée, donc non approuvable.
  */
 export function verifyCheckpoint(c: WorkflowCheckpoint, pending: PendingTool | null): WorkflowCheckpoint {
-  return pending && pending.tool_id === c.tool_id ? { ...c, args: pending.args_json, verified: true } : { ...c, verified: false };
+  const review = bannerCheckpoint(c.tool_id, c.confirm_id, pending, "approved");
+  if (review.args === null || !pending?.action_sha256) return { ...c, verified: false, action_sha256: undefined };
+  return { ...c, args: review.args, verified: true, action_sha256: pending.action_sha256 };
 }
 
-/**
- * Bandeau d'une étape en pause : ce que l'accord porte, ce sont les arguments signés de la confirmation
- * (résolus par l'exécuteur), pas ceux de la ligne d'étape ; l'accord y est lié par l'empreinte de l'action.
- */
+/** L'accord exige la confirmation affichée, ses arguments lisibles et l'empreinte de cette action. */
 export function bannerCheckpoint(
-  toolId: string, rawArgs: unknown, confirmId: string, pending: PendingTool | null, decision: "approved" | "denied",
-): { args: string; body: Record<string, unknown> } {
-  const signed = pending && pending.id === confirmId && pending.tool_id === toolId ? pending : null;
-  return {
-    args: signed ? signed.args_json : JSON.stringify(rawArgs ?? {}),
-    body: signed && signed.action_sha256 ? { decision, confirm_id: confirmId, strict: true, action_sha256: signed.action_sha256 } : { decision, confirm_id: confirmId },
-  };
+  toolId: string, confirmId: string, pending: PendingTool | null, decision: "approved" | "denied",
+): { args: string | null; body: Record<string, unknown> | null } {
+  if (pending && pending.id === confirmId && pending.tool_id === toolId && /^[a-f0-9]{64}$/.test(pending.action_sha256 ?? "")) {
+    try {
+      if (isObj(JSON.parse(pending.args_json))) return {
+        args: pending.args_json,
+        body: { decision, confirm_id: confirmId, strict: true, action_sha256: pending.action_sha256 },
+      };
+    } catch { /* ne jamais proposer un accord sur des arguments illisibles */ }
+  }
+  return { args: null, body: decision === "denied" ? { decision, confirm_id: confirmId } : null };
 }
 
 /**
@@ -309,8 +314,12 @@ export function bannerCheckpoint(
  * attente, il fait refuser (409) par le serveur la décision si, entre-temps, le workflow s'est
  * arrêté sur une étape jamais affichée ici.
  */
-export function workflowDecisionBody(wf: Workflow, decision: "approved" | "denied"): Record<string, unknown> {
-  return wf.checkpoint ? { decision, confirm_id: wf.checkpoint.confirm_id } : { decision, payload_sha256: wf.payload_sha256, confirm_id: "" };
+export function workflowDecisionBody(wf: Workflow, decision: "approved" | "denied"): Record<string, unknown> | null {
+  const c = wf.checkpoint;
+  if (c?.verified && c.action_sha256) return { decision, confirm_id: c.confirm_id, strict: true, action_sha256: c.action_sha256 };
+  if (c) return decision === "denied" ? { decision, confirm_id: c.confirm_id } : null;
+  if (wf.status !== "pending_approval" || (decision === "approved" && !wf.payload_sha256)) return null;
+  return { decision, payload_sha256: wf.payload_sha256, confirm_id: "" };
 }
 
 /** Run agentique décidable ici : sa confirmation est affichée, en attente, avec son empreinte. */

@@ -100,18 +100,22 @@ test("routes : une seule entrée, pas de fuite d'identifiant, export et suppress
   assert.deepEqual(db.prepare("SELECT * FROM conversation_data WHERE conversation_id = ?").all(c), [], "supprimé avec la discussion");
 });
 
-test("pont côté page : boby.donnees envoie une demande au parent et reçoit la réponse", async () => {
-  const sent: any[] = []; const listeners: ((e: any) => void)[] = [];
-  const parent = { postMessage: (m: unknown) => sent.push(m) };
-  const win: any = { name: "", parent, addEventListener: (_: string, f: (e: any) => void) => listeners.push(f) };
-  win.window = win; win.localStorage = { getItem() { throw new Error("pas d'origine"); } }; win.sessionStorage = win.localStorage;
-  vm.runInNewContext(PREVIEW_STORAGE.replace(/^<script>|<\/script>$/g, ""), { ...win, parent, window: win, Promise, setTimeout, Error, Map, Object, Array, JSON });
-  const boby = win.boby; assert.ok(boby?.donnees, "boby.donnees défini");
-  const p = boby.donnees.ajouter("factures", { client: "Durand" });
-  assert.deepEqual(JSON.parse(JSON.stringify(sent[0])), { bobyData: 1, rid: 1, op: "ajouter", collection: "factures", id: null, data: { client: "Durand" } });
-  listeners[0]({ source: {}, data: { bobyDataRep: 1, rid: 1, ok: true, value: { id: "pirate" } } }); // pas du parent : ignoré
-  listeners[0]({ source: parent, data: { bobyDataRep: 1, rid: 1, ok: true, value: { id: "abc" } } });
-  assert.equal(((await p) as { id: string }).id, "abc");
-  const q = boby.donnees.lister("x"); listeners[0]({ source: parent, data: { bobyDataRep: 1, rid: 2, ok: false, error: "Liste pleine" } });
-  await assert.rejects(q, /Liste pleine/);
+test("pont côté page : chaque demande reçoit sa réponse par son propre port", async () => {
+  const sent: { data: { rid: number }; port: MessagePort }[] = [];
+  const parent = { postMessage: (data: { rid: number }, _origin: string, [port]: MessagePort[]) => {
+    assert.ok(port);
+    sent.push({ data, port });
+  } };
+  const storage = { getItem() { throw new Error("pas d’origine"); } };
+  const win: any = { name: "", localStorage: storage, sessionStorage: storage };
+  vm.runInNewContext(PREVIEW_STORAGE.replace(/^<script>|<\/script>$/g, ""), { parent, window: win, MessageChannel, setTimeout, clearTimeout });
+  const first = win.boby.donnees.ajouter("factures", { client: "Durand" });
+  const second = win.boby.donnees.lister("factures");
+  assert.deepEqual(JSON.parse(JSON.stringify(sent[0]!.data)), { bobyData: 1, rid: 1, op: "ajouter", collection: "factures", id: null, data: { client: "Durand" } });
+  assert.notEqual(sent[0]!.port, sent[1]!.port);
+  sent[1]!.port.postMessage({ bobyDataRep: 1, rid: 2, ok: false, error: "Liste pleine" });
+  await assert.rejects(second, /Liste pleine/);
+  sent[0]!.port.postMessage({ bobyDataRep: 1, rid: 1, ok: true, value: { id: "abc" } });
+  assert.equal((await first).id, "abc");
+  for (const { port } of sent) port.close();
 });

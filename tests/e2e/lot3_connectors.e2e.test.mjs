@@ -6,7 +6,7 @@ import { strict as assert } from "node:assert";
 import { after, before, describe, it } from "node:test";
 
 import { startHarness } from "./harness.mjs";
-import { goTo } from "./nav.mjs";
+import { expert, goTo } from "./nav.mjs";
 
 let harness;
 
@@ -113,7 +113,7 @@ describe("lot3 — administration des connecteurs", () => {
       await testBtn.click();
       await page.getByText(/Test réussi : 3 outil\(s\) en 1\.5 s/).waitFor({ timeout: 20_000 });
       await testBtn.click();
-      await page.getByText("0 outil — PENDING / NOT_SUPPORTED").waitFor({ timeout: 20_000 });
+      await page.getByText("Aucun outil trouvé : ce serveur n'est pas utilisable pour l'instant").waitFor({ timeout: 20_000 });
       await testBtn.click();
       await page.getByText(/Test du serveur srv-alpha/).waitFor({ timeout: 20_000 });
       await testBtn.click();
@@ -286,7 +286,7 @@ describe("lot3 — administration des connecteurs", () => {
       await openConnectors(page);
       const reconnectBtn = page.getByRole("button", { name: "Reconnecter", exact: true });
       await reconnectBtn.click();
-      await page.getByText("0 outil — PENDING / NOT_SUPPORTED").waitFor({ timeout: 20_000 });
+      await page.getByText("Aucun outil trouvé : ce serveur n'est pas utilisable pour l'instant").waitFor({ timeout: 20_000 });
       await reconnectBtn.click();
       await page.getByText(/srv-alpha reconnecté : 4 outil\(s\)/).waitFor({ timeout: 20_000 });
     } finally {
@@ -351,9 +351,9 @@ describe("lot3 — administration des connecteurs", () => {
       await page.getByPlaceholder("https://mcp.example.com/mcp").fill("https://mcp.invalid/mcp");
       await page.getByPlaceholder("Laissez vide si l'adresse suffit").fill("secret-local");
       await page.getByRole("button", { name: "Ajouter", exact: true }).click();
-      await page.getByText(/Ajout du serveur MCP/).waitFor({ timeout: 20_000 });
+      await page.getByRole("dialog").getByRole("alert").filter({ hasText: /endpoint refusé par le serveur/ }).waitFor({ timeout: 20_000 });
       await page.getByRole("button", { name: "Ajouter", exact: true }).click();
-      await page.getByText(/Ajout du serveur MCP/).waitFor({ timeout: 20_000 });
+      await page.getByRole("dialog").getByRole("alert").filter({ hasText: /Ajout du service|Failed to fetch|réseau|joindre/i }).waitFor({ timeout: 20_000 });
       await page.getByRole("button", { name: "Annuler", exact: true }).click();
     } finally {
       await ctx.close();
@@ -375,7 +375,7 @@ describe("lot3 — administration des connecteurs", () => {
     });
     try {
       await openConnectors(page);
-      await page.getByRole("button", { name: /Ajouter un service/ }).first().click();
+      await page.getByRole("button", { name: /^Ajouter un (premier )?service$/ }).first().click();
       await page.getByPlaceholder("Facultatif : le nom du site par défaut").fill("Local interdit");
       await page.getByPlaceholder("https://mcp.example.com/mcp").fill("http://127.0.0.1:9/mcp");
       await page.getByRole("button", { name: "Ajouter", exact: true }).click();
@@ -422,19 +422,20 @@ describe("lot3 — administration des connecteurs", () => {
     });
     try {
       await openConnectors(page);
-      await page.getByText("Configuration administrateur").first().waitFor({ timeout: 20_000 });
+      await expert(page);
+      await page.getByText("Réglé à l'installation").first().waitFor({ timeout: 20_000 });
 
       const probeBtn = page.getByRole("button", { name: "Tester", exact: true }).last();
       await probeBtn.click();
       await page.getByText("sonde OK").waitFor({ timeout: 20_000 });
       await probeBtn.click();
-      await page.getByText(/PENDING — clé seule/).waitFor({ timeout: 20_000 });
+      await page.getByText(/Pas encore vérifié : clé seule/).waitFor({ timeout: 20_000 });
       await probeBtn.click();
       await page.getByText(/Erreur : sonde refusée/).waitFor({ timeout: 20_000 });
       await probeBtn.click();
       await page.getByText("Sonde fournisseur vérifiée").waitFor({ timeout: 20_000 });
       await probeBtn.click();
-      await page.getByText(/PENDING — clé seule, pas de sonde/).waitFor({ timeout: 20_000 });
+      await page.getByText(/Pas encore vérifié : clé enregistrée, mais aucun vrai test du service/).waitFor({ timeout: 20_000 });
       await probeBtn.click();
       await page.getByText(/Erreur : test échoué/).waitFor({ timeout: 20_000 });
       await probeBtn.click();
@@ -459,7 +460,7 @@ describe("lot3 — administration des connecteurs", () => {
           await page.getByText(/Révocation telegram/).waitFor({ timeout: 20_000 });
           await page.getByRole("button", { name: "Annuler", exact: true }).click();
         } else {
-          await page.getByText(/Identifiants révoqués/).waitFor({ timeout: 20_000 });
+          await page.getByText(/Identifiants supprimés/).waitFor({ timeout: 20_000 });
         }
       }
     } finally {
@@ -593,7 +594,9 @@ describe("lot3 — réglages applicatifs", () => {
       await page.getByRole("button", { name: "Enregistrer", exact: true }).waitFor({ timeout: 20_000 });
       await input.fill("12.5");
       await page.getByRole("button", { name: "Enregistrer", exact: true }).click();
-      await page.getByText("$12.50", { exact: true }).waitFor({ timeout: 20_000 });
+      await page.locator("footer.v2-sbar").getByText(/sur 12,50/).waitFor({ timeout: 20_000 });
+      const costs = await page.request.get(harness.baseUrl + "/api/usage/costs");
+      assert.equal((await costs.json()).dailyBudgetUsd, 12.5);
     } finally {
       await ctx.close();
     }

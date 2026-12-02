@@ -13,7 +13,7 @@ import { strict as assert } from "node:assert";
 import { after, before, describe, it } from "node:test";
 
 import { startHarness } from "./harness.mjs";
-import { goTo } from "./nav.mjs";
+import { expert, goTo } from "./nav.mjs";
 
 /** Largeur minimale sous laquelle une colonne de lecture n'a plus de sens. */
 const LARGEUR_LISIBLE_MIN = 320;
@@ -44,8 +44,8 @@ async function mesurer(page) {
       side: box(".bclaude__side"),
       dock: box(".bclaude__dock-inner"),
       top: box(".bclaude__top"),
-      search: box(".bclaude__search"),
-      actions: box(".bclaude__top-actions"),
+      headerStart: box(".v2-tbar__title") ?? box(".bclaude__search"),
+      actions: box(".v2-tbar__end") ?? box(".bclaude__top-actions"),
       sys: box(".bclaude__sys"),
     };
   });
@@ -57,12 +57,12 @@ describe("#41 mobile 420 px", () => {
     try {
       const m = await mesurer(page);
       assert.ok(m.debordement <= 1, `débordement de ${m.debordement}px`);
-      // La recherche ne doit pas passer sous / sur les actions de droite.
+      // Le titre du shell courant (la recherche dans le shell historique) doit laisser les actions de droite accessibles.
       assert.ok(
-        m.search.right <= m.actions.left + 1,
-        `la recherche (droite ${m.search.right}) chevauche les actions (gauche ${m.actions.left})`,
+        m.headerStart.right <= m.actions.left + 1,
+        `le début de la barre (droite ${m.headerStart.right}) chevauche les actions (gauche ${m.actions.left})`,
       );
-      assert.ok(m.search.bottom <= m.top.bottom + 1, "la recherche déborde du header");
+      assert.ok(m.headerStart.bottom <= m.top.bottom + 1, "le titre ou la recherche déborde du header");
     } finally {
       await ctx.close();
     }
@@ -101,6 +101,8 @@ describe("#41 mobile 420 px", () => {
   it("le composer reste au-dessus du bas de l'écran, sans recouvrement", async () => {
     const { ctx, page } = await harness.newPage({ width: 420, height: 844 });
     try {
+      await goTo(page, "Discussions");
+      await page.locator(".bclaude__dock textarea").waitFor();
       const m = await mesurer(page);
       assert.ok(m.dock, "le composer doit être présent");
       assert.ok(m.dock.width >= LARGEUR_LISIBLE_MIN - 40, `composer trop étroit : ${m.dock.width}px`);
@@ -123,11 +125,6 @@ describe("#41/#42 les 12 sections tiennent dans l'écran", () => {
       try {
         const defauts = [];
         for (const label of SECTIONS) {
-          if (width <= 900) {
-            // Sidebar en tiroir : il faut l'ouvrir pour atteindre la navigation.
-            await page.locator(".bclaude__menu-btn").click();
-            await page.waitForTimeout(300);
-          }
           await goTo(page, label);
           await page.waitForTimeout(500);
           const d = await page.evaluate(
@@ -143,12 +140,22 @@ describe("#41/#42 les 12 sections tiennent dans l'écran", () => {
   }
 });
 
+async function ouvrirPanneauSysteme(page) {
+  await expert(page);
+  const menu = page.getByRole("button", { name: "Ouvrir le menu" });
+  if (await menu.isVisible() && await menu.getAttribute("aria-expanded") === "true") {
+    await page.keyboard.press("Escape");
+  }
+  await page.getByRole("button", { name: "Afficher le panneau système" }).click();
+  await page.getByRole("button", { name: "Masquer le panneau système" }).waitFor();
+}
+
 describe("#42 la mise en page ne doit pas se dégrader en s'élargissant", () => {
   /** Colonne de lecture, panneau système ouvert, à une largeur donnée. */
   async function colonneAvecPanneauSysteme(width) {
     const { ctx, page } = await harness.newPage({ width, height: 900 });
     try {
-      await page.locator('button[aria-label="Afficher le panneau système"]').click();
+      await ouvrirPanneauSysteme(page);
       await page.waitForTimeout(500);
       return await page.evaluate(() =>
         Math.round(document.querySelector(".bclaude__main").getBoundingClientRect().width),
@@ -199,7 +206,7 @@ describe("#42 tablette 768–1024 px", () => {
       const { ctx, page } = await harness.newPage({ width, height: 900 });
       try {
         // Ouvre le panneau système (icône statistiques du header).
-        await page.locator('button[aria-label="Afficher le panneau système"]').click();
+        await ouvrirPanneauSysteme(page);
         await page.waitForTimeout(500);
 
         const m = await mesurer(page);

@@ -128,11 +128,17 @@ function SitePreview({ name, src, download, storeKey, api, data, title = "Votre 
   useEffect(() => {
     const onMessage = (e: MessageEvent): void => {
       // Seul notre cadre est écouté ; son contenu n'est jamais interprété, seulement rangé tel quel.
-      if (!frame.current || e.source !== frame.current.contentWindow) return;
+      if (!frame.current || e.source !== frame.current.contentWindow || e.origin !== "null") return;
       const d = e.data as { bobyPreview?: unknown; ls?: unknown; bobyData?: unknown; rid?: unknown; op?: unknown; collection?: unknown; id?: unknown; data?: unknown } | null;
       if (d?.bobyData === 1 && typeof d.rid === "number") {
         // Données du logiciel : seule la demande est transmise à boby, avec la session de l'utilisateur ; la page n'a ni jeton ni adresse.
-        const reply = (m: object): void => (e.source as Window | null)?.postMessage({ bobyDataRep: 1, rid: d.rid, ...m }, "*");
+        // Le port appartient au document demandeur, même si le cadre navigue pendant l'appel.
+        const [port] = e.ports;
+        if (e.ports.length !== 1 || !port) return;
+        const reply = (message: object): void => {
+          try { port.postMessage({ bobyDataRep: 1, rid: d.rid, ...message }); }
+          finally { port.close(); }
+        };
         if (typeof d.op !== "string" || !["lister", "ajouter", "modifier", "supprimer"].includes(d.op)) return reply({ ok: false, error: "Action inconnue" });
         void fetch(data, { method: "POST", credentials: "same-origin", headers: { "content-type": "application/json" }, body: JSON.stringify({ op: d.op, collection: d.collection, id: d.id, data: d.data }) })
           .then((r) => r.json()).then((b: { ok?: boolean; value?: unknown; error?: string }) => {

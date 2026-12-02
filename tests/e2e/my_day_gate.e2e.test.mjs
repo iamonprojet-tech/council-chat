@@ -1,26 +1,41 @@
-// Spec 019 : « Ma journée » n'apparaît que gate `day.screen.enabled` allumée.
-// DÉFAUT PRODUIT CONNU, LAISSÉ EN ÉCHEC : en v3 l'onglet est toujours dans l'Accueil, gate éteinte
-// (App.tsx : « Accueil ouvre Ma journée même gate éteinte »). Ce fichier n'est pas dans test:e2e:ci
-// tant que la décision n'est pas prise : soit la gate masque l'onglet (ce test passe), soit la spec change.
-
-import { strict as assert } from "node:assert";
-import { after, before, it } from "node:test";
-
-import { startHarness } from "./harness.mjs";
-import { goTo } from "./nav.mjs";
+// Spec 019 : le réglage décide de l’écran, de son onglet et de sa destination dans la palette.
+import { strict as assert } from 'node:assert';
+import { after, before, it } from 'node:test';
+import { startHarness } from './harness.mjs';
+import { goTo } from './nav.mjs';
 
 let harness;
-
 before(async () => { harness = await startHarness({ port: 9536 }); }, { timeout: 120_000 });
 after(async () => { if (harness) await harness.close(); });
 
-it("gate éteinte : aucun onglet « Ma journée » dans l'Accueil", async () => {
-  const { ctx, page } = await harness.newPage();
-  try {
-    await goTo(page, "Tableau de bord");
-    const tab = page.getByRole("navigation", { name: "Écrans de l'espace" }).getByRole("button", { name: "Ma journée", exact: true });
-    assert.equal(await tab.count(), 0, "masquée par défaut (day.screen.enabled éteint)");
-  } finally {
-    await ctx.close();
-  }
-});
+for (const expert of [false, true]) {
+  it(`Ma journée, mode ${expert ? 'Expert' : 'Simple'} : l’onglet et la palette suivent le réglage`, { timeout: 90_000 }, async () => {
+    const { ctx, page } = await harness.newPage();
+    try {
+      const set = async (key, value) => {
+        const res = await page.request.post(`${harness.baseUrl}/api/settings/features`, { data: { key, value } });
+        assert.equal((await res.json()).ok, true);
+      };
+      await set('ui.expert.enabled', expert);
+      for (const enabled of [false, true, false]) {
+        await set('day.screen.enabled', enabled);
+        await page.reload({ waitUntil: 'networkidle' });
+        await goTo(page, 'Tableau de bord');
+        await page.getByRole('heading', { name: 'Tableau de bord' }).waitFor();
+        const entry = page.getByRole('button', { name: 'Ma journée', exact: true });
+        assert.equal(await entry.count(), Number(enabled));
+        await page.keyboard.press('ControlOrMeta+k');
+        const palette = page.getByRole('dialog', { name: 'Palette de commandes' });
+        await palette.getByRole('textbox').fill('Ma journée');
+        const destination = palette.getByRole('button', { name: /^↗ Ma journée / });
+        assert.equal(await destination.count(), Number(enabled));
+        if (enabled) {
+          await destination.click();
+          await page.getByRole('heading', { name: 'Ma journée' }).waitFor();
+        } else {
+          await page.keyboard.press('Escape');
+        }
+      }
+    } finally { await ctx.close(); }
+  });
+}

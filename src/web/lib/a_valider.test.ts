@@ -147,7 +147,7 @@ describe("a_valider", () => {
   it("workflow : étapes du DAG, coût réel libellé comme tel", () => {
     assert.equal(parseWorkflow({ ok: true, workflow: { id: "w" } }), null);
     const wf = parseWorkflow({ ok: true, workflow: {
-      id: "w", title: "Écrire", goal: "Créer demo.txt", cost_usd: 0, created_at: "x", expires_at: "e", payload_sha256: "h",
+      id: "w", title: "Écrire", status: "pending_approval", goal: "Créer demo.txt", cost_usd: 0, created_at: "x", expires_at: "e", payload_sha256: "h",
       dag: [{ tool_id: "fs.write", description: "Écrire demo.txt", args: { path: "demo.txt" } }, { tool_id: "fs.read", description: "" }, "bruit"],
     } });
     assert.deepEqual(wf!.steps, [{ tool_id: "fs.write", description: "Écrire demo.txt", args: '{"path":"demo.txt"}' }, { tool_id: "fs.read", description: null, args: "{}" }]);
@@ -196,12 +196,14 @@ describe("a_valider", () => {
     const wf = parseWorkflow({ ok: true, workflow: base, steps })!;
     assert.deepEqual(wf.checkpoint, { confirm_id: "cf", position: 1, tool_id: "fs.write", description: "Écrire le classement", args: '{"path":"o.csv"}', verified: false });
     // Arguments résolus par l'exécuteur : ceux de la confirmation signée font foi.
-    const signed = { id: "cf", tool_id: "fs.write", args_json: '{"text":"résolu"}', risk_level: "high", reason: "", estimated_cost: null, expires_at: "", action_sha256: null };
-    assert.deepEqual(verifyCheckpoint(wf.checkpoint!, signed), { ...wf.checkpoint!, args: '{"text":"résolu"}', verified: true });
+    const signed = { id: "cf", tool_id: "fs.write", args_json: '{"text":"résolu"}', risk_level: "high", reason: "", estimated_cost: null, expires_at: "", action_sha256: "b".repeat(64) };
+    const checked = verifyCheckpoint(wf.checkpoint!, signed);
+    assert.deepEqual(checked, { ...wf.checkpoint!, args: '{"text":"résolu"}', verified: true, action_sha256: signed.action_sha256 });
     assert.equal(verifyCheckpoint(wf.checkpoint!, { ...signed, tool_id: "autre" }).verified, false);
     assert.equal(verifyCheckpoint(wf.checkpoint!, null).verified, false);
     assert.deepEqual(workflowFacts(wf)[0], { label: "Ce qui va se passer", value: "Exécuter l’étape 1 : Écrire le classement", detail: "Puis le workflow reprend" });
-    assert.deepEqual(workflowDecisionBody(wf, "approved"), { decision: "approved", confirm_id: "cf" });
+    assert.equal(workflowDecisionBody(wf, "approved"), null);
+    assert.deepEqual(workflowDecisionBody({ ...wf, checkpoint: checked }, "approved"), { decision: "approved", confirm_id: "cf", strict: true, action_sha256: signed.action_sha256 });
     const second = parseWorkflow({ ok: true, workflow: { ...base, current_step: 2 }, steps })!;
     assert.equal(workflowFacts(second)[0].value, "Exécuter l’étape 2 : Lire");
     const outside = parseWorkflow({ ok: true, workflow: { ...base, current_step: 7, dag: [] }, steps: [{ step_index: 7, tool_id: "x" }] })!;
@@ -243,13 +245,16 @@ describe("a_valider", () => {
   });
 });
 
-it("bannerCheckpoint : les arguments signés remplacent ceux de la ligne d'étape, et lient l'accord à l'action", () => {
-  const signed = { id: "c1", tool_id: "filesystem.write_file", args_json: '{"path":"a","text":"résolu"}', risk_level: "", reason: "", estimated_cost: null, expires_at: "", action_sha256: "abc" };
-  const raw = { path: "a", text_from_step: 1 };
-  const ok = bannerCheckpoint("filesystem.write_file", raw, "c1", signed, "approved");
-  assert.equal(ok.args, '{"path":"a","text":"résolu"}');
-  assert.deepEqual(ok.body, { decision: "approved", confirm_id: "c1", strict: true, action_sha256: "abc" });
-  // Confirmation d'un autre outil ou introuvable : arguments de la ligne, accord non lié.
-  assert.equal(bannerCheckpoint("autre", raw, "c1", signed, "approved").args, JSON.stringify(raw));
-  assert.deepEqual(bannerCheckpoint("filesystem.write_file", raw, "c1", null, "denied").body, { decision: "denied", confirm_id: "c1" });
+it("bannerCheckpoint exige les arguments et l’empreinte de l’action affichée", () => {
+  const sha = "a".repeat(64);
+  const signed = { id: "c1", tool_id: "notes.add", args_json: '{"note":"Bleu"}', risk_level: "", reason: "", estimated_cost: null, expires_at: "", action_sha256: sha };
+  const ok = bannerCheckpoint("notes.add", "c1", signed, "approved");
+  assert.equal(ok.args, signed.args_json);
+  assert.deepEqual(ok.body, { decision: "approved", confirm_id: "c1", strict: true, action_sha256: sha });
+  for (const other of [null, { ...signed, id: "autre" }, { ...signed, tool_id: "notes.list" }, { ...signed, action_sha256: null }, { ...signed, args_json: "" }]) {
+    const blocked = bannerCheckpoint("notes.add", "c1", other, "approved");
+    assert.equal(blocked.body, null);
+    assert.equal(blocked.args, null);
+    assert.deepEqual(bannerCheckpoint("notes.add", "c1", other, "denied").body, { decision: "denied", confirm_id: "c1" });
+  }
 });

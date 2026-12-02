@@ -6,6 +6,7 @@
 // Python sont des faux locaux dans un repo temporaire.
 
 import { strict as assert } from "node:assert";
+import { createHash } from "node:crypto";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -25,7 +26,7 @@ p.add_argument("--holdout", type=int, default=1)
 a = p.parse_args()
 with open(a.out, "w") as f:
   for i in range(3):
-    f.write(json.dumps({"id": "__P__-train-%d" % i, "messages": [{"role":"user","content":"q%d" % i}], "meta": {"source":"git"}}) + "\\n")
+    f.write(json.dumps({"id": "__P__-train-%d" % i, "messages": [{"role":"user","content":"q%d" % i}], "source": "git_commit", "metadata": {"commit":"sample-sha"}}) + "\\n")
 with open(a.holdout_out, "w") as f:
   f.write(json.dumps({"id": "__P__-hold-0", "messages": [{"role":"user","content":"h0"}], "meta": {"source":"task"}}) + "\\n")
 print("extracted")
@@ -48,7 +49,7 @@ rows = [
    "content": "reponse-content", "cost_usd": 0.001},
   {"id": "__P__-r-answer", "problem_id": "__P__-train-1", "teacher": "claude-opus-4.7",
    "answer": "reponse-answer"},
-  {"id": "__P__-r-vide", "problem_id": "__P__-train-2", "teacher": "claude-opus-4.7"},
+  {"problem_id": "__P__-train-2", "teacher": "claude-opus-4.7"},
 ]
 with open(a.out, "w") as fout:
   for r in rows:
@@ -57,7 +58,7 @@ print("collected: %d" % len(rows))
 `;
 
 const FAKE_JUDGE = `#!/usr/bin/env python3
-import argparse, json
+import argparse, hashlib, json
 p = argparse.ArgumentParser()
 p.add_argument("--problems")
 p.add_argument("--responses")
@@ -71,8 +72,8 @@ with open(a.responses) as fin:
   for line in fin:
     if not line.strip(): continue
     r = json.loads(line)
-    judgments.append({"problem_id": r["problem_id"], "response_id": r["id"],
-                      "judge": "gemini-3.5-flash", "score": 8, "reasons": "ok"})
+    judgments.append({"problem_id": r["problem_id"], "response_id": r.get("id") or "resp_"+hashlib.sha256((r["problem_id"]+chr(10)+r["teacher"]).encode()).hexdigest()[:16],
+                      "judge": "gemini-3.5-flash", "score": 8, "rubric": {"reason":"critère vérifié"}, "raw": "texte du juge"})
 with open(a.sft_out, "w") as f:
   f.write(json.dumps({"problem_id": "__P__-train-0", "messages": []}) + "\\n")
 open(a.pairs_out, "w").close()
@@ -133,7 +134,7 @@ function fakeHandle(lines: string[], seen: string[]): FakeHandle {
 const { db } = await import("../db.ts");
 const { startClassroomRun, classroomProviderEnvironment, resolveClassroomProviderNames } =
   await import("./classroom_job.ts");
-const { getRun, runSummary, listResponses } = await import("../classroom/store.ts");
+const { getRun, runSummary, listResponses, listProblems, listJudgments } = await import("../classroom/store.ts");
 
 after(() => {
   try { db.close(); } catch { /* */ }
@@ -208,7 +209,28 @@ describe("classroom_job — configuration réduite au périmètre du run", () =>
     const byId = new Map(listResponses(run.id).map((r) => [r.id, r.content]));
     assert.equal(byId.get("fallback-repo-r-content"), "reponse-content");
     assert.equal(byId.get("fallback-repo-r-answer"), "reponse-answer");
-    assert.equal(byId.get("fallback-repo-r-vide"), "");
+    const historicalId = createHash("sha256").update("fallback-repo-train-2\nclaude-opus-4.7").digest("hex").slice(0, 16);
+    assert.equal(byId.get(`resp_${historicalId}`), "");
+  });
+
+  it("réutilise le corpus sur deux formations et conserve métadonnées et justifications", async () => {
+    const repoRoot = buildFakeRepo("repeat", FULL_CONFIG);
+    for (let attempt = 0; attempt < 2; attempt++) {
+      const run = startClassroomRun({ name: `formation ${attempt}`, repoRoot, config: {
+        teachers: ["claude"], judges: ["gemini"], budgetUsd: 2, nProblems: 4, skipTraining: true, skipEval: true,
+      } });
+      await waitForStatus(run.id, ["completed", "failed"]);
+      assert.equal(getRun(run.id)?.status, "completed");
+      const problems = listProblems(run.id, "train");
+      assert.equal(problems.length, 3);
+      assert.ok(problems.every((p) => p.source === "git_commit" && p.meta.commit === "sample-sha"));
+      assert.equal(listProblems(run.id, "holdout")[0].source, "task");
+      const answers = new Set(listResponses(run.id).map((response) => response.id));
+      assert.equal(answers.size, 3);
+      const notes = listJudgments(run.id);
+      assert.equal(notes.length, 3);
+      assert.ok(notes.every((note) => answers.has(note.responseId) && note.reasons === "critère vérifié" && note.raw.text === "texte du juge"));
+    }
   });
 
   it("échoue si un enseignant demandé manque dans la configuration", async () => {

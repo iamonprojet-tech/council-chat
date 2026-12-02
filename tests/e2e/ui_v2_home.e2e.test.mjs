@@ -39,7 +39,7 @@ const MIN = 60_000;
 const at = (offsetMs) => new Date(Date.now() - offsetMs).toISOString();
 const later = (offsetMs) => new Date(Date.now() + offsetMs).toISOString();
 
-const QUOTAS = {
+const quotas = () => ({
   ok: true,
   providers: [
     {
@@ -59,7 +59,7 @@ const QUOTAS = {
   month: { spent_usd: 4.12 },
   timezone: "Europe/Paris",
   limit_timezone: "UTC",
-};
+});
 
 function costs() {
   const days = [];
@@ -75,6 +75,8 @@ function seed() {
   try {
     db.prepare("INSERT INTO conversations(id,title,mode,created_at,updated_at) VALUES(?,?,?,?,?)")
       .run("home-c1", "Atelier", "direct", at(90 * MIN), at(90 * MIN));
+    db.prepare("INSERT INTO messages (id,conversation_id,role,author_id,author_name,content,status,created_at) VALUES (?,?,?,?,?,?,?,?)")
+      .run("home-historique", "home-c1", "user", "user", "Vous", "Demande précédente de la fixture", "done", at(90 * MIN));
     const project = db.prepare("INSERT INTO projects(id,name,created_at,updated_at,last_workflow_id) VALUES(?,?,?,?,?)");
     project.run("home-p-garnier", "Cuisine Garnier", at(5 * MIN), at(5 * MIN), null);
     project.run("home-p-perrin", "Salle de bain Perrin", at(10 * MIN), at(10 * MIN), "home-wf-perrin");
@@ -118,7 +120,7 @@ function seed() {
   }
 }
 
-// Le réglage est global au labo : allumé une fois (une seule session, 240 requêtes par minute).
+// Le réglage est global au labo : allumé une fois (une seule session par fichier).
 let v2On = false;
 async function openHome(opts = {}) {
   const { theme = "light", quotasDelayMs = 0, ...rest } = opts;
@@ -131,7 +133,7 @@ async function openHome(opts = {}) {
       }, theme);
       await p.route("**/api/usage/quotas", async (route) => {
         await new Promise((resolve) => setTimeout(resolve, quotasDelayMs));
-        await route.fulfill({ json: QUOTAS });
+        await route.fulfill({ json: quotas() });
       });
       await p.route("**/api/usage/costs", (route) => route.fulfill({ json: costs() }));
     },
@@ -140,7 +142,7 @@ async function openHome(opts = {}) {
     const r = await api(opened.page, "POST", "/api/settings/features", { key: "ui.v2.enabled", value: true });
     assert.equal(r.ok, true, JSON.stringify(r));
     v2On = true;
-    await opened.page.reload({ waitUntil: "networkidle" });
+    await opened.page.reload({ waitUntil: "domcontentloaded" });
   }
   await opened.page.locator(".v2h-runs").waitFor();
   return opened;
@@ -352,8 +354,6 @@ describe("interface v2 : accueil en tableau de bord", () => {
   it("première visite : les tâches n'attendent pas une lecture lente, les crédits arrivent ensuite", async () => {
     const { ctx, page } = await openHome({ quotasDelayMs: 6_000 });
     try {
-      // L'ouverture attend le réseau au repos : on recharge sans l'attendre.
-      await page.reload({ waitUntil: "domcontentloaded" });
       await row(page, "Poser la crédence").waitFor({ timeout: 5_000 });
       await page.locator(".v2h__side").getByText("Lecture des crédits, dépenses et routines…").waitFor({ timeout: 1_000 });
       await page.getByRole("meter", { name: /^Claude/ }).waitFor({ timeout: 15_000 });
@@ -402,39 +402,45 @@ describe("interface v2 : accueil en tableau de bord", () => {
   });
 
   it("courses : une demande envoyée deux fois ne crée qu'une conversation ; une discussion ouverte avant la lecture des réglages n'est pas quittée", async () => {
-    // Les relectures en temps réel des tests précédents ont entamé la fenêtre de 240 requêtes : une neuve.
-    await new Promise((resolve) => setTimeout(resolve, 61_000));
     const { ctx, page } = await openHome();
     try {
+      // Un brouillon déjà vide serait réutilisé sans requête de création.
+      await page.locator(".v2-side").getByRole("button", { name: "Discuter", exact: true }).click();
+      await page.locator(".bclaude__conv").filter({ hasText: "Atelier" }).first().click();
+      await page.getByText("Demande précédente de la fixture", { exact: true }).waitFor();
+      await page.locator(".v2-side").getByRole("button", { name: /^Accueil/ }).click();
       let posts = 0;
+      const gate = Promise.withResolvers();
       await page.route("**/api/conversations", async (route) => {
         if (route.request().method() !== "POST") return route.fallback();
         posts += 1;
-        await new Promise((resolve) => setTimeout(resolve, 1_500));
+        await gate.promise;
         return route.fallback();
       });
       const ask = page.getByRole("textbox", { name: "Nouvelle demande" });
       await ask.fill("Commander le chêne");
-      await ask.press("Enter");
-      await ask.press("Enter");
+      const started = page.waitForRequest((req) => new URL(req.url()).pathname === "/api/conversations" && req.method() === "POST");
+      try {
+        await page.keyboard.press("Enter");
+        await started;
+        // Deuxième frappe physique pendant la requête ; le champ peut déjà être désactivé.
+        await page.keyboard.press("Enter");
+      } finally {
+        gate.resolve();
+      }
       await page.locator(".bclaude__dock textarea").first().waitFor();
       assert.equal(posts, 1, "une seule création");
     } finally {
       await ctx.close();
     }
-    // Le labo plafonne la session à 240 requêtes par minute (fenêtre fixe ouverte par
-    // la première requête) : une minute sans requête garantit une fenêtre neuve.
-    await new Promise((resolve) => setTimeout(resolve, 61_000));
     const slow = await harness.newPage({
       beforeGoto: (p) => p.route("**/api/settings/features", async (route) => {
         if (route.request().method() === "GET") await new Promise((resolve) => setTimeout(resolve, 4_000));
         return route.fallback();
       }),
-      readySelector: null,
+      readySelector: ".bclaude__conv",
     });
     try {
-      // L'ouverture attend le réseau au repos, réglages compris : on recharge sans l'attendre.
-      await slow.page.reload({ waitUntil: "domcontentloaded" });
       await slow.page.locator(".bclaude__conv", { hasText: "Atelier" }).click();
       await slow.page.waitForSelector(".bclaude--v2 .v2-tbar");
       await slow.page.waitForTimeout(500);
@@ -463,7 +469,7 @@ describe("interface v2 : accueil en tableau de bord", () => {
       const r = await api(page, "POST", "/api/settings/features", { key: "ui.v2.enabled", value: false });
       assert.equal(r.ok, true, JSON.stringify(r));
       v2On = false;
-      await page.reload({ waitUntil: "networkidle" });
+      await page.reload({ waitUntil: "domcontentloaded" });
       await page.locator(".bclaude__top").waitFor();
       await page.getByRole("button", { name: "Nouvelle conversation", exact: true }).waitFor();
       assert.equal(await page.locator(".v2h, .bclaude--v2").count(), 0);

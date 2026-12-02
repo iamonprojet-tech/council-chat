@@ -24,6 +24,7 @@ import {
   type SkillMenuSkill,
 } from "../lib/skills_menu.ts";
 import { AppDialog } from "./AppDialog.tsx";
+import { acknowledgesPendingSend, pendingSends, SEND_RECEIPTS_CHANGED, type PendingSend } from "../lib/send_receipts.ts";
 import { draftStoreKey, loadDraft, saveDraft } from "../lib/draft_store.ts";
 import { contextName } from "../lib/context_chip.ts";
 import { ComposerV2, type ComposerV2Variant } from "./claude/ComposerV2.tsx";
@@ -61,7 +62,7 @@ interface Props {
   onSend: (text: string, binding?: ComposerSendBinding) => void | Promise<boolean>;
   onMaxRounds: (n: number) => void;
   onStop: () => void;
-  onSetContext?: (path: string) => Promise<void>;
+  onSetContext?: (path: string) => Promise<string | null>;
   /** Dossier joint à cette discussion (les IA y travaillent) et sa levée. */
   contextPath?: string | null;
   onClearContext?: () => Promise<void>;
@@ -201,12 +202,19 @@ export function Composer(props: Props): React.ReactElement {
   const keep = props.draftKey !== undefined;
   const storeKey = draftStoreKey(props.draftKey ?? null);
   const textKey = useRef<string | null>(null);
+  const recovered = useRef<PendingSend | null>(null);
+  const matchPending = (value: string): PendingSend | null => {
+    if (!props.conversationId || !value) return null;
+    const matches = pendingSends(props.conversationId).filter(item => item.text === value);
+    return matches.length === 1 ? matches[0]! : null;
+  };
   const textNow = useRef(text);
   textNow.current = text;
   useEffect(() => {
     if (!keep) return;
     textKey.current = storeKey;
     const stored = loadDraft(storeKey);
+    recovered.current = matchPending(stored);
     setText(stored);
   }, [keep, storeKey]);
   useEffect(() => {
@@ -215,7 +223,15 @@ export function Composer(props: Props): React.ReactElement {
 
   const { draft, onDraftUsed } = props;
   useEffect(() => {
-    if (!draft || !onDraftUsed) return;
+    if (draft == null || !onDraftUsed) return;
+    const item = matchPending(draft);
+    if (item && textNow.current && textNow.current !== draft) {
+      // Un autre onglet peut avoir modifié le stockage partagé pendant une saisie locale.
+      saveDraft(storeKey, textNow.current);
+      onDraftUsed();
+      return;
+    }
+    recovered.current = item;
     setText(draft);
     onDraftUsed();
   }, [draft, onDraftUsed]);
@@ -282,6 +298,7 @@ export function Composer(props: Props): React.ReactElement {
   };
 
   const handleChange = (e: React.ChangeEvent<HTMLTextAreaElement>) => {
+    recovered.current = null;
     const val = e.target.value;
     setText(val);
 
@@ -602,6 +619,7 @@ export function Composer(props: Props): React.ReactElement {
   const [fileNote, setFileNote] = useState<string | null>(null);
   const pickFiles = async (list: FileList | null): Promise<void> => {
     if (!list) return;
+    recovered.current = null;
     setFileNote(null);
     const files = Array.from(list);
     if (!convId) {
@@ -633,8 +651,31 @@ export function Composer(props: Props): React.ReactElement {
       </button>
     </>
   );
+  const [unconfirmed, setUnconfirmed] = useState<ReturnType<typeof pendingSends>>([]);
+  useEffect(() => {
+    const refresh = (event?: Event) => {
+      const item = recovered.current;
+      if (event && convId && item && acknowledgesPendingSend(event, convId, item.requestId)) {
+        recovered.current = null;
+        setText(current => current === item.text ? "" : current);
+      }
+      setUnconfirmed(convId ? pendingSends(convId) : []);
+    };
+    refresh();
+    window.addEventListener(SEND_RECEIPTS_CHANGED, refresh);
+    window.addEventListener("storage", refresh);
+    return () => {
+      window.removeEventListener(SEND_RECEIPTS_CHANGED, refresh);
+      window.removeEventListener("storage", refresh);
+    };
+  }, [convId]);
   const feedback = (
     <>
+      {unconfirmed.map(item => <details key={item.requestId} className="composer__hint"><summary>Demande en attente de confirmation du serveur</summary>
+        <p>La copie reste ici jusqu’à l’enregistrement du message. Si la connexion a été interrompue, vous pouvez reprendre la demande.</p>
+        <pre style={{whiteSpace:"pre-wrap"}}>{item.text}</pre>
+        <button type="button" disabled={busy || (text.trim() !== "" && text.trim() !== item.text)} onClick={() => { recovered.current = item; setText(item.text); }}>Reprendre cette demande</button>
+      </details>)}
       {tooLong && <div className="composer__hint" role="alert">{messageLimitNote(text)}</div>}
       {props.contextPath && props.onClearContext && (
         <div className="composer__hint" role="status" style={{ display: "flex", flexWrap: "wrap", gap: 6 }}>
@@ -648,7 +689,7 @@ export function Composer(props: Props): React.ReactElement {
         <div className="composer__hint" aria-label="Fichiers locaux à joindre" style={{ display: "flex", flexWrap: "wrap", gap: 6 }}>
           {localFiles.map((f, i) => <span key={i} className="v2-chip">
             {f.name}
-            <button type="button" disabled={creating || props.holdSend} aria-label={`Retirer ${f.name}`} onClick={() => usePendingFiles.getState().setLocal(convId ?? "", localFiles.filter((_, n) => n !== i))}>×</button>
+            <button type="button" disabled={creating || props.holdSend} aria-label={`Retirer ${f.name}`} onClick={() => { recovered.current = null; usePendingFiles.getState().setLocal(convId ?? "", localFiles.filter((_, n) => n !== i)); }}>×</button>
           </span>)}
         </div>
       )}
@@ -658,6 +699,7 @@ export function Composer(props: Props): React.ReactElement {
             <span key={f.id} className="v2-chip">
               {f.name}
               <button type="button" disabled={creating || props.holdSend} aria-label={`Retirer ${f.name}`} onClick={() => {
+                recovered.current = null;
                 usePendingFiles.getState().remove(convId!, f.id);
                 void fetch(`/api/conversations/${encodeURIComponent(convId!)}/files/${encodeURIComponent(f.id)}`, { method: "DELETE", credentials: "same-origin" });
               }}>×</button>
@@ -727,6 +769,7 @@ export function Composer(props: Props): React.ReactElement {
         dictation={dictationSupported ? { listening, onToggle: toggleDictation } : null}
         onAttach={props.onSetContext && props.conversationId ? props.onSetContext : null}
         attachFile={attachFile}
+        chooseFile={() => fileInput.current?.click()}
         connectors={connectors}
         selected={selected}
         mode={mode}

@@ -218,7 +218,7 @@ describe("lot8 — ordres de travail en tiroir", () => {
       assert.equal((await drawer.getAttribute("class")).includes("drawer--page"), false);
 
       // Brouillon serveur restauré : chemin ET exécuteur.
-      const pathField = page.locator('input[placeholder="/home/ubuntu/council-chat"]');
+      const pathField = drawer.locator(".field").filter({ hasText: "Dossier projet cible" }).getByRole("textbox");
       assert.equal(await pathField.inputValue(), "/tmp/boby-proj-alpha");
       const executor = drawer.locator("select").first();
       assert.equal(await executor.inputValue(), "codex");

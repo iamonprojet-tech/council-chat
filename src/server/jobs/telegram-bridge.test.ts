@@ -24,6 +24,7 @@ process.env.BOBY_DB_PATH = join(TMP_DIR, "test.sqlite");
 // tester requestApproval sans vraie API HTTP. loadAllowedChatIds lit l'env
 // au boot, donc on set avant l'import du module.
 process.env.TELEGRAM_ALLOWED_CHAT_IDS = "999999";
+process.env.TELEGRAM_ALLOWED_USER_IDS = "999999";
 
 const { db } = await import("../db.ts");
 const { appendRunEvent, createJob, getJob, listJobEvents } = await import("./store.ts");
@@ -109,6 +110,74 @@ describe("telegram-bridge.sendApprovalToTelegram", () => {
       .all(`boby-job:${jobId}`) as Array<{ id: string; subject: string }>;
     assert.equal(rows.length, 1);
     assert.match(rows[0]!.subject, new RegExp(`boby-job:${jobId}$`));
+  });
+});
+
+describe("revue intégrale du plan", () => {
+  it("livre chaque partie avant le clavier et distingue deux fins de plan", async () => {
+    const text = "p".repeat(3499) + "📘\n\n" + "Préparer une note. ".repeat(220);
+    const messages: Array<{ text: string; reply_markup?: unknown }> = [];
+    setTelegramClient({ async sendMessage(message: { text: string; reply_markup?: unknown }) {
+      messages.push(message);
+      return { message_id: messages.length, chat: { id: 999999 } };
+    } } as unknown as NonNullable<typeof mockClient>);
+    try {
+      for (const ending of ["Série bleue", "Série verte"]) {
+        const plan = text + ending;
+        const id = setupJobAtPlanReady(plan);
+        appendRunEvent(id, "AWAITING_APPROVAL");
+        messages.length = 0;
+        await sendApprovalToTelegram(id, plan);
+        assert.ok(messages.length > 1);
+        assert.ok(messages.slice(0, -1).every(m => !m.reply_markup));
+        assert.ok(messages.at(-1)?.reply_markup);
+        assert.ok(messages.every(m => m.text.length <= 4096 && m.text.includes(id)));
+        assert.equal(messages.map(m => m.text.split("\n\n").slice(1).join("\n\n")).join(""), plan);
+        const row = db.prepare("SELECT id FROM approvals WHERE ref_id=?").get(id) as { id: string };
+        assert.equal(getApproval(row.id)?.payload.intent_summary, plan);
+        const { assertPlanApprovalIdentity } = await import("./telegram-bridge.ts");
+        assert.throws(() => assertPlanApprovalIdentity(getApproval(row.id)!, id, text + "Série orange"));
+      }
+    } finally { setTelegramClient(mockClient); }
+  });
+  it("représente le plan complet via /approvals après une livraison interrompue ; un refus n’autorise pas le job", async () => {
+    const plan = "Relire les notes. ".repeat(480) + "Conserver le carnet jaune.";
+    const id = setupJobAtPlanReady(plan);
+    appendRunEvent(id, "AWAITING_APPROVAL");
+    const delivered: Array<{ text: string; reply_markup?: unknown; message_id: number }> = [];
+    let interrupt = true;
+    const client = {
+      async sendMessage(m: { text: string; reply_markup?: unknown }) {
+        if (interrupt && delivered.length === 1) throw new Error("transport de test interrompu");
+        const message_id = delivered.length + 1;
+        delivered.push({ ...m, message_id });
+        return { message_id, chat: { id: 999999, type: "private" }, date: 1 };
+      },
+      async editMessageReplyMarkup() {},
+      async answerCallbackQuery() {},
+    } as unknown as NonNullable<typeof mockClient>;
+    setTelegramClient(client);
+    try {
+      await sendApprovalToTelegram(id, plan);
+      const row = db.prepare("SELECT id FROM approvals WHERE ref_id=?").get(id) as { id: string };
+      assert.equal(getApproval(row.id)?.tg_message_id, null);
+      assert.ok(delivered.every(m => !m.reply_markup));
+      assert.equal(getJob(id)?.currentState, "AWAITING_APPROVAL");
+      interrupt = false;
+      delivered.length = 0;
+      const { handleUpdate } = await import("../telegram/handlers.ts");
+      const chat = { id: 999999, type: "private" };
+      const from = { id: chat.id, is_bot: false };
+      await handleUpdate({ update_id: 1, message: { message_id: 1, date: 1, chat, from, text: "/approvals" } }, client);
+      const parts = delivered.filter(m => m.text.startsWith(`Plan ${row.id} · partie `));
+      assert.equal(parts.map(m => m.text.split("\n\n").slice(1).join("\n\n")).join(""), plan);
+      assert.ok(parts.slice(0, -1).every(m => !m.reply_markup));
+      assert.ok(parts.at(-1)?.reply_markup);
+      await handleUpdate({ update_id: 2, callback_query: { id: "refus", from, data: `approval:${row.id}:reject`,
+        message: { message_id: parts.at(-1)!.message_id, date: 1, chat } } }, client);
+      assert.equal(getApproval(row.id)?.status, "rejected");
+      assert.equal(getJob(id)?.currentState, "CANCELLED");
+    } finally { setTelegramClient(mockClient); }
   });
 });
 

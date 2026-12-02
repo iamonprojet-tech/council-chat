@@ -33,9 +33,9 @@ projets, et un humain valide tout ce qui écrit ou dépense.**
 Prérequis : Node.js 22.18 ou plus, au moins un CLI d'IA installé et connecté.
 
 ```bash
-git clone <url-du-dépôt> council-chat
+git clone https://github.com/iamonprojet-tech/council-chat.git council-chat
 cd council-chat
-npm install
+npm ci
 npm run dev          # interface sur http://localhost:5173, serveur sur 127.0.0.1:8787
 ```
 
@@ -46,6 +46,8 @@ security find-generic-password -a auth-token -s council-chat -w    # macOS
 ```
 
 Détails, mode service unique et production : [docs/guide/01-prise-en-main.md](docs/guide/01-prise-en-main.md).
+
+La construction du paquet macOS depuis les sources et la vérification de son contenu sont décrites dans le [guide de l’application Mac](desktop/README.md#construire-le-dmg).
 
 ## Fonctions disponibles
 
@@ -76,8 +78,10 @@ Détails, mode service unique et production : [docs/guide/01-prise-en-main.md](d
 Liste complète des gates et façon de les changer :
 [docs/guide/08-reglages-et-gates.md](docs/guide/08-reglages-et-gates.md).
 
+Les packs métier sont disponibles dans Bibliothèque → Packs. Un pack peut y être installé puis désinstallé.
+
 **Prévu, pas disponible** : ajout d'une IA sans code (spec 010), jauge et bascule des
-abonnements (spec 017), métriques (spec 018), packs métier (spec 019), spec 020, et la
+abonnements (spec 017), métriques (spec 018), spec 020, et la
 vague 3 de [docs/ROADMAP_FEATURES_2026-10.md](docs/ROADMAP_FEATURES_2026-10.md).
 
 ## Documentation

@@ -182,8 +182,11 @@ describe("lot2e isolé", () => {
       assert.equal(firstTarget, "conv-a");
 
       await page.getByRole("button", { name: "Rechercher", exact: true }).click();
-      await page.getByPlaceholder("Rechercher projets, conversations").fill("ConvBeta");
-      await page.getByRole("button", { name: /ConvBeta/ }).click();
+      await page.getByRole("dialog", { name: "Palette de commandes" }).getByRole("textbox").fill("ConvBeta");
+      await page.getByRole("dialog", { name: "Palette de commandes" }).getByRole("button", { name: /ConvBeta/ }).click();
+      // Choisir un résultat ouvre la discussion dans la v3. Revenir aux droits de cette discussion.
+      await goTo(page, "Réglages");
+      await page.getByRole("navigation", { name: "Sections des réglages" }).getByRole("button", { name: "Avancé", exact: true }).click();
 
       await page.locator('[data-conversation-id="conv-b"]').waitFor({ timeout: 10_000 });
       await page.getByText("server-from-b", { exact: true }).waitFor({ timeout: 10_000 });

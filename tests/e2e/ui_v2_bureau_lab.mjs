@@ -7,45 +7,23 @@
 // identifiée. Les connecteurs sont simulés : leur état de pause n'existe qu'en
 // mémoire du serveur.
 
-import { strict as assert } from "node:assert";
 import { DatabaseSync } from "node:sqlite";
 import { after, before } from "node:test";
 
+import { CHEF_SPOT, deskSpot, SCENE_W, SCENE_H } from "../../src/web/lib/office_scene.ts";
 import { startHarness } from "./harness.mjs";
 
 let harness;
-let windowStart = 0;
-let opensInWindow = 0;
-
 /** Labo propre à un fichier de tests (port dédié), semé au démarrage, rangé à la fin. */
 export function setupLab(port) {
   before(async () => {
     harness = await startHarness({ port, fixtureConnector: true });
     seed();
-    windowStart = Date.now();
   }, { timeout: 120_000 });
   after(async () => {
     if (harness) await harness.close();
   });
 }
-
-/**
- * Le labo plafonne à 240 requêtes par minute et par session, en fenêtre fixe
- * ouverte par la première requête (au plus tôt `windowStart`). Chaque page du
- * bureau en consomme une bonne part (démarrage, relectures toutes les 8 s) :
- * au-delà de deux pages par fenêtre, on attend la suivante.
- */
-async function rateWindow() {
-  const elapsed = Date.now() - windowStart;
-  if (opensInWindow >= 2 || elapsed >= 60_000) {
-    const wait = 62_000 - (elapsed % 60_000);
-    await new Promise((resolve) => setTimeout(resolve, wait));
-    windowStart = Date.now() - 2_000;
-    opensInWindow = 0;
-  }
-  opensInWindow += 1;
-}
-
 
 const at = (offsetMs) => new Date(Date.now() - offsetMs).toISOString();
 
@@ -61,6 +39,10 @@ function seed() {
       VALUES(?,?,?,?,?,?,?,?,?,?,?)`).run("b-solo-1", "b-solo", "assistant", "kimi", "Kimi", 1, 1, "", "streaming", "{}", at(20_000));
     run.run("b-done", "bibi", "agentic:b3", "Migrer le cache", "openai/gpt-5", "done", 5, 12, at(900_000), at(600_000), '["codex"]');
     run.run("b-gemini", "bibi", "agentic:b2", "Trier les e-mails du matin", "google/gemini-2.5-pro", "needs_confirm", 2, 3, at(3_600_000), at(60_000), '["gemini"]');
+    // Une tâche en attente doit porter une décision encore ouverte pour compter dans /api/day.
+    db.prepare("INSERT INTO tools_pending_confirm(id,user_id,tool_id,args_json,risk_level,reason,status,created_at,expires_at) VALUES(?,?,?,?,?,?,?,?,?)")
+      .run("accord-bureau", "bibi", "fixture.lecture", "{}", "low", "Accord de démonstration", "pending", at(60_000), at(-3_600_000));
+    db.prepare("UPDATE agentic_runs SET confirm_id=?, pending_tool_id=? WHERE id=?").run("accord-bureau", "fixture.lecture", "b-gemini");
   } finally {
     db.close();
   }
@@ -97,12 +79,13 @@ export async function goBureau(page, width) {
   await page.locator(".v2-roster").waitFor();
 }
 
-export async function openBureau({ width = 1440, height = 900, before: prepare } = {}) {
-  await rateWindow();
+export async function openBureau({ width = 1440, height = 900, seasonal = false, before: prepare } = {}) {
   const box = { socket: null, cancelled: [] };
   const { ctx, page } = await harness.newPage({
     width, height,
     beforeGoto: async (p) => {
+      // Une neige animée n’est pas un signe d’activité d’une IA. Les cas saisonniers l’activent explicitement.
+      if (!seasonal) await p.addInitScript(() => localStorage.setItem("boby.bureau.events", "0"));
       await p.route(/\/api\/connectors(?:\?|$)/, (r) => json(r, { connectors: CONNECTORS() }));
       await p.route(/\/api\/workflows(?:\?|$)/, (r) => json(r, { ok: true, workflows: box.cancelled.length ? [] : [WORKFLOW] }));
       await p.route(/\/api\/workflows\/[^/]+\/cancel$/, (r) => { box.cancelled.push(r.request().url()); return json(r, { ok: true }); });
@@ -112,13 +95,7 @@ export async function openBureau({ width = 1440, height = 900, before: prepare }
   });
   const errors = [];
   page.on("pageerror", (e) => errors.push(String(e)));
-  const r = await page.evaluate(async () => (await fetch("/api/settings/features", {
-    method: "POST", credentials: "same-origin", headers: { "content-type": "application/json" },
-    body: JSON.stringify({ key: "ui.v2.enabled", value: true }),
-  })).json());
-  assert.equal(r.ok, true, JSON.stringify(r));
-  await page.reload({ waitUntil: "networkidle" });
-  await page.waitForSelector(".bclaude.bclaude--v2 .bclaude__top");
+  await page.locator(".bclaude.bclaude--v2 .bclaude__top").waitFor();
   await goBureau(page, width);
   return { ctx, page, errors, box };
 }
@@ -135,6 +112,15 @@ export function startDebate(box) {
 
 export const tag = (page, key) => page.locator(`.v2-otag[data-agent="${key}"]`);
 export const row = (page, key) => page.locator(`.v2-rrow[data-agent="${key}"]`);
+/** Centre du personnage à son poste dans la carte courante, converti en coordonnées de la fenêtre. */
+export async function seatedPoint(page, key) {
+  const scene = page.locator(".v2-office canvas");
+  await scene.scrollIntoViewIfNeeded();
+  const canvas = await scene.boundingBox();
+  const spot = key === "vous" ? CHEF_SPOT : deskSpot(key);
+  return { x: canvas.x + (spot.x + 8) * canvas.width / SCENE_W, y: canvas.y + (spot.y + 10) * canvas.height / SCENE_H };
+}
+
 export const canvasShot = (page) => page.locator(".v2-office canvas").evaluate((c) => c.toDataURL());
 
 // ── Scénario réel d'événements (bulles d'action, vidéo du point de contrôle) : Claude lit, écrit,

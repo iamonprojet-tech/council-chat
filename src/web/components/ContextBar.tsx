@@ -3,7 +3,7 @@ import { useState } from "react";
 interface Props {
   contextPath: string | null;
   busy: boolean;
-  onSet: (path: string) => Promise<void>;
+  onSet: (path: string) => Promise<string | null>;
   onClear: () => Promise<void>;
 }
 
@@ -15,7 +15,7 @@ export function ContextBar(props: Props): React.ReactElement {
   const commit = async (): Promise<void> => {
     const v = val.trim();
     if (!v) return;
-    await props.onSet(v);
+    if (await props.onSet(v)) return;
     setVal("");
     setEditing(false);
   };

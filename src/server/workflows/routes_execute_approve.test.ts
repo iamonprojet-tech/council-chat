@@ -8,6 +8,7 @@ import { describe, it } from "node:test";
 import Fastify from "fastify";
 
 import { registerWorkflowsRoutes } from "./routes.ts";
+import { registerToolsV2Routes } from "../mcp/gateway/routes_v2.ts";
 import {
   createWorkflow,
   getWorkflow,
@@ -30,6 +31,7 @@ process.env.BOBY_GATEWAY_KEY = process.env.BOBY_GATEWAY_KEY ??
 async function withApp<T>(fn: (app: ReturnType<typeof Fastify>) => Promise<T>): Promise<T> {
   const app = Fastify({ logger: false });
   registerWorkflowsRoutes(app);
+  registerToolsV2Routes(app);
   await app.ready();
   try {
     return await fn(app);
@@ -162,6 +164,60 @@ describe("POST /api/workflows/:id/approve — refus strict", () => {
   };
   const decide = (app: ReturnType<typeof Fastify>, id: string, payload: Record<string, unknown>, user = "bibi") =>
     app.inject({ method: "POST", url: `/api/workflows/${id}/approve`, headers: { "x-boby-user": user }, payload });
+
+  it("dossier ancien incomplet : aucune empreinte approuvable, le refus par identifiant reste possible", async () => {
+    resetStore();
+    const id = "wf-dossier-incomplet";
+    seedWorkflow(id);
+    const c = checkpoint(id, "carnet-bleu");
+    db.prepare("UPDATE tools_pending_confirm SET args_json=? WHERE id=?").run("{}", c.id);
+    await withApp(async (app) => {
+      const list = await app.inject({ method: "GET", url: "/api/tools/pending" });
+      assert.equal(list.statusCode, 200);
+      assert.equal(list.json().pending.find((p: { id: string }) => p.id === c.id).action_sha256, null);
+      const oldTab = await decide(app, id, { decision: "approved", strict: true, confirm_id: c.id, action_sha256: c.action_sha256 });
+      assert.equal(oldTab.statusCode, 409);
+      const olderClient = await decide(app, id, { decision: "approved", confirm_id: c.id });
+      assert.equal(olderClient.json().ok, false);
+      assert.equal(getPendingConfirm(c.id)?.status, "pending");
+      assert.equal(getWorkflow(id)?.status, "paused");
+      const refusal = await decide(app, id, { decision: "denied", confirm_id: c.id });
+      assert.equal(refusal.statusCode, 200, refusal.body);
+      assert.equal(getPendingConfirm(c.id)?.status, "denied");
+      assert.equal(getWorkflow(id)?.status, "cancelled");
+    });
+  });
+
+  it("une reprise après un refus durable annule avant de sélectionner un outil", async () => {
+    resetStore();
+    const id = "wf-reprise-refus-carnet";
+    seedWorkflow(id);
+    const c = checkpoint(id, "carnet-bleu");
+    const { decideConfirm } = await import("../mcp/gateway/human_confirm.ts");
+    assert.equal(decideConfirm(c.id, "bibi", "denied").ok, true);
+    await withApp(async (app) => {
+      const reprise = await app.inject({ method: "POST", url: `/api/workflows/${id}/execute` });
+      assert.equal(reprise.json().workflow.status, "cancelled");
+      assert.equal(getPendingConfirm(c.id)?.status, "denied");
+    });
+  });
+
+  it("format historique avec signature de contexte valide : empreinte affichée et accord acceptés", async () => {
+    resetStore();
+    const id = "wf-dossier-historique";
+    seedWorkflow(id);
+    const c = checkpoint(id, "carnet-bleu");
+    const pending = getPendingConfirm(c.id)!;
+    const historical = { args: JSON.parse(pending.args_json), sig: pending.args_signature };
+    db.prepare("UPDATE tools_pending_confirm SET args_json=?, expires_at=datetime(expires_at) WHERE id=?").run(JSON.stringify(historical), c.id);
+    await withApp(async (app) => {
+      const list = await app.inject({ method: "GET", url: "/api/tools/pending" });
+      assert.equal(list.json().pending.find((p: { id: string }) => p.id === c.id).action_sha256, c.action_sha256);
+      const decision = await decide(app, id, { decision: "approved", strict: true, confirm_id: c.id, action_sha256: c.action_sha256 });
+      assert.equal(decision.statusCode, 200, decision.body);
+      assert.equal(getWorkflow(id)?.status, "done");
+    });
+  });
 
   it("vieil onglet : étape A vue, remplacée par B, refus portant A → 409, B intacte", async () => {
     resetStore();
