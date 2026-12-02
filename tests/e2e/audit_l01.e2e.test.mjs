@@ -5,6 +5,7 @@ import { mkdirSync } from "node:fs";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { startHarness } from "./harness.mjs";
+import { goTo } from "./nav.mjs";
 
 let harness;
 const uiBuildCache = {};
@@ -26,15 +27,24 @@ async function catalogue({ width = 1440, height = 900, theme = "light" } = {}) {
   await page.reload({ waitUntil: "networkidle" });
   if (width < 900) await page.getByRole("button", { name: "Ouvrir le menu" }).click();
   await page.getByRole("button", { name: "Bibliothèque", exact: true }).click();
-  await page.getByRole("button", { name: "Catalogue", exact: true }).click();
+  await goTo(page, "Catalogue");
   await page.getByRole("heading", { name: "Catalogue de connecteurs" }).waitFor();
   return opened;
 }
 
 async function fiche(page, name) {
   await page.getByRole("searchbox", { name: "Rechercher un connecteur" }).fill(name);
-  await page.getByRole("heading", { name, exact: true }).click();
+  await page.getByRole("button", { name: `Ouvrir ${name}`, exact: true }).click();
   return page.getByRole("dialog", { name, exact: true });
+}
+
+// Depuis que le catalogue ne propose de fiche que pour ce qui se branche depuis l'écran (#385),
+// un service annoncé seulement n'a ni carte ni fiche : il est nommé sous « Pas encore disponible ».
+async function annonceSeulement(page, name) {
+  await page.getByRole("searchbox", { name: "Rechercher un connecteur" }).fill(name);
+  assert.equal(await page.getByRole("button", { name: `Ouvrir ${name}`, exact: true }).count(), 0, name);
+  await page.locator("details").filter({ hasText: "Pas encore disponible" }).evaluate((node) => { node.open = true; });
+  await page.locator("details li").filter({ hasText: name }).first().waitFor();
 }
 
 test("captures du formulaire et de la méthode native dans les quatre variantes", async () => {
@@ -44,6 +54,7 @@ test("captures du formulaire et de la méthode native dans les quatre variantes"
     const { page, ctx } = await catalogue({ width, height, theme });
     try {
       for (const name of ["Notion", "SQLite", "Slack"]) {
+        if (name !== "Slack") { await annonceSeulement(page, name); continue; }
         const modal = await fiche(page, name);
         await modal.getByRole("button", { name: "Annuler" }).waitFor();
         await page.waitForTimeout(400);
@@ -61,14 +72,12 @@ test("les 17 impasses et les stdio ne proposent ni saisie ni installation", asyn
   page.on("request", (request) => { if (request.method() === "POST" && request.url().includes("/marketplace/install/")) posts++; });
   try {
     const entries = await page.evaluate(async () => (await (await fetch("/api/connectors/marketplace")).json()).marketplace);
-    const unavailable = entries.filter((entry) => entry.auth_type === "api_key" && !entry.coming_soon && entry.id !== "e2b_sandbox");
-    assert.equal(unavailable.length, 17);
+    const unavailable = entries.filter((entry) => entry.auth_type === "api_key" && !entry.coming_soon);
+    assert.equal(unavailable.every((entry) => entry.connectable === false), true);
+    assert.ok(unavailable.length >= 17, `${unavailable.length} impasses`);
     for (const entry of [...unavailable, ...entries.filter((entry) => entry.mcp_transport === "stdio")]) {
-      const modal = await fiche(page, entry.name);
-      assert.equal(await modal.locator("input").count(), 0, entry.id);
-      assert.match(await modal.innerText(), /Indisponible/);
-      assert.equal(await modal.getByRole("button", { name: /Connecter|Installer/ }).count(), 0);
-      await modal.getByRole("button", { name: "Annuler" }).click();
+      await annonceSeulement(page, entry.name);
+      assert.equal(await page.locator('input[type="password"]').count(), 0, entry.id);
     }
     assert.equal(posts, 0);
   } finally { await ctx.close(); }
@@ -83,12 +92,10 @@ test("les natifs indiquent la vraie méthode ; Slack ouvre les réglages existan
   const { page, ctx } = await catalogue();
   try {
     for (const name of ["GitHub", "Tavily", "Perplexity", "Supabase", "Telegram", "Pennylane", "Slack"]) {
+      if (["GitHub", "Tavily", "Perplexity", "Supabase"].includes(name)) { await annonceSeulement(page, name); continue; }
       const modal = await fiche(page, name);
-      const text = await modal.innerText();
       assert.equal(await modal.locator("input").count(), 0);
-      if (["GitHub", "Tavily", "Perplexity"].includes(name)) assert.match(text, /Administré sur le serveur/);
-      else if (name === "Supabase") assert.match(text, /pas encore raccordé/);
-      else await modal.getByRole("button", { name: "Ouvrir les réglages de connexion" }).waitFor();
+      await modal.getByRole("button", { name: "Ouvrir les réglages de connexion" }).waitFor();
       if (name !== "Slack") await modal.getByRole("button", { name: "Annuler" }).click();
       else {
         await modal.getByRole("button", { name: "Ouvrir les réglages de connexion" }).click();

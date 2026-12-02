@@ -18,6 +18,7 @@ import { strict as assert } from "node:assert";
 import { after, before, describe, it } from "node:test";
 
 import { startHarness } from "./harness.mjs";
+import { goTo } from "./nav.mjs";
 
 let harness;
 
@@ -123,7 +124,7 @@ describe("#33 formulaire de l'Atelier", () => {
         contentType: "application/json",
         body: JSON.stringify({ ok: true, runs: [] }),
       }));
-      await page.getByRole("button", { name: "Atelier", exact: true }).first().click();
+      await goTo(page, "Atelier");
       await page.waitForTimeout(900);
       await page.getByRole("button", { name: /Nouvelle session/ }).first().click();
       await page.waitForTimeout(700);

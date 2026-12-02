@@ -4,6 +4,7 @@ import {readFileSync, writeFileSync, mkdirSync, chmodSync} from 'node:fs';
 import {dirname, join} from 'node:path';
 import {execFileSync} from 'node:child_process';
 import {startHarness} from './harness.mjs';
+import {goTo} from './nav.mjs';
 
 let harness;
 const uiBuildCache = {};
@@ -53,7 +54,8 @@ async function projectPage(slug, onlyConversation = false) {
   return {...view,repo,project};
 }
 async function openStudio(page) {
-  await page.getByRole('button',{name:'Studio',exact:true}).click();
+  const studio=page.getByRole('heading',{name:'Studio de mission',exact:true});
+  if(!(await studio.isVisible()))await goTo(page, "Studio");
   await page.getByRole('heading',{name:'Studio de mission',exact:true}).waitFor();
 }
 async function edit(page, path, content) {
@@ -199,7 +201,7 @@ it('raccourcis Studio : sauvegarde unique, saisie gelée pendant envoi et aucun 
   await input.press('Meta+s');assert.equal((await saved).status(),200);
   await page.goto(harness.baseUrl+'/?ui=legacy',{waitUntil:'networkidle'});
   await page.locator('.cc-shell').waitFor();
-  await page.getByRole('button',{name:'Studio',exact:true}).first().click();
+  await goTo(page, "Studio");
   await page.getByRole('heading',{level:1,name:'Éditeur boby',exact:true}).waitFor();
   await page.locator('.editor-panel__file').filter({hasText:'one.ts'}).click();
   assert.equal(await page.getByRole('textbox',{name:'Éditeur de code — one.ts',exact:true}).inputValue(),'export const one = 41;\n');
@@ -211,7 +213,7 @@ it('Studio sans conversation active et états de vérification explicites',async
  const {ctx,page,repo,project}=await projectPage('studio-no-conversation',true);
  page.setDefaultTimeout(15000);
  try {
-  await page.getByRole('button',{name:'Discussions',exact:true}).click();
+  await goTo(page, "Discussions");
   await page.getByRole('button',{name:'Actions sur « Studio integration »',exact:true}).click();
   await page.getByRole('menuitem',{name:'Archiver',exact:true}).click();
   await page.getByRole('group',{name:"Confirmer l'archivage de Studio integration",exact:true}).getByRole('button',{name:'Confirmer',exact:true}).click();
@@ -444,12 +446,12 @@ it('review25: unsaved text survives Studio tabs and project switches',async()=>{
   // Reopening the file exposes the original bug without relying on a locator timeout.
   if(await input.count()===0)await page.locator('.editor-panel__file').filter({hasText:'one.ts'}).click();
   assert.equal(await input.inputValue(),text,'Studio tab change lost local text');
-  await page.getByTitle('Changer de projet',{exact:true}).click();
+  await page.getByRole('button',{name:/^Changer de projet/}).click();
   await page.getByRole('menuitem',{name:'Autre saisie',exact:true}).click();
   await page.getByText('Fichiers du projet « Autre saisie ». Brouillons conservés, puis proposition à relire.',{exact:true}).waitFor();
   assert.equal(await page.getByRole('textbox',{name:'Éditeur de code — aucun fichier ouvert',exact:true}).count(),1);
   assert.equal(await page.evaluate(()=>{const e=new Event('beforeunload',{cancelable:true});window.dispatchEvent(e);return e.defaultPrevented;}),true,'hidden unsaved project must still warn');
-  await page.getByTitle('Changer de projet',{exact:true}).click();
+  await page.getByRole('button',{name:/^Changer de projet/}).click();
   await page.getByRole('menuitem',{name:project.name,exact:true}).click();
   await input.waitFor();assert.equal(await input.inputValue(),text);
   assert.equal((await (await page.request.get(harness.baseUrl+'/api/projects/'+project.id+'/editor/file?path=one.ts')).json()).draft_version,0);
@@ -569,7 +571,7 @@ it('review25: save in flight survives remount and logout discards only after con
   await input.fill('MUST NOT REPLACE PENDING SAVE');assert.equal(await input.inputValue(),'export const one = 92; // pending save\n');
   release();await page.getByRole('status').filter({hasText:'Brouillon enregistré : one.ts'}).waitFor();await page.unroute(pattern);
   await input.fill('export const one = 93; // unsaved after save\n');
-  await page.getByRole('button',{name:'Réglages',exact:true}).click();
+  await goTo(page, "Réglages");
   await page.getByRole("navigation", { name: "Sections des réglages" }).getByRole("button", { name: "Compte", exact: true }).click();
       await page.getByRole('button',{name:'Se déconnecter',exact:true}).click();
   const dialog=page.getByRole('dialog',{name:'Quitter avec une saisie non enregistrée ?',exact:true});
@@ -581,7 +583,7 @@ it('review25: save in flight survives remount and logout discards only after con
    const response=await route.fetch();enteredLate();await lateBlocked;await route.fulfill({response});
   });
   await page.getByRole('button',{name:'Enregistrer le brouillon',exact:true}).click();await lateStarted;
-  await page.getByRole('button',{name:'Réglages',exact:true}).click();await page.getByRole("navigation", { name: "Sections des réglages" }).getByRole("button", { name: "Compte", exact: true }).click();
+  await goTo(page, "Réglages");await page.getByRole("navigation", { name: "Sections des réglages" }).getByRole("button", { name: "Compte", exact: true }).click();
       await page.getByRole('button',{name:'Se déconnecter',exact:true}).click();
   const logout=page.waitForResponse(r=>r.request().method()==='POST'&&r.url().endsWith('/api/auth/logout'));
   await dialog.getByRole('button',{name:'Me déconnecter',exact:true}).click();await logout;

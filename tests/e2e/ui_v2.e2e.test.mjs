@@ -13,7 +13,7 @@ let harness;
 let suiteStart = 0;
 
 before(async () => {
-  harness = await startHarness({ port: 8895, fixtureConnector: true });
+  harness = await startHarness({ v3: false, port: 8895, fixtureConnector: true });
   seed();
   suiteStart = Date.now();
 }, { timeout: 120_000 });

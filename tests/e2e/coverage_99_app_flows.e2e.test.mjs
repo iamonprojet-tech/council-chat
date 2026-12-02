@@ -15,6 +15,7 @@ import { strict as assert } from "node:assert";
 import { after, before, describe, it } from "node:test";
 
 import { startHarness } from "./harness.mjs";
+import { goTo } from "./nav.mjs";
 
 let harness;
 
@@ -514,7 +515,7 @@ describe("gate 99 — parcours applicatifs de App", () => {
       },
     });
     try {
-      await page.getByRole("button", { name: "Réglages", exact: true }).click();
+      await goTo(page, "Réglages");
       const settings = page.getByRole("region", { name: "Réglages" });
       await settings.waitFor({ timeout: 20_000 });
 
@@ -616,7 +617,7 @@ describe("gate 99 — parcours applicatifs de App", () => {
       },
     });
     try {
-      await page.getByRole("button", { name: "Réglages", exact: true }).click();
+      await goTo(page, "Réglages");
       const settings = page.getByRole("region", { name: "Réglages" });
       await settings.waitFor({ timeout: 20_000 });
       await settings.getByRole("navigation", { name: "Sections des réglages" }).getByRole("button", { name: "Avancé", exact: true }).click();
@@ -682,22 +683,22 @@ describe("gate 99 — parcours applicatifs de App", () => {
       },
     });
     try {
-      await page.getByRole("button", { name: "Studio", exact: true }).click();
+      await goTo(page, "Studio");
       await page.getByRole("heading", { name: "Studio de mission", level: 1 }).waitFor({ timeout: 20_000 });
 
       // L'onglet Outils renvoie vers l'administration des connecteurs.
       await page.getByRole("button", { name: /^Outils Activer/ }).click();
       await page.getByRole("button", { name: "Gérer les connexions" }).click();
-      await page.getByRole("heading", { name: "Administration des connecteurs" }).waitFor({ timeout: 20_000 });
+      await page.getByRole("heading", { name: "Services branchés" }).waitFor({ timeout: 20_000 });
       assert.equal(await page.getByRole("heading", { name: "Studio de mission" }).count(), 0);
 
       // Une mission en cours dans une AUTRE conversation s'ouvre depuis le Studio.
-      await page.getByRole("button", { name: "Studio", exact: true }).click();
+      await goTo(page, "Studio");
       await page.getByRole("button", { name: /^Missions Planifier/ }).click();
       await page.getByText("auditer boby sur un clone isolé").waitFor({ timeout: 20_000 });
       await page.getByRole("button", { name: "Ouvrir", exact: true }).click();
 
-      await page.getByRole("button", { name: "Discussions", exact: true }).click();
+      await goTo(page, "Discussions");
       await page.getByText("Rapport de la mission distante.").waitFor({ timeout: 20_000 });
       const codeBlocks = page.locator(".codeblock");
       assert.equal(await codeBlocks.count(), 2);

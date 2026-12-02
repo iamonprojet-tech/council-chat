@@ -3,6 +3,7 @@ import { spawnSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import { after, before, test } from "node:test";
 import { startHarness } from "./harness.mjs";
+import { goTo } from "./nav.mjs";
 
 let harness;
 let seed;
@@ -18,7 +19,7 @@ before(async () => {
 after(async () => { if (harness) await harness.close(); });
 
 async function openResults(page) {
-  await page.getByRole("button", { name: "Runs agentiques", exact: true }).first().click();
+  await goTo(page, "Runs agentiques");
   await page.getByText("Retrouver la preuve centrale", { exact: true }).click();
   const results = page.getByRole("region", { name: "Résultats conservés" });
   await results.getByRole("button", { name: /Consulter filesystem.read_text_file/ }).click();
@@ -89,7 +90,7 @@ test("les nouveaux résultats arrivent sans fermer la mission ouverte", async ()
       if (++detailCalls === 1) return route.fulfill({ json: { ok: true, events: [] } });
       return route.continue();
     });
-    await page.getByRole("button", { name: "Runs agentiques", exact: true }).first().click();
+    await goTo(page, "Runs agentiques");
     await page.getByText("Retrouver la preuve centrale", { exact: true }).click();
     const results = page.getByRole("region", { name: "Résultats conservés" });
     await results.getByText("Aucun résultat long conservé pour cette mission.", { exact: true }).waitFor();
@@ -141,7 +142,7 @@ test("un chargement de références en échec peut être repris explicitement", 
       if (attempts === 2) return route.fulfill({ json: { ok: true } });
       return route.continue();
     });
-    await page.getByRole("button", { name: "Runs agentiques", exact: true }).first().click();
+    await goTo(page, "Runs agentiques");
     await page.getByText("Retrouver la preuve centrale", { exact: true }).click();
     const results = page.getByRole("region", { name: "Résultats conservés" });
     await results.getByRole("alert").filter({ hasText: "Impossible de charger" }).waitFor();
@@ -170,7 +171,7 @@ test("fermer une mission invalide sa liste et sa lecture encore en attente", asy
         await route.fulfill({ response });
       });
       if (stage === "list") {
-        await page.getByRole("button", { name: "Runs agentiques", exact: true }).first().click();
+        await goTo(page, "Runs agentiques");
         await page.getByText("Retrouver la preuve centrale", { exact: true }).click();
       } else await results.getByRole("button", { name: "Rechercher le passage" }).click();
       await pending;

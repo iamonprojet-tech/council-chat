@@ -4,6 +4,7 @@ import { strict as assert } from "node:assert";
 import { after, before, describe, it } from "node:test";
 
 import { startHarness } from "./harness.mjs";
+import { goTo } from "./nav.mjs";
 
 let harness;
 
@@ -87,7 +88,7 @@ describe("lot2e isolé", () => {
       },
     });
     try {
-      await page.getByRole("button", { name: "Connecteurs", exact: true }).first().click();
+      await goTo(page, "Connecteurs");
       await page.getByText("Slack", { exact: true }).waitFor({ timeout: 10_000 });
 
       await serviceCard(page, "Slack").getByRole("button", { name: "Configurer" }).click();
@@ -174,7 +175,7 @@ describe("lot2e isolé", () => {
       },
     });
     try {
-      await page.getByRole("button", { name: "Réglages", exact: true }).first().click();
+      await goTo(page, "Réglages");
       await page.getByRole("navigation", { name: "Sections des réglages" }).getByRole("button", { name: "Avancé", exact: true }).click();
       await page.locator("[data-conversation-id]").waitFor({ timeout: 10_000 });
       const firstTarget = await page.locator("[data-conversation-id]").getAttribute("data-conversation-id");

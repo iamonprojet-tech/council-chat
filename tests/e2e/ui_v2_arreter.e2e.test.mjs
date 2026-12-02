@@ -14,7 +14,7 @@ import { startHarness } from "./harness.mjs";
 let harness;
 
 before(async () => {
-  harness = await startHarness({ port: 8961, fixtureConnector: true });
+  harness = await startHarness({ v3: false, port: 8961, fixtureConnector: true });
   const db = new DatabaseSync(harness.dbPath, { timeout: 5_000 });
   try {
     const at = (ms) => new Date(Date.now() - ms).toISOString();

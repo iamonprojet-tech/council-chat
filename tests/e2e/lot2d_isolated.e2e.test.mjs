@@ -5,6 +5,7 @@ import { strict as assert } from "node:assert";
 import { after, before, describe, it } from "node:test";
 
 import { startHarness } from "./harness.mjs";
+import { goTo } from "./nav.mjs";
 
 let harness;
 
@@ -71,7 +72,7 @@ describe("lot2d isolé", () => {
       },
     });
     try {
-      await page.getByRole("button", { name: "Connecteurs", exact: true }).first().click();
+      await goTo(page, "Connecteurs");
       await page.getByText("Slack", { exact: true }).waitFor({ timeout: 10_000 });
 
       await serviceCard(page, "Slack").getByRole("button", { name: "Configurer" }).click();
@@ -151,7 +152,7 @@ describe("lot2d isolé", () => {
       },
     });
     try {
-      await page.getByRole("button", { name: "Connecteurs", exact: true }).first().click();
+      await goTo(page, "Connecteurs");
       await page.getByText("LabMCP", { exact: true }).waitFor({ timeout: 10_000 });
       await page.getByRole("button", { name: "Reconnecter", exact: true }).click();
       await page.getByText("502 serveur amont injoignable", { timeout: 8_000 }).waitFor();
@@ -184,6 +185,7 @@ describe("lot2d isolé", () => {
                   tools_preview: [],
                   free_tier: true,
                   status: "pending",
+                  connectable: true,
                 },
                 {
                   id: "tavily",
@@ -194,6 +196,7 @@ describe("lot2d isolé", () => {
                   tools_preview: ["tavily.search"],
                   free_tier: true,
                   status: "pending",
+                  connectable: true,
                 },
                 {
                   id: "perplexity",
@@ -204,6 +207,7 @@ describe("lot2d isolé", () => {
                   tools_preview: ["perplexity.search"],
                   free_tier: true,
                   status: "pending",
+                  connectable: true,
                 },
                 {
                   id: "e2b_sandbox",
@@ -214,6 +218,7 @@ describe("lot2d isolé", () => {
                   tools_preview: ["e2b.run"],
                   free_tier: true,
                   status: "pending",
+                  connectable: true,
                 },
               ],
             }),
@@ -227,6 +232,7 @@ describe("lot2d isolé", () => {
               ok: false,
               tools_installed: 0,
               status: "pending",
+              connectable: true,
               message: "0 outil découvert — le connecteur reste PENDING. Vérifie l'endpoint MCP ou réessaie.",
             }),
           }),
@@ -234,7 +240,7 @@ describe("lot2d isolé", () => {
       },
     });
     try {
-      await page.getByRole("button", { name: "Catalogue", exact: true }).first().click();
+      await goTo(page, "Catalogue");
       await page.getByText("LabZeroMCP", { exact: true }).waitFor({ timeout: 10_000 });
       const catalog = await page.locator("body").innerText();
       assert.equal(catalog.includes("EN ATTENTE"), true);
@@ -293,7 +299,7 @@ describe("lot2d isolé", () => {
       },
     });
     try {
-      await page.getByRole("button", { name: "Réglages", exact: true }).first().click();
+      await goTo(page, "Réglages");
       await page.getByRole("navigation", { name: "Sections des réglages" }).getByRole("button", { name: "Avancé", exact: true }).click();
       const serverBox = page.locator("input[type=checkbox]").first();
       await serverBox.waitFor({ timeout: 10_000 });

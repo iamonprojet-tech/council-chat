@@ -22,7 +22,7 @@ const WORKFLOWS = [
 const LIVE_MS = 6_000;
 
 before(async () => {
-  harness = await startHarness({ port: 8907, fixtureConnector: true });
+  harness = await startHarness({ v3: false, port: 8907, fixtureConnector: true });
   const db = new DatabaseSync(harness.dbPath);
   try {
     const wf = db.prepare(`INSERT INTO workflows

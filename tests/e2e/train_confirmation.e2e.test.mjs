@@ -4,7 +4,7 @@ import { startHarness } from "./harness.mjs";
 let harness;
 before(async () => { harness = await startHarness({ port: 9535, fixtureConnector: true }); }, { timeout: 120_000 });
 after(async () => { await harness?.close(); });
-test("Accueil : l’équipe disponible en mode Boby envoie sans confirmation de coût inconnu", async () => {
+test("Accueil : l’équipe disponible en mode Boby envoie sans confirmation de coût non mesuré", async () => {
   const { ctx, page } = await harness.newPage();
   try {
     await page.evaluate(async () => {
@@ -14,7 +14,7 @@ test("Accueil : l’équipe disponible en mode Boby envoie sans confirmation de 
     await page.getByRole("navigation", { name: "Espaces" }).getByRole("button", { name: "Accueil", exact: true }).click();
     const composer = page.locator(".v3-home-ask");
     assert.match(await composer.locator(".v2-route").getAttribute("aria-label"), /boby choisit/i);
-    assert.match(await composer.locator(".v2-route").getAttribute("aria-label"), /coût inconnu/);
+    assert.match(await composer.locator(".v2-route").getAttribute("aria-label"), /coût non mesuré/);
     await composer.locator("textarea").fill("Comparer les devis");
     await composer.getByRole("button", { name: "Envoyer", exact: true }).click();
     await page.waitForFunction(() => document.querySelector('[role="dialog"]') || document.body.textContent.includes("Réponse locale du fournisseur simulé."));
