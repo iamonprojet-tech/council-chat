@@ -1412,14 +1412,30 @@ async function runEngineInternal(
     let finalError: string | null = null;
     if (deliveryError !== null) finalError = deliveryError.slice(0, 500);
     else if (!execOk) finalError = String(result.error ?? result.status).slice(0, 500);
-    // Une écriture terminale refusée doit passer par le traitement d'erreur, sans réexécuter la mission.
-    updateEngineRun(run.id, {
+    const terminal = {
       status: finalDbStatus,
       phase: finalPhase,
       patch_proposal_id: patchId,
       error: finalError,
       finished_at: new Date().toISOString(),
-    });
+    };
+    if (continuityGuardEnabled) {
+      // Sous continuité, la clôture appartient à la finalisation continuity : son garde peut refuser
+      // l'écriture directe et la mission reste « executing » jusqu'au reçu (comportement attendu).
+      safeUpdate(terminal);
+      if (finalDbStatus === "done" && finalPhase === "deliver" && patchId) {
+        push(
+          `\n\n✅ **Livrable prêt** — patch \`${patchId.slice(0, 8)}\` dans le projet \`${ws.slug}\`. ` +
+            `Rien n'est écrit dans le projet tant que vous ne l'appliquez pas : ` +
+            `utilisez les boutons sous ce message.`,
+        );
+        opts.emit({ type: "engine.phase", runId: run.id, phase: "deliver", status: "done" });
+      }
+      log("engine", { run_id: run.id, status: finalDbStatus, phase: finalPhase, patch: patchId });
+      return finish(finalDbStatus === "aborted" ? "error" : finalStatus);
+    }
+    // Hors continuité, une écriture terminale refusée doit passer par le traitement d'erreur, sans réexécuter la mission.
+    updateEngineRun(run.id, terminal);
     const stored = getEngineRun(run.id);
     // L'écriture conditionnelle du store préserve un arrêt intervenu dans un autre processus.
     if (stored?.status === "aborted") return finish("error");

@@ -156,7 +156,8 @@ test("une confirmation approuvée dont l'échéance est illisible n'est pas cons
   // valide, la consommation doit donc échouer (fail-closed) plutôt que passer.
   db.prepare("UPDATE tools_pending_confirm SET expires_at=? WHERE id=?")
     .run("0000-00-00T00:00:00.000Z", pending.id);
-  assert.equal(getPendingConfirm(pending.id)?.status, "approved");
+  // Lue, une échéance illisible vaut expirée (fail-closed) ; la ligne n'est pas consommée.
+  assert.equal(getPendingConfirm(pending.id)?.status, "expired");
 
   const gate = enforceToolConfirmGate({
     user_id: "bibi",
@@ -169,10 +170,11 @@ test("une confirmation approuvée dont l'échéance est illisible n'est pas cons
   assert.equal(gate.kind, "halt");
   if (gate.kind === "halt") {
     assert.equal(gate.status, 403);
-    assert.match(String(gate.body.error), /non consommable/);
+    assert.match(String(gate.body.error), /non consommable|status=expired/);
   }
-  // Rien n'a été consommé ni dispatché : la preuve reste dans son état.
-  assert.equal(getPendingConfirm(pending.id)?.status, "approved");
+  // Rien n'a été consommé ni dispatché : la ligne n'est pas passée à « used ».
+  assert.notEqual(getPendingConfirm(pending.id)?.status, "used");
+  assert.equal((db.prepare("SELECT status FROM tools_pending_confirm WHERE id=?").get(pending.id) as { status: string }).status, "approved");
   assert.equal(_mcpExternalDispatchAttempts(), 0);
 
   await withApp(async (app) => {
