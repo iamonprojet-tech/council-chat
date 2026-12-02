@@ -75,12 +75,11 @@ test('la construction indisponible propose une discussion uniquement pour ce mot
     const panel = await openBuild(page);
     const start = panel.getByRole('button', { name: 'Construire', exact: true });
     const fallback = panel.getByRole('button', { name: 'Construire dans une discussion' });
-    const response = page.waitForResponse(r => r.request().method() === 'POST' && buildsPath.test(r.url()));
+    // Réponse imposée : sur une machine qui a un espace isolé (CI Linux avec Docker), le vrai serveur accepterait la construction.
+    await page.route(buildsPath, route => refused(route, 'L’espace isolé de construction est indisponible sur cet ordinateur.', 'sandbox_unavailable'));
     await start.click();
-    const real = await response;
-    assert.equal(real.status(), 403);
-    assert.equal((await real.json()).code, 'sandbox_unavailable');
     await fallback.waitFor();
+    await page.unroute(buildsPath);
     await page.route(buildsPath, route => refused(route, 'Cet espace isolé refuse cette commande.'));
     await start.click();
     await panel.getByText('Cet espace isolé refuse cette commande.', { exact: true }).waitFor();
