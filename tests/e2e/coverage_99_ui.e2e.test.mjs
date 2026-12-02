@@ -213,12 +213,12 @@ describe("gate 99 — administration Connecteurs", () => {
 
       await page.getByRole("button", { name: "Ajouter un service" }).click();
       const addDialog = page.getByRole("dialog", { name: "Ajouter un service" });
-      await addDialog.getByPlaceholder("ex. Mon serveur").fill("Nouveau MCP");
+      await addDialog.getByPlaceholder("Facultatif : le nom du site par défaut").fill("Nouveau MCP");
       await addDialog.getByPlaceholder("https://mcp.example.com/mcp").fill("http://localhost:3000/mcp");
       await addDialog.getByRole("button", { name: "Ajouter" }).click();
       await addDialog.getByRole("alert").waitFor();
       await addDialog.getByPlaceholder("https://mcp.example.com/mcp").fill("https://new.example.test/mcp");
-      await addDialog.getByPlaceholder("Bearer token...").fill("jeton-de-laboratoire");
+      await addDialog.getByPlaceholder("Laissez vide si l'adresse suffit").fill("jeton-de-laboratoire");
       await addDialog.getByRole("button", { name: "Ajouter" }).click();
       await addDialog.getByText(/refus de politique/).waitFor();
       await addDialog.getByRole("button", { name: "Ajouter" }).click();
@@ -311,7 +311,7 @@ describe("gate 99 — administration Connecteurs", () => {
 
       await page.getByRole("button", { name: "Ajouter un service" }).click();
       const addDialog = page.getByRole("dialog", { name: "Ajouter un service" });
-      await addDialog.getByPlaceholder("ex. Mon serveur").fill("Réseau KO");
+      await addDialog.getByPlaceholder("Facultatif : le nom du site par défaut").fill("Réseau KO");
       await addDialog.getByPlaceholder("https://mcp.example.com/mcp").fill("https://down.example.test/mcp");
       await addDialog.getByRole("button", { name: "Ajouter" }).click();
       await addDialog.getByRole("alert").waitFor();

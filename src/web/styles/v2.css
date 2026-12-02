@@ -379,6 +379,8 @@
 .v3-hint { margin-left: auto; padding-right: 8px; font: 400 12px/16px var(--sans); color: var(--text-4); }
 /* Au téléphone, l'indice laisse la place au récapitulatif (mode · IA · coût) entier. */
 @media (max-width: 600px) { .v3-hint { display: none; } }
+/* Thème sombre : --text-4 donnait 3,79:1 sur le composeur, sous le seuil AA de 4,5:1 (tests/e2e/contraste). */
+:root.v3[data-theme="dark"] .v3-hint { color: var(--text-3); }
 /* 12 px, à l'échelle (§3) ; s'il manque de place, le mode et l'équipe se coupent, jamais le coût. */
 .v3 .bclaude--v2 .v2-route { flex: 0 1 auto; min-width: 0; font-size: 12px; }
 .v3 .bclaude--v2 .v2-route .v3-recap__who { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
