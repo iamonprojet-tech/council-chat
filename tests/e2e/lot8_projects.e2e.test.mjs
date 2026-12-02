@@ -9,6 +9,7 @@ import { strict as assert } from "node:assert";
 import { after, before, describe, it } from "node:test";
 
 import { startHarness } from "./harness.mjs";
+import { goTo } from "./nav.mjs";
 
 let harness;
 
@@ -464,7 +465,7 @@ async function mockShell(p, { projects = [project()] } = {}) {
 }
 
 async function openNav(page, name) {
-  await page.getByRole("button", { name, exact: true }).first().click();
+  await goTo(page, name);
   await page.waitForTimeout(400);
 }
 

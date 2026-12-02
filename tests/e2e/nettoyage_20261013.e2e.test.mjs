@@ -17,6 +17,16 @@ after(async () => {
   if (harness) await harness.close();
 });
 
+// v3 : l'arrêt d'urgence se demande par le menu « Plus d’actions » du pied (« Tout arrêter »),
+// et une fois posé, un bandeau propose « Lever l’arrêt ».
+const stopDialog = (page) => page.getByRole("dialog", { name: "Tout arrêter ?" });
+const liftDialog = (page) => page.getByRole("dialog", { name: "Lever l’arrêt d’urgence ?" });
+const lift = (page) => page.getByRole("button", { name: "Lever l’arrêt" });
+async function openStop(page) {
+  await page.getByRole("button", { name: "Plus d’actions" }).click();
+  await page.getByRole("menuitem", { name: /Tout arrêter/ }).click();
+}
+
 async function haltedOnServer(page) {
   return page.evaluate(async () => (await (await fetch("/api/autonomy/status")).json()).halted);
 }
@@ -25,24 +35,23 @@ describe("arrêt d'urgence de l'autonomie", () => {
   it("demande confirmation, pose puis lève le kill switch serveur", async () => {
     const { ctx, page } = await harness.newPage();
     try {
-      const stop = page.getByRole("button", { name: "Arrêt d'urgence de l'autonomie" });
-      await stop.waitFor({ timeout: 20_000 });
+      await page.getByRole("button", { name: "Plus d’actions" }).waitFor({ timeout: 20_000 });
 
       // Annuler ne pose rien.
-      await stop.click();
-      const dialog = page.getByRole("dialog", { name: "Arrêt d'urgence ?" });
+      await openStop(page);
+      const dialog = stopDialog(page);
       await dialog.waitFor();
       await dialog.getByRole("button", { name: "Annuler" }).click();
       assert.equal(await dialog.count(), 0);
       assert.equal(await haltedOnServer(page), false);
 
       // Confirmer pose le halt côté serveur.
-      await stop.click();
+      await openStop(page);
       await dialog.getByRole("button", { name: "Tout arrêter" }).click();
       await dialog.waitFor({ state: "detached" });
       assert.equal(await haltedOnServer(page), true);
-      const resume = page.getByRole("button", { name: "Autonomie suspendue — lever l'arrêt d'urgence" });
-      assert.equal(await resume.getAttribute("aria-pressed"), "true");
+      const resume = lift(page);
+      await resume.waitFor();
 
       // L'état survit au rechargement : il vient du serveur.
       await page.reload({ waitUntil: "networkidle" });
@@ -50,11 +59,11 @@ describe("arrêt d'urgence de l'autonomie", () => {
 
       // Lever l'arrêt exige aussi une confirmation.
       await resume.click();
-      const lift = page.getByRole("dialog", { name: "Lever l'arrêt d'urgence ?" });
-      await lift.getByRole("button", { name: "Lever l'arrêt" }).click();
-      await lift.waitFor({ state: "detached" });
+      const confirmLift = liftDialog(page);
+      await confirmLift.getByRole("button", { name: "Lever l’arrêt" }).click();
+      await confirmLift.waitFor({ state: "detached" });
       assert.equal(await haltedOnServer(page), false);
-      await stop.waitFor();
+      await page.getByRole("button", { name: "Plus d’actions" }).waitFor();
     } finally {
       await ctx.close();
     }
@@ -70,18 +79,16 @@ describe("arrêt d'urgence de l'autonomie", () => {
       });
     }, halt);
     try {
-      const stop = page.getByRole("button", { name: "Arrêt d'urgence de l'autonomie" });
-      await stop.waitFor({ timeout: 20_000 });
+      await page.getByRole("button", { name: "Plus d’actions" }).waitFor({ timeout: 20_000 });
       // Posé ailleurs : le clic relit l'état et propose de LEVER l'arrêt.
       await setHalt(true);
-      await stop.click();
-      const lift = page.getByRole("dialog", { name: "Lever l'arrêt d'urgence ?" });
-      await lift.waitFor({ timeout: 10_000 });
-      await lift.getByRole("button", { name: "Annuler" }).click();
+      await openStop(page);
+      await liftDialog(page).waitFor({ timeout: 10_000 });
+      await liftDialog(page).getByRole("button", { name: "Annuler" }).click();
       // Levé ailleurs : le clic relit l'état et propose de nouveau l'arrêt.
       await setHalt(false);
-      await page.getByRole("button", { name: "Autonomie suspendue — lever l'arrêt d'urgence" }).click();
-      await page.getByRole("dialog", { name: "Arrêt d'urgence ?" }).waitFor({ timeout: 10_000 });
+      await openStop(page);
+      await stopDialog(page).waitFor({ timeout: 10_000 });
     } finally {
       await setHalt(false);
       await ctx.close();
@@ -107,8 +114,8 @@ describe("arrêt d'urgence de l'autonomie", () => {
       },
     });
     try {
-      await page.getByRole("button", { name: "Arrêt d'urgence de l'autonomie" }).click();
-      const dialog = page.getByRole("dialog", { name: "Arrêt d'urgence ?" });
+      await openStop(page);
+      const dialog = stopDialog(page);
       await dialog.getByRole("button", { name: "Tout arrêter" }).click();
       await dialog.getByRole("alert").filter({ hasText: "réponse perdue" }).waitFor();
       assert.equal(await haltedOnServer(page), true);
@@ -140,8 +147,8 @@ describe("arrêt d'urgence de l'autonomie", () => {
       },
     });
     try {
-      await page.getByRole("button", { name: "Arrêt d'urgence de l'autonomie" }).click();
-      const dialog = page.getByRole("dialog", { name: "Arrêt d'urgence ?" });
+      await openStop(page);
+      const dialog = stopDialog(page);
       await dialog.waitFor({ timeout: 10_000 });
       await dialog.getByRole("button", { name: "Tout arrêter" }).click();
       await dialog.waitFor({ state: "detached" });
@@ -164,8 +171,8 @@ describe("arrêt d'urgence de l'autonomie", () => {
       },
     });
     try {
-      await page.getByRole("button", { name: "Arrêt d'urgence de l'autonomie" }).click();
-      const dialog = page.getByRole("dialog", { name: "Arrêt d'urgence ?" });
+      await openStop(page);
+      const dialog = stopDialog(page);
       await dialog.getByRole("button", { name: "Tout arrêter" }).click();
       await dialog.getByRole("alert").filter({ hasText: "arrêt non confirmé" }).waitFor({ timeout: 15_000 });
       // Le dialogue redevient utilisable : réessayer ou annuler.
@@ -184,8 +191,8 @@ describe("arrêt d'urgence de l'autonomie", () => {
       },
     });
     try {
-      await page.getByRole("button", { name: "Arrêt d'urgence de l'autonomie" }).click();
-      const dialog = page.getByRole("dialog", { name: "Arrêt d'urgence ?" });
+      await openStop(page);
+      const dialog = stopDialog(page);
       await dialog.getByRole("button", { name: "Tout arrêter" }).click();
       await dialog.getByRole("alert").filter({ hasText: "panne simulée" }).waitFor();
       assert.equal(await haltedOnServer(page), false);

@@ -6,6 +6,7 @@ import { join } from "node:path";
 import { after, before, describe, it } from "node:test";
 
 import { startHarness } from "./harness.mjs";
+import { expert, goTo } from "./nav.mjs";
 
 let harness;
 
@@ -25,8 +26,8 @@ describe("Packs", () => {
   it("gate éteinte : aucune entrée ; allumée : installer puis désinstaller le pack ingénieur", async () => {
     const { ctx, page } = await harness.newPage();
     try {
-      const nav = page.getByRole("button", { name: "Packs", exact: true });
-      assert.equal(await nav.count(), 0, "masqué par défaut");
+      await page.getByRole("navigation", { name: "Espaces" }).getByRole("button", { name: "Bibliothèque", exact: true }).click();
+      assert.equal(await page.getByRole("button", { name: "Packs", exact: true }).count(), 0, "masqué par défaut");
       const on = await page.evaluate(() => fetch("/api/settings/features", {
         method: "POST", credentials: "same-origin", headers: { "content-type": "application/json" },
         body: JSON.stringify({ key: "packs.enabled", value: true }),
@@ -34,7 +35,7 @@ describe("Packs", () => {
       assert.equal(on.ok, true);
 
       await page.reload({ waitUntil: "networkidle" });
-      await nav.click();
+      await goTo(page, "Packs");
       await page.getByRole("heading", { name: "Packs", level: 1 }).waitFor();
       await page.getByRole("heading", { name: /^Ingénieur/, level: 2 }).waitFor();
       await page.getByText(/^Les skills sont installées mais pas encore utilisées par les IA/).waitFor();
@@ -57,8 +58,9 @@ describe("Packs", () => {
       await page.getByRole("status").getByText("Pack désinstallé : 7 skills archivées.").waitFor();
       await page.getByRole("button", { name: "Installer", exact: true }).waitFor();
 
+      await expert(page);
       await page.getByRole("button", { name: "Ouvrir Mémoire" }).click();
-      await page.getByRole("heading", { name: /Skills/, level: 2 }).waitFor();
+      await page.getByRole("heading", { name: /Savoir-faire/, level: 2 }).waitFor();
     } finally {
       await ctx.close();
     }

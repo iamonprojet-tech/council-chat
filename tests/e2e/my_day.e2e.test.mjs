@@ -1,10 +1,11 @@
-// Spec 019 PR 3 — « Ma journée » contre le vrai serveur de labo : masquée gate
-// éteinte, états vides utiles, un travail réel du jour ouvre son écran.
+// Spec 019 PR 3 — « Ma journée » contre le vrai serveur de labo : états vides utiles,
+// un travail réel du jour ouvre son écran. Gate éteinte : my_day_gate.e2e.test.mjs.
 
 import { strict as assert } from "node:assert";
 import { after, before, describe, it } from "node:test";
 
 import { startHarness } from "./harness.mjs";
+import { goTo } from "./nav.mjs";
 
 let harness;
 
@@ -29,12 +30,10 @@ async function api(page, method, url, body) {
 }
 
 describe("Ma journée", () => {
-  it("gate éteinte : aucune entrée ; allumée : blocs, état vide et lien vers l'écran", async () => {
+  it("blocs, état vide et lien vers l'écran", async () => {
     const { ctx, page } = await harness.newPage();
     try {
-      const nav = page.getByRole("button", { name: "Ma journée", exact: true });
-      assert.equal(await nav.count(), 0, "masquée par défaut");
-
+      // v3 : « Ma journée » est un onglet de l'Accueil, toujours là ; la gate allume les blocs du jour.
       assert.equal((await api(page, "POST", "/api/settings/features", { key: "day.screen.enabled", value: true })).ok, true);
       assert.equal((await api(page, "POST", "/api/routines/enabled", { enabled: true })).ok, true);
       const created = await api(page, "POST", "/api/routines", {
@@ -44,7 +43,7 @@ describe("Ma journée", () => {
       assert.equal((await api(page, "POST", `/api/routines/${created.routine.id}/run`)).ok, true);
 
       await page.reload({ waitUntil: "networkidle" });
-      await nav.click();
+      await goTo(page, "Ma journée");
       await page.getByRole("heading", { name: "Ma journée", level: 1 }).waitFor();
       await page.getByText(/dépensés sur .* aujourd'hui/).waitFor();
       await page.getByText(/^Rien à valider\./).waitFor();

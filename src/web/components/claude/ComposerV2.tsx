@@ -21,6 +21,7 @@ import { AiPicker } from "./AiPicker.tsx";
 import { ModelChoices } from "./ModelChoices.tsx";
 import { recapLabel } from "../../lib/ai_picker.ts";
 import { coreCouncilLabel } from "../../lib/council_preset.ts";
+import { isDoubleClickStop } from "../../lib/stop_guard.ts";
 
 /** `start` : conversation vide ; `reply` : barre de réponse sous le fil. */
 export type ComposerV2Variant = "start" | "reply";
@@ -133,6 +134,10 @@ export function ComposerV2(p: ComposerV2Props): React.ReactElement {
     window.addEventListener("keydown", onKey, true);
     return () => window.removeEventListener("keydown", onKey, true);
   }, [p.busy, p.stopping]);
+  // Arrêter prend la place d'Envoyer : le second clic d'un double clic y tombait et annulait la demande
+  // qui venait de partir. Il ne l'arrête donc pas ; un clic volontaire, plus tard, arrête comme avant.
+  const sentAt = useRef(0);
+  const stopClick = (e: React.MouseEvent): void => { if (!isDoubleClickStop(sentAt.current, Date.now(), e.detail)) p.onStop(); };
   // Arrêter disparaît à la fin du tour : s'il avait le focus, il revient à la zone de saisie.
   const stopFocused = useRef(false);
   useEffect(() => {
@@ -151,7 +156,12 @@ export function ComposerV2(p: ComposerV2Props): React.ReactElement {
   const toggle = { "aria-expanded": open, "aria-controls": panelId, onClick: () => setOpen((v) => !v) };
   const dictation = p.dictation;
   const [picking, setPicking] = useState(false);
-  const recap = recapLabel(p.mode, team.map((c) => c.displayName), cost);
+  // Une tâche autonome est toujours conduite par Claude : on le dit avant l'envoi, avec ce qu'il faut faire s'il n'est pas coché.
+  const claude = p.connectors.find((c) => c.id === "claude");
+  const recapTeam = p.mode === "agentique"
+    ? [team.some((c) => c.id === "claude") ? "Claude" : claude && !claude.enabled ? "Claude (désactivée)" : "Claude (à cocher)"]
+    : team.map((c) => c.displayName);
+  const recap = recapLabel(p.mode, recapTeam, cost);
   // ⌘⇧M : choisir les IA de la prochaine réponse, d'où que l'on soit dans l'écran.
   const v3 = p.onSetTeam !== undefined;
   useEffect(() => {
@@ -229,7 +239,7 @@ export function ComposerV2(p: ComposerV2Props): React.ReactElement {
             >
               <button type="button" className="v2-route" aria-label={recap} aria-haspopup="dialog" aria-expanded={picking} aria-keyshortcuts="Meta+Shift+M">
                 {/* Le mode et l'équipe peuvent se couper ; le coût, jamais. */}
-                <span aria-hidden="true" className="v3-recap__who">{recapLabel(p.mode, team.map((c) => c.displayName), null)}</span>
+                <span aria-hidden="true" className="v3-recap__who">{recapLabel(p.mode, recapTeam, null)}</span>
                 {cost && <span aria-hidden="true" className="v3-recap__cost">{` · ${cost}`}</span>}
                 <ChevronDown aria-hidden="true" />
               </button>
@@ -254,7 +264,7 @@ export function ComposerV2(p: ComposerV2Props): React.ReactElement {
               className="v2-send v2-send--stop"
               aria-label={p.stopping ? "Arrêt en cours…" : "Arrêter"}
               disabled={p.stopping}
-              onClick={p.onStop}
+              onClick={stopClick}
               onFocus={() => { stopFocused.current = true; }}
               // Désactivé pendant l'arrêt, il peut perdre le focus : on s'en souvient quand même.
               onBlur={(e) => { if (!e.currentTarget.disabled) stopFocused.current = false; }}
@@ -262,7 +272,7 @@ export function ComposerV2(p: ComposerV2Props): React.ReactElement {
               {p.stopping ? <span className="v2-live v2-live--on-accent" aria-hidden="true" /> : <Square aria-hidden="true" />}
             </button>
           ) : (
-            <button type="button" className="v2-send" aria-label={p.sending ? "Envoi en cours…" : "Envoyer"} aria-busy={p.sending || undefined} disabled={p.sendDisabled} onClick={p.onSend}>
+            <button type="button" className="v2-send" aria-label={p.sending ? "Envoi en cours…" : "Envoyer"} aria-busy={p.sending || undefined} disabled={p.sendDisabled} onClick={() => { sentAt.current = Date.now(); p.onSend(); }}>
               {p.sending ? <span className="v2-live v2-live--on-accent" aria-hidden="true" /> : <ArrowUp aria-hidden="true" />}
             </button>
           )}

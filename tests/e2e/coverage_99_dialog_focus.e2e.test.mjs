@@ -10,6 +10,7 @@ import { strict as assert } from "node:assert";
 import { after, before, describe, it } from "node:test";
 
 import { startHarness } from "./harness.mjs";
+import { goTo } from "./nav.mjs";
 
 let harness;
 
@@ -32,7 +33,8 @@ describe("gate 99 — piège de focus des dialogues", () => {
   it("boucle le focus dans le dialogue, le libère à la fermeture et se ferme sur l'arrière-plan", async () => {
     const { ctx, page } = await harness.newPage();
     try {
-      await page.getByRole("button", { name: "Afficher le panneau système" }).click();
+      await goTo(page, "Réglages");
+      await page.getByRole("navigation", { name: "Sections des réglages" }).getByRole("button", { name: "Budget", exact: true }).click();
       const trigger = page.getByRole("button", { name: "Modifier le budget quotidien" });
       await trigger.click();
 
@@ -52,7 +54,7 @@ describe("gate 99 — piège de focus des dialogues", () => {
       assert.ok(describedBy, "aria-describedby absent alors qu'une description est fournie");
       assert.equal(
         await page.locator(`#${describedBy}`).textContent(),
-        "Définis la limite d’alerte en dollars. Elle n’autorise aucune dépense à elle seule.",
+        "Plafond du jour, en dollars, pour les travaux que boby lance seul (tâches autonomes, routines, ordres de travail) : au-delà, ils s’arrêtent jusqu’à demain. C’est une estimation, pas votre facture ; les discussions ne sont pas bloquées.",
       );
 
       // Sans élément marqué [data-dialog-autofocus], le focus initial va sur
@@ -108,8 +110,8 @@ describe("gate 99 — piège de focus des dialogues", () => {
         null,
       );
       assert.equal(await page.evaluate(() => document.activeElement !== null), true);
-      // Annuler n'enregistre rien : le budget reste absent du stockage local.
-      assert.equal(await page.evaluate(() => localStorage.getItem("boby.dailyBudget")), null);
+      // Annuler n'enregistre rien : le plafond du serveur reste celui par défaut.
+      assert.equal(await page.evaluate(() => fetch("/api/usage/costs").then((r) => r.json()).then((j) => j.dailyBudgetUsd)), 5);
     } finally {
       await ctx.close();
     }
@@ -118,13 +120,13 @@ describe("gate 99 — piège de focus des dialogues", () => {
   it("place le focus initial sur l'élément marqué quand le dialogue en désigne un", async () => {
     const { ctx, page } = await harness.newPage();
     try {
-      await page.getByRole("button", { name: "Connecteurs", exact: true }).click();
-      await page.getByRole("heading", { name: "Administration des connecteurs" }).waitFor();
+      await goTo(page, "Connecteurs");
+      await page.getByRole("heading", { name: "Services branchés" }).waitFor();
 
       // Le dialogue d'ajout de connecteur désigne explicitement son premier
       // champ : c'est lui qui reçoit le focus, pas le bouton d'annulation.
-      await page.getByRole("button", { name: "Ajouter un serveur MCP" }).click();
-      const dialog = page.getByRole("dialog", { name: "Ajouter un serveur MCP" });
+      await page.getByRole("button", { name: "Ajouter un service" }).click();
+      const dialog = page.getByRole("dialog", { name: "Ajouter un service" });
       await dialog.waitFor();
       await page.waitForFunction(
         () => document.activeElement?.closest(".boby-dialog") !== null,

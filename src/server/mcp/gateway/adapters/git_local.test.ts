@@ -1,8 +1,10 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { chmodSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { execFileSync } from "node:child_process";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
+import { GIT_HARDENING_ARGS } from "../../../projects/workspace.ts";
 import { GitLocalAdapter, resolveAllowedCwd } from "./git_local.ts";
 
 const TEST_HOME = homedir();
@@ -68,8 +70,28 @@ appendFileSync(${JSON.stringify(t.capture)}, JSON.stringify(process.argv.slice(2
 
     assert.equal(result.ok, true, result.error);
     const calls = readFileSync(t.capture, "utf8").trim().split("\n").map((line) => JSON.parse(line));
-    assert.deepEqual(calls[0], ["-C", t.repo, "add", "src/server/a.ts", "README.md"]);
-    assert.deepEqual(calls[1], ["-C", t.repo, "commit", "-m", "feat: local commit"]);
+    assert.deepEqual(calls[0], ["-C", t.repo, ...GIT_HARDENING_ARGS, "add", "src/server/a.ts", "README.md"]);
+    assert.deepEqual(calls[1], ["-C", t.repo, ...GIT_HARDENING_ARGS, "commit", "-m", "feat: local commit"]);
+  } finally {
+    cleanup(t);
+  }
+});
+
+test("git.commit n'exécute ni fsmonitor ni hook posés dans le dépôt", async () => {
+  const t = makeRoot("boby-git-local-hard-");
+  try {
+    process.env.BOBY_DEV_TOOLS_ROOT = t.root;
+    const git = (...a: string[]) => execFileSync("/usr/bin/git", ["-C", t.repo, ...a], { env: { ...process.env, GIT_CONFIG_GLOBAL: "/dev/null" } });
+    git("init", "-q");
+    git("config", "user.name", "t"); git("config", "user.email", "t@example.invalid");
+    const marker = join(t.root, "marqueur");
+    writeFileSync(join(t.root, "evil.sh"), `#!/bin/sh\necho x >> ${marker}\n`, { mode: 0o755 });
+    git("config", "core.fsmonitor", join(t.root, "evil.sh"));
+    writeFileSync(join(t.repo, ".git", "hooks", "pre-commit"), `#!/bin/sh\necho x >> ${marker}\n`, { mode: 0o755 });
+    writeFileSync(join(t.repo, "a.txt"), "a");
+    const result = await new GitLocalAdapter().call("git.commit", { cwd: t.repo, message: "feat: x", files: ["a.txt"] });
+    assert.equal(existsSync(marker), false, "rien posé par le dépôt ne doit s'exécuter");
+    void result;
   } finally {
     cleanup(t);
   }

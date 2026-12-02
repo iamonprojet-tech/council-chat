@@ -1,13 +1,14 @@
 import assert from 'node:assert/strict';
 import {after,before,it} from 'node:test';
 import {startHarness} from './harness.mjs';
+import {goTo} from './nav.mjs';
 let harness;
 before(async()=>{harness=await startHarness({port:8930});},{timeout:120_000});
 after(async()=>{await harness?.close();});
 it('clean editor logout clears authentication without an unsaved-changes dialog',async()=>{
  const {ctx,page}=await harness.newPage();
  try{
-  await page.getByRole('button',{name:'Réglages',exact:true}).click();
+  await goTo(page, "Réglages");
   const response=page.waitForResponse(r=>r.request().method()==='POST'&&r.url().endsWith('/api/auth/logout'));
   await page.getByRole("navigation", { name: "Sections des réglages" }).getByRole("button", { name: "Compte", exact: true }).click();
       await page.getByRole('button',{name:'Se déconnecter',exact:true}).click();

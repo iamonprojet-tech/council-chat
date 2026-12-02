@@ -45,6 +45,16 @@ export interface FastPoolResult {
   reduced: boolean;
 }
 
+/** Phrase du fil quand le Conseil rapide a retiré des IA cochées (et, au passage, le juge choisi). */
+export function fastPoolNotice(selected: Connector[], kept: Connector[], judgeId?: string): string {
+  const keptIds = new Set(kept.map((c) => c.id));
+  const removed = selected.filter((c) => !keptIds.has(c.id));
+  const judge = removed.find((c) => c.id === judgeId);
+  return `Conseil rapide : ${removed.map((c) => c.displayName).join(", ")} ne répond${removed.length > 1 ? "ent" : ""} pas à ce tour, seuls ${kept.map((c) => c.displayName).join(", ")} sont consultés.`
+    + (judge ? ` ${judge.displayName} n'est donc pas le juge.` : "")
+    + " Écrivez « conseil complet » pour consulter toute l'équipe, ou éteignez ce réglage (Réglages, Avancé).";
+}
+
 /**
  * Réduit les participants au sous-pool rapide si activé ET si l'utilisateur n'a
  * pas demandé le council complet. Filet de sécurité : si le filtre vide le pool
@@ -55,7 +65,7 @@ export function applyFastPool(
   text: string,
   mode?: SendCommand["mode"],
 ): FastPoolResult {
-  if (mode === "direct" || mode === "boby" || mode === "projet") {
+  if (mode === "direct" || mode === "boby" || mode === "projet" || mode === "agentique") {
     return { participants, reduced: false };
   }
   if (!isFastPoolEnabled() || wantsFullCouncil(text)) {

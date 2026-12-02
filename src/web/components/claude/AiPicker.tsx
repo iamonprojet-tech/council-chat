@@ -91,7 +91,7 @@ export function AiPicker(p: AiPickerProps): ReactElement {
     <Popover open={p.open} onOpenChange={p.onOpenChange}>
       {/* Déclencheur Radix : à la fermeture (Échap, choix), le focus revient au récapitulatif. */}
       <PopoverTrigger asChild>{p.children}</PopoverTrigger>
-      <PopoverContent side="top" align="start" className="w-[30rem] max-w-[calc(100vw-2rem)] p-1!" aria-label="Choisir les IA">
+      <PopoverContent side="top" align="start" className="w-[30rem] max-w-[calc(100vw-2rem)] flex max-h-(--radix-popover-content-available-height) flex-col p-1!" aria-label="Choisir les IA">
         <input
           autoFocus
           value={query}
@@ -105,7 +105,9 @@ export function AiPicker(p: AiPickerProps): ReactElement {
           aria-activedescendant={items.length > 0 ? `v3-aipick-${active}` : undefined}
           className="mb-1 h-9 w-full border-0 border-b border-line bg-transparent px-2! font-ui! text-ui! text-ink-1 outline-none placeholder:text-ink-3"
         />
-        <div ref={list} id="v3-aipick-list" role="listbox" aria-multiselectable="true" aria-label="IA de la prochaine réponse" className="max-h-[26rem] overflow-y-auto">
+        {/* Seule cette zone défile : la fenêtre borne le panneau, le pied (Mode et réglages) reste atteignable. */}
+        <div className="min-h-0 flex-1 overflow-y-auto">
+        <div ref={list} id="v3-aipick-list" role="listbox" aria-multiselectable="true" aria-label="IA de la prochaine réponse">
           {g.teams.length > 0 && <p className="px-2! pt-1.5! pb-1! text-meta font-medium text-ink-3">vos équipes</p>}
           {g.teams.map((team, i) => row({ kind: "team", team }, i, (
             <><Users aria-hidden="true" className="size-4 shrink-0 text-ink-3" /><span className="truncate">{team.name}</span>
@@ -126,7 +128,8 @@ export function AiPicker(p: AiPickerProps): ReactElement {
           {items.length === 0 && g.toConnect.length === 0 && <p className="px-2! py-2! text-ui text-ink-3">Aucune IA ni équipe pour « {query.trim()} ».</p>}
         </div>
         {p.showModels !== false && <div className="px-2! pb-1!"><ModelChoices connectors={p.connectors} selected={p.selected} /></div>}
-        <div className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-1 border-t border-line pt-1!">
+        </div>
+        <div className="mt-1 flex shrink-0 flex-wrap items-center gap-x-2 gap-y-1 border-t border-line pt-1!">
           {naming === null ? (
             <>
               <Button variant="quiet" size="sm" disabled={p.selected.length === 0} onClick={() => setNaming("")}>Enregistrer cette équipe</Button>

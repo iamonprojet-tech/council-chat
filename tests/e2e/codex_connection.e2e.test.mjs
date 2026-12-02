@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { after, before, test } from "node:test";
 import { startHarness } from "./harness.mjs";
+import { goTo } from "./nav.mjs";
 
 let harness;
 before(async () => { harness = await startHarness({ port: 8873 }); }, { timeout: 180_000 });
@@ -28,7 +29,7 @@ test("Mes IA : device login, annulation, expiration, vraie action de test indivi
     });
   } });
   try {
-    await page.getByRole("button", { name: "Réglages", exact: true }).first().click();
+    await goTo(page, "Réglages");
     const card = page.getByRole("region", { name: "Mes IA" });
     await card.getByText("Connexion requise", { exact: true }).waitFor();
     assert.equal(tests, 0); assert.equal(testAll, 0);
@@ -71,7 +72,7 @@ test("une erreur HTTP résolue n'annonce jamais une connexion réussie", async (
     await page.route("**/api/connectors/codex/connection", (r) => fulfill(r, { ok: false, error: "CLI indisponible sur le serveur" }, 503));
   } });
   try {
-    await page.getByRole("button", { name: "Réglages", exact: true }).first().click();
+    await goTo(page, "Réglages");
     const card = page.getByRole("region", { name: "Mes IA" });
     await card.getByRole("alert").waitFor();
     assert.match(await card.innerText(), /CLI indisponible sur le serveur/);
@@ -93,7 +94,7 @@ test("pannes réseau et preuve non attribuable restent explicites et permettent 
     });
   } });
   try {
-    await page.getByRole("button", { name: "Réglages", exact: true }).first().click();
+    await goTo(page, "Réglages");
     const card = page.getByRole("region", { name: "Mes IA" });
     await card.getByText("Le serveur ne répond pas. Actualisez pour retrouver la connexion.", { exact: true }).waitFor();
     accountMode = "connected";
@@ -118,7 +119,7 @@ test("type de facturation, réponse sans date et état incomplet restent honnêt
     await page.route("**/api/connectors/codex/health", (r) => fulfill(r, { id: "codex", health }));
   } });
   try {
-    await page.getByRole("button", { name: "Réglages", exact: true }).first().click();
+    await goTo(page, "Réglages");
     const card = page.getByRole("region", { name: "Mes IA" });
     await card.getByText("État de connexion indisponible.", { exact: true }).waitFor();
     for (const [type, label] of [["apiKey", "Clé API — facturation API"], ["amazonBedrock", "Amazon Bedrock — facturation fournisseur"]]) {
@@ -156,10 +157,10 @@ test("fermer les réglages pendant une lecture ou une réponse ignore leur résu
       });
     } });
     try {
-      await page.getByRole("button", { name: "Réglages", exact: true }).first().click();
+      await goTo(page, "Réglages");
       if (duringProbe) await page.getByRole("button", { name: "Tester une réponse Codex", exact: true }).click();
       await blocked;
-      await page.getByRole("button", { name: "Discussions", exact: true }).first().click();
+      await goTo(page, "Discussions");
       await page.getByRole("region", { name: "Mes IA" }).waitFor({ state: "detached" });
       const response = page.waitForResponse("**/api/connectors/codex/connection");
       release();
@@ -182,7 +183,7 @@ test("une reconnexion au même compte invalide la preuve, y compris pendant le t
     });
   } });
   try {
-    await page.getByRole("button", { name: "Réglages", exact: true }).first().click();
+    await goTo(page, "Réglages");
     const card = page.getByRole("region", { name: "Mes IA" });
     await card.getByRole("button", { name: "Tester une réponse Codex" }).click();
     await card.getByText(/Réponse vérifiée/).waitFor();

@@ -48,7 +48,8 @@ function copyChain(tamper?: (copy: DatabaseSync) => void): string {
 }
 
 function runScript(dbPath: string, withKey = true) {
-  const env: NodeJS.ProcessEnv = { ...process.env, BOBY_DB_PATH: dbPath, BOBY_DATA_ROOT: join(TMP, "data") };
+  const env: NodeJS.ProcessEnv = { ...process.env, BOBY_DB_PATH: dbPath, BOBY_DATA_ROOT: join(TMP, "data"),
+    BOBY_KEYCHAIN_FILE: join(TMP, "coffre-vide.json") }; // coffre propre : une clé laissée par une autre suite fausserait « sans clé »
   delete env.NODE_TEST_CONTEXT;
   delete env.NODE_ENV;
   if (withKey) env.BOBY_GATEWAY_KEY = MASTER_HEX;

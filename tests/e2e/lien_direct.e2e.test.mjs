@@ -30,17 +30,17 @@ describe("lien direct ?nav=", () => {
       assert.equal(on.ok, true, JSON.stringify(on));
 
       await page.goto(`${harness.baseUrl}/?nav=inbox`, { waitUntil: "networkidle" });
-      const inbox = page.locator("nav[aria-label=\"Espaces\"] button.v2-nrow--here", { hasText: "À valider" });
+      const inbox = page.locator("nav[aria-label=\"Espaces\"] button[aria-current=\"page\"]", { hasText: "À valider" });
       await inbox.waitFor();
       assert.equal(new URL(page.url()).search, "");
 
-      const created = page.waitForResponse((r) => r.url().endsWith("/api/conversations") && r.request().method() === "POST");
       const before = await page.evaluate(() => performance.getEntriesByType("navigation").length);
       await page.evaluate(() => {
         history.pushState(null, "", "/?nav=new");
         window.dispatchEvent(new PopStateEvent("popstate"));
       });
-      assert.equal((await created).status(), 200);
+      // « Nouvelle demande » n'ouvre plus de conversation avant le premier envoi : la zone de saisie suffit.
+      await page.locator(".bclaude__dock textarea").first().waitFor();
       assert.equal(new URL(page.url()).search, "");
       assert.equal(await page.evaluate(() => performance.getEntriesByType("navigation").length), before, "aucun rechargement");
 

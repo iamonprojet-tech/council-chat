@@ -59,6 +59,8 @@ export interface MissionDeliveryInfo {
   projectId: string; projectName: string; projectPath: string | null; canApplyUnverified: boolean;
 }
 
+// Pas de lecture partagée entre écrans : une lecture demandée après un changement rejoindrait
+// une lecture partie avant et rendrait des données périmées (tests e2e « lecture périmée tardive »).
 async function jget<T>(url: string, timeoutMs?: number): Promise<T> {
   const signal = timeoutMs ? AbortSignal.timeout(timeoutMs) : undefined;
   try {
@@ -274,6 +276,12 @@ export const api = {
     jget<{ conversations: Conversation[] }>(scope === undefined ? "/api/conversations" : `/api/conversations?scope=${scope}`),
   usageCosts: (timeoutMs = USAGE_TIMEOUT_MS) =>
     jget<unknown>("/api/usage/costs", timeoutMs),
+  /** Arrête une tâche autonome ou une mission ; `confirmed: false` = arrêt demandé, pas encore effectif. */
+  stopRun: (kind: "agentic" | "engine", id: string) =>
+    jpost<{ ok?: boolean; confirmed?: boolean; error?: string }>(`/api/${kind}/runs/${encodeURIComponent(id)}/stop`),
+  /** Plafond quotidien : réglage persistant du serveur (lu par le contrôle de budget). */
+  setDailyBudget: (dailyBudgetUsd: number) =>
+    jpost<{ ok?: boolean; error?: string }>("/api/usage/budget", { dailyBudgetUsd }),
   /** Jauges « Crédits et abonnements » (lecture seule) ; `quota.update` en WebSocket ensuite. */
   usageQuotas: (timeoutMs = USAGE_QUOTAS_TIMEOUT_MS) =>
     jget<UsageQuotas | { error: string; httpStatus?: number }>("/api/usage/quotas", timeoutMs),
@@ -327,7 +335,7 @@ export const api = {
   deleteProject: (id: string) =>
     jdelete<{ ok: boolean; error?: string; keptFolder?: string | null }>(`/api/projects/${encodeURIComponent(id)}`, { confirm: true }),
   conversation: (id: string) =>
-    jget<{ conversation: Conversation; messages: Message[] }>(`/api/conversations/${id}`),
+    jget<{ conversation: Conversation; messages: Message[]; running?: boolean }>(`/api/conversations/${id}`),
   setContext: (conversationId: string, path: string | null) =>
     jpost<{ ok: boolean; contextPath: string | null; error?: string }>(
       `/api/conversations/${conversationId}/context`,
@@ -383,8 +391,9 @@ export const api = {
   listAssistants: () => jget<{ assistants: Assistant[] }>("/api/assistants"),
   createAssistant: (fields: { name: string; role: string; connectorId: string }) =>
     jpost<{ ok: boolean; assistant?: Assistant; error?: string }>("/api/assistants", fields),
-  updateAssistant: (id: string, fields: { role?: string; notes?: string; canBuild?: boolean }) =>
-    jpatch<{ ok: boolean; assistant?: Assistant; error?: string }>(`/api/assistants/${encodeURIComponent(id)}`, fields),
+  /** `expected` : ce que l'écran a lu ; si un champ modifié a changé ailleurs entre-temps, le serveur répond 409 avec l'assistant actuel. */
+  updateAssistant: (id: string, fields: { role?: string; notes?: string; canBuild?: boolean; expected?: { role: string; notes: string } }) =>
+    jpatch<{ ok: boolean; assistant?: Assistant; error?: string; httpStatus?: number }>(`/api/assistants/${encodeURIComponent(id)}`, fields),
   deleteAssistant: (id: string) => jdel<{ ok: boolean; error?: string }>(`/api/assistants/${encodeURIComponent(id)}`),
   /** Nouvelle conversation liée à l'assistant : le serveur y impose son IA, son rôle et son carnet. */
   talkToAssistant: (id: string) => jpost<Conversation>(`/api/assistants/${encodeURIComponent(id)}/conversations`, {}),

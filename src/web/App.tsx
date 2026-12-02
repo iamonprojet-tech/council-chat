@@ -3,7 +3,9 @@ import { lazy, Suspense, useEffect, useMemo, useRef, useState } from "react";
 import { api, type Assistant, type GenerateResult, type Settings } from "./lib/api.ts";
 import { confirm as askConfirm } from "./lib/confirm.ts";
 import { errorMessage } from "./lib/api_error.ts";
+import { DAY_CHANGED } from "./components/claude/ShellV2.tsx";
 import { connectWs, onServerEvent, type WsClient } from "./lib/ws.ts";
+import { onSessionLost, SESSION_LOST_MESSAGE } from "./lib/session_lost.ts";
 import {
   matchesConfirmedProjectBinding,
   resolvePersistedProject,
@@ -330,7 +332,7 @@ export function App(): React.ReactElement {
       // Envoi fait dans le composer pendant la préparation : la demande attend au lieu de doubler le tour.
       if (hold || !created.ready || selected.length === 0 || busyRef.current) {
         setComposerDraft(text);
-        pushAlert("Demande non envoyée : elle attend dans le composer.");
+        pushAlert(created.refusal ? `Demande non envoyée : ${created.refusal} Elle attend dans la zone de saisie.` : "Demande non envoyée : elle attend dans le composer.");
         return { conversationId: created.id, sent: false };
       }
       const sent = await sendFiles(created.id, text, mode === "projet" ? { conversationId: created.id, expectedProjectId } : undefined);
@@ -364,16 +366,13 @@ export function App(): React.ReactElement {
   };
 
   // --- Cost & Budget State ---
-  const [dailyBudget, setDailyBudget] = useState<number>(() => {
-    const saved = localStorage.getItem("boby.dailyBudget");
-    return saved ? parseFloat(saved) : 5.00;
-  });
   const [budgetDraft, setBudgetDraft] = useState<string | null>(null);
   const [historicalCosts, setHistoricalCosts] = useState<number[] | null>(null);
   // Plafond quotidien réel du serveur (getDailyBudgetUsd) et dépense des agents
-  // qu'il borne, tracés sur le graphique 7j ; distincts de la limite d'alerte
-  // locale ci-dessus.
+  // qu'il borne, tracés sur le graphique 7j.
   const [agentBudget, setAgentBudget] = useState<AgentBudget | null>(null);
+  // 0 = plafond désactivé côté serveur (BOBY_DAILY_BUDGET_USD=0) ; 5 le temps du chargement.
+  const dailyBudget = agentBudget ? agentBudget.capUsd : 5;
   const [usageError, setUsageError] = useState<string | null>(null);
 
   const wsRef = useRef<WsClient | null>(null);
@@ -413,6 +412,8 @@ export function App(): React.ReactElement {
     return () => { woRequestSeq.current++; };
   }, [conversationId]);
   // État du tour au moment où l'envoi de l'Accueil, asynchrone, reprend.
+  // Dernière demande partie, tant que le serveur n'a pas enregistré son message : s'il la refuse, on la rend.
+  const lastSend = useRef<{ target: string; text: string } | null>(null);
   const busyRef = useRef(busy);
   busyRef.current = busy;
   const sendSettings = JSON.stringify([mode, selected, judgeId, maxRounds, currentProject?.id ?? null]);
@@ -477,6 +478,18 @@ export function App(): React.ReactElement {
   };
 
   // --- Vérification d'auth au montage ---
+  // Session perdue en cours d'usage (401, socket fermée par le serveur) : retour à la connexion, avec un mot simple.
+  const [sessionNotice, setSessionNotice] = useState("");
+  useEffect(
+    () =>
+      onSessionLost(() => {
+        setAuthState((s) => {
+          if (s === "authed") setSessionNotice(SESSION_LOST_MESSAGE);
+          return s === "authed" ? "anon" : s;
+        });
+      }),
+    [],
+  );
   const refreshAuth = async (): Promise<void> => {
     setAuthState("checking");
     const me = await api.whoami();
@@ -494,7 +507,9 @@ export function App(): React.ReactElement {
     clearTimeout(listRetry.current);
     try {
       const res = await api.listConversations();
-      setConversations(res.conversations ?? []);
+      // Réponse d'erreur (429, 500…) : la liste est illisible, pas vide.
+      if (!Array.isArray(res.conversations)) throw new Error("liste illisible");
+      setConversations(res.conversations);
       setListUnavailable(false);
     } catch (e) {
       console.error("Erreur listConversations :", e);
@@ -505,7 +520,7 @@ export function App(): React.ReactElement {
   const reloadArchivedConversations = async (): Promise<void> => {
     try {
       const res = await api.listConversations("archived");
-      setArchivedConversations(res.conversations ?? []);
+      if (Array.isArray(res.conversations)) setArchivedConversations(res.conversations);
     } catch (e) {
       console.error("Erreur listConversations archivées :", e);
     }
@@ -520,6 +535,7 @@ export function App(): React.ReactElement {
   const handleSelectConversation = async (id: string): Promise<boolean> => {
     landedRef.current = true;
     const seq = ++convSelectSeqRef.current;
+    let live = false;
     try {
       setBusy(true);
       const res = await api.conversation(id);
@@ -530,7 +546,10 @@ export function App(): React.ReactElement {
         return false;
       }
       setConversationId(id);
-      setMessages(res.messages ?? []);
+      setMessages(res.messages);
+      // Réponse encore en cours (rechargement de la page) : « Arrêter » est de nouveau proposé.
+      live = res.running === true;
+      setTurnRunning(live);
       const matchingConv = res.conversation;
       if (matchingConv) {
         setConversations((list) => {
@@ -570,13 +589,13 @@ export function App(): React.ReactElement {
       pushAlert("Impossible de charger la conversation.");
       return false;
     } finally {
-      if (seq === convSelectSeqRef.current) setBusy(false);
+      if (seq === convSelectSeqRef.current) setBusy(live);
     }
   };
 
   // `cancelled` (Accueil) : vrai si l'utilisateur a annulé pendant la création ; rien n'est ouvert.
   // `named` (v3) : titre tiré de la demande, jamais « Conseil 16:13 » ; le serveur l'affine au premier tour.
-  const handleCreateConversation = async (cancelled?: () => boolean, named?: string): Promise<{ id: string; ready: boolean } | null> => {
+  const handleCreateConversation = async (cancelled?: () => boolean, named?: string): Promise<{ id: string; ready: boolean; refusal?: string } | null> => {
     landedRef.current = true;
     // Une discussion déjà ouverte et encore vide (même projet) sert de nouvelle demande :
     // « Nouvelle demande » répété n'empile plus des « Conseil HH:MM » vides.
@@ -595,6 +614,7 @@ export function App(): React.ReactElement {
     // Renseigné dès que la conversation existe et s'affiche, même si une étape suivante échoue.
     let opened: string | null = null;
     let ready = true;
+    let refusal: string | undefined;
     try {
       const conv = await api.createConversation(title, mode, currentProject?.id ?? null);
       // Une erreur HTTP revient en JSON sans id : rien n'est ouvert.
@@ -615,14 +635,16 @@ export function App(): React.ReactElement {
       setDrawer(null);
       if (currentProject?.root_path) {
         // Dossier refusé (introuvable, hors liste autorisée) : l'Accueil n'envoie pas sans lui.
-        ready = (await api.setContext(conv.id, currentProject.root_path)).ok === true;
+        const ctx = await api.setContext(conv.id, currentProject.root_path);
+        ready = ctx.ok === true;
+        if (!ready) refusal = ctx.error;
         setContextPathState(currentProject.root_path);
       } else {
         setContextPathState(null);
       }
       await reloadConversations();
       setComposerFocusSignal((n) => n + 1);
-      return { id: conv.id, ready };
+      return { id: conv.id, ready, refusal };
     } catch (e) {
       console.error(e);
       pushAlert("Impossible de créer une nouvelle conversation.");
@@ -773,6 +795,7 @@ export function App(): React.ReactElement {
         setConversationId(convIdToLoad);
         const res = await api.conversation(convIdToLoad);
         setMessages(res.messages ?? []);
+        if (res.running) { setBusy(true); setTurnRunning(true); }
         // update context path
         const matchingConv = convList.find((c) => c.id === convIdToLoad);
         if (matchingConv) {
@@ -829,12 +852,13 @@ export function App(): React.ReactElement {
       if (!conversationId) return;
       try {
         const res = await api.conversation(conversationId);
-        const msgs = res.messages ?? [];
-        setMessages(msgs);
+        // Réponse d'erreur (401, 429, 500) : on garde le fil affiché, on ne le vide pas.
+        if (!Array.isArray(res.messages)) return;
+        setMessages(res.messages);
         // Un tour a pu se terminer pendant la coupure : sans ça l'UI reste
         // bloquée en « occupé » et le composer refuse toute saisie.
-        setBusy(msgs.some((m) => m.status === "streaming"));
-        setTurnRunning(msgs.some((m) => m.status === "streaming"));
+        setBusy(res.running === true);
+        setTurnRunning(res.running === true);
       } catch {
         /* la prochaine reconnexion réessaiera */
       }
@@ -877,6 +901,7 @@ export function App(): React.ReactElement {
           "Session non enregistrée (cookie Secure). Ouvre https://myboby.org, ou en local HTTP mets COUNCIL_COOKIE_SECURE=false.",
       };
     }
+    setSessionNotice("");
     setAuthState("authed");
     return r;
   };
@@ -911,6 +936,7 @@ export function App(): React.ReactElement {
       void reloadConversations().finally(() => listedFor.current.delete(unknown));
     }
     if (e.type === "message.created") {
+      if (lastSend.current?.target === e.message.conversation_id) lastSend.current = null;
       // Seuls les messages de la discussion affichée entrent dans le fil : le serveur diffuse ceux de toutes.
       if (e.message.conversation_id === conversationIdRef.current) setMessages((m) => (m.some((x) => x.id === e.message.id) ? m : [...m, e.message]));
       pushActivity({
@@ -1020,6 +1046,17 @@ export function App(): React.ReactElement {
       pushAlert(e.message);
       playErrorSound();
       pushActivity({ kind: "error", text: e.detail ? `${e.message} Détail technique : ${e.detail}` : e.message });
+      // Demande refusée avant tout tour (trop longue, trop rapprochées, tour déjà actif) : plus d'attente, et le texte revient.
+      if (e.refused) {
+        setBusy(false);
+        setTurnRunning(false);
+        const kept = lastSend.current;
+        lastSend.current = null;
+        if (kept && kept.target === e.conversationId) {
+          if (conversationIdRef.current === kept.target) setComposerDraft(kept.text);
+          else saveDraft(draftStoreKey(kept.target), kept.text);
+        }
+      }
     } else if (e.type === "cooldown") {
       pushAlert(pauseAlert(e.connectorName, e.reason));
       playCooldownSound();
@@ -1172,7 +1209,11 @@ export function App(): React.ReactElement {
     if (turnMode === "debate" || turnMode === "discussion") {
       payload.shareThinking = useUIStore.getState().shareThinking;
     }
-    wsRef.current.send(payload);
+    if (!wsRef.current.send(payload)) {
+      pushAlert("Connexion perdue : votre message n'est pas parti. Il est conservé, renvoyez-le dans un instant.");
+      return false;
+    }
+    if (!over) lastSend.current = { target, text };
     for (const id of fileIds) usePendingFiles.getState().remove(target, id);
     setBusy(true);
     setTurnRunning(true);
@@ -1181,7 +1222,7 @@ export function App(): React.ReactElement {
 
   const stopDiscussion = (): void => {
     if (!conversationId || !wsRef.current) return;
-    wsRef.current.send({ type: "stop", conversationId });
+    if (!wsRef.current.send({ type: "stop", conversationId })) pushAlert("Connexion perdue : l'arrêt n'est pas parti, réessayez dans un instant.");
   };
 
   const toggle = (id: string): void => {
@@ -1508,7 +1549,11 @@ export function App(): React.ReactElement {
         return;
       }
       // Même juge de repli que ci-dessus : l'envoi immédiat ne dépend pas du juge affiché.
-      sendTo(r.conversation.id, text, undefined, { ...turn, judgeId: turn.judgeId ?? turn.participantIds[0] });
+      // Envoi impossible (connexion perdue) : la variante est ouverte, le texte revient dans la zone de saisie.
+      if (!sendTo(r.conversation.id, text, undefined, { ...turn, judgeId: turn.judgeId ?? turn.participantIds[0] })) {
+        setComposerDraft(text);
+        setComposerFocusSignal((n) => n + 1);
+      }
     } finally {
       relaunching.current = false;
     }
@@ -1831,15 +1876,21 @@ export function App(): React.ReactElement {
   const costsByAgent = useMemo(() => costsByAuthor(messages), [messages]);
 
   const promptBudget = (): void => {
-    setBudgetDraft(String(dailyBudget));
+    setBudgetDraft(dailyBudget > 0 ? String(dailyBudget) : "");
   };
 
-  const saveBudget = (): void => {
+  // Le plafond vit sur le serveur : le dialogue ne se ferme qu'une fois enregistré.
+  const saveBudget = async (): Promise<void> => {
     const parsed = Number(budgetDraft);
-    if (Number.isFinite(parsed) && parsed > 0) {
-      setDailyBudget(parsed);
-      localStorage.setItem("boby.dailyBudget", String(parsed));
+    if (!Number.isFinite(parsed) || parsed <= 0) return;
+    try {
+      const r = await api.setDailyBudget(parsed);
+      if (r.ok !== true) throw new Error(r.error ?? "réponse inattendue");
       setBudgetDraft(null);
+      void reloadUsage();
+      window.dispatchEvent(new Event(DAY_CHANGED));
+    } catch (error) {
+      pushAlert(`Budget non enregistré : ${errorMessage(error)}`);
     }
   };
 
@@ -1853,13 +1904,13 @@ export function App(): React.ReactElement {
     if (classGate === "auth_error") {
       return (
         <div className="login__busy" role="alert">
-          Erreur d'authentification — whoami a échoué (réseau, timeout ou 5xx).
+          Impossible de vérifier votre connexion pour l'instant (réseau coupé ou serveur occupé).
           <button type="button" onClick={() => void refreshAuth()}>Réessayer</button>
         </div>
       );
     }
     if (classGate === "login") {
-      return <LoginScreen onLogin={handleLogin} />;
+      return <LoginScreen onLogin={handleLogin} notice={sessionNotice} />;
     }
     return <Suspense fallback={<LazyFallback />}><ClassroomPanel /></Suspense>;
   }
@@ -1873,13 +1924,13 @@ export function App(): React.ReactElement {
   if (authGate === "auth_error") {
     return (
       <div className="login__busy" role="alert">
-        Erreur d'authentification — whoami a échoué (réseau, timeout ou 5xx).
+        Impossible de vérifier votre connexion pour l'instant (réseau coupé ou serveur occupé).
         <button type="button" onClick={() => void refreshAuth()}>Réessayer</button>
       </div>
     );
   }
   if (authGate === "login") {
-    return <LoginScreen onLogin={handleLogin} />;
+    return <LoginScreen onLogin={handleLogin} notice={sessionNotice} />;
   }
   if (authGate === "preview") {
     return (
@@ -2027,6 +2078,8 @@ export function App(): React.ReactElement {
           onMaxRounds={setMaxRounds}
           onStop={stopDiscussion}
           onSetContext={setContext}
+          contextPath={contextPath}
+          onClearContext={clearContext}
           onCommand={handleCommand}
           composerFocusSignal={composerFocusSignal}
           composerDraft={composerDraft}
@@ -2090,11 +2143,11 @@ export function App(): React.ReactElement {
         <AppDialog
           open={budgetDraft !== null}
           title="Budget quotidien"
-          description="Définis la limite d’alerte en dollars. Elle n’autorise aucune dépense à elle seule."
+          description="Plafond du jour, en dollars, pour les travaux que boby lance seul (tâches autonomes, routines, ordres de travail) : au-delà, ils s’arrêtent jusqu’à demain. C’est une estimation, pas votre facture ; les discussions ne sont pas bloquées."
           confirmLabel="Enregistrer"
           confirmDisabled={!Number.isFinite(Number(budgetDraft)) || Number(budgetDraft) <= 0}
           onCancel={() => setBudgetDraft(null)}
-          onConfirm={saveBudget}
+          onConfirm={() => void saveBudget()}
         >
           <label>
             Limite (USD)
@@ -2475,11 +2528,11 @@ export function App(): React.ReactElement {
       <AppDialog
         open={budgetDraft !== null}
         title="Budget quotidien"
-        description="Définis la limite d’alerte en dollars. Elle n’autorise aucune dépense à elle seule."
+        description="Plafond du jour, en dollars, pour les travaux que boby lance seul (tâches autonomes, routines, ordres de travail) : au-delà, ils s’arrêtent jusqu’à demain. C’est une estimation, pas votre facture ; les discussions ne sont pas bloquées."
         confirmLabel="Enregistrer"
         confirmDisabled={!Number.isFinite(Number(budgetDraft)) || Number(budgetDraft) <= 0}
         onCancel={() => setBudgetDraft(null)}
-        onConfirm={saveBudget}
+        onConfirm={() => void saveBudget()}
       >
         <label>
           Limite (USD)

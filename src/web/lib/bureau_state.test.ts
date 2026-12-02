@@ -543,3 +543,11 @@ test("assistants au travail : une discussion d'assistant où une IA parle, sous 
   assert.equal(parseConvBots({ error: "x" }, { assistants: [] }), null);
 });
 
+
+test("tâche autonome et mission en cours : arrêtables depuis le bureau", () => {
+  const v = deriveBureau(base({
+    agentic: [{ id: "a1", goal: "Ranger", model: "x", agentIds: [], status: "running", iterations: 1, toolCalls: 1, updatedAt: NOW }],
+    engine: [{ id: "e1", goal: "Mission", status: "executing", phase: "execute", agenticRunId: null, updatedAt: NOW, agentIds: [] }],
+  }));
+  assert.deepEqual(v.unattributed.map((t) => [t.id, t.cancelId]).sort(), [["agentic:a1", "a1"], ["engine:e1", "e1"]]);
+});

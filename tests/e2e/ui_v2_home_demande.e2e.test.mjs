@@ -1,6 +1,6 @@
 // Interface v2, « Nouvelle demande » depuis l'Accueil, contre le vrai serveur de labo
 // (fournisseur simulé, aucune clé) : coût estimé visible avant l'envoi, envoi direct
-// dans une nouvelle conversation, confirmation au-delà du seuil ou coût inconnu,
+// dans une nouvelle conversation, confirmation au-delà du seuil ou coût non mesuré,
 // annulation avant le départ, arrêt du tour dans Discuter par Arrêter.
 //
 // Garantie « l'envoi n'autorise rien à lui seul » : la commande WebSocket partie de
@@ -16,7 +16,7 @@ import { startHarness } from "./harness.mjs";
 let harness;
 
 before(async () => {
-  harness = await startHarness({ port: 8943, fixtureConnector: true });
+  harness = await startHarness({ v3: false, port: 8943, fixtureConnector: true });
 }, { timeout: 120_000 });
 
 after(async () => {
@@ -161,7 +161,7 @@ describe("interface v2 : nouvelle demande depuis l'Accueil", () => {
     }
   });
 
-  it("IA pas encore connues : coût inconnu, rien ne part sans confirmation", async () => {
+  it("IA pas encore connues : coût non mesuré, rien ne part sans confirmation", async () => {
     const commands = [];
     // Aucune IA lue : l'état d'avant la lecture des connecteurs.
     const { ctx, page } = await openHome(commands, (p) => p.route("**/api/connectors", (route) =>

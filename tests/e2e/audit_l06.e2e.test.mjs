@@ -18,7 +18,7 @@ test("modèle sélectionné : repère distinct, alias inconnu et modèle transmi
     const box = page.locator(".bclaude__dock textarea").first();
     await box.fill("Comparer deux devis");
     const route = page.locator(".v2-route");
-    assert.match(await route.getAttribute("aria-label"), /abonnement.*coût inconnu/);
+    assert.match(await route.getAttribute("aria-label"), /abonnement.*coût non mesuré/);
     await route.click();
     await page.getByLabel("Modèle de Claude", { exact: true }).selectOption("claude-opus-5-5");
     await page.keyboard.press("Escape");

@@ -4,6 +4,7 @@ import { strict as assert } from "node:assert";
 import { after, before, describe, it } from "node:test";
 
 import { startHarness } from "./harness.mjs";
+import { goTo } from "./nav.mjs";
 
 let harness;
 
@@ -81,7 +82,7 @@ async function mockConversations(p) {
 }
 
 async function openSettingsOnA(page) {
-  await page.getByRole("button", { name: "Réglages", exact: true }).first().click();
+  await goTo(page, "Réglages");
       await page.getByRole("navigation", { name: "Sections des réglages" }).getByRole("button", { name: "Avancé", exact: true }).click();
   await page.locator('[data-conversation-id="conv-a"]').waitFor({ timeout: 10_000 });
 }

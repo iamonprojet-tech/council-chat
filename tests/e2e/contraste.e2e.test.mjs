@@ -11,6 +11,7 @@ import { strict as assert } from "node:assert";
 import { after, before, describe, it } from "node:test";
 
 import { startHarness } from "./harness.mjs";
+import { goTo } from "./nav.mjs";
 
 const SECTIONS = ["Discussions", "Runs agentiques", "Propositions", "Mémoire", "Réglages"];
 
@@ -28,7 +29,7 @@ after(async () => {
 async function passerEnSombre(page) {
   const deja = await page.evaluate(() => document.querySelector(".bclaude.dark") !== null);
   if (!deja) {
-    await page.locator('button[aria-label="Passer en thème sombre"]').click();
+    await page.getByRole("button", { name: "Passer en thème sombre" }).click();
     await page.waitForTimeout(400);
   }
   await page.waitForSelector(".bclaude.dark", { timeout: 5_000 });
@@ -132,7 +133,7 @@ describe("#43 contraste AA en thème sombre", () => {
       const { ctx, page } = await harness.newPage();
       try {
         await passerEnSombre(page);
-        await page.getByRole("button", { name: section, exact: true }).first().click();
+        await goTo(page, section);
         await page.waitForTimeout(900);
 
         const echecs = await releverContrastes(page);

@@ -23,6 +23,7 @@ import { extname, join, relative, resolve } from "node:path";
 import { randomUUID } from "node:crypto";
 
 import { db, insertAuditEvent } from "../db.ts";
+import { looksLikeSecret, redactText } from "../redact.ts";
 import {
   chunkCommit,
   chunkFile,
@@ -66,16 +67,6 @@ const BLOCKLIST_PATTERNS = [
   /\.(png|jpg|jpeg|gif|webp|ico|woff2?|ttf|otf|eot|mp[34]|webm|zip|tar|gz|bz2|xz)$/i,
 ];
 
-/** Heuristique runtime : un chunk contient-il un secret évident ? */
-const SECRET_HEURISTICS = [
-  /AKIA[0-9A-Z]{16}/,                 // AWS access key
-  /sk-[A-Za-z0-9]{20,}/,              // OpenAI / Anthropic-style
-  /xox[bpoa]-[0-9A-Za-z-]{20,}/,      // Slack
-  /ghp_[A-Za-z0-9]{30,}/,             // GitHub PAT
-  /AIza[0-9A-Za-z\-_]{20,}/,          // Google API key
-  /(?:^|\s)(?:password|passwd|api_?key|secret|token)\s*[:=]\s*['"][^'"]{8,}['"]/i,
-];
-
 export function isBlocked(relPath: string): boolean {
   for (const pat of BLOCKLIST_PATTERNS) {
     if (pat.test(relPath)) return true;
@@ -83,12 +74,8 @@ export function isBlocked(relPath: string): boolean {
   return false;
 }
 
-export function containsSecretHeuristic(text: string): boolean {
-  for (const pat of SECRET_HEURISTICS) {
-    if (pat.test(text)) return true;
-  }
-  return false;
-}
+/** Heuristique runtime : un chunk contient-il un secret évident ? Motifs partagés avec redact.ts. */
+export const containsSecretHeuristic = looksLikeSecret;
 
 // P0.1 : on n'indexe que le code SÉMANTIQUE (chunkable proprement). On retire
 // css/js/mjs/cjs/html/jsx : feuilles de style + bundles produisent des chunks
@@ -357,7 +344,8 @@ export function indexConversations(stats: IndexStats, pageSize: number): void {
           conv_id: m.conv,
           msg_id: m.id,
           author: m.author,
-          content: m.content,
+          // Ce qui a échappé au test de secret est masqué avant d'être gardé et cherchable.
+          content: redactText(m.content),
         });
         if (!c) continue;
         insertChunk({

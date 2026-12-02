@@ -8,6 +8,7 @@ import { strict as assert } from "node:assert";
 import { after, before, describe, it } from "node:test";
 
 import { startHarness } from "./harness.mjs";
+import { goTo } from "./nav.mjs";
 
 let harness;
 
@@ -94,7 +95,7 @@ describe("lot8 — missions du moteur", () => {
       },
     });
     try {
-      await page.getByRole("button", { name: "Missions", exact: true }).first().click();
+      await goTo(page, "Missions");
       const panel = page.locator(".cc-panel");
       await panel.waitFor({ timeout: 30_000 });
 
@@ -261,8 +262,8 @@ describe("lot8 — dialogue applicatif sans cible focalisable", () => {
       },
     });
     try {
-      await page.getByRole("button", { name: "Connecteurs", exact: true }).first().click();
-      await page.getByRole("heading", { name: "Administration des connecteurs" }).waitFor({ timeout: 30_000 });
+      await goTo(page, "Connecteurs");
+      await page.getByRole("heading", { name: "Services branchés" }).waitFor({ timeout: 30_000 });
 
       await page.getByRole("button", { name: /^Révoquer / }).first().click();
       const dialog = page.getByRole("dialog", { name: "Révoquer ces identifiants ?" });
@@ -403,7 +404,7 @@ describe("lot8 — éditeur boby", () => {
       },
     });
     try {
-      await page.getByRole("button", { name: "Studio", exact: true }).first().click();
+      await goTo(page, "Studio");
       // Variante pleine page : le titre est un <h1>, pas un <h2> embarqué.
       await page.getByRole("heading", { level: 1, name: "Éditeur boby" }).waitFor({ timeout: 30_000 });
 

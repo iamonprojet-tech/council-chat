@@ -4,6 +4,7 @@ import { strict as assert } from "node:assert";
 import { after, before, describe, it } from "node:test";
 
 import { startHarness } from "./harness.mjs";
+import { goTo } from "./nav.mjs";
 
 let harness;
 
@@ -29,7 +30,7 @@ describe("lot2c isolé", () => {
       },
     });
     try {
-      await page.getByRole("button", { name: "Catalogue", exact: true }).first().click();
+      await goTo(page, "Catalogue");
       await page.getByRole("alert").waitFor({ timeout: 10_000 });
       const alert = await page.getByRole("alert").innerText();
       assert.match(alert.trim(), /marketplace boom/);
@@ -60,6 +61,7 @@ describe("lot2c isolé", () => {
                   tools_preview: ["lab.a"],
                   free_tier: true,
                   status: "pending",
+                  connectable: true,
                 },
                 {
                   id: "lab-err",
@@ -70,6 +72,7 @@ describe("lot2c isolé", () => {
                   tools_preview: ["lab.b"],
                   free_tier: true,
                   status: "pending",
+                  connectable: true,
                 },
                 {
                   id: "lab-zero",
@@ -80,6 +83,7 @@ describe("lot2c isolé", () => {
                   tools_preview: [],
                   free_tier: true,
                   status: "pending",
+                  connectable: true,
                 },
               ],
             }),
@@ -88,7 +92,7 @@ describe("lot2c isolé", () => {
       },
     });
     try {
-      await page.getByRole("button", { name: "Catalogue", exact: true }).first().click();
+      await goTo(page, "Catalogue");
       await page.getByText("LabCred", { exact: true }).waitFor({ timeout: 10_000 });
       const body = await page.locator("body").innerText();
       assert.equal(body.includes("LabCred"), true);
@@ -127,7 +131,7 @@ describe("lot2c isolé", () => {
       },
     });
     try {
-      await page.getByRole("button", { name: "Connecteurs", exact: true }).first().click();
+      await goTo(page, "Connecteurs");
       await page.getByRole("alert").waitFor({ timeout: 10_000 });
       const alert = await page.getByRole("alert").innerText();
       assert.equal(alert.includes("502 serveur amont injoignable"), true);
@@ -168,7 +172,7 @@ describe("lot2c isolé", () => {
       },
     });
     try {
-      await page.getByRole("button", { name: "Réglages", exact: true }).first().click();
+      await goTo(page, "Réglages");
       await page.getByRole("navigation", { name: "Sections des réglages" }).getByRole("button", { name: "Avancé", exact: true }).click();
       await page.locator("input[type=checkbox]").first().waitFor({ timeout: 10_000 });
       await page.locator("input[type=checkbox]").first().click();
@@ -206,7 +210,7 @@ describe("lot2c isolé", () => {
     });
     try {
       const err = await page.getByRole("alert").innerText();
-      assert.equal(err.includes("Erreur d'authentification"), true);
+      assert.equal(err.includes("Impossible de vérifier votre connexion"), true);
       assert.equal(await page.getByRole("button", { name: "Réessayer", exact: true }).count(), 1);
       assert.equal(await page.getByRole("button", { name: "Se connecter", exact: true }).count(), 0);
       whoamiMode = "401";

@@ -18,9 +18,10 @@ interface Pattern {
 // Patterns élargis suite à l'audit Codex v0.2.0.
 const BUILTIN: Pattern[] = [
   // Clés Anthropic — avant OpenAI car partage le préfixe `sk-`.
-  { kind: "anthropic-key", re: /sk-ant-[A-Za-z0-9_-]{20,}/g },
+  // (?<![A-Za-z0-9]) : « task-… » ou « risk-… » (mots à tiret) ne sont pas des clés.
+  { kind: "anthropic-key", re: /(?<![A-Za-z0-9])sk-ant-[A-Za-z0-9_-]{20,}/g },
   // OpenAI standard + fine-tune + session.
-  { kind: "openai-key", re: /sk-(?:proj-)?[A-Za-z0-9_-]{20,}/g },
+  { kind: "openai-key", re: /(?<![A-Za-z0-9])sk-(?:proj-)?[A-Za-z0-9_-]{20,}/g },
   { kind: "openai-session", re: /\bsess-[A-Za-z0-9_-]{20,}/g },
   // Stripe live et test.
   { kind: "stripe-key", re: /\b(?:sk|pk|rk)_(?:live|test)_[A-Za-z0-9]{20,}/g },
@@ -51,8 +52,9 @@ const BUILTIN: Pattern[] = [
     kind: "jwt",
     re: /eyJ[A-Za-z0-9_-]{10,}\.eyJ[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+/g,
   },
-  // En-tête Authorization (Bearer/Basic) + Bearer générique.
-  { kind: "auth-header", re: /(?<=Authorization\s*:\s*)\S+/gi },
+  // En-tête Authorization : toute la valeur (Bearer/Basic/Token + secret, ou secret nu), en texte comme en JSON.
+  { kind: "auth-header", re: /(?<=Authorization["']?\s*:\s*["']?)(?:Digest\s+(?:[^\r\n"']|"[^"]*")+|(?:(?:Bearer|Basic|Token)\s+)?[^\s"',;]+)/gi },
+  // Bearer générique.
   { kind: "bearer", re: /Bearer\s+[A-Za-z0-9._\-=]{20,}/g },
   // Affectation explicite `password=...`, `secret=...`, `token=...`.
   {
@@ -110,6 +112,21 @@ function loadUserPatterns(): Pattern[] {
     userPatterns = [];
   }
   return userPatterns;
+}
+
+// Affectation d'un mot de passe ou d'une clé : entre guillemets (8 caractères et plus), ou sans guillemets avec au
+// moins un chiffre (une valeur sans chiffre est presque toujours du code : `token = getToken`).
+const ASSIGNED_SECRET = /\b(?:password|passwd|api_?key|secret|token)\s*[:=]\s*(?:['"][^'"]{8,}['"]|(?=[^\s'"&]*\d)[^\s'"&()]{8,})/i;
+const ASSIGNMENT_KINDS = new Set(["credential-assign", "env-credential", "url-credential"]);
+
+/**
+ * Ce texte contient-il un secret reconnaissable (clé à préfixe connu, PEM, JWT, Bearer, en-tête
+ * Authorization, mot de passe affecté) ? Test de refus ou d'écartement : plus prudent sur les faux
+ * positifs que `redact`, qui masque aussi les simples affectations `clé=valeur`.
+ */
+export function looksLikeSecret(text: string): boolean {
+  return BUILTIN.some(({ kind, re }) => !ASSIGNMENT_KINDS.has(kind) && new RegExp(re.source, re.flags.replace("g", "")).test(text))
+    || ASSIGNED_SECRET.test(text);
 }
 
 export interface RedactResult {

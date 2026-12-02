@@ -15,6 +15,7 @@ import { strict as assert } from "node:assert";
 import { after, before, describe, it } from "node:test";
 
 import { startHarness } from "./harness.mjs";
+import { goTo } from "./nav.mjs";
 
 let harness;
 
@@ -111,7 +112,7 @@ describe("gate 99 — parcours applicatifs de App", () => {
     try {
       const alert = page.getByRole("alert");
       await alert.waitFor({ timeout: 20_000 });
-      assert.match(await alert.innerText(), /Erreur d'authentification/);
+      assert.match(await alert.innerText(), /Impossible de vérifier votre connexion/);
       // Un 5xx n'est PAS « non authentifié » : montrer l'écran de login ferait
       // croire à une session expirée et pousserait à recoller un token.
       assert.equal(await page.locator(".login-cl__input").count(), 0);
@@ -181,7 +182,7 @@ describe("gate 99 — parcours applicatifs de App", () => {
     try {
       const alert = page.getByRole("alert");
       await alert.waitFor({ timeout: 20_000 });
-      assert.match(await alert.innerText(), /whoami a échoué \(réseau, timeout ou 5xx\)/);
+      assert.match(await alert.innerText(), /Impossible de vérifier votre connexion/);
       assert.equal(await page.locator(".bclaude__top").count(), 0);
       assert.equal(await page.locator(".login-cl__input").count(), 0);
 
@@ -514,7 +515,7 @@ describe("gate 99 — parcours applicatifs de App", () => {
       },
     });
     try {
-      await page.getByRole("button", { name: "Réglages", exact: true }).click();
+      await goTo(page, "Réglages");
       const settings = page.getByRole("region", { name: "Réglages" });
       await settings.waitFor({ timeout: 20_000 });
 
@@ -616,7 +617,7 @@ describe("gate 99 — parcours applicatifs de App", () => {
       },
     });
     try {
-      await page.getByRole("button", { name: "Réglages", exact: true }).click();
+      await goTo(page, "Réglages");
       const settings = page.getByRole("region", { name: "Réglages" });
       await settings.waitFor({ timeout: 20_000 });
       await settings.getByRole("navigation", { name: "Sections des réglages" }).getByRole("button", { name: "Avancé", exact: true }).click();
@@ -682,22 +683,22 @@ describe("gate 99 — parcours applicatifs de App", () => {
       },
     });
     try {
-      await page.getByRole("button", { name: "Studio", exact: true }).click();
+      await goTo(page, "Studio");
       await page.getByRole("heading", { name: "Studio de mission", level: 1 }).waitFor({ timeout: 20_000 });
 
       // L'onglet Outils renvoie vers l'administration des connecteurs.
       await page.getByRole("button", { name: /^Outils Activer/ }).click();
       await page.getByRole("button", { name: "Gérer les connexions" }).click();
-      await page.getByRole("heading", { name: "Administration des connecteurs" }).waitFor({ timeout: 20_000 });
+      await page.getByRole("heading", { name: "Services branchés" }).waitFor({ timeout: 20_000 });
       assert.equal(await page.getByRole("heading", { name: "Studio de mission" }).count(), 0);
 
       // Une mission en cours dans une AUTRE conversation s'ouvre depuis le Studio.
-      await page.getByRole("button", { name: "Studio", exact: true }).click();
+      await goTo(page, "Studio");
       await page.getByRole("button", { name: /^Missions Planifier/ }).click();
       await page.getByText("auditer boby sur un clone isolé").waitFor({ timeout: 20_000 });
       await page.getByRole("button", { name: "Ouvrir", exact: true }).click();
 
-      await page.getByRole("button", { name: "Discussions", exact: true }).click();
+      await goTo(page, "Discussions");
       await page.getByText("Rapport de la mission distante.").waitFor({ timeout: 20_000 });
       const codeBlocks = page.locator(".codeblock");
       assert.equal(await codeBlocks.count(), 2);
@@ -725,8 +726,8 @@ describe("gate 99 — parcours applicatifs de App", () => {
       await drawer.getByRole("button", { name: "Fermer les réglages" }).click();
       assert.equal(await drawer.count(), 0);
 
-      // Budget quotidien : valeur par défaut 5,00 $ tant que rien n'est stocké.
-      assert.equal(await page.evaluate(() => localStorage.getItem("boby.dailyBudget")), null);
+      // Budget quotidien : valeur par défaut 5,00 $ tant que le serveur n'en a pas reçu d'autre.
+      assert.equal(await page.evaluate(() => fetch("/api/usage/costs").then((r) => r.json()).then((j) => j.dailyBudgetUsd)), 5);
       const budgetButton = page.getByRole("button", { name: "Modifier la limite de budget quotidien" });
       await budgetButton.click();
       const dialog = page.getByRole("dialog", { name: "Budget quotidien" });
@@ -745,7 +746,7 @@ describe("gate 99 — parcours applicatifs de App", () => {
       await page.keyboard.press("Escape");
       assert.equal(await dialog.count(), 0);
       assert.equal(await budgetButton.evaluate((element) => element === document.activeElement), true);
-      assert.equal(await page.evaluate(() => localStorage.getItem("boby.dailyBudget")), null);
+      assert.equal(await page.evaluate(() => fetch("/api/usage/costs").then((r) => r.json()).then((j) => j.dailyBudgetUsd)), 5);
 
       // Une valeur non positive laisse « Enregistrer » désactivé.
       await budgetButton.click();
@@ -756,11 +757,11 @@ describe("gate 99 — parcours applicatifs de App", () => {
       // Une valeur valide est persistée et relue à la réouverture.
       await amount.fill("7.25");
       await dialog.getByRole("button", { name: "Enregistrer" }).click();
-      assert.equal(await dialog.count(), 0);
-      assert.equal(await page.evaluate(() => localStorage.getItem("boby.dailyBudget")), "7.25");
+      await dialog.waitFor({ state: "hidden" });
+      await page.waitForFunction(() => fetch("/api/usage/costs").then((r) => r.json()).then((j) => j.dailyBudgetUsd === 7.25));
       await budgetButton.click();
       await dialog.waitFor({ timeout: 10_000 });
-      assert.equal(await amount.inputValue(), "7.25");
+      await page.waitForFunction(() => document.querySelector('[role="dialog"] input[type="number"]')?.value === "7.25");
     } finally {
       await ctx.close();
     }

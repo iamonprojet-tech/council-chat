@@ -51,6 +51,7 @@ import { getConversation, insertAuditEvent } from "../db.ts";
 import { getEngineRun } from "../engine/store.ts";
 import { waitAtMost, type StopReport } from "../stop_report.ts";
 import { decisionEffectState } from "../effect_log.ts";
+import { budgetRefusal } from "../billing/budget.ts";
 
 const TERMINAL_RUN_STATUSES: ReadonlySet<string> = new Set([
   "done", "max_iterations", "aborted", "error", "cost_exceeded", "guard_stopped",
@@ -162,6 +163,9 @@ export function registerAgenticRoutes(app: FastifyInstance): void {
           "Passe test_mode=true pour un dry-run, ou active le flag (décision Bibi).",
       });
     }
+
+    const refusal = test_mode ? null : budgetRefusal();
+    if (refusal) return reply.code(429).send({ ok: false, error: refusal });
 
     const driver = test_mode ? new SimulationToolDriver() : resolveDriver();
     if (!driver) {

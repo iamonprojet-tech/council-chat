@@ -8,6 +8,7 @@ import {
   getFastPoolMembers,
   wantsFullCouncil,
   applyFastPool,
+  fastPoolNotice,
 } from "./fast_pool.ts";
 import { setSetting } from "../db.ts";
 import type { Connector } from "../connectors/types.ts";
@@ -69,10 +70,10 @@ test("applyFastPool — activé + requête normale ⇒ réduit au sous-pool", ()
   setSetting("council.fast_pool.enabled", "false");
 });
 
-test("applyFastPool — Direct, Boby et Projet gardent la liste autoritative", () => {
+test("applyFastPool — Direct, Boby, Projet et Tâche autonome gardent la liste autoritative", () => {
   setSetting("council.fast_pool.enabled", "true");
   setSetting("council.fast_pool.members", "codex,kimi");
-  for (const mode of ["direct", "boby", "projet"] as const) {
+  for (const mode of ["direct", "boby", "projet", "agentique"] as const) {
     const result = applyFastPool(POOL, "requête normale", mode);
     assert.equal(result.reduced, false, mode);
     assert.deepEqual(result.participants, POOL, mode);
@@ -97,4 +98,15 @@ test("applyFastPool — membres absents des participants ⇒ filet anti-pool-vid
   assert.equal(r.participants.length, 2); // jamais 0
   setSetting("council.fast_pool.enabled", "false");
   setSetting("council.fast_pool.members", "");
+});
+
+test("fastPoolNotice — nomme les IA retirées, le juge remplacé et le moyen de tout consulter", () => {
+  const N = (id: string, displayName: string): Connector => ({ id, displayName } as unknown as Connector);
+  const all = [N("claude", "Claude"), N("codex", "Codex"), N("kimi", "Kimi"), N("grok", "Grok")];
+  const msg = fastPoolNotice(all, [all[1]!, all[2]!], "claude");
+  assert.match(msg, /Claude, Grok ne répondent pas/);
+  assert.match(msg, /seuls Codex, Kimi/);
+  assert.match(msg, /Claude n'est donc pas le juge/);
+  assert.match(msg, /conseil complet/);
+  assert.doesNotMatch(fastPoolNotice(all, [all[0]!, all[1]!, all[2]!], "codex"), /juge/);
 });

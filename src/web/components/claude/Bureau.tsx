@@ -32,6 +32,7 @@ import { parseSpent, tipRows } from "../../lib/bureau_tip.ts";
 import type { DayTarget } from "../../lib/my_day.ts";
 import type { ConnectorInfo, ServerEvent } from "../../lib/types.ts";
 import { useDrawerFocus } from "../../lib/useDrawerFocus.ts";
+import { useMedia } from "../../lib/useMedia.ts";
 import { Money } from "../Money.tsx";
 import { useMoney } from "../../lib/useMoney.tsx";
 
@@ -54,17 +55,6 @@ function readPref(key: string): string | null {
 }
 function writePref(key: string, value: string): void {
   try { localStorage.setItem(key, value); } catch { /* quota */ }
-}
-
-function useMedia(query: string): boolean {
-  const [on, setOn] = useState(() => window.matchMedia(query).matches);
-  useEffect(() => {
-    const mq = window.matchMedia(query);
-    const sync = (): void => setOn(mq.matches);
-    mq.addEventListener("change", sync);
-    return () => mq.removeEventListener("change", sync);
-  }, [query]);
-  return on;
 }
 
 /** Thème sombre du shell (classe `dark` sur `.bclaude`) : le bureau passe au soir. */
@@ -830,7 +820,8 @@ function TaskBlock({ task, projectNames, onOpen, onCancelled }: TaskBlockProps):
   const [confirm, setConfirm] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const stop = async (): Promise<void> => {
-    const r = await api.bureau.cancelWorkflow(task.cancelId as string).catch(() => ({ ok: false, error: "réseau" }));
+    const id = task.cancelId as string;
+    const r = await (task.surface === "agentic" || task.surface === "engine" ? api.stopRun(task.surface, id) : api.bureau.cancelWorkflow(id)).catch(() => ({ ok: false, error: "réseau" }));
     setConfirm(false);
     if (r.ok) onCancelled();
     else setError("L'arrêt n'a pas abouti. Réessayez depuis l'écran du travail.");

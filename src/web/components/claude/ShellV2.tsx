@@ -282,7 +282,7 @@ export function V2StatusBar(props: StatusBarProps): React.ReactElement {
             <Wallet aria-hidden="true" />
             <span>
               <span className="v2-sbar__long">Aujourd’hui </span><b className="num"><Money amount={props.budget.spent_usd} /></b>
-              <span className="v2-sbar__long"> sur <Money amount={props.budget.limit_usd} /></span>
+              <span className="v2-sbar__long">{props.budget.limit_usd > 0 ? <> sur <Money amount={props.budget.limit_usd} /></> : " · sans plafond"}</span>
             </span>
           </span>
         )}

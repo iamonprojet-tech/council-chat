@@ -12,6 +12,7 @@ import { strict as assert } from "node:assert";
 import { after, before, describe, it } from "node:test";
 
 import { startHarness } from "./harness.mjs";
+import { goTo } from "./nav.mjs";
 
 let harness;
 
@@ -82,18 +83,19 @@ function entry(overrides) {
 async function openCatalogue(page) {
   const library = page.getByRole("button", { name: "Bibliothèque", exact: true });
   if (await library.count()) await library.click();
-  await page.getByRole("button", { name: "Catalogue", exact: true }).first().click();
+  await goTo(page, "Catalogue");
   await page.getByRole("heading", { name: "Catalogue de connecteurs" }).waitFor({ timeout: 20_000 });
 }
 
 async function openConnectors(page) {
-  await page.getByRole("button", { name: "Connecteurs", exact: true }).first().click();
-  await page.getByRole("heading", { name: "Administration des connecteurs" }).waitFor({ timeout: 20_000 });
+  await goTo(page, "Connecteurs");
+  await page.getByRole("heading", { name: "Services branchés" }).waitFor({ timeout: 20_000 });
 }
 
 async function openSettingsPage(page) {
-  await page.getByRole("button", { name: "Réglages", exact: true }).first().click();
+  await goTo(page, "Réglages");
   await page.getByRole("heading", { name: "Réglages" }).waitFor({ timeout: 20_000 });
+  await page.getByRole("navigation", { name: "Sections des réglages" }).getByRole("button", { name: "Avancé", exact: true }).click();
 }
 
 describe("lot7 — catalogue de connecteurs", () => {
@@ -266,7 +268,7 @@ describe("lot7 — administration des connecteurs", () => {
       await alert.waitFor({ timeout: 20_000 });
       assert.match(await alert.innerText(), /Liste des clés API/);
       // La liste MCP, elle, a bien répondu : son état vide reste affiché.
-      await page.getByText("Aucun serveur MCP configuré").waitFor({ timeout: 20_000 });
+      await page.getByText("Aucun service branché pour l'instant").waitFor({ timeout: 20_000 });
     } finally {
       await ctx.close();
     }

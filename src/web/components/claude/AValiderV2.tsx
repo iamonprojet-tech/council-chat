@@ -484,12 +484,17 @@ interface AValiderV2Props {
 /** Décision prise ici, repliée en une ligne (v3) ; `undo` tant que l'arrêt vaut encore « Annuler ». */
 type Decided = { key: string; title: string; line: string; undo: string | null; refused?: boolean; undoing?: boolean };
 
+/** Ligne de la demande affichée : un Entrée dessus ne fait que l'ouvrir, jamais l'approuver. */
+const CURRENT_ROW = "[data-slot='list-row'][aria-current='true'], .v2av-row[aria-current='true']";
+
 export function AValiderV2({ onOpen, stack = false }: AValiderV2Props): React.ReactElement {
   const v3 = useV3();
   const [decided, setDecided] = useState<Decided[]>([]);
   const card = useRef<HTMLElement>(null);
   // Carte à focaliser au prochain détail chargé (ligne choisie, décision prise) : `Entrée` décide.
   const focusCard = useRef(false);
+  // Demande qui vient d'être décidée : le focus doit quitter sa carte (voir plus bas).
+  const leaveCard = useRef<{ key: string; until: number } | null>(null);
   // Décision prise ici : sa ligne repliée est ramenée à l'écran (téléphone, §1.5).
   const reveal = useRef<string | null>(null);
   const [items, setItems] = useState<InboxItem[] | null>(null);
@@ -641,7 +646,9 @@ export function AValiderV2({ onOpen, stack = false }: AValiderV2Props): React.Re
 
   const done = (key: string): void => {
     stick.current = null;
-    focusCard.current = true;
+    // Jamais sur la carte de la demande suivante : un second Entrée l'approuverait sans lecture.
+    focusCard.current = false;
+    leaveCard.current = { key, until: Date.now() + 3000 };
     setSelected(nextKey(visible, key));
     setItems((list) => (list ?? []).filter((i) => i.key !== key));
     // Le total suit la liste tout de suite ; la relecture ci-dessous le resynchronise.
@@ -775,6 +782,23 @@ export function AValiderV2({ onOpen, stack = false }: AValiderV2Props): React.Re
     void load();
   };
 
+  // La demande affichée change sans que l'utilisateur l'ait choisie (la précédente vient d'être décidée) : la carte, réutilisée,
+  // garderait le focus et un Entrée de plus approuverait la suivante sans lecture. Le focus passe à la ligne décidée, ou à la liste.
+  const shownKey = useRef(currentKey);
+  useEffect(() => {
+    const was = shownKey.current;
+    shownKey.current = currentKey;
+    if (!v3 || !was || was === currentKey || focusCard.current || !card.current?.contains(document.activeElement)) return;
+    leaveCard.current = { key: was, until: Date.now() + 3000 };
+  }, [v3, currentKey]);
+  // Après chaque rendu, tant qu'un départ est demandé : le focus va à la ligne décidée, sinon à la ligne de la demande affichée (jamais celle qui part).
+  useEffect(() => {
+    const left = leaveCard.current;
+    if (!left) return;
+    const target = document.getElementById(`decided-${left.key}`) ?? ((r) => (r && r.dataset.key !== left.key ? r : null))(document.querySelector<HTMLElement>(CURRENT_ROW));
+    if (target) target.focus({ preventScroll: true });
+    if (target || Date.now() > left.until) leaveCard.current = null;
+  });
   useEffect(() => {
     if (v3 && currentKey && detail && focusCard.current) card.current?.focus({ preventScroll: true });
     if (v3 && reveal.current && (detail || !currentKey)) {
@@ -953,7 +977,7 @@ export function AValiderV2({ onOpen, stack = false }: AValiderV2Props): React.Re
                       const st = rowState(it.kind, it.state === "to_renew");
                       return (
                         <li key={it.key}>
-                          <button aria-current={it.key === currentKey ? "true" : undefined} data-slot="list-row" type="button"
+                          <button aria-current={it.key === currentKey ? "true" : undefined} data-key={it.key} data-slot="list-row" type="button"
                             className="grid h-11 w-full grid-cols-[24px_minmax(0,1fr)_auto] items-center gap-x-2 rounded-md px-2! text-left font-ui! outline-none hover:bg-fill-hover focus-visible:shadow-(--focus) aria-[current=true]:bg-fill-active"
                             onClick={() => {
                               if (it.key === currentKey) setTimeout(() => card.current?.focus()); // même demande : la carte reprend le focus
@@ -1015,7 +1039,7 @@ export function AValiderV2({ onOpen, stack = false }: AValiderV2Props): React.Re
               <ul id="v2av-list" aria-label="Demandes à valider">
                 {visible.map((it) => (
                   <li key={it.key}>
-                    <button type="button" className="v2av-row" aria-current={current !== null && it.key === current.key ? "true" : undefined}
+                    <button type="button" className="v2av-row" data-key={it.key} aria-current={current !== null && it.key === current.key ? "true" : undefined}
                       onClick={() => { if (it.key !== currentKey) stick.current = null; focusCard.current = true; setSelected(it.key); setOpen(true); }}>
                       <b>{it.title}</b>
                       <span className="v2av-row__sum">{it.summary}</span>

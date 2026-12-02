@@ -3,7 +3,7 @@ import { useUIStore } from "../../store/uiStore.ts";
 // Clair par défaut + toggle sombre. Réutilise les vraies briques (ChatThread,
 // Composer) re-stylées dans le scope .bclaude (cf styles/claude.css).
 // Activée via ?ui=claude (cf App.tsx), puis basculée par défaut une fois validée.
-import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode, type ComponentType } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode, type ComponentType } from "react";
 import {
   Sun, Moon, Search, Plus, BarChart3, Menu, X,
   MessageSquare, FolderKanban, Hammer, FileCode, Bot, Bell,
@@ -34,6 +34,8 @@ import type { RoundProgress } from "../../lib/discuter_v2.ts";
 import { Composer, type ComposerSendBinding } from "../Composer.tsx";
 import { isConnectorSelectable, selectableConnectorIds } from "../../lib/connector_selection.ts";
 import { Money } from "../Money.tsx";
+import { useDrawerFocus } from "../../lib/useDrawerFocus.ts";
+import { useMedia } from "../../lib/useMedia.ts";
 import { systemHealth } from "../../lib/system_health.ts";
 
 
@@ -148,6 +150,9 @@ export interface ClaudeShellProps {
   onMaxRounds: (n: number) => void;
   onStop: () => void;
   onSetContext: (path: string) => Promise<void>;
+  /** Dossier joint à la discussion ouverte, et sa levée (puce du composer). */
+  contextPath?: string | null;
+  onClearContext?: () => Promise<void>;
   /** `fresh` : lancée d'une nouvelle demande (aucune discussion visée). */
   onCommand: (cmd: string, args?: string, fresh?: boolean) => void;
   /** Relayé au Composer : focus la saisie après création de conversation. */
@@ -253,6 +258,11 @@ export function ClaudeShell(props: ClaudeShellProps): React.ReactElement {
   navNow.current = props.activeNav;
   // Mobile (≤900px) : sidebar off-canvas, fermée par défaut, ouverte au hamburger.
   const [sideOpen, setSideOpen] = useState(false);
+  // En tiroir : fermé, il sort du parcours clavier ; ouvert, le focus y entre, y reste, Échap le ferme et le rend au bouton menu.
+  const drawer = useMedia("(max-width: 900px)");
+  const sideRef = useRef<HTMLElement>(null);
+  const closeSide = useCallback(() => setSideOpen(false), []);
+  useDrawerFocus(sideRef, closeSide, sideOpen && drawer);
   useEffect(() => {
     try { localStorage.setItem("boby.claudeTheme", dark ? "dark" : "light"); } catch { /* quota */ }
   }, [dark]);
@@ -371,6 +381,8 @@ export function ClaudeShell(props: ClaudeShellProps): React.ReactElement {
         onStop={props.onStop}
         // Accueil ou nouvelle demande : un dépôt ne change pas le contexte de la discussion restée ouverte derrière.
         onSetContext={ask ? undefined : props.onSetContext}
+        contextPath={ask ? null : props.contextPath}
+        onClearContext={props.onClearContext}
         holdSend={props.holdSend}
         // Accueil ou nouvelle demande : la commande ne vise pas la discussion restée ouverte derrière.
         onCommand={ask ? (cmd, args) => props.onCommand(cmd, args, true) : props.onCommand}
@@ -401,7 +413,7 @@ export function ClaudeShell(props: ClaudeShellProps): React.ReactElement {
         onClick={() => setSideOpen(false)}
       />
       {/* ── Sidebar ─────────────────────────────────────────────── */}
-      <aside className={`bclaude__side${v2 ? " v2-side" : ""}`}>
+      <aside ref={sideRef} className={`bclaude__side${v2 ? " v2-side" : ""}`} inert={drawer && !sideOpen}>
         {v3 ? (
           <V3SideNav
             activeNav={props.activeNav}
@@ -844,7 +856,7 @@ export function ClaudeShell(props: ClaudeShellProps): React.ReactElement {
               aria-label="Modifier le budget quotidien"
             >
               <span>Budget quotidien</span>
-              <strong>{formatUsd(props.dailyBudget)}</strong>
+              <strong>{props.dailyBudget > 0 ? formatUsd(props.dailyBudget) : "Sans plafond"}</strong>
             </button>
           </div>
         </aside>

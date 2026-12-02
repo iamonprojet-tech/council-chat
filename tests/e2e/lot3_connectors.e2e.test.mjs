@@ -6,6 +6,7 @@ import { strict as assert } from "node:assert";
 import { after, before, describe, it } from "node:test";
 
 import { startHarness } from "./harness.mjs";
+import { goTo } from "./nav.mjs";
 
 let harness;
 
@@ -52,8 +53,8 @@ function legacyTools() {
 
 /** Ouvre l'onglet Connecteurs et attend le rendu de l'admin. */
 async function openConnectors(page) {
-  await page.getByRole("button", { name: "Connecteurs", exact: true }).first().click();
-  await page.getByRole("heading", { name: "Administration des connecteurs" }).waitFor({ timeout: 20_000 });
+  await goTo(page, "Connecteurs");
+  await page.getByRole("heading", { name: "Services branchés" }).waitFor({ timeout: 20_000 });
 }
 
 describe("lot3 — administration des connecteurs", () => {
@@ -234,7 +235,7 @@ describe("lot3 — administration des connecteurs", () => {
         await p.route("**/api/tools/test/telegram", (route) => {
           probeCall += 1;
           return probeCall === 1
-            ? json(route, { ok: false, error: "session absente" }, 401)
+            ? json(route, { ok: false, error: "session absente" }, 403)
             : json(route, { ok: false, error: "sonde Telegram absente" }, 404);
         });
         await p.route("**/api/tools/credentials", (route) => {
@@ -247,7 +248,7 @@ describe("lot3 — administration des connecteurs", () => {
       await openConnectors(page);
       const card = page.locator(".bg-panel").filter({ hasText: "Telegram" }).last();
       await card.getByRole("button", { name: "Tester", exact: true }).click();
-      await page.getByRole("status").getByText(/401 non authentifié.*session absente/).waitFor({ timeout: 20_000 });
+      await page.getByRole("status").getByText(/403 refusé.*session absente/).waitFor({ timeout: 20_000 });
       await card.getByRole("button", { name: "Tester", exact: true }).click();
       await page.getByRole("status").getByText(/404 introuvable.*sonde Telegram absente/).waitFor({ timeout: 20_000 });
 
@@ -345,10 +346,10 @@ describe("lot3 — administration des connecteurs", () => {
     });
     try {
       await openConnectors(page);
-      await page.getByRole("button", { name: /Configurer votre premier serveur MCP/ }).click();
-      await page.getByPlaceholder("ex. Mon serveur").fill("Serveur test");
+      await page.getByRole("button", { name: /Ajouter un premier service/ }).click();
+      await page.getByPlaceholder("Facultatif : le nom du site par défaut").fill("Serveur test");
       await page.getByPlaceholder("https://mcp.example.com/mcp").fill("https://mcp.invalid/mcp");
-      await page.getByPlaceholder("Bearer token...").fill("secret-local");
+      await page.getByPlaceholder("Laissez vide si l'adresse suffit").fill("secret-local");
       await page.getByRole("button", { name: "Ajouter", exact: true }).click();
       await page.getByText(/Ajout du serveur MCP/).waitFor({ timeout: 20_000 });
       await page.getByRole("button", { name: "Ajouter", exact: true }).click();
@@ -374,8 +375,8 @@ describe("lot3 — administration des connecteurs", () => {
     });
     try {
       await openConnectors(page);
-      await page.getByRole("button", { name: /Ajouter un serveur MCP/ }).first().click();
-      await page.getByPlaceholder("ex. Mon serveur").fill("Local interdit");
+      await page.getByRole("button", { name: /Ajouter un service/ }).first().click();
+      await page.getByPlaceholder("Facultatif : le nom du site par défaut").fill("Local interdit");
       await page.getByPlaceholder("https://mcp.example.com/mcp").fill("http://127.0.0.1:9/mcp");
       await page.getByRole("button", { name: "Ajouter", exact: true }).click();
       await page.locator('[role="alert"]').first().waitFor({ timeout: 20_000 });
@@ -496,7 +497,8 @@ async function mockConversation(p) {
 }
 
 async function openSettings(page) {
-  await page.getByRole("button", { name: "Réglages", exact: true }).first().click();
+  await goTo(page, "Réglages");
+  await page.getByRole("navigation", { name: "Sections des réglages" }).getByRole("button", { name: "Avancé", exact: true }).click();
   await page.locator('[data-conversation-id="conv-a"]').waitFor({ timeout: 20_000 });
 }
 
@@ -582,8 +584,8 @@ describe("lot3 — réglages applicatifs", () => {
       beforeGoto: async (p) => { await mockConversation(p); },
     });
     try {
-      const sysToggle = page.getByRole("button", { name: "Afficher le panneau système" });
-      if (await sysToggle.count() > 0) await sysToggle.first().click();
+      await goTo(page, "Réglages");
+      await page.getByRole("navigation", { name: "Sections des réglages" }).getByRole("button", { name: "Budget", exact: true }).click();
       await page.getByRole("button", { name: "Modifier le budget quotidien" }).first().click();
       const input = page.locator('input[type="number"][inputmode="decimal"]');
       await input.waitFor({ timeout: 20_000 });

@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import {after,before,it} from 'node:test';
 import {startHarness} from './harness.mjs';
+import {goTo} from './nav.mjs';
 let harness;
 before(async()=>{harness=await startHarness({port:8931});},{timeout:120_000});
 after(async()=>{await harness?.close();});
@@ -10,7 +11,7 @@ it('personal editor saves through its real isolated endpoint and clears dirty st
   assert.equal(created.status(),200);
  }});
  try{
-  await page.getByRole('button',{name:'Studio',exact:true}).first().click();
+  await goTo(page, "Studio");
   await page.getByRole('heading',{level:1,name:'Éditeur boby',exact:true}).waitFor();
   await page.locator('.editor-panel__file').filter({hasText:'notes.ts'}).click();
   const input=page.getByRole('textbox',{name:'Éditeur de code — notes.ts',exact:true});
@@ -32,10 +33,10 @@ it('initial proposal-list failure is visible and a reload recovers the real list
   await p.route(pattern,route=>route.fulfill({status:503,contentType:'application/json',body:JSON.stringify({error:'Liste temporairement indisponible'})}));
  }});
  try{
-  await page.getByRole('button',{name:'Studio',exact:true}).click();
+  await goTo(page, "Studio");
   await page.getByRole('status').filter({hasText:'Liste temporairement indisponible'}).waitFor();
   await page.unroute(pattern);await page.reload();
-  await page.getByRole('button',{name:'Studio',exact:true}).click();
+  await goTo(page, "Studio");
   const region=page.getByRole('region',{name:'Propositions du projet'});await region.waitFor();
   const response=await page.request.get(harness.baseUrl+'/api/projects/'+id+'/editor/proposals');
   assert.equal(response.status(),200);assert.deepEqual((await response.json()).proposals,[]);

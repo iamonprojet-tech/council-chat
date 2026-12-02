@@ -16,6 +16,7 @@ import { randomUUID } from "node:crypto";
 import { resolve } from "node:path";
 
 import { runInSandbox, type SandboxProfile } from "./docker-sandbox.ts";
+import { GIT_HARDENED_ENV, GIT_HARDENING_ARGS } from "../projects/workspace.ts";
 import { detectAgentProfile, safeAgentEnv, type AgentProfile } from "./safe-env.ts";
 import {
   ConcurrencyError,
@@ -474,8 +475,9 @@ export function detectAgentFromCommand(command: string): AgentName {
 }
 
 function readGitStat(worktreePath: string): string | null {
-  const res = spawnSync("git", ["status", "--porcelain=v1"], {
+  const res = spawnSync("git", [...GIT_HARDENING_ARGS, "status", "--porcelain=v1"], {
     cwd: worktreePath,
+    env: GIT_HARDENED_ENV,
     encoding: "utf8",
   });
   if (res.status !== 0) {
@@ -488,8 +490,9 @@ function readGitStat(worktreePath: string): string | null {
   // Détail tracké via `git diff --stat HEAD`. Attention : ne couvre PAS
   // les fichiers untracked (??). On concatène donc avec porcelain pour
   // que les nouveaux fichiers apparaissent dans le payload.
-  const diffStat = spawnSync("git", ["diff", "--stat", "HEAD"], {
+  const diffStat = spawnSync("git", [...GIT_HARDENING_ARGS, "diff", "--stat", "--no-ext-diff", "--no-textconv", "HEAD"], {
     cwd: worktreePath,
+    env: GIT_HARDENED_ENV,
     encoding: "utf8",
   });
   const tracked = diffStat.status === 0 ? diffStat.stdout.trim() : "";

@@ -73,6 +73,18 @@ export function AssistantsPanel({ connectors, onTalk, onChanged }: Props): React
       await load(); onChanged();
     },
   });
+  /** Enregistre rôle/carnet. Si l'autre fenêtre est passée avant (409), rend l'état actuel au lieu de l'écraser. */
+  const save = async (id: string, fields: { role?: string; notes?: string }, expected: { role: string; notes: string }): Promise<SaveResult> => {
+    setBusy(true); setErr(null);
+    try {
+      const r = await api.updateAssistant(id, { ...fields, expected });
+      if (r.ok && r.assistant) { await load(); onChanged(); return { saved: r.assistant }; }
+      if (r.httpStatus === 409 && r.assistant) return { conflict: r.assistant };
+      setErr(r.error ?? "Refusé.");
+    } catch (e) { setErr(e instanceof Error ? e.message : "Échec."); }
+    finally { setBusy(false); }
+    return {};
+  };
   const talk = async (a: Assistant): Promise<void> => {
     setBusy(true); setErr(null);
     try { onTalk((await api.talkToAssistant(a.id)).id); }
@@ -121,7 +133,7 @@ export function AssistantsPanel({ connectors, onTalk, onChanged }: Props): React
             onOpen={onTalk}
             onToggleBuild={() => act(() => api.updateAssistant(a.id, { canBuild: a.can_build !== 1 }))}
             onTalk={() => void talk(a)}
-            onSave={(fields) => act(() => api.updateAssistant(a.id, fields))}
+            onSave={(fields, expected) => save(a.id, fields, expected)}
             onDelete={() => void remove(a)}
           />
         ))}
@@ -129,12 +141,14 @@ export function AssistantsPanel({ connectors, onTalk, onChanged }: Props): React
   );
 }
 
+type SaveResult = { saved?: Assistant; conflict?: Assistant };
+
 interface CardProps {
   a: Assistant;
   aiName: string;
   busy: boolean;
   onTalk: () => void;
-  onSave: (f: { role: string; notes: string }) => Promise<boolean>;
+  onSave: (f: { role?: string; notes?: string }, expected: { role: string; notes: string }) => Promise<SaveResult>;
   onDelete: () => void;
   routines: Routine[];
   schedulesOn: boolean;
@@ -151,9 +165,20 @@ function AssistantCard(p: CardProps): React.ReactElement {
   const [time, setTime] = useState("08:00");
   const [ask, setAsk] = useState("");
   const cron = routineCron(day, time);
+  // `base` = ce que cette carte a lu du serveur ; la saisie est comparée à elle, et seuls les champs
+  // modifiés partent, avec `base` : l'autre fenêtre n'est jamais écrasée sans qu'on le sache.
+  const [base, setBase] = useState({ role: p.a.role, notes: p.a.notes });
   const [role, setRole] = useState(p.a.role);
   const [notes, setNotes] = useState(p.a.notes);
-  const dirty = role !== p.a.role || notes !== p.a.notes;
+  const [conflict, setConflict] = useState<Assistant | null>(null);
+  const dirty = role !== base.role || notes !== base.notes;
+  const adopt = (a: Assistant): void => { setBase({ role: a.role, notes: a.notes }); setRole(a.role); setNotes(a.notes); setConflict(null); };
+  // La liste a été relue (autre action, autre fenêtre) : une carte sans saisie en cours se met à jour.
+  useEffect(() => { if (!dirty) adopt(p.a); }, [p.a.role, p.a.notes]); // eslint-disable-line react-hooks/exhaustive-deps
+  const save = async (against: { role: string; notes: string }): Promise<void> => {
+    const r = await p.onSave({ ...(role !== against.role && { role }), ...(notes !== against.notes && { notes }) }, against);
+    if (r.saved) adopt(r.saved); else if (r.conflict) setConflict(r.conflict);
+  };
   return (
     <section className="grid gap-3 rounded-md border border-line-strong p-4!" aria-label={`Assistant ${p.a.name}`}>
       <div className="flex flex-wrap items-center gap-2">
@@ -170,7 +195,20 @@ function AssistantCard(p: CardProps): React.ReactElement {
       <label className="grid gap-1 text-meta text-ink-2">Son carnet : ce qu'il doit savoir, dans toutes ses conversations
         <Textarea value={notes} rows={4} maxLength={8000} placeholder="Exemple : mon client principal est Dupont, je facture en fin de mois." onChange={(e) => setNotes(e.target.value)} />
       </label>
-      {dirty && <div><Button size="sm" disabled={p.busy} onClick={() => void p.onSave({ role, notes })}>Enregistrer</Button></div>}
+      {conflict && (
+        <div role="alert" className="grid gap-2 rounded-md border border-line-strong p-3! text-ui text-ink-1">
+          <p>Cet assistant a été modifié dans une autre fenêtre. Votre saisie est conservée ci-dessus ; rien n'a été écrasé.</p>
+          <details><summary className="cursor-pointer text-meta text-ink-2">Voir ce qui est enregistré maintenant</summary>
+            <p className="whitespace-pre-wrap text-meta text-ink-2">Rôle : {conflict.role || "(vide)"}</p>
+            <p className="whitespace-pre-wrap text-meta text-ink-2">Carnet : {conflict.notes || "(vide)"}</p>
+          </details>
+          <div className="flex flex-wrap gap-2">
+            <Button size="sm" variant="primary" disabled={p.busy} onClick={() => void save({ role: conflict.role, notes: conflict.notes })}>Garder ma saisie et enregistrer</Button>
+            <Button size="sm" disabled={p.busy} onClick={() => adopt(conflict)}>Reprendre la version enregistrée</Button>
+          </div>
+        </div>
+      )}
+      {dirty && !conflict && <div><Button size="sm" disabled={p.busy} onClick={() => void save(base)}>Enregistrer</Button></div>}
 
       <label className="flex items-start gap-2 border-t border-line-strong pt-3! text-ui text-ink-1">
         <input type="checkbox" className="mt-0.5!" checked={p.a.can_build === 1} disabled={p.busy} onChange={() => void p.onToggleBuild()} />

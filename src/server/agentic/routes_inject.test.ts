@@ -70,6 +70,18 @@ it("503 sans moteur disponible lorsque la boucle est activée", async () => {
   finally { setSetting("agentic.loop.enabled", "false"); }
 });
 
+it("429 sans lancer la tâche quand le plafond du jour est déjà atteint", async () => {
+  const { setDailyBudgetUsd, recordAgentCall } = await import("../billing/budget.ts");
+  setSetting("agentic.loop.enabled", "true");
+  setDailyBudgetUsd(0.01);
+  recordAgentCall("claude", "chat", 0.02);
+  try {
+    const res = await post({ goal: "écris bonjour" });
+    assert.equal(res.statusCode, 429);
+    assert.match(res.json().error, /Budget quotidien/);
+  } finally { setSetting("agentic.loop.enabled", "false"); setDailyBudgetUsd(1000); }
+});
+
 it("409 sur identité absente ou incohérente sans consommer la pause", async () => {
   const { createRun, updateRun, getRun, listEvents } = await import("./store.ts");
   for (const identity of [undefined, { version: 1, provider: "simulation", model: "simulation:local" }] as const) {

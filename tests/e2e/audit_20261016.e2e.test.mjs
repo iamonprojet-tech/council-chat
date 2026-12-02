@@ -22,16 +22,15 @@ describe("audit 2026-10-16", () => {
     try {
       assert.equal((await feature(page, "ui.v2.enabled", true)).ok, true);
       await page.goto(`${harness.baseUrl}/`, { waitUntil: "networkidle" });
-      await page.getByRole("button", { name: /^Discuter/ }).first().click();
+      await page.getByRole("button", { name: /^Nouvelle demande/ }).first().click();
       const box = page.locator("textarea").first();
       await box.waitFor();
       await box.fill("Bonjour, réponds-moi");
       await box.press("Enter");
       assert.equal(await page.locator('[role="dialog"]').count(), 0, "aucune confirmation de coût en mode par défaut");
       await page.getByText("Réponse locale du fournisseur simulé.").first().waitFor({ timeout: 20_000 });
-      await page.getByRole("button", { name: /Réglages avancés|boby choisit/ }).first().click();
-      const mode = page.getByRole("group", { name: "Mode de session" }).getByRole("button", { pressed: true });
-      assert.match(await mode.innerText(), /boby choisit/);
+      // Le sélecteur du composer dit toujours le mode retenu : « boby choisit » tant qu'on n'a rien changé.
+      await page.getByRole("button", { name: /boby choisit/ }).first().waitFor();
       assert.deepEqual(errors, []);
     } finally { await ctx.close(); }
   });
@@ -56,7 +55,7 @@ describe("audit 2026-10-16", () => {
     try {
       await feature(page, "ui.v2.enabled", true);
       await page.goto(`${harness.baseUrl}/`, { waitUntil: "networkidle" });
-      await page.getByRole("button", { name: /^Discuter/ }).first().click();
+      await page.getByRole("button", { name: /^Nouvelle demande/ }).first().click();
       await page.getByRole("button", { name: "Joindre un document depuis cet ordinateur" }).waitFor();
       await page.locator("input[type=file]").setInputFiles({ name: "devis.txt", mimeType: "text/plain", buffer: Buffer.from("Total 4200 euros\n") });
       await page.getByText("devis.txt").first().waitFor({ timeout: 15_000 });

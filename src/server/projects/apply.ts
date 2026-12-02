@@ -21,7 +21,7 @@ import {
   getLatestCouncilVerdict,
 } from "../db.ts";
 import { assertProjectRepoAllowed, assertWriteAllowed } from "./guards.ts";
-import { getRepoHead } from "./workspace.ts";
+import { GIT_HARDENING_ARGS, getRepoHead } from "./workspace.ts";
 import { scanToolOutput } from "../security/tool_output_guard.ts";
 import { assertPatchVerification } from "./patch_verification.ts";
 import { spawnSync } from "node:child_process";
@@ -133,7 +133,7 @@ function assertCageSuccess(result: SandboxRunResult, stage: "check" | "apply"): 
  */
 const runPatchOnHost: typeof runInSandbox = async (opts) => {
   const env = { PATH: "/usr/bin:/bin", HOME: "/nonexistent-boby-host-apply", GIT_CONFIG_NOSYSTEM: "1", GIT_CONFIG_GLOBAL: "/dev/null", GIT_TERMINAL_PROMPT: "0" };
-  const git = (args: string[], input?: string) => spawnSync("git", ["-c", "core.hooksPath=/dev/null", ...args],
+  const git = (args: string[], input?: string) => spawnSync("git", [...GIT_HARDENING_ARGS, ...args],
     { cwd: opts.worktreePath, env, input, encoding: "utf8", timeout: PATCH_APPLY_TIMEOUT_MS, maxBuffer: 16 * 1024 * 1024 });
   const r = git([...(opts.args ?? [])], opts.stdin);
   const status = git(["status", "--porcelain"]);

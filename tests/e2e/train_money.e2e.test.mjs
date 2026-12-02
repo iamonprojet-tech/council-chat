@@ -4,7 +4,7 @@ import { startHarness } from "./harness.mjs";
 let harness;
 before(async () => { harness = await startHarness({ port: 9537, fixtureConnector: true }); }, { timeout: 120_000 });
 after(async () => { await harness?.close(); });
-test("train : EUR convertit le repère API sans transformer le coût inconnu en zéro", async () => {
+test("train : EUR convertit le repère API sans transformer le coût non mesuré en zéro", async () => {
   const { ctx, page } = await harness.newPage({ beforeGoto: p => p.route("**/api/fx/rates", r => r.fulfill({ json: {
     ok: true, base: "EUR", source: "BCE", date: "2026-10-17", rates: { USD: 1.1 }, last_known: false,
   } })) });
@@ -19,7 +19,7 @@ test("train : EUR convertit le repère API sans transformer le coût inconnu en 
     await page.locator(".bclaude__side").getByText("Raccordement des coûts", { exact: true }).click();
     await page.locator(".bclaude__dock textarea").fill("Comparer deux devis");
     const route = page.locator(".v2-route");
-    assert.match(await route.getAttribute("aria-label"), /coût inconnu/);
+    assert.match(await route.getAttribute("aria-label"), /coût non mesuré/);
     assert.equal(await page.locator('[data-money="composer"]').count(), 0);
     await route.click();
     await page.getByLabel("Modèle de Claude", { exact: true }).selectOption("claude-opus-5-5");

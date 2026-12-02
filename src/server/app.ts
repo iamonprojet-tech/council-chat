@@ -213,6 +213,7 @@ import {
 import { cliAvailable } from "./connectors/process.ts";
 import { buildRevision } from "./build_revision.ts";
 import { variantTitle } from "./conversation_title.ts";
+import { MAX_MESSAGE_CHARS } from "./limits.ts";
 import { degradationSnapshot, isDegraded } from "./health/degradation.ts";
 import type {
   ClientCommand,
@@ -281,6 +282,8 @@ function sessionCookieBaseOpts(): {
  * de l'ordre de la centaine de secondes).
  */
 const WS_PING_INTERVAL_MS = 25_000;
+/** Période de revérification des sessions des sockets ouvertes (rotation hors processus). */
+const WS_SESSION_CHECK_MS = 2_000;
 
 export interface UiPrefs {
   showThinking: boolean;
@@ -351,6 +354,8 @@ export function readWorkOrderDraft(): WorkOrderDraft {
 
 const RATE_WINDOW_MS = 60_000;
 const RATE_MAX_AUTHED = 240;
+/** Lectures (GET) d'une session authentifiée : un cockpit en émet ~40 par écran, un usage humain ne doit jamais s'y heurter. */
+const RATE_MAX_READ = 6000;
 const RATE_MAX_LOGIN = 8;
 // Rate-limit WS : K tours/min par session pour éviter qu'un script abuse
 // (audit Codex v0.2.0).
@@ -358,7 +363,7 @@ const WS_RATE_MAX = 30;
 
 // Brief 2 v0.92.0 — mode "boss" (chef + auditeurs + synthèse).
 const MODES = new Set(["direct", "group", "debate", "discussion", "boss", "agentique", "projet", "boby"]);
-const MAX_TEXT = 16_000;
+const MAX_TEXT = MAX_MESSAGE_CHARS;
 const MAX_PARTICIPANTS = 12;
 
 // --- Helpers purs ---------------------------------------------------------
@@ -528,6 +533,12 @@ function validateContextPath(input: string): { ok: true; canonical: string } | {
   } catch {
     return { ok: false, error: "Chemin inaccessible." };
   }
+  // Les projets que Boby crée lui-même (modèles, « Nouveau projet ») vivent sous son dossier de projets :
+  // leur première demande n'a pas à attendre qu'on les ajoute aux « Dossiers autorisés ».
+  try {
+    const managed = realpathSync.native(PROJECTS_ROOT);
+    if (canonical.startsWith(managed + sep) && motifRefusConfinement(canonical) === null) return { ok: true, canonical };
+  } catch { /* dossier de projets absent : seule la liste autorisée compte */ }
   // Réutilise l'allowlist de l'executor : un chemin doit être ajouté dans
   // « Paramètres → Dossiers autorisés » avant de pouvoir servir de contexte.
   const roots = allowedRoots();
@@ -648,9 +659,11 @@ export async function buildApp(opts: BuildAppOptions = {}): Promise<BuiltApp> {
 
   const ALLOWED_ORIGINS = new Set<string>();
   let entreesIgnorees = 0;
+  // Le port de Vite (5173) n'est une origine de confiance qu'en développement
+  // explicite (npm run dev pose BOBY_DEV=1) : n'importe quelle page servie là sur
+  // le même poste est sinon « du même site » pour le cookie de session.
   for (const raw of [
-    `http://localhost:5173`,
-    `http://127.0.0.1:5173`,
+    ...(process.env.BOBY_DEV === "1" ? [`http://localhost:5173`, `http://127.0.0.1:5173`] : []),
     `http://localhost:${PORT}`,
     `http://127.0.0.1:${PORT}`,
     ...(process.env.BOBY_EXTRA_ORIGINS ?? "").split(","),
@@ -808,6 +821,20 @@ export async function buildApp(opts: BuildAppOptions = {}): Promise<BuiltApp> {
       return;
     }
     if (rawPath.startsWith("/api/") || path.startsWith("/api/")) {
+      // Écriture venue d'un autre site (le cookie SameSite=Strict part quand même vers
+      // un autre PORT du même poste) : sans corps JSON ni en-tête propre à Boby, c'est
+      // une requête « simple » du navigateur, sans préalable CORS : refusée. L'interface
+      // de Boby est de la même origine (Sec-Fetch-Site same-origin) : non concernée.
+      const site = req.headers["sec-fetch-site"];
+      if (
+        (site === "cross-site" || site === "same-site") &&
+        !["GET", "HEAD", "OPTIONS"].includes(req.method) &&
+        !String(req.headers["content-type"] ?? "").toLowerCase().startsWith("application/json") &&
+        !req.headers["idempotency-key"]
+      ) {
+        await reply.code(415).send({ error: "Requête d'un autre site refusée : corps JSON attendu." });
+        return;
+      }
       const authed = isAuthed(req);
       // PR71.6 — bypass auth pour /api/eval/* UNIQUEMENT si BOBY_EVAL_MODE=1.
       // Brief 1 v0.89.4 / Codex P1 fix: le bypass /api/mcp/gateway/* est retiré.
@@ -833,12 +860,15 @@ export async function buildApp(opts: BuildAppOptions = {}): Promise<BuiltApp> {
       }
       // Rate-limit : strict sur /api/auth/login (anti brute-force), généreux sinon.
       const isLogin = path === "/api/auth/login";
+      // Les lectures d'une session authentifiée ont leur propre seau (large) : naviguer
+      // ne doit pas épuiser le quota des écritures ni faire répondre 429 à un écran.
+      const authedRead = authed && !isLogin && (req.method === "GET" || req.method === "HEAD");
       const rkey = isLogin
         ? `login:${req.ip}`
         : authed
-          ? `sid:${auditSid(req.cookies?.[SESSION_COOKIE] ?? "?")}`
+          ? `sid${authedRead ? "r" : ""}:${auditSid(req.cookies?.[SESSION_COOKIE] ?? "?")}`
           : `ip:${req.ip}`;
-      const limit = isLogin ? RATE_MAX_LOGIN : RATE_MAX_AUTHED;
+      const limit = isLogin ? RATE_MAX_LOGIN : authedRead ? RATE_MAX_READ : RATE_MAX_AUTHED;
       if (!checkRate(rkey, limit)) {
         insertAuditEvent("ratelimit.hit", "system", { key: rkey, path });
         await reply.code(429).send({ error: "Trop de requêtes" });
@@ -882,7 +912,15 @@ export async function buildApp(opts: BuildAppOptions = {}): Promise<BuiltApp> {
     }
     return closed;
   }
+  // Texte déjà diffusé des réponses en cours : la base ne le reçoit qu'à la fin, un
+  // client qui recharge pendant la réponse le relit d'ici (sinon il n'en voit que la suite).
+  const livePartials = new Map<string, string>();
   function broadcast(event: ServerEvent): void {
+    if (event.type === "message.chunk" || event.type === "message.chunk.batch") {
+      livePartials.set(event.messageId, (livePartials.get(event.messageId) ?? "") + event.delta);
+      // Réponse jamais terminée (arrêt brutal) : on ne garde que les plus récentes.
+      if (livePartials.size > 200) livePartials.delete(livePartials.keys().next().value as string);
+    } else if (event.type === "message.done") livePartials.delete(event.messageId);
     noteBureauAction(event);
     const data = JSON.stringify(event);
     for (const ws of clients) {
@@ -913,24 +951,30 @@ export async function buildApp(opts: BuildAppOptions = {}): Promise<BuiltApp> {
   // proxies sans polluer le flux applicatif. `unref()` pour ne pas retenir le
   // process (tests, arrêt propre).
   const wsPing = setInterval(() => {
-    // Filet pour ce que la fermeture active ne couvre pas : expiration du TTL.
-    // Une lecture par socket toutes les 25 s — délibérément PAS à chaque trame
-    // reçue : le driver SQLite est synchrone, un contrôle par trame offrirait à
-    // une socket authentifiée un levier d'amplification.
-    // isAuthSessionActive et NON getAuthSession : ce dernier fait glisser
-    // expires_at de 12 h à chaque appel, donc une socket ouverte prolongerait sa
-    // session indéfiniment et ce filet annulerait l'expiration au lieu de la
-    // faire respecter.
-    for (const [ws, sid] of authedSockets) {
-      if (isAuthSessionActive(sid)) continue;
-      try { ws.close(1008, "session expirée"); } catch { /* déjà morte */ }
-    }
     for (const ws of clients) {
       try { ws.ping(); } catch { /* socket déjà morte : purgée au close */ }
     }
   }, WS_PING_INTERVAL_MS);
   wsPing.unref();
   app.addHook("onClose", async () => { clearInterval(wsPing); });
+
+  // Filet pour ce que la fermeture active ne couvre pas : expiration du TTL, et
+  // rotation du jeton par la commande (scripts/rotate-token.ts), qui révoque en
+  // base depuis un AUTRE processus et ne peut pas fermer les sockets d'ici.
+  // Une lecture par socket toutes les 2 s (clé primaire) ; chaque trame reçue est
+  // en plus contrôlée dans le handler, pour qu'une session révoquée n'exécute rien.
+  // isAuthSessionActive et NON getAuthSession : ce dernier fait glisser
+  // expires_at de 12 h à chaque appel, donc une socket ouverte prolongerait sa
+  // session indéfiniment et ce filet annulerait l'expiration au lieu de la
+  // faire respecter.
+  const wsSessionCheck = setInterval(() => {
+    for (const [ws, sid] of authedSockets) {
+      if (isAuthSessionActive(sid)) continue;
+      try { ws.close(1008, "session expirée"); } catch { /* déjà morte */ }
+    }
+  }, WS_SESSION_CHECK_MS);
+  wsSessionCheck.unref();
+  app.addHook("onClose", async () => { clearInterval(wsSessionCheck); });
 
   // Controllers d'annulation par conversation (mode discussion).
   const discussionControllers = new Map<string, AbortController>();
@@ -990,6 +1034,11 @@ export async function buildApp(opts: BuildAppOptions = {}): Promise<BuiltApp> {
     clients.add(socket);
     trackAuthedSocket(socket, sid);
     socket.on("message", async (raw: Buffer) => {
+      // Session révoquée depuis un autre processus : aucune commande n'est exécutée.
+      if (!isAuthSessionActive(sid)) {
+        try { socket.close(1008, "session expirée"); } catch { /* déjà morte */ }
+        return;
+      }
       let payload: unknown;
       try {
         payload = JSON.parse(raw.toString());
@@ -1015,7 +1064,8 @@ export async function buildApp(opts: BuildAppOptions = {}): Promise<BuiltApp> {
       // Refus avant tout tour : la conversation visée est dite, pour que le client relie le refus à sa commande.
       const sentTo = (payload as Record<string, unknown>)?.conversationId;
       const refused = (message: string): void =>
-        socket.send(JSON.stringify({ type: "error", message, ...(typeof sentTo === "string" ? { conversationId: sentTo } : {}) }));
+        // `refused` : la demande n'a pas démarré ; l'interface rend le brouillon à son auteur.
+        socket.send(JSON.stringify({ type: "error", message, refused: true, ...(typeof sentTo === "string" ? { conversationId: sentTo } : {}) }));
       const cmd = parseSendCommand(payload);
       if (typeof cmd === "string") {
         refused(`Commande rejetée : ${cmd}`);
@@ -1060,7 +1110,7 @@ export async function buildApp(opts: BuildAppOptions = {}): Promise<BuiltApp> {
           failuresInWindow: r.failuresInWindow,
         });
       }
-      return reply.code(401).send({ error: "Token invalide" });
+      return reply.code(401).send({ error: "Clé d'accès refusée" });
     }
 
     // AH2 : token expiré → on refuse le login, Bibi doit rotater.
@@ -2443,7 +2493,12 @@ export async function buildApp(opts: BuildAppOptions = {}): Promise<BuiltApp> {
     const { id } = req.params as { id: string };
     const conv = getConversation(id);
     if (!conv) return reply.code(404).send({ error: "Conversation introuvable" });
-    return { conversation: conv, messages: listMessages(id) };
+    const messages = listMessages(id).map((m) => {
+      const partial = m.status === "streaming" ? livePartials.get(m.id) : undefined;
+      return partial === undefined ? m : { ...m, content: partial };
+    });
+    // `running` : un tour est réellement actif (le client réaffiche « Arrêter »), à ne pas déduire du statut en base.
+    return { conversation: conv, messages, running: discussionControllers.has(id) };
   });
 
   // v0.2.1 — Dossier de contexte par conversation (les participants lisent

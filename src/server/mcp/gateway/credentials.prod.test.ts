@@ -74,9 +74,10 @@ test("encryptValue: prod avec BOBY_GATEWAY_KEY valide → fonctionne", async () 
   assert.equal(exitCode, null);
 });
 
-test("encryptValue: dev sans BOBY_GATEWAY_KEY → fallback DB avec warning", async () => {
+test("encryptValue: dev sans BOBY_GATEWAY_KEY et coffre indisponible → fallback DB avec warning", async () => {
   setEnv("NODE_ENV", "development");
   setEnv("BOBY_GATEWAY_KEY", undefined);
+  setEnv("BOBY_KEYCHAIN_FILE", "/dev/null/coffre.json"); // coffre injoignable : ancien rangement en base (le cas nominal est dans credentials.vault.test.ts)
   // Capture console.warn aussi.
   const warnMessages: string[] = [];
   const origWarn = console.warn;

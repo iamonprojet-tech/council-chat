@@ -23,7 +23,7 @@ import {
   closeTerminalSession,
   createSandboxInputGuard,
 } from "../services/terminal_pty.ts";
-import { auditSid, insertAuditEvent } from "../db.ts";
+import { auditSid, insertAuditEvent, isAuthSessionActive } from "../db.ts";
 
 // Doit matcher SESSION_COOKIE de src/server/app.ts.
 const SESSION_COOKIE = "hermes_session";
@@ -178,6 +178,11 @@ export function registerTerminalRoutes(
 
     // WebSocket → PTY
     socket.on("message", (raw: Buffer) => {
+      // Session révoquée depuis un autre processus (rotate-token) : aucune entrée n'atteint le shell.
+      if (sid && !isAuthSessionActive(sid)) {
+        try { socket.close(1008, "session expirée"); } catch { /* déjà morte */ }
+        return;
+      }
       let frame: { type?: string; data?: string; cols?: number; rows?: number };
       try {
         frame = JSON.parse(raw.toString()) as typeof frame;

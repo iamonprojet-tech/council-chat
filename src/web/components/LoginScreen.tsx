@@ -5,6 +5,8 @@ import "../styles/login.css";
 
 interface Props {
   onLogin: (token: string) => Promise<LoginResponse>;
+  /** Pourquoi on revient ici (session expirée), dit avant le champ. */
+  notice?: string;
 }
 
 export function LoginScreen(props: Props): React.ReactElement {
@@ -21,7 +23,7 @@ export function LoginScreen(props: Props): React.ReactElement {
     // pas rester bloqué sur « … » sans message (bug login UI).
     try {
       const r = await runLoginAttempt(props.onLogin, t);
-      if (!r.ok) setErr(r.error ?? "Token invalide");
+      if (!r.ok) setErr(r.error ?? "Clé d'accès refusée");
     } finally {
       setBusy(false);
     }
@@ -49,11 +51,16 @@ export function LoginScreen(props: Props): React.ReactElement {
         <h1 className="login-cl__brand">
           🐶 boby
         </h1>
+        {props.notice && (
+          <p className="login-cl__err" role="status">
+            {props.notice}
+          </p>
+        )}
         <p className="login-cl__hint" id="login-cl-hint">
           {LOGIN_TOKEN_HINT}
         </p>
         <label className="login-cl__label" htmlFor="login-cl-token">
-          Token d'accès
+          Clé d'accès
         </label>
         <input
           id="login-cl-token"
@@ -63,7 +70,7 @@ export function LoginScreen(props: Props): React.ReactElement {
           autoComplete="current-password"
           aria-describedby="login-cl-hint"
           aria-invalid={err ? true : undefined}
-          placeholder="Token d'accès"
+          placeholder="Clé d'accès"
           value={token}
           onChange={(e) => setToken(e.target.value)}
           autoFocus

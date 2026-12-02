@@ -14,6 +14,7 @@ import { strict as assert } from "node:assert";
 import { after, before, describe, it } from "node:test";
 
 import { startHarness } from "./harness.mjs";
+import { goTo } from "./nav.mjs";
 
 let harness;
 
@@ -34,7 +35,7 @@ describe("#35 filtre et pagination des runs agentiques", () => {
         if (r.url().includes("/api/agentic/runs?")) requetes.push(r.url());
       });
 
-      await page.getByRole("button", { name: "Runs agentiques", exact: true }).first().click();
+      await goTo(page, "Runs agentiques");
       await page.waitForSelector("#agentic-status", { timeout: 10_000 });
 
       await page.selectOption("#agentic-status", "error");
@@ -56,7 +57,7 @@ describe("#35 filtre et pagination des runs agentiques", () => {
   it("un filtre sans résultat le dit, et propose de le retirer", async () => {
     const { ctx, page } = await harness.newPage();
     try {
-      await page.getByRole("button", { name: "Runs agentiques", exact: true }).first().click();
+      await goTo(page, "Runs agentiques");
       await page.waitForSelector("#agentic-status", { timeout: 10_000 });
       await page.selectOption("#agentic-status", "error");
       await page.waitForTimeout(900);
@@ -75,7 +76,7 @@ describe("#36 état vide des Propositions", () => {
   it("explique l'absence de proposition au lieu d'afficher un « 0 » nu", async () => {
     const { ctx, page } = await harness.newPage();
     try {
-      await page.getByRole("button", { name: "Propositions", exact: true }).first().click();
+      await goTo(page, "Propositions");
       await page.waitForTimeout(1200);
 
       const texte = await page.locator(".cc-panel").innerText();
@@ -98,7 +99,7 @@ describe("#37 squelettes de chargement", () => {
         await route.continue();
       });
 
-      await page.getByRole("button", { name: "Propositions", exact: true }).first().click();
+      await goTo(page, "Propositions");
       await page.waitForSelector(".skeleton-list", { timeout: 10_000 });
 
       const etat = await page.evaluate(() => {

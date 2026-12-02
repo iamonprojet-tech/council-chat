@@ -25,10 +25,12 @@ import {
 } from "../lib/skills_menu.ts";
 import { AppDialog } from "./AppDialog.tsx";
 import { draftStoreKey, loadDraft, saveDraft } from "../lib/draft_store.ts";
+import { contextName } from "../lib/context_chip.ts";
 import { ComposerV2, type ComposerV2Variant } from "./claude/ComposerV2.tsx";
 import { uploadConversationFile } from "../lib/send_with_files.ts";
 import { reconcilePendingFiles, uploadRefusal, usePendingFiles } from "../lib/pending_files.ts";
 import { coreCouncilLabel } from "../lib/council_preset.ts";
+import { isOverMessageLimit, messageLimitNote } from "../lib/message_limit.ts";
 
 export interface ComposerSendBinding {
   conversationId: string;
@@ -60,6 +62,9 @@ interface Props {
   onMaxRounds: (n: number) => void;
   onStop: () => void;
   onSetContext?: (path: string) => Promise<void>;
+  /** Dossier joint à cette discussion (les IA y travaillent) et sa levée. */
+  contextPath?: string | null;
+  onClearContext?: () => Promise<void>;
   onCommand?: (cmd: string, args?: string) => void;
   /**
    * Compteur : toute incrémentation redonne le focus à la zone de saisie.
@@ -322,7 +327,7 @@ export function Composer(props: Props): React.ReactElement {
     void sent.then((ok) => { if (ok) setText((cur) => (cur === raw ? "" : cur)); }, () => undefined).finally(() => setCreating(false));
   };
   const send = (): void => {
-    if (creating || uploading > 0 || props.holdSend) return;
+    if (creating || uploading > 0 || props.holdSend || isOverMessageLimit(text)) return;
     // Spec 004 (finding Codex P2) : pas d'envoi pendant la dictée, sinon la fin
     // de phrase arriverait dans le brouillon suivant. Entrée arrête l'écoute ;
     // Bibi relit le texte complet puis envoie.
@@ -575,7 +580,8 @@ export function Composer(props: Props): React.ReactElement {
       onKeyDown={handleKeyDown}
     />
   );
-  const sendDisabled = listening || busy || creating || uploading > 0 || props.holdSend === true || !text.trim() || (selected.length === 0 && !text.trim().startsWith("/"));
+  const tooLong = isOverMessageLimit(text);
+  const sendDisabled = tooLong || listening || busy || creating || uploading > 0 || props.holdSend === true || !text.trim() || (selected.length === 0 && !text.trim().startsWith("/"));
   const stopButton = busy && (
     <button
       className="btn btn--danger"
@@ -629,6 +635,15 @@ export function Composer(props: Props): React.ReactElement {
   );
   const feedback = (
     <>
+      {tooLong && <div className="composer__hint" role="alert">{messageLimitNote(text)}</div>}
+      {props.contextPath && props.onClearContext && (
+        <div className="composer__hint" role="status" style={{ display: "flex", flexWrap: "wrap", gap: 6 }}>
+          <span className="v2-chip" title={props.contextPath} style={{ maxWidth: "100%" }}>
+            <span style={{ overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>Dossier joint : {contextName(props.contextPath)}. Les IA y travaillent.</span>
+            <button type="button" aria-label={`Retirer le dossier ${contextName(props.contextPath)}`} onClick={() => { void props.onClearContext?.(); textareaRef.current?.focus(); }}>×</button>
+          </span>
+        </div>
+      )}
       {localFiles.length > 0 && (
         <div className="composer__hint" aria-label="Fichiers locaux à joindre" style={{ display: "flex", flexWrap: "wrap", gap: 6 }}>
           {localFiles.map((f, i) => <span key={i} className="v2-chip">

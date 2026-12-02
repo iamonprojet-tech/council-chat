@@ -10,6 +10,9 @@ import "./styles/v2.css";
 import "./styles/v2-a-valider.css";
 import "./styles/bureau.css";
 import { setupSwUpdateToast, setupIosInstallHint } from "./lib/pwaUi.ts";
+import { installSessionGuard } from "./lib/session_lost.ts";
+
+installSessionGuard();
 
 // Route minimaliste via hash : pas de react-router, on regarde juste
 // `location.hash` au boot. Ajouter d'autres routes ici si besoin.
