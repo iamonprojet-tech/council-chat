@@ -1,5 +1,5 @@
-// Spec 019 PR 3 — « Ma journée » contre le vrai serveur de labo : masquée gate
-// éteinte, états vides utiles, un travail réel du jour ouvre son écran.
+// Spec 019 PR 3 — « Ma journée » contre le vrai serveur de labo : états vides utiles,
+// un travail réel du jour ouvre son écran. Gate éteinte : my_day_gate.e2e.test.mjs.
 
 import { strict as assert } from "node:assert";
 import { after, before, describe, it } from "node:test";

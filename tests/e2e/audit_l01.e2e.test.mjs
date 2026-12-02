@@ -72,10 +72,10 @@ test("les 17 impasses et les stdio ne proposent ni saisie ni installation", asyn
   page.on("request", (request) => { if (request.method() === "POST" && request.url().includes("/marketplace/install/")) posts++; });
   try {
     const entries = await page.evaluate(async () => (await (await fetch("/api/connectors/marketplace")).json()).marketplace);
-    const unavailable = entries.filter((entry) => entry.auth_type === "api_key" && !entry.coming_soon);
-    assert.equal(unavailable.every((entry) => entry.connectable === false), true);
-    assert.ok(unavailable.length >= 17, `${unavailable.length} impasses`);
+    const unavailable = entries.filter((entry) => entry.auth_type === "api_key" && !entry.coming_soon && entry.id !== "e2b_sandbox");
+    assert.equal(unavailable.length, 17);
     for (const entry of [...unavailable, ...entries.filter((entry) => entry.mcp_transport === "stdio")]) {
+      assert.equal(entry.connectable, false, entry.id);
       await annonceSeulement(page, entry.name);
       assert.equal(await page.locator('input[type="password"]').count(), 0, entry.id);
     }

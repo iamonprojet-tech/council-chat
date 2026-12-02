@@ -326,6 +326,40 @@ describe("header mobile", () => {
   }
 });
 
+describe("routes réparées", () => {
+  it("/api/terminal/status répond même terminal désactivé", async () => {
+    const { ctx, page } = await harness.newPage();
+    try {
+      const res = await page.evaluate(async () => {
+        const r = await fetch("/api/terminal/status", { credentials: "same-origin" });
+        return { status: r.status, body: await r.json() };
+      });
+      assert.equal(res.status, 200, "la route ne doit pas être un 404");
+      assert.equal(typeof res.body.enabled, "boolean");
+    } finally {
+      await ctx.close();
+    }
+  });
+
+  it("un POST sans corps n'est plus rejeté en 400", async () => {
+    const { ctx, page } = await harness.newPage();
+    try {
+      const status = await page.evaluate(async () => {
+        const r = await fetch("/api/mcp/servers/inconnu-e2e/test", {
+          method: "POST",
+          credentials: "same-origin",
+        });
+        return r.status;
+      });
+      // 404 = le serveur n'existe pas, donc la requête a bien atteint le
+      // handler. 400 signalerait le corps JSON vide refusé en amont.
+      assert.equal(status, 404, `attendu 404 (serveur inconnu), reçu ${status}`);
+    } finally {
+      await ctx.close();
+    }
+  });
+});
+
 it("arrêt visible : une commande, accusé serveur puis nouveau tour", async () => {
   const commands = [];
   const {ctx, page} = await harness.newPage({beforeGoto: async p => {
