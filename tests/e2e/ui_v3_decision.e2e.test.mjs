@@ -88,17 +88,20 @@ const card = (page) => page.locator("[data-slot=decision-card]:not([inert] *)");
 afterEach(async () => { await harness.restartServer(); });
 
 describe("interface v3 : carte de décision", () => {
-  it("À valider : 1 clic approuve, repli « Approuvé à … · Annuler » qui appelle l'arrêt ; Entrée décide la suivante, sans Annuler (effet parti)", async () => {
+  it("À valider : 1 clic approuve, repli « Approuvé à … · Annuler » qui appelle l'arrêt ; la suivante se décide par un geste, sans Annuler (effet parti)", async () => {
     const { ctx, page, sent } = await openV3(/^À valider/);
     try {
       await card(page).getByRole("heading", { name: RUNS["dc-a"] }).waitFor();
       await card(page).getByRole("button", { name: /Approuver/ }).click();
       const done = page.locator("[data-slot=decided-line]", { hasText: RUNS["dc-a"] });
       assertHour(await done.innerText(), "Approuvé");
-      // La suivante est devant, focalisée : Entrée l'approuve.
+      // La suivante passe devant mais n'a PAS le focus : un second Entrée ne doit pas l'approuver sans lecture (audit D14).
       await card(page).getByRole("heading", { name: RUNS["dc-b"] }).waitFor();
-      await page.waitForFunction(() => document.activeElement?.getAttribute("data-slot") === "decision-card");
+      assert.notEqual(await page.evaluate(() => document.activeElement?.getAttribute("data-slot")), "decision-card");
       await page.keyboard.press("Enter");
+      await page.waitForTimeout(500);
+      assert.equal(sent.posts.filter(([p]) => p === "/api/agentic/runs/dc-b/approve").length, 0, "Entrée n'approuve pas la suivante");
+      await card(page).getByRole("button", { name: /Approuver/ }).click();
       const second = page.locator("[data-slot=decided-line]", { hasText: RUNS["dc-b"] });
       assertHour(await second.innerText(), "Approuvé");
       assert.equal(await second.getByRole("button", { name: "Annuler" }).count(), 0, "effet parti : pas d'Annuler");

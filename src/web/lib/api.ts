@@ -59,26 +59,18 @@ export interface MissionDeliveryInfo {
   projectId: string; projectName: string; projectPath: string | null; canApplyUnverified: boolean;
 }
 
-// Plusieurs écrans demandent la même lecture au même instant (liste des discussions,
-// « ma journée »…) : une seule requête part, tous reçoivent la même réponse.
-const readsInFlight = new Map<string, Promise<unknown>>();
-function jget<T>(url: string, timeoutMs?: number): Promise<T> {
-  const key = `${url}|${timeoutMs ?? 0}`;
-  const shared = readsInFlight.get(key);
-  if (shared) return shared as Promise<T>;
-  const p = (async (): Promise<T> => {
-    const signal = timeoutMs ? AbortSignal.timeout(timeoutMs) : undefined;
-    try {
-      return await readJson<T>(await fetch(url, { credentials: "same-origin", signal }));
-    } catch (err) {
-      if (timeoutMs && err instanceof Error && (err.name === "TimeoutError" || err.name === "AbortError")) {
-        return { error: `délai dépassé après ${timeoutMs} ms`, httpStatus: 504, timed_out: true } as T;
-      }
-      throw err;
+// Pas de lecture partagée entre écrans : une lecture demandée après un changement rejoindrait
+// une lecture partie avant et rendrait des données périmées (tests e2e « lecture périmée tardive »).
+async function jget<T>(url: string, timeoutMs?: number): Promise<T> {
+  const signal = timeoutMs ? AbortSignal.timeout(timeoutMs) : undefined;
+  try {
+    return await readJson<T>(await fetch(url, { credentials: "same-origin", signal }));
+  } catch (err) {
+    if (timeoutMs && err instanceof Error && (err.name === "TimeoutError" || err.name === "AbortError")) {
+      return { error: `délai dépassé après ${timeoutMs} ms`, httpStatus: 504, timed_out: true } as T;
     }
-  })().finally(() => readsInFlight.delete(key));
-  readsInFlight.set(key, p);
-  return p;
+    throw err;
+  }
 }
 async function jpost<T>(url: string, body?: unknown, idemKey?: string, timeoutMs?: number): Promise<T> {
   // Sans corps, on N'ENVOIE PAS `content-type: application/json` : Fastify
