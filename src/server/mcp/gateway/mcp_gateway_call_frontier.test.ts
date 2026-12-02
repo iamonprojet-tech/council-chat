@@ -174,7 +174,8 @@ test("une confirmation approuvée dont l'échéance est illisible n'est pas cons
   }
   // Rien n'a été consommé ni dispatché : la ligne n'est pas passée à « used ».
   assert.notEqual(getPendingConfirm(pending.id)?.status, "used");
-  assert.equal((db.prepare("SELECT status FROM tools_pending_confirm WHERE id=?").get(pending.id) as { status: string }).status, "approved");
+  // Marquée expirée en base à la lecture : jamais « used », donc jamais exécutée.
+  assert.equal((db.prepare("SELECT status FROM tools_pending_confirm WHERE id=?").get(pending.id) as { status: string }).status, "expired");
   assert.equal(_mcpExternalDispatchAttempts(), 0);
 
   await withApp(async (app) => {
