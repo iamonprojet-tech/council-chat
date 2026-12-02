@@ -57,6 +57,8 @@ function ensureFreshUiBuild(coverageEnabled, outDir, nodeV8Coverage, cacheKey) {
   }
   const env = {
     PATH: "/usr/bin:/bin",
+    // Vite compare web-dist à son propre tmpdir() : sans TMPDIR hérité, macOS retombe sur /var/tmp.
+    TMPDIR: tmpdir(),
     VITE_COVERAGE: coverageEnabled ? "true" : "false",
     BOBY_E2E_WEB_DIST: outDir,
   };
@@ -121,7 +123,8 @@ async function waitForChildExit(child, timeoutMs = 8_000) {
  * Démarre le serveur laboratoire + le navigateur. Renvoie de quoi ouvrir des
  * pages déjà authentifiées, et un `close()` qui range tout.
  */
-export async function startHarness({ port = 8791, fixtureConnector = false, fixtureDecisions = false, uiBuildCache } = {}) {
+// `v3: false` : les tests de l'interface v2 (`.v2-side`, `.v2-sbar`…) l'obtiennent en éteignant la v3, allumée par défaut.
+export async function startHarness({ port = 8791, fixtureConnector = false, fixtureDecisions = false, uiBuildCache, v3 = true } = {}) {
   const scratch = realpathSync.native(mkdtempSync(join(tmpdir(), "boby-e2e-")));
   const deployableRoot = join(REPO, "dist", "web");
   const deployableBefore = snapshotTreeSha256(deployableRoot);
@@ -245,6 +248,14 @@ export async function startHarness({ port = 8791, fixtureConnector = false, fixt
     if (!sessionValue) {
       throw new Error("cookie de session absent de la réponse de login");
     }
+    if (!v3) {
+      const off = await fetch(`${baseUrl}/api/settings/features`, {
+        method: "POST",
+        headers: { "content-type": "application/json", cookie: `hermes_session=${sessionValue}` },
+        body: JSON.stringify({ key: "ui.v3.enabled", value: false }),
+      });
+      if (off.status !== 200) throw new Error(`extinction de la v3 refusée (HTTP ${off.status})`);
+    }
 
     browser = await launchChromium();
     let uiCoverage = {};
@@ -259,9 +270,21 @@ export async function startHarness({ port = 8791, fixtureConnector = false, fixt
       for (const page of ctx.pages()) await collectPageCoverage(page);
     }
 
+    // Le serveur limite la session à 240 requêtes /api par minute et la session est commune à tout le
+    // fichier : une page ouverte en pleine rafale tombait sur « Erreur d'authentification » (429).
+    // On compte les requêtes des pages et on attend que la minute se vide avant d'en ouvrir une autre.
+    const apiHits = [];
+    const apiHitsLastMinute = () => {
+      const since = Date.now() - 60_000;
+      while (apiHits.length > 0 && apiHits[0] < since) apiHits.shift();
+      return apiHits.length;
+    };
+
     /** Ouvre une page déjà authentifiée (cookie de session réinjecté). */
     async function newPage({ width = 1440, height = 900, beforeGoto, readySelector = ".bclaude__top", path = "/" } = {}) {
+      while (apiHitsLastMinute() > 120) await new Promise((r) => setTimeout(r, 1_000));
       const ctx = await browser.newContext({ viewport: { width, height } });
+      ctx.on("request", (request) => { if (new URL(request.url()).pathname.startsWith("/api/")) apiHits.push(Date.now()); });
       openContexts.add(ctx);
       const closeContext = ctx.close.bind(ctx);
       ctx.close = async (...args) => {

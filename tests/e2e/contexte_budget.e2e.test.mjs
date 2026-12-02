@@ -10,11 +10,12 @@ import { strict as assert } from "node:assert";
 import { after, before, describe, it } from "node:test";
 
 import { startHarness } from "./harness.mjs";
+import { expert } from "./nav.mjs";
 
 let harness;
 
 before(async () => {
-  harness = await startHarness({ port: 8814 });
+  harness = await startHarness({ port: 8814, fixtureConnector: true });
 }, { timeout: 120_000 });
 
 after(async () => {
@@ -48,11 +49,13 @@ describe("#48 alerte de remplissage du contexte", () => {
   it("le compteur de tokens affiche le pourcentage de remplissage", async () => {
     const { ctx, page } = await harness.newPage();
     try {
-      await page.getByRole("button", { name: /Nouvelle conversation/ }).first().click();
-      await page.waitForTimeout(900);
-      const libelle = await page.locator(".bclaude__stat-k").first().innerText();
-      // Le libellé est mis en majuscules par la CSS : on compare sans la casse.
-      assert.match(libelle, /tokens\s*·\s*\d+\s*%/i, `libellé mesuré : « ${libelle} »`);
+      // Les jetons et le remplissage du contexte sont un détail du mode Expert ; en Simple, seul le coût est dit.
+      await expert(page);
+      await page.getByRole("button", { name: /^Nouvelle demande/ }).first().click();
+      await page.locator(".bclaude__dock textarea").first().fill("bonjour");
+      await page.getByRole("button", { name: "Envoyer", exact: true }).click();
+      // La barre de la discussion dit le remplissage du contexte dès le premier échange.
+      await page.getByText(/jetons \(\d+\s% du contexte\)/).first().waitFor({ timeout: 20_000 });
     } finally {
       await ctx.close();
     }

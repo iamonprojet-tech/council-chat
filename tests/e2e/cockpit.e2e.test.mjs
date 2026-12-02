@@ -14,6 +14,7 @@ import { dirname, join } from "node:path";
 import { after, before, describe, it } from "node:test";
 
 import { startHarness } from "./harness.mjs";
+import { expert, goTo } from "./nav.mjs";
 
 const NAV_SECTIONS = [
   "Discussions",
@@ -48,7 +49,7 @@ describe("navigation", () => {
 
     try {
       for (const label of NAV_SECTIONS) {
-        await page.getByRole("button", { name: label, exact: true }).first().click();
+        await goTo(page, label);
         await page.waitForTimeout(500);
 
         // L'ErrorBoundary racine remplace le contenu en cas de crash de rendu.
@@ -75,10 +76,10 @@ describe("conversation", () => {
     try {
       // On part de Réglages : c'est le cas qui envoyait la frappe dans le
       // champ « dossier autorisé » (P0 #3).
-      await page.getByRole("button", { name: "Réglages", exact: true }).first().click();
+      await goTo(page, "Réglages");
       await page.waitForTimeout(600);
 
-      await page.getByRole("button", { name: /Nouvelle conversation/ }).first().click();
+      await page.getByRole("button", { name: /^Nouvelle demande/ }).first().click();
       await page.waitForTimeout(1200);
 
       const composerVisible = await page.locator(".composer textarea, .bclaude__dock textarea").first().isVisible();
@@ -99,7 +100,7 @@ describe("conversation", () => {
   it("un message envoyé apparaît dans le fil et donne son titre à la conversation", async () => {
     const { ctx, page } = await harness.newPage();
     try {
-      await page.getByRole("button", { name: /Nouvelle conversation/ }).first().click();
+      await page.getByRole("button", { name: /^Nouvelle demande/ }).first().click();
       await page.waitForTimeout(1000);
 
       const textarea = page.locator(".bclaude__dock textarea").first();
@@ -137,7 +138,7 @@ describe("projets", () => {
           body: JSON.stringify({ name: "projet-e2e-detail" }),
         });
       });
-      await page.getByRole("button", { name: "Projets", exact: true }).first().click();
+      await goTo(page, "Projets");
       await page.waitForTimeout(1200);
 
       await page.locator("button", { hasText: "Voir détails" }).first().click();
@@ -186,7 +187,7 @@ describe("projets", () => {
           }),
         });
       });
-      await page.getByRole("button", { name: "Projets", exact: true }).first().click();
+      await goTo(page, "Projets");
       await page.waitForTimeout(1000);
       await page.locator("button", { hasText: "Lancer un projet" }).first().click();
       await page.waitForTimeout(600);
@@ -220,7 +221,7 @@ describe("projets", () => {
   it("filtrer par un statut sans projet vide la grille sans casser la page", async () => {
     const { ctx, page } = await harness.newPage();
     try {
-      await page.getByRole("button", { name: "Projets", exact: true }).first().click();
+      await goTo(page, "Projets");
       await page.waitForTimeout(1000);
       await page.getByLabel("Filtrer par statut").selectOption("deployed");
       await page.waitForTimeout(500);
@@ -252,6 +253,8 @@ describe("drawer terminal", () => {
   it("ne recouvre jamais le composer, replié comme déplié", async () => {
     const { ctx, page } = await harness.newPage();
     try {
+      await expert(page);
+      await page.getByRole("button", { name: /^Nouvelle demande/ }).first().click();
       await page.waitForTimeout(800);
       const measure = async () =>
         page.evaluate(() => {
@@ -285,22 +288,17 @@ describe("drawer terminal", () => {
 
 describe("header mobile", () => {
   for (const width of [390, 430]) {
-    it(`à ${width}px : loupe compacte, badge ⌘K masqué, palette plein écran`, async () => {
+    it(`à ${width}px : pas de débordement, palette plein écran depuis le tiroir`, async () => {
       const { ctx, page } = await harness.newPage({ width, height: 844 });
       try {
-        const box = await page.locator(".bclaude__search").boundingBox();
-        assert.ok(box.width <= 56, `la recherche doit être une icône, mesuré ${box.width}px`);
-
-        const kbd = await page.locator(".bclaude__search kbd").isVisible().catch(() => false);
-        assert.equal(kbd, false, "le badge ⌘K n'a pas de sens au doigt");
-
         const ov = await page.evaluate(() => ({
           s: document.documentElement.scrollWidth,
           c: document.documentElement.clientWidth,
         }));
         assert.ok(ov.s <= ov.c + 1, `header en débordement : ${ov.s} > ${ov.c}`);
 
-        await page.locator(".bclaude__search").click();
+        await page.getByRole("button", { name: "Ouvrir le menu" }).click();
+        await page.getByRole("button", { name: /^Rechercher/ }).click();
         await page.waitForSelector(".cc-palette", { timeout: 5_000 });
         // L'ouverture joue `cc-palette-pop` (scale 0.98 → 1) : mesurer avant
         // la fin renvoie 382 pour 390. On attend que la transformation soit
@@ -362,7 +360,6 @@ describe("routes réparées", () => {
   });
 });
 
-
 it("arrêt visible : une commande, accusé serveur puis nouveau tour", async () => {
   const commands = [];
   const {ctx, page} = await harness.newPage({beforeGoto: async p => {
@@ -371,13 +368,13 @@ it("arrêt visible : une commande, accusé serveur puis nouveau tour", async () 
     }));
   }});
   try {
-    await page.getByRole("button", {name: /Nouvelle conversation/}).first().click();
+    await page.getByRole("button", {name: /^Nouvelle demande/}).first().click();
     const input = page.locator(".bclaude__dock textarea").first();
     await input.fill("E2E_STOP_PROBE");
     await page.getByRole("button", {name: "Envoyer", exact: true}).click();
     await page.getByText("Génération simulée en cours.", {exact: true}).waitFor();
-    await page.getByRole("button", {name: "Stop", exact: true}).click();
-    await page.getByRole("button", {name: /^(Stop|Arrêt en cours…)$/}).waitFor({state: "hidden"});
+    await page.getByRole("button", {name: "Arrêter", exact: true}).click();
+    await page.getByRole("button", {name: /^(Arrêter|Arrêt en cours…)$/}).waitFor({state: "hidden"});
     assert.equal(commands.filter(command => command.type === "stop").length, 1);
     assert.equal(commands.find(command => command.type === "stop").conversationId, commands.find(command => command.type === "send").conversationId);
     await input.fill("Un nouveau tour après arrêt");
@@ -406,7 +403,7 @@ describe("skills", () => {
       const activate = await page.request.post(`${harness.baseUrl}/api/skills/e2e-deploy/activate`);
       assert.equal(activate.status(), 200);
 
-      await page.getByRole("button", { name: /Nouvelle conversation/ }).first().click();
+      await page.getByRole("button", { name: /^Nouvelle demande/ }).first().click();
       await page.waitForTimeout(1000);
       const textarea = page.locator(".bclaude__dock textarea").first();
       await textarea.click();
@@ -415,9 +412,10 @@ describe("skills", () => {
       await page.keyboard.press("Enter");
       assert.equal(await textarea.inputValue(), "$e2e-deploy ");
 
-      // Mémoire : la section Skills liste la skill, un seul <h1> sur la page.
-      await page.getByRole("button", { name: "Mémoire", exact: true }).first().click();
-      await page.getByRole("heading", { name: /Skills/ }).waitFor({ timeout: 10_000 });
+      // Mémoire : la section « Savoir-faire » (mode Expert) liste la skill, un seul <h1> sur la page.
+      await expert(page);
+      await goTo(page, "Mémoire");
+      await page.getByRole("heading", { name: /Savoir-faire/ }).waitFor({ timeout: 10_000 });
       await page.getByRole("button", { name: /\$e2e-deploy/ }).first().waitFor({ timeout: 10_000 });
       const h1 = await page.evaluate(() => document.querySelectorAll("h1").length);
       assert.equal(h1, 1);

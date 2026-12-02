@@ -4,6 +4,7 @@ import { afterEach, beforeEach, test } from "node:test";
 import { mkdirSync } from "node:fs";
 import { join } from "node:path";
 import { startHarness } from "./harness.mjs";
+import { goTo } from "./nav.mjs";
 
 let harness;
 const uiBuildCache = {};
@@ -13,6 +14,15 @@ afterEach(async () => { await harness?.close(); });
 async function catalogue(width = 1440, height = 900, theme = "light") {
   const opened = await harness.newPage({ width, height, beforeGoto: async (page) => {
     await page.addInitScript((theme) => localStorage.setItem("boby.claudeTheme", theme), theme);
+    // Le vrai catalogue n'offre plus de fiche à clé (aucun service à clé ne se branche depuis l'écran, #385) :
+    // on rend E2B Sandbox branchable, le reste de la réponse est celle du vrai serveur.
+    await page.route("**/api/connectors/marketplace", async (route) => {
+      const response = await route.fetch();
+      const body = await response.json();
+      body.marketplace = body.marketplace.map((entry) => entry.id === "e2b_sandbox"
+        ? { ...entry, connectable: true, install_unavailable: false, status: "not_installed" } : entry);
+      await route.fulfill({ response, json: body });
+    });
   } });
   const { page } = opened;
   page.setDefaultTimeout(20_000);
@@ -25,7 +35,7 @@ async function catalogue(width = 1440, height = 900, theme = "light") {
   if (width < 900) await page.getByRole("button", { name: "Ouvrir le menu" }).click();
   await page.getByRole("button", { name: "Bibliothèque", exact: true }).click();
   await page.waitForTimeout(400);
-  await page.getByRole("button", { name: "Catalogue", exact: true }).click();
+  await goTo(page, "Catalogue");
   await page.getByRole("searchbox", { name: "Rechercher un connecteur" }).fill("E2B Sandbox");
   return opened;
 }
@@ -87,9 +97,8 @@ test("Annuler, fermer et changer de service effacent les valeurs sans envoi", as
       await field.fill("autre-valeur-factice");
       await page.getByRole("button", { name: "Annuler", exact: true }).click();
       await page.getByRole("searchbox", { name: "Rechercher un connecteur" }).fill("Notion");
-      await page.getByRole("heading", { name: "Notion", exact: true }).click();
+      assert.equal(await page.getByRole("button", { name: "Ouvrir Notion", exact: true }).count(), 0, "le service indisponible n'a pas de fiche");
       assert.equal(await field.count(), 0, "le service indisponible ne reçoit aucun champ ni valeur");
-      await page.getByRole("button", { name: "Annuler", exact: true }).click();
       await page.getByRole("searchbox", { name: "Rechercher un connecteur" }).fill("E2B Sandbox");
       await page.getByRole("heading", { name: "E2B Sandbox", exact: true }).click();
       assert.equal(await field.inputValue(), "", "le retour au service disponible ne restaure pas la valeur");

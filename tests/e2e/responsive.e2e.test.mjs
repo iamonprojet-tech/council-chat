@@ -13,6 +13,7 @@ import { strict as assert } from "node:assert";
 import { after, before, describe, it } from "node:test";
 
 import { startHarness } from "./harness.mjs";
+import { goTo } from "./nav.mjs";
 
 /** Largeur minimale sous laquelle une colonne de lecture n'a plus de sens. */
 const LARGEUR_LISIBLE_MIN = 320;
@@ -127,7 +128,7 @@ describe("#41/#42 les 12 sections tiennent dans l'écran", () => {
             await page.locator(".bclaude__menu-btn").click();
             await page.waitForTimeout(300);
           }
-          await page.getByRole("button", { name: label, exact: true }).first().click();
+          await goTo(page, label);
           await page.waitForTimeout(500);
           const d = await page.evaluate(
             () => document.documentElement.scrollWidth - document.documentElement.clientWidth,

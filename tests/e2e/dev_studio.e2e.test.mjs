@@ -2,6 +2,7 @@ import { strict as assert } from "node:assert";
 import { after, before, describe, it } from "node:test";
 
 import { startHarness } from "./harness.mjs";
+import { goTo } from "./nav.mjs";
 
 let harness;
 
@@ -50,7 +51,7 @@ async function installEditorRoutes(page, options = {}) {
 }
 
 async function openStudio(page) {
-  await page.getByRole("button", { name: "Studio", exact: true }).click();
+  await goTo(page, "Studio");
   await page.getByRole("heading", { name: "Studio de mission", level: 1 }).waitFor();
 }
 

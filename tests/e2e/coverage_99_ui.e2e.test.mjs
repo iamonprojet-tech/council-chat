@@ -3,6 +3,7 @@ import { DatabaseSync } from "node:sqlite";
 import { after, before, describe, it } from "node:test";
 
 import { startHarness } from "./harness.mjs";
+import { goTo } from "./nav.mjs";
 
 let harness;
 
@@ -43,16 +44,16 @@ const mcp = (id, overrides = {}) => ({
 });
 
 async function openConnectors(page) {
-  await page.getByRole("button", { name: "Connecteurs", exact: true }).click();
-  await page.getByRole("heading", { name: "Administration des connecteurs" }).waitFor();
+  await goTo(page, "Connecteurs");
+  await page.getByRole("heading", { name: "Services branchés" }).waitFor();
 }
 
 describe("gate 99 — dialogues et état global", () => {
   it("rend le budget accessible, annulable au clavier et persistable", async () => {
     const { ctx, page } = await harness.newPage();
     try {
-      const system = page.getByRole("button", { name: "Afficher le panneau système" });
-      await system.click();
+      await goTo(page, "Réglages");
+      await page.getByRole("navigation", { name: "Sections des réglages" }).getByRole("button", { name: "Budget", exact: true }).click();
       const budget = page.getByRole("button", { name: "Modifier le budget quotidien" });
       await budget.click();
       const dialog = page.getByRole("dialog", { name: "Budget quotidien" });
@@ -108,7 +109,7 @@ describe("gate 99 — dialogues et état global", () => {
       },
     });
     try {
-      await page.getByRole("button", { name: "Réglages", exact: true }).click();
+      await goTo(page, "Réglages");
       await page.getByRole("navigation", { name: "Sections des réglages" }).getByRole("button", { name: "Avancé", exact: true }).click();
       await page.getByRole("button", { name: "Retirer /tmp/projet-boby des dossiers autorisés" }).click();
       await page.waitForTimeout(200);
@@ -210,8 +211,8 @@ describe("gate 99 — administration Connecteurs", () => {
       await page.waitForTimeout(200);
       assert.equal(deleted.length, 1);
 
-      await page.getByRole("button", { name: "Ajouter un serveur MCP" }).click();
-      const addDialog = page.getByRole("dialog", { name: "Ajouter un serveur MCP" });
+      await page.getByRole("button", { name: "Ajouter un service" }).click();
+      const addDialog = page.getByRole("dialog", { name: "Ajouter un service" });
       await addDialog.getByPlaceholder("ex. Mon serveur").fill("Nouveau MCP");
       await addDialog.getByPlaceholder("https://mcp.example.com/mcp").fill("http://localhost:3000/mcp");
       await addDialog.getByRole("button", { name: "Ajouter" }).click();
@@ -308,8 +309,8 @@ describe("gate 99 — administration Connecteurs", () => {
       await page.getByText(/Suppression.*delete refusé/s).waitFor();
       await deleteDialog.getByRole("button", { name: "Annuler" }).click();
 
-      await page.getByRole("button", { name: "Ajouter un serveur MCP" }).click();
-      const addDialog = page.getByRole("dialog", { name: "Ajouter un serveur MCP" });
+      await page.getByRole("button", { name: "Ajouter un service" }).click();
+      const addDialog = page.getByRole("dialog", { name: "Ajouter un service" });
       await addDialog.getByPlaceholder("ex. Mon serveur").fill("Réseau KO");
       await addDialog.getByPlaceholder("https://mcp.example.com/mcp").fill("https://down.example.test/mcp");
       await addDialog.getByRole("button", { name: "Ajouter" }).click();
@@ -378,7 +379,7 @@ describe("gate 99 — panneau MCP conversationnel", () => {
     });
     try {
       await page.getByText("Conversation MCP", { exact: true }).first().click();
-      await page.getByRole("button", { name: "Réglages", exact: true }).click();
+      await goTo(page, "Réglages");
       await page.getByRole("navigation", { name: "Sections des réglages" }).getByRole("button", { name: "Avancé", exact: true }).click();
       await page.getByRole("button", { name: "Réessayer" }).click();
       await page.getByText("My Server", { exact: true }).waitFor();
@@ -421,7 +422,7 @@ describe("gate 99 — installations Marketplace", () => {
       },
     });
     try {
-      await page.getByRole("button", { name: "Catalogue", exact: true }).click();
+      await goTo(page, "Catalogue");
       await page.getByRole("heading", { name: "GitLab", level: 3 }).click();
       await page.getByRole("button", { name: "Installer le serveur MCP" }).click();
       await page.getByRole("heading", { name: "GitLab", level: 3 }).waitFor();

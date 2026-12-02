@@ -23,6 +23,7 @@ import { DatabaseSync } from "node:sqlite";
 import { after, before, describe, it } from "node:test";
 
 import { startHarness } from "./harness.mjs";
+import { goTo } from "./nav.mjs";
 
 let harness;
 
@@ -174,7 +175,7 @@ async function switchConversationFromPalette(page, title) {
 }
 
 async function openSettings(page) {
-  await page.getByRole("button", { name: "Réglages", exact: true }).first().click();
+  await goTo(page, "Réglages");
   await page.getByRole("heading", { name: "Réglages" }).waitFor({ timeout: 20_000 });
   await page.getByRole("navigation", { name: "Sections des réglages" }).getByRole("button", { name: "Avancé", exact: true }).click();
 }
@@ -286,7 +287,7 @@ describe("T4 — panneau MCP : requêtes abandonnées", () => {
 
       // L'utilisateur n'attend pas et quitte les Réglages : le panneau est
       // démonté, sa requête est abandonnée.
-      await page.getByRole("button", { name: "Discussions", exact: true }).first().click();
+      await goTo(page, "Discussions");
       await page.getByRole("heading", { name: "Réglages" }).waitFor({ state: "detached", timeout: 20_000 });
       await sleep(500);
 

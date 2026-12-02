@@ -38,7 +38,7 @@ test("L34 : chaque fichier reste au bon message, reload et autre discussion sans
     if (process.env.AUDIT_STAGE === "avant") await capture(page);
     const first = page.locator(".v2-umsg").filter({ hasText: "Première facture" });
     assert.equal(await first.getByRole("link", { name: /facture-A.txt/ }).count(), 1);
-    await first.getByText("text/plain", { exact: false }).waitFor();
+    await first.getByText("· Texte", { exact: false }).waitFor();
     if (process.env.AUDIT_STAGE !== "avant") await capture(page);
     const href = await first.getByRole("link", { name: /facture-A.txt/ }).getAttribute("href");
     const response = await page.request.get(harness.baseUrl + href);

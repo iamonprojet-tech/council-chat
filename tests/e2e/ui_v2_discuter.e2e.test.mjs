@@ -13,7 +13,7 @@ import { startHarness } from "./harness.mjs";
 let harness;
 
 before(async () => {
-  harness = await startHarness({ port: 8897, fixtureConnector: true });
+  harness = await startHarness({ v3: false, port: 8897, fixtureConnector: true });
   seed();
 }, { timeout: 120_000 });
 

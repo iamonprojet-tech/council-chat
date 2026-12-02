@@ -61,15 +61,12 @@ async function verifyRefreshAtTurnComplete(trigger) {
   });
 
   try {
-    const chip = page.locator(".participants button", { hasText: "@Gemini" });
+    // v3 : l'IA se choisit dans le sélecteur du composer ; une IA en panne y passe sous « à connecter » (option inactive).
+    await page.getByRole("button", { name: /^Nouvelle demande/ }).first().click();
+    await page.getByRole("button", { name: /boby choisit|Gemini/ }).first().click();
+    const chip = page.getByRole("option", { name: /Gemini/ });
     await chip.waitFor({ timeout: 20_000 });
-    await page.waitForFunction(
-      () => document.querySelector('.participants button[aria-pressed="true"]') !== null,
-      null,
-      { timeout: 10_000 },
-    );
-    assert.equal(await chip.getAttribute("aria-pressed"), "true");
-    assert.equal(await chip.isDisabled(), false);
+    assert.notEqual(await chip.getAttribute("aria-disabled"), "true");
     assert.equal(connectorReads, 1);
     assert.ok(socket, "le client n'a pas ouvert de WebSocket");
 
@@ -78,16 +75,11 @@ async function verifyRefreshAtTurnComplete(trigger) {
     assert.equal(connectorReads, 1, "la panne seule ne déclenche pas de sonde concurrente");
 
     socket.send(JSON.stringify({ type: "turn.complete", conversationId: "conv-runtime" }));
-    await page.waitForFunction(
-      () => document.querySelector('.participants button[disabled]')?.textContent?.includes("@Gemini"),
-      null,
-      { timeout: 10_000 },
-    );
+    await page.getByRole("option", { name: /Gemini/ }).and(page.locator('[aria-disabled="true"]')).waitFor({ timeout: 10_000 });
 
     assert.equal(connectorReads, 2, "turn.complete doit relire la santé légère exactement une fois");
     assert.equal(inferenceTests, 0, "le rafraîchissement runtime ne doit pas relancer une inférence");
-    assert.equal(await chip.getAttribute("aria-pressed"), "false");
-    assert.equal(await chip.isDisabled(), true);
+    assert.equal(await chip.getAttribute("aria-disabled"), "true");
   } finally {
     await ctx.close();
   }
@@ -135,7 +127,9 @@ describe("santé runtime des connecteurs", () => {
     });
 
     try {
-      const chip = page.locator(".participants button", { hasText: "@Gemini" });
+      await page.getByRole("button", { name: /^Nouvelle demande/ }).first().click();
+      await page.getByRole("button", { name: /boby choisit|Gemini/ }).first().click();
+      const chip = page.getByRole("option", { name: /Gemini/ });
       await chip.waitFor({ timeout: 20_000 });
       assert.ok(socket);
       socket.send(JSON.stringify({
@@ -143,14 +137,10 @@ describe("santé runtime des connecteurs", () => {
         messageId: "followup-gemini",
         status: "error",
       }));
-      await page.waitForFunction(
-        () => document.querySelector('.participants button[disabled]')?.textContent?.includes("@Gemini"),
-        null,
-        { timeout: 10_000 },
-      );
+      await page.getByRole("option", { name: /Gemini/ }).and(page.locator('[aria-disabled="true"]')).waitFor({ timeout: 10_000 });
       assert.equal(connectorReads, 2);
       assert.equal(inferenceTests, 0);
-      assert.equal(await chip.isDisabled(), true);
+      assert.equal(await chip.getAttribute("aria-disabled"), "true");
     } finally {
       await ctx.close();
     }

@@ -9,6 +9,7 @@ import { strict as assert } from "node:assert";
 import { after, before, describe, it } from "node:test";
 
 import { startHarness } from "./harness.mjs";
+import { goTo } from "./nav.mjs";
 
 const PORT = 8872;
 let harness;
@@ -51,7 +52,7 @@ describe("lot8 — Atelier : états d'indisponibilité", () => {
       },
     });
     try {
-      await page.getByRole("button", { name: "Atelier", exact: true }).first().click();
+      await goTo(page, "Atelier");
 
       // 404 : la capacité n'est pas activée côté serveur — dit tel quel, avec
       // la consigne d'administration, et « Nouvelle session » reste bloqué.
@@ -105,7 +106,7 @@ describe("lot8 — Atelier : états d'indisponibilité", () => {
       },
     });
     try {
-      await page.getByRole("button", { name: "Atelier", exact: true }).first().click();
+      await goTo(page, "Atelier");
       await page.getByRole("button", { name: /Nouvelle session/ }).click();
       await page.getByRole("heading", { name: "Nouvelle session Classroom" }).waitFor({ timeout: 20_000 });
 
@@ -249,7 +250,7 @@ describe("lot8 — ordres de travail en tiroir", () => {
       },
     });
     try {
-      await page.getByRole("button", { name: "Ordres de travail", exact: true }).first().click();
+      await goTo(page, "Ordres de travail");
       const region = page.getByRole("region", { name: "Ordres de travail" });
       await region.waitFor({ timeout: 30_000 });
       // Pleine page : region, pas dialog, et surtout pas aria-modal.

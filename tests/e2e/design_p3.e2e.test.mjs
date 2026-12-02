@@ -14,6 +14,7 @@ import { strict as assert } from "node:assert";
 import { after, before, describe, it } from "node:test";
 
 import { startHarness } from "./harness.mjs";
+import { goTo } from "./nav.mjs";
 
 let harness;
 
@@ -33,7 +34,7 @@ describe("#44 hiérarchie typographique", () => {
     try {
       const tailles = [];
       for (const label of SECTIONS) {
-        await page.getByRole("button", { name: label, exact: true }).first().click();
+        await goTo(page, label);
         await page.waitForTimeout(600);
         const m = await page.evaluate(() => {
           const h1 = document.querySelector("h1");
@@ -138,7 +139,7 @@ describe("#47 actions destructives", () => {
   it("« Archiver » porte une icône en plus de son libellé", async () => {
     const { ctx, page } = await harness.newPage();
     try {
-      await page.getByRole("button", { name: /Nouvelle conversation/ }).first().click();
+      await page.getByRole("button", { name: /^Nouvelle demande/ }).first().click();
       await page.waitForTimeout(1000);
 
       await page.locator(".bclaude__conv-menu-btn").first().click();

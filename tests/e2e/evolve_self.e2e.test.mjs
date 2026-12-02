@@ -21,6 +21,7 @@ import { isAbsolute, join, resolve } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 
 import { startHarness } from "./harness.mjs";
+import { goTo } from "./nav.mjs";
 import { configFingerprint } from "../../src/server/connectors/registry.ts";
 
 const REPO = resolve(import.meta.dirname, "../..");
@@ -94,7 +95,7 @@ function seedLabParticipant(dbPath) {
 }
 
 async function openMissions(page) {
-  await page.getByRole("button", { name: "Missions", exact: true }).first().click();
+  await goTo(page, "Missions");
   await page.getByRole("region", { name: "Faire évoluer Boby" }).waitFor();
 }
 

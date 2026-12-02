@@ -7,6 +7,7 @@ import { strict as assert } from "node:assert";
 import { after, before, describe, it } from "node:test";
 
 import { startHarness } from "./harness.mjs";
+import { goTo } from "./nav.mjs";
 
 let harness;
 
@@ -198,7 +199,7 @@ describe("cohérence visible des workflows", () => {
       },
     });
     try {
-      await page.getByRole("button", { name: "Runs agentiques", exact: true }).first().click();
+      await goTo(page, "Runs agentiques");
       const panel = page.locator('.cc-panel[aria-label="Runs agentiques"]');
       await panel.getByRole("button", { name: "Approuver et reprendre", exact: true })
         .waitFor({ timeout: 30_000 });
@@ -286,7 +287,7 @@ describe("cohérence visible des workflows", () => {
       },
     });
     try {
-      await page.getByRole("button", { name: "Runs agentiques", exact: true }).first().click();
+      await goTo(page, "Runs agentiques");
       const panel = page.locator('.cc-panel[aria-label="Runs agentiques"]');
       await panel.getByRole("button", { name: "Rafraîchir", exact: true }).click();
       const approve = panel.getByRole("button", { name: "Approuver et reprendre", exact: true });

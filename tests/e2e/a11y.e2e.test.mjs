@@ -19,6 +19,7 @@ import { strict as assert } from "node:assert";
 import { after, before, describe, it } from "node:test";
 
 import { startHarness } from "./harness.mjs";
+import { goTo } from "./nav.mjs";
 
 const NAV_SECTIONS = [
   "Discussions",
@@ -52,7 +53,7 @@ describe("#26 titre de vue", () => {
     try {
       const defauts = [];
       for (const label of NAV_SECTIONS) {
-        await page.getByRole("button", { name: label, exact: true }).first().click();
+        await goTo(page, label);
         await page.waitForTimeout(600);
         const h1 = await page.evaluate(() =>
           [...document.querySelectorAll("h1")].map((h) => h.textContent?.trim() ?? ""),
@@ -68,7 +69,7 @@ describe("#26 titre de vue", () => {
   it("le fil de conversation garde un <h1> une fois des messages affichés", async () => {
     const { ctx, page } = await harness.newPage();
     try {
-      await page.getByRole("button", { name: /Nouvelle conversation/ }).first().click();
+      await page.getByRole("button", { name: /^Nouvelle demande/ }).first().click();
       await page.waitForTimeout(1000);
       const textarea = page.locator(".bclaude__dock textarea").first();
       await textarea.click();
@@ -89,7 +90,7 @@ describe("#27 landmarks", () => {
     it(`« ${label} » expose main / nav / header`, async () => {
       const { ctx, page } = await harness.newPage();
       try {
-        await page.getByRole("button", { name: label, exact: true }).first().click();
+        await goTo(page, label);
         await page.waitForTimeout(700);
         const marks = await page.evaluate(() => ({
           main: document.querySelectorAll("main, [role=main]").length,
@@ -110,7 +111,7 @@ describe("#28 régions live", () => {
   it("un toast d'erreur atterrit dans une région annoncée", async () => {
     const { ctx, page } = await harness.newPage();
     try {
-      await page.getByRole("button", { name: /Nouvelle conversation/ }).first().click();
+      await page.getByRole("button", { name: /^Nouvelle demande/ }).first().click();
       await page.waitForTimeout(900);
 
       const textarea = page.locator(".bclaude__dock textarea").first();
@@ -118,10 +119,10 @@ describe("#28 régions live", () => {
       // Commande inconnue → pushAlert(), le chemin commun de TOUTES les erreurs.
       await textarea.fill("/commande-qui-nexiste-pas");
       await page.keyboard.press("Enter");
-      await page.waitForSelector(".alert", { timeout: 10_000 });
+      await page.locator(".alert", { hasText: /Commande inconnue/ }).waitFor({ timeout: 10_000 });
 
       const annonce = await page.evaluate(() => {
-        const toast = document.querySelector(".alert");
+        const toast = [...document.querySelectorAll(".alert")].find((el) => /Commande inconnue/.test(el.textContent ?? ""));
         const region = toast?.closest("[aria-live]");
         return { texte: toast?.textContent ?? "", live: region?.getAttribute("aria-live") ?? null };
       });
@@ -156,7 +157,7 @@ describe("#29 champs étiquetés", () => {
     it(`« ${section} » : tous les champs visibles ont un nom accessible`, async () => {
       const { ctx, page } = await harness.newPage();
       try {
-        await page.getByRole("button", { name: section, exact: true }).first().click();
+        await goTo(page, section);
         await page.waitForTimeout(900);
 
         const resultat = await page.evaluate(() => {
