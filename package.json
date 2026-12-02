@@ -82,10 +82,11 @@
     "vite": "^8.1.5"
   },
   "overrides": {
-    "hono": "4.13.7",
+    "hono": "4.13.23",
     "glob": "^14.0.7",
     "zod": "^4.6.7",
-    "@hono/node-server": "^2.0.12",
+    "@hono/node-server": "^2.1.11",
+    "minimatch": "^11.0.10",
     "brace-expansion": "^5.0.12",
     "concurrently": {
       "shell-quote": "1.11.0"
