@@ -149,7 +149,7 @@ export interface ClaudeShellProps {
   onSend: (text: string, binding?: ComposerSendBinding) => void | Promise<boolean>;
   onMaxRounds: (n: number) => void;
   onStop: () => void;
-  onSetContext: (path: string) => Promise<void>;
+  onSetContext: (path: string) => Promise<string | null>;
   /** Dossier joint à la discussion ouverte, et sa levée (puce du composer). */
   contextPath?: string | null;
   onClearContext?: () => Promise<void>;
@@ -418,6 +418,7 @@ export function ClaudeShell(props: ClaudeShellProps): React.ReactElement {
           <V3SideNav
             activeNav={props.activeNav}
             showPacks={props.showPacks === true}
+            showDay={props.showDay === true}
             expert={expert}
             inboxTotal={shellStatus.inboxTotal}
             onSelectNav={(id) => { props.onSelectNav(id); setSideOpen(false); }}
@@ -428,6 +429,7 @@ export function ClaudeShell(props: ClaudeShellProps): React.ReactElement {
           <V2SideNav
             activeNav={props.activeNav}
             showPacks={props.showPacks === true}
+            showDay={props.showDay === true}
             inboxTotal={shellStatus.inboxTotal}
             onSelectNav={(id) => { props.onSelectNav(id); setSideOpen(false); }}
             onNew={newRequest}
@@ -722,7 +724,7 @@ export function ClaudeShell(props: ClaudeShellProps): React.ReactElement {
         {/* Le contexte se remplit : on le dit AVANT la troncature, avec la
             sortie de secours à portée de clic (#48, #49). */}
         {v3 && shellStatus.halted === true && <V3HaltBanner onResume={() => halt(false)} />}
-        {v3 && <V3SpaceTabs activeNav={props.activeNav} showPacks={props.showPacks === true} expert={expert} onSelectNav={props.onSelectNav} />}
+        {v3 && <V3SpaceTabs activeNav={props.activeNav} showDay={props.showDay === true} showPacks={props.showPacks === true} expert={expert} onSelectNav={props.onSelectNav} />}
         {isChat && contexteTendu && props.onSummarizeRestart && (
           <div className="bclaude__ctx-warn" role="status">
             <span>

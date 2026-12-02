@@ -125,7 +125,7 @@ describe("gate 99 — piège de focus des dialogues", () => {
 
       // Le dialogue d'ajout de connecteur désigne explicitement son premier
       // champ : c'est lui qui reçoit le focus, pas le bouton d'annulation.
-      await page.getByRole("button", { name: "Ajouter un service" }).click();
+      await page.getByRole("button", { name: /^Ajouter un (premier )?service$/ }).click();
       const dialog = page.getByRole("dialog", { name: "Ajouter un service" });
       await dialog.waitFor();
       await page.waitForFunction(

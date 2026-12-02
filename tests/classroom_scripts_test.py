@@ -7,7 +7,7 @@ import tempfile
 import unittest
 from pathlib import Path
 from types import SimpleNamespace
-from unittest.mock import AsyncMock, patch
+from unittest.mock import patch
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -16,6 +16,7 @@ sys.path.insert(0, str(SCRIPT_DIR))
 
 import collect_teachers  # noqa: E402
 import judge_filter  # noqa: E402
+import phase_budget  # noqa: E402
 
 RUNNER_SPEC = importlib.util.spec_from_file_location(
     "boby_python_coverage_runner",
@@ -61,7 +62,7 @@ class ClassroomScriptsTest(unittest.IsolatedAsyncioTestCase):
                 "--problems", str(Path(tmp) / "problems.jsonl"),
                 "--config", str(Path(tmp) / "providers.json"),
                 "--out", str(Path(tmp) / "responses.jsonl"),
-                "--limit", "1",
+                "--limit", "1", "--retries", "0",
             ],
         ), patch.object(
             collect_teachers,
@@ -76,13 +77,9 @@ class ClassroomScriptsTest(unittest.IsolatedAsyncioTestCase):
             "write_jsonl",
             side_effect=lambda _path, rows: writes.append([dict(row) for row in rows]),
         ), patch.object(
-            collect_teachers,
-            "estimate_cost_usd",
-            return_value=0.01,
-        ), patch.object(
-            collect_teachers,
-            "call_with_retries",
-            new=AsyncMock(return_value=("answer", {"tokens": 1})),
+            phase_budget,
+            "chat_completion",
+            return_value=("answer", {"tokens": 1}),
         ), patch.object(collect_teachers, "log_event"):
             self.assertEqual(await collect_teachers.main_async(), 0)
 
@@ -113,7 +110,7 @@ class ClassroomScriptsTest(unittest.IsolatedAsyncioTestCase):
                 "--problems", str(Path(tmp) / "problems.jsonl"),
                 "--config", str(Path(tmp) / "providers.json"),
                 "--out", str(Path(tmp) / "responses.jsonl"),
-                "--limit", "1",
+                "--limit", "1", "--retries", "0",
             ],
         ), patch.object(
             collect_teachers,
@@ -128,13 +125,9 @@ class ClassroomScriptsTest(unittest.IsolatedAsyncioTestCase):
             "write_jsonl",
             side_effect=lambda _path, rows: writes.append([dict(row) for row in rows]),
         ), patch.object(
-            collect_teachers,
-            "estimate_cost_usd",
-            return_value=0.01,
-        ), patch.object(
-            collect_teachers,
-            "call_with_retries",
-            new=AsyncMock(side_effect=RuntimeError("offline failure")),
+            phase_budget,
+            "chat_completion",
+            side_effect=RuntimeError("offline failure"),
         ), patch.object(collect_teachers, "log_event"):
             with self.assertRaisesRegex(RuntimeError, "Aucune réponse professeur obtenue"):
                 await collect_teachers.main_async()
@@ -194,13 +187,9 @@ class ClassroomScriptsTest(unittest.IsolatedAsyncioTestCase):
             "write_jsonl",
             side_effect=lambda path, rows: written.append((Path(path).name, [dict(row) for row in rows])),
         ), patch.object(
-            judge_filter,
-            "estimate_cost_usd",
-            return_value=0.01,
-        ), patch.object(
-            judge_filter,
-            "call_judge",
-            new=AsyncMock(return_value=({"score": 9}, '{"score": 9}')),
+            phase_budget,
+            "chat_completion",
+            return_value=('{"score": 9}', {}),
         ), patch.object(judge_filter, "log_event"):
             self.assertEqual(await judge_filter.main_async(), 0)
 

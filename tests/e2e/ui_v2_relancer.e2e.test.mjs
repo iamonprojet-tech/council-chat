@@ -106,7 +106,7 @@ describe("interface v2 : relancer et corriger la demande", () => {
       await menu.waitFor();
       assert.equal(await menu.getByRole("menuitem").first().evaluate((el) => el === document.activeElement), true);
       // Chaque choix dit ce qu'il coûtera, avant d'être pris.
-      assert.match(await menu.getByRole("menuitem").first().textContent(), /^Claude seul\s+(moins de 0,01|environ \d+,\d+)\s\$$/u);
+      assert.match(await menu.getByRole("menuitem").first().textContent(), /^Claude seul\s+abonnement · coût non mesuré$/u);
       await page.keyboard.press("Escape");
       await menu.waitFor({ state: "detached" });
       assert.equal(await more.evaluate((el) => el === document.activeElement), true);

@@ -36,7 +36,7 @@ import { QUESTION_KIND } from "../questions/store.ts";
 import { getRun } from "../agentic/store.ts";
 import { getEngineRun } from "../engine/store.ts";
 import { getVerifiedPendingPlan } from "../engine/plan_approval.ts";
-import { getPendingConfirm, verifyConfirmContext, type PendingConfirm } from "../mcp/gateway/human_confirm.ts";
+import { getPendingConfirm, verifiedConfirmActionSha256, type PendingConfirm } from "../mcp/gateway/human_confirm.ts";
 import { getEntry } from "../mcp/gateway/tools_registry.ts";
 import { agenticFiche, enginePlanFiche, type Fiche } from "./fiche.ts";
 import { parseAgentIds } from "../connectors/attribution.ts";
@@ -249,8 +249,7 @@ function userIdFromReq(req: FastifyRequest): string {
 function signedConfirm(id: string | null, userId: string, tool: string | null): PendingConfirm | null {
   const p = id ? getPendingConfirm(id) : null;
   if (!p || p.user_id !== userId || p.tool_id !== tool) return null;
-  const args = JSON.parse(p.args_json) as Record<string, unknown>;
-  return verifyConfirmContext({ args, server: p.server, conversationId: p.conversationId }, p.args_signature) ? p : null;
+  return verifiedConfirmActionSha256(p) ? p : null;
 }
 
 type FicheReply = { code: 200; fiche: Fiche } | { code: 403 | 404 | 409 | 422; error: string };

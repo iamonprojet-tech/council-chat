@@ -22,9 +22,9 @@ after(async () => {
 const stopDialog = (page) => page.getByRole("dialog", { name: "Tout arrêter ?" });
 const liftDialog = (page) => page.getByRole("dialog", { name: "Lever l’arrêt d’urgence ?" });
 const lift = (page) => page.getByRole("button", { name: "Lever l’arrêt" });
-async function openStop(page) {
+async function openStop(page, item = /Tout arrêter/) {
   await page.getByRole("button", { name: "Plus d’actions" }).click();
-  await page.getByRole("menuitem", { name: /Tout arrêter/ }).click();
+  await page.getByRole("menuitem", { name: item }).click();
 }
 
 async function haltedOnServer(page) {
@@ -82,7 +82,7 @@ describe("arrêt d'urgence de l'autonomie", () => {
       await page.getByRole("button", { name: "Plus d’actions" }).waitFor({ timeout: 20_000 });
       // Posé ailleurs : le clic relit l'état et propose de LEVER l'arrêt.
       await setHalt(true);
-      await openStop(page);
+      await openStop(page, /Lever l’arrêt/);
       await liftDialog(page).waitFor({ timeout: 10_000 });
       await liftDialog(page).getByRole("button", { name: "Annuler" }).click();
       // Levé ailleurs : le clic relit l'état et propose de nouveau l'arrêt.
@@ -117,7 +117,7 @@ describe("arrêt d'urgence de l'autonomie", () => {
       await openStop(page);
       const dialog = stopDialog(page);
       await dialog.getByRole("button", { name: "Tout arrêter" }).click();
-      await dialog.getByRole("alert").filter({ hasText: "réponse perdue" }).waitFor();
+      await dialog.getByRole("alert").filter({ hasText: /arrêt non confirmé/i }).waitFor();
       assert.equal(await haltedOnServer(page), true);
 
       // Le polling relit « halted: true » : le dialogue ouvert ne doit pas
@@ -174,13 +174,28 @@ describe("arrêt d'urgence de l'autonomie", () => {
       await openStop(page);
       const dialog = stopDialog(page);
       await dialog.getByRole("button", { name: "Tout arrêter" }).click();
-      await dialog.getByRole("alert").filter({ hasText: "arrêt non confirmé" }).waitFor({ timeout: 15_000 });
+      await dialog.getByRole("alert").filter({ hasText: /arrêt non confirmé/i }).waitFor({ timeout: 15_000 });
       // Le dialogue redevient utilisable : réessayer ou annuler.
       assert.equal(await dialog.getByRole("button", { name: "Tout arrêter" }).isDisabled(), false);
       assert.equal(await dialog.getByRole("button", { name: "Annuler" }).isDisabled(), false);
     } finally {
       await ctx.close();
     }
+  });
+
+  it("conserve le dialogue si le serveur confirme l’état opposé à la demande", async () => {
+    const { ctx, page } = await harness.newPage({
+      beforeGoto: target => target.route("**/api/autonomy/halt", route =>
+        route.fulfill({ json: { ok: true, halted: false } })),
+    });
+    try {
+      await openStop(page);
+      const dialog = stopDialog(page);
+      await dialog.getByRole("button", { name: "Tout arrêter" }).click();
+      await dialog.getByRole("alert").waitFor({ timeout: 5000 });
+      assert.equal(await dialog.getByRole("button", { name: "Tout arrêter" }).isEnabled(), true);
+      assert.equal(await haltedOnServer(page), false);
+    } finally { await ctx.close(); }
   });
 
   it("affiche l'échec serveur dans le dialogue sans fermer", async () => {
@@ -194,7 +209,7 @@ describe("arrêt d'urgence de l'autonomie", () => {
       await openStop(page);
       const dialog = stopDialog(page);
       await dialog.getByRole("button", { name: "Tout arrêter" }).click();
-      await dialog.getByRole("alert").filter({ hasText: "panne simulée" }).waitFor();
+      await dialog.getByRole("alert").filter({ hasText: /arrêt non confirmé/i }).waitFor();
       assert.equal(await haltedOnServer(page), false);
     } finally {
       await ctx.close();
@@ -247,7 +262,7 @@ describe("graphique Usage 7j — ligne de budget", () => {
     });
     try {
       const card = page.locator(".cc-card--usage");
-      await card.getByText("$0.50", { exact: true }).waitFor({ timeout: 20_000 });
+      await card.getByText(/^0,50\s+\$ estimé$/).waitFor({ timeout: 20_000 });
       assert.equal(await card.locator(".cc-usage__budget").count(), 0);
       // Sans plafond, aucune barre n'est marquée comme dépassement.
       assert.equal(await card.locator('rect[fill="rgba(248, 113, 113, 0.7)"]').count(), 0);
@@ -279,7 +294,7 @@ describe("graphique Usage 7j — ligne de budget", () => {
     });
     try {
       const card = page.locator(".cc-card--usage");
-      await card.getByText("$3.50", { exact: true }).waitFor({ timeout: 20_000 });
+      await card.getByText(/^3,50\s+\$ estimé$/).waitFor({ timeout: 20_000 });
       const fills = await card.locator("rect").evaluateAll((rects) => rects.map((r) => r.getAttribute("fill")));
       assert.equal(fills[5], "rgba(129, 140, 248, 0.45)", "hier : usage conversation 3 $ > plafond, mais agents sous le plafond");
       assert.equal(fills[6], "rgba(248, 113, 113, 0.7)", "aujourd'hui : plafond agents épuisé");
@@ -326,6 +341,8 @@ describe("modes : palette ⌘K et encart Boss alignés sur le comportement réel
       updated_at: "2026-10-01T12:00:00.000Z",
     };
     const { ctx, page } = await harness.newPage({
+      path: "/?ui=legacy",
+      readySelector: ".cc-shell",
       beforeGoto: async (target) => {
         await target.route("**/api/conversations**", (route) => {
           if (route.request().method() !== "GET") return route.fallback();

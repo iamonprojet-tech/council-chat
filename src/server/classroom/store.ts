@@ -57,7 +57,7 @@ db.exec(`
   CREATE INDEX IF NOT EXISTS idx_classroom_problems_run ON classroom_problems(run_id, split);
 
   CREATE TABLE IF NOT EXISTS classroom_responses (
-    id              TEXT PRIMARY KEY,
+    id              TEXT NOT NULL,
     run_id          TEXT NOT NULL REFERENCES classroom_runs(id) ON DELETE CASCADE,
     problem_id      TEXT NOT NULL,
     teacher         TEXT NOT NULL,
@@ -69,7 +69,7 @@ db.exec(`
     UNIQUE(run_id, problem_id, teacher),
     -- Cible d'une FK composite depuis classroom_judgments : sans cette clé
     -- unique, SQLite refuse de référencer (run_id, id).
-    UNIQUE(run_id, id),
+    PRIMARY KEY(run_id, id),
     FOREIGN KEY (run_id, problem_id)
       REFERENCES classroom_problems(run_id, id) ON DELETE CASCADE
   );
@@ -177,7 +177,10 @@ db.exec(`
     judgments?.sql != null &&
     !/REFERENCES\s+classroom_responses\s*\(\s*run_id\s*,\s*id\s*\)/i.test(judgments.sql);
 
-  if (legacyPk || legacyJudgmentFk) {
+  // Les enseignants régénèrent le même identifiant stable à chaque formation.
+  const responsePk = db.prepare("PRAGMA table_info(classroom_responses)").all() as Array<{ name: string; pk: number }>;
+  const globalResponsePk = responsePk.filter((column) => column.pk > 0).length === 1;
+  if (legacyPk || legacyJudgmentFk || globalResponsePk) {
     // Les PRAGMA ne peuvent pas changer à l'intérieur d'une transaction : on
     // encadre, puis on rétablit systématiquement.
     db.exec("PRAGMA foreign_keys=OFF;");
@@ -202,7 +205,7 @@ db.exec(`
         CREATE INDEX IF NOT EXISTS idx_classroom_problems_run ON classroom_problems(run_id, split);
 
         CREATE TABLE classroom_responses_mig (
-          id              TEXT PRIMARY KEY,
+          id              TEXT NOT NULL,
           run_id          TEXT NOT NULL REFERENCES classroom_runs(id) ON DELETE CASCADE,
           problem_id      TEXT NOT NULL,
           teacher         TEXT NOT NULL,
@@ -212,7 +215,7 @@ db.exec(`
           error           TEXT,
           created_at      TEXT NOT NULL,
           UNIQUE(run_id, problem_id, teacher),
-          UNIQUE(run_id, id),
+          PRIMARY KEY(run_id, id),
           FOREIGN KEY (run_id, problem_id)
             REFERENCES classroom_problems(run_id, id) ON DELETE CASCADE
         );
@@ -491,9 +494,9 @@ export function listProblems(runId: string, split?: "train" | "holdout"): Classr
 export function insertResponse(r: Omit<ClassroomResponse, "id" | "createdAt"> & { id?: string }): ClassroomResponse {
   const id = r.id ?? randomUUID();
   const now = isoNow();
-  db.prepare(
-    `INSERT OR IGNORE INTO classroom_responses (id, run_id, problem_id, teacher, content, latency_ms, cost_usd, error, created_at)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+  const result = db.prepare(
+    `INSERT INTO classroom_responses (id, run_id, problem_id, teacher, content, latency_ms, cost_usd, error, created_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT(run_id, problem_id, teacher) DO NOTHING`,
   ).run(
     id,
     r.runId,
@@ -505,6 +508,11 @@ export function insertResponse(r: Omit<ClassroomResponse, "id" | "createdAt"> & 
     r.error,
     now,
   );
+  if (!result.changes) {
+    const existing = listResponses(r.runId, r.problemId).find((row) => row.teacher === r.teacher);
+    if (!existing) throw new Error("Réponse Classroom introuvable après insertion");
+    return existing;
+  }
   return { ...r, id, createdAt: now };
 }
 

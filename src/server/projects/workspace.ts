@@ -97,7 +97,8 @@ export function slugify(name: string): string {
     .toLowerCase()
     .replace(/[^a-z0-9]+/g, "-")
     .replace(/^-+|-+$/g, "")
-    .slice(0, 63);
+    .slice(0, 63)
+    .replace(/-+$/, "");
   // Cas pathologique : nom = "!!!" → slugified = "" → fallback "project".
   return normalized || "project";
 }
@@ -111,8 +112,9 @@ export function nextAvailableSlug(base: string): string {
   const existing = new Set(listProjectSlugs());
   if (!existing.has(base)) return base;
   for (let i = 2; i < 100; i++) {
-    const candidate = `${base}-${i}`;
-    if (candidate.length > 63) break;
+    const suffix = `-${i}`;
+    const stem = base.slice(0, 63 - suffix.length).replace(/-+$/, "");
+    const candidate = stem + suffix;
     if (!existing.has(candidate)) return candidate;
   }
   throw new SlugError(`Impossible de trouver un slug libre pour "${base}" (100 tentatives).`);

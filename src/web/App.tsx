@@ -72,6 +72,7 @@ import { modelsForEstimate, modelsForSend, useModelStore } from "./store/modelSt
 import { ClaudeShell } from "./components/claude/ClaudeShell.tsx";
 import { HALT_ALL } from "./components/claude/ShellV3.tsx";
 import { requestTitle, simpleCost } from "./lib/shell_v3.ts";
+import { clearChatDrafts, confirmPendingSend, keepPendingSend, pendingSends, type PendingSend } from "./lib/send_receipts.ts";
 import { draftStoreKey, loadDraft, saveDraft } from "./lib/draft_store.ts";
 import { EMPTY_HISTORY, markSeen, trackTurns, type LiveHistory } from "./lib/live_history.ts";
 import { classifyWhoami, resolveClassroomAuthGate, resolveV3AuthGate } from "./lib/v3_auth_gate.ts";
@@ -259,8 +260,10 @@ export function App(): React.ReactElement {
       // Retour à l'interface actuelle : ses menus n'ont ni « À valider » ni, gate
       // éteinte, « Ma journée » ; sans redirection l'écran resterait vide.
       if (!v2) setActiveNav((nav) => navWithoutV2(nav, day));
-      // L'interface actuelle forcée (?ui=legacy) n'a pas d'accueil v2.
-      else if (!landedRef.current && uiClaude) setActiveNav((nav) => (nav === "chats" ? "home" : nav));
+      else {
+        const initialHome = !landedRef.current && uiClaude;
+        setActiveNav((nav) => (nav === "day" && !day) || (nav === "chats" && initialHome) ? "home" : nav);
+      }
       landedRef.current = true;
     }).catch(again);
     read();
@@ -301,7 +304,7 @@ export function App(): React.ReactElement {
       },
     });
   };
-  const askInNew = async (text: string, cancelled: () => boolean, hold = false): Promise<{ conversationId: string; sent: boolean } | null> => {
+  const askInNew = async (text: string, cancelled: () => boolean, hold = false, fromProject = false): Promise<{ conversationId: string; sent: boolean } | null> => {
     // Comme le composer : pas de second tour pendant qu'un autre tourne (état et Stop non séparés par conversation).
     if (busy) {
       pushAlert("Un tour est en cours : attendez sa fin ou arrêtez-le dans Discuter.");
@@ -316,7 +319,7 @@ export function App(): React.ReactElement {
     setCreatingNewShown(true);
     try {
       // v3 : titre tiré de la demande, jamais « Conseil 16:13 ».
-      const created = await handleCreateConversation(cancelled, uiV3 ? requestTitle(text) : undefined);
+      const created = await handleCreateConversation(cancelled, uiV3 || fromProject ? requestTitle(text) : undefined);
       // Annulée pendant la préparation (dossier de contexte…) : rien ne part.
       if (!created || cancelled()) return null;
       // v3 : une autre discussion ouverte pendant la création — rien ne part dans un fil qui n'est plus à l'écran.
@@ -326,9 +329,11 @@ export function App(): React.ReactElement {
         pushAlert("Demande non envoyée : vous avez ouvert une autre discussion. Elle vous attend dans « Nouvelle demande ».");
         return null;
       }
-      const localFiles = usePendingFiles.getState().local[""] ?? [];
-      usePendingFiles.getState().setLocal(created.id, localFiles);
-      usePendingFiles.getState().setLocal("", []);
+      if (!fromProject) {
+        const localFiles = usePendingFiles.getState().local[""] ?? [];
+        usePendingFiles.getState().setLocal(created.id, localFiles);
+        usePendingFiles.getState().setLocal("", []);
+      }
       // Envoi fait dans le composer pendant la préparation : la demande attend au lieu de doubler le tour.
       if (hold || !created.ready || selected.length === 0 || busyRef.current) {
         setComposerDraft(text);
@@ -376,6 +381,7 @@ export function App(): React.ReactElement {
   const [usageError, setUsageError] = useState<string | null>(null);
 
   const wsRef = useRef<WsClient | null>(null);
+  const chatSession = useRef(0);
   const conversationIdRef = useRef<string | null>(conversationId);
   // Ref vers onEvent : permet à connectWs() de toujours appeler la
   // dernière version du handler, sans avoir à reconnecter à chaque
@@ -412,8 +418,7 @@ export function App(): React.ReactElement {
     return () => { woRequestSeq.current++; };
   }, [conversationId]);
   // État du tour au moment où l'envoi de l'Accueil, asynchrone, reprend.
-  // Dernière demande partie, tant que le serveur n'a pas enregistré son message : s'il la refuse, on la rend.
-  const lastSend = useRef<{ target: string; text: string } | null>(null);
+
   const busyRef = useRef(busy);
   busyRef.current = busy;
   const sendSettings = JSON.stringify([mode, selected, judgeId, maxRounds, currentProject?.id ?? null]);
@@ -425,6 +430,27 @@ export function App(): React.ReactElement {
     setAlerts((a) => [...a, { id, text }]);
     setTimeout(() => setAlerts((a) => a.filter((x) => x.id !== id)), 6500);
   };
+
+  function restorePending(target: string, item: PendingSend): void {
+    const key = draftStoreKey(target);
+    const draft = loadDraft(key);
+    if (!draft || draft === item.text) {
+      saveDraft(key, item.text);
+      if (conversationIdRef.current === target) setComposerDraft(item.text);
+    }
+  }
+
+  function reconcileSends(target: string, messages: Message[], running: boolean): void {
+    for (const item of pendingSends(target)) {
+      if (messages.some(m => m.role === "user" && m.meta?.client_request_id === item.requestId)) {
+        confirmPendingSend(target, item.requestId);
+        if (loadDraft(draftStoreKey(target)) === item.text) {
+          saveDraft(draftStoreKey(target), "");
+        }
+        for (const id of item.fileIds) usePendingFiles.getState().remove(target, id);
+      } else if (!running) restorePending(target, item);
+    }
+  }
 
   const reloadUsage = async (): Promise<void> => {
     try {
@@ -545,6 +571,7 @@ export function App(): React.ReactElement {
         pushAlert("Impossible de charger la conversation.");
         return false;
       }
+      reconcileSends(id, res.messages, res.running === true);
       setConversationId(id);
       setMessages(res.messages);
       // Réponse encore en cours (rechargement de la page) : « Arrêter » est de nouveau proposé.
@@ -694,14 +721,15 @@ export function App(): React.ReactElement {
   // parti ; la confirmation du coût se fait ici. `expired()` vrai : l'app a renoncé à attendre,
   // la demande ne doit plus partir. `boby:demande-suivi` { conversationId, reply } : vrai si le
   // serveur a refusé la commande ou clos le tour de cette conversation sans l'enregistrer.
-  const [macAsk, setMacAsk] = useState<{ text: string; reply: (r: unknown) => void; expired: () => boolean } | null>(null);
+  const [macAsk, setMacAsk] = useState<{ text: string; projectId?: string; reply: (r: unknown) => void; expired: () => boolean } | null>(null);
   const macRefused = useRef(new Set<string>());
   useEffect(() => {
     const take = (e: Event): void => {
-      const d = (e as CustomEvent<{ text?: unknown; reply?: unknown; expired?: unknown } | null>).detail;
+      const d = (e as CustomEvent<{ text?: unknown; projectId?: unknown; reply?: unknown; expired?: unknown } | null>).detail;
       if (typeof d?.text !== "string" || typeof d.reply !== "function" || typeof d.expired !== "function") return;
+      if (d.projectId !== undefined && (typeof d.projectId !== "string" || !d.projectId)) return;
       e.preventDefault();
-      setMacAsk({ text: d.text, reply: d.reply as (r: unknown) => void, expired: d.expired as () => boolean });
+      setMacAsk({ text: d.text, projectId: d.projectId, reply: d.reply as (r: unknown) => void, expired: d.expired as () => boolean });
     };
     const follow = (e: Event): void => {
       const d = (e as CustomEvent<{ conversationId?: unknown; reply?: unknown } | null>).detail;
@@ -718,10 +746,33 @@ export function App(): React.ReactElement {
   }, []);
   useEffect(() => {
     if (!macAsk || !startupReady || !featuresRead) return;
+    if (macAsk.expired()) { setMacAsk(null); return; }
+    if (macAsk.projectId && macAsk.projectId !== currentProject?.id) {
+      if (busyRef.current || creatingNew.current) {
+        pushAlert("Attendez la fin de la demande en cours avant de changer de projet.");
+        setMacAsk(null);
+        macAsk.reply(null);
+        return;
+      }
+      let cancelled = false;
+      void api.listProjects("active").then(result => {
+        if (cancelled) return;
+        if (macAsk.expired()) { setMacAsk(null); return; }
+        const project = result.projects?.find(p => p.id === macAsk.projectId);
+        if (!project) throw new Error("Projet indisponible");
+        setCurrentProject(project);
+        localStorage.setItem("boby.currentProjectId", project.id);
+      }).catch(() => {
+        if (cancelled) return;
+        pushAlert("Impossible d’ouvrir ce projet. La demande n’a pas été envoyée.");
+        setMacAsk(null);
+        macAsk.reply(null);
+      });
+      return () => { cancelled = true; };
+    }
     setMacAsk(null);
-    if (macAsk.expired()) return;
     const hold = previewAsk(macAsk.text, { models: modelsForEstimate(useModelStore.getState().models, connectors, selected), mode, participantIds: selected, maxRounds, projectName: currentProject?.name ?? null }).confirm !== null;
-    void askInNew(macAsk.text, macAsk.expired, hold).then((r) => {
+    void askInNew(macAsk.text, macAsk.expired, hold, macAsk.projectId !== undefined).then((r) => {
       // Suivi jusqu'au premier signe du serveur, même après une longue coupure de la WebSocket.
       if (r?.sent) {
         const off = onServerEvent((e) => {
@@ -735,13 +786,20 @@ export function App(): React.ReactElement {
       macAsk.reply(r);
     }, () => macAsk.reply(null));
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [macAsk, startupReady, featuresRead]);
+  }, [macAsk, startupReady, featuresRead, currentProject?.id]);
 
   // --- Montage applicatif : connecteurs, settings, conversation, WebSocket ---
   // Ne se déclenche QUE quand l'utilisateur est authentifié.
   useEffect(() => {
     if (authState !== "authed") return;
     setStartupReady(false);
+    const initialSelection = convSelectSeqRef.current;
+    // Un clic sur une discussion ou « Nouvelle demande » a priorité sur la reprise automatique.
+    const selectionChanged = (): boolean => {
+      if (initialSelection === convSelectSeqRef.current) return false;
+      setStartupReady(true);
+      return true;
+    };
     void (async () => {
       const list = await reloadConnectors();
       const ok = selectableConnectorIds(list);
@@ -772,6 +830,7 @@ export function App(): React.ReactElement {
         console.error("Erreur chargement convs :", err);
       }
 
+      if (selectionChanged()) return;
       const lastId =
         localStorage.getItem("boby.currentProjectId") ??
         localStorage.getItem("hermes.currentProjectId");
@@ -792,8 +851,10 @@ export function App(): React.ReactElement {
       let convIdToLoad = projectConvs.find((c) => c.id === savedConversation)?.id ?? projectConvs[0]?.id ?? null;
 
       if (convIdToLoad) {
-        setConversationId(convIdToLoad);
         const res = await api.conversation(convIdToLoad);
+        if (selectionChanged()) return;
+        setConversationId(convIdToLoad);
+        if (Array.isArray(res.messages)) reconcileSends(convIdToLoad, res.messages, res.running === true);
         setMessages(res.messages ?? []);
         if (res.running) { setBusy(true); setTurnRunning(true); }
         // update context path
@@ -810,10 +871,12 @@ export function App(): React.ReactElement {
           "direct",
           initial?.id ?? null,
         );
+        if (selectionChanged()) return;
         setConversationId(conv.id);
         // Pré-remplit le contexte avec le root du projet si défini.
         if (initial?.root_path) {
           await api.setContext(conv.id, initial.root_path);
+          if (selectionChanged()) return;
           setContextPathState(initial.root_path);
         }
         await reloadConversations();
@@ -854,6 +917,8 @@ export function App(): React.ReactElement {
         const res = await api.conversation(conversationId);
         // Réponse d'erreur (401, 429, 500) : on garde le fil affiché, on ne le vide pas.
         if (!Array.isArray(res.messages)) return;
+        reconcileSends(conversationId, res.messages, res.running === true);
+        if (conversationIdRef.current !== conversationId) return;
         setMessages(res.messages);
         // Un tour a pu se terminer pendant la coupure : sans ça l'UI reste
         // bloquée en « occupé » et le composer refuse toute saisie.
@@ -907,6 +972,10 @@ export function App(): React.ReactElement {
   };
   const performLogout = async (): Promise<void> => {
     await api.logout();
+    chatSession.current++;
+    clearChatDrafts();
+    setComposerDraft(null);
+    usePendingFiles.setState({ byConversation: {}, local: {} });
     clearEditorSessions();
     setLogoutRequested(false);
     wsRef.current?.close();
@@ -936,7 +1005,9 @@ export function App(): React.ReactElement {
       void reloadConversations().finally(() => listedFor.current.delete(unknown));
     }
     if (e.type === "message.created") {
-      if (lastSend.current?.target === e.message.conversation_id) lastSend.current = null;
+      if (e.message.role === "user" && typeof e.message.meta?.client_request_id === "string") {
+        reconcileSends(e.message.conversation_id, [e.message], true);
+      }
       // Seuls les messages de la discussion affichée entrent dans le fil : le serveur diffuse ceux de toutes.
       if (e.message.conversation_id === conversationIdRef.current) setMessages((m) => (m.some((x) => x.id === e.message.id) ? m : [...m, e.message]));
       pushActivity({
@@ -1024,6 +1095,11 @@ export function App(): React.ReactElement {
       setRoundProgress({ round: e.round, label: e.label, total: e.totalAgents ?? 0, done: 0 });
       pushActivity({ kind: "turn", text: e.label });
     } else if (e.type === "turn.complete") {
+      if (pendingSends(e.conversationId).length) {
+        void api.conversation(e.conversationId).then(r => {
+          if (Array.isArray(r.messages)) reconcileSends(e.conversationId, r.messages, r.running === true);
+        }).catch(() => undefined);
+      }
       setBusy(false);
       setTurnRunning(false);
       setRoundProgress(null);
@@ -1050,11 +1126,10 @@ export function App(): React.ReactElement {
       if (e.refused) {
         setBusy(false);
         setTurnRunning(false);
-        const kept = lastSend.current;
-        lastSend.current = null;
-        if (kept && kept.target === e.conversationId) {
-          if (conversationIdRef.current === kept.target) setComposerDraft(kept.text);
-          else saveDraft(draftStoreKey(kept.target), kept.text);
+        if (e.conversationId) {
+          const copies = pendingSends(e.conversationId);
+          const item = e.clientRequestId ? copies.find(p => p.requestId === e.clientRequestId) : copies.length === 1 ? copies[0] : undefined;
+          if (item) restorePending(e.conversationId, item);
         }
       }
     } else if (e.type === "cooldown") {
@@ -1135,6 +1210,7 @@ export function App(): React.ReactElement {
     return conversationId ? sendFiles(conversationId, text, binding) : false;
   };
   const sendFiles = async (target: string, text: string, binding?: ComposerSendBinding): Promise<boolean> => {
+    const session = chatSession.current;
     const draftBeforeUpload = loadDraft(draftStoreKey(target));
     const { sent } = await sendWithFiles({
       files: usePendingFiles.getState().local[target] ?? [],
@@ -1142,6 +1218,7 @@ export function App(): React.ReactElement {
       ensureConversation: async () => target,
       upload: async (id, file) => {
         const result = await uploadConversationFile(fetch, id, file);
+        if (session !== chatSession.current) return { ok: false, code: "SESSION_CLOSED" };
         const pending = usePendingFiles.getState();
         if (result.ok) {
           pending.add(id, { id: result.id, name: file.name });
@@ -1150,6 +1227,7 @@ export function App(): React.ReactElement {
         return result;
       },
       send: async (_conversationId, fileIds) => {
+        if (session !== chatSession.current) return false;
         if (conversationIdRef.current !== target || sendSettingsRef.current !== sendSettings || busyRef.current) {
           pushAlert("Demande non envoyée : la discussion ou les réglages ont changé. Le brouillon et les fichiers sont conservés.");
           return false;
@@ -1157,6 +1235,7 @@ export function App(): React.ReactElement {
         return sendTo(target, text, binding, undefined, fileIds);
       },
     });
+    if (session !== chatSession.current) return false;
     if (!sent && loadDraft(draftStoreKey(target)) === draftBeforeUpload) {
       if (conversationIdRef.current === target) setComposerDraft(text);
       else saveDraft(draftStoreKey(target), text);
@@ -1209,12 +1288,19 @@ export function App(): React.ReactElement {
     if (turnMode === "debate" || turnMode === "discussion") {
       payload.shareThinking = useUIStore.getState().shareThinking;
     }
+    if (!over) {
+      const item = keepPendingSend(target, text, fileIds);
+      if (!item) {
+        pushAlert("Stockage local indisponible : la demande reste dans la saisie.");
+        return false;
+      }
+      payload.clientRequestId = item.requestId;
+    }
     if (!wsRef.current.send(payload)) {
       pushAlert("Connexion perdue : votre message n'est pas parti. Il est conservé, renvoyez-le dans un instant.");
       return false;
     }
-    if (!over) lastSend.current = { target, text };
-    for (const id of fileIds) usePendingFiles.getState().remove(target, id);
+    if (over) for (const id of fileIds) usePendingFiles.getState().remove(target, id);
     setBusy(true);
     setTurnRunning(true);
     return true;
@@ -1738,13 +1824,20 @@ export function App(): React.ReactElement {
     await switchProject(p);
   };
 
-  const setContext = async (path: string): Promise<void> => {
-    if (!conversationId) return;
+  const setContext = async (path: string): Promise<string | null> => {
+    if (!conversationId) return "Ouvrez une discussion.";
+    const target = conversationId;
     setCtxBusy(true);
-    const r = await api.setContext(conversationId, path);
-    setCtxBusy(false);
-    if (r.ok) setContextPathState(r.contextPath);
-    else pushAlert(r.error ?? "Impossible de définir le contexte.");
+    try {
+      const r = await api.setContext(target, path);
+      if (!r.ok) throw new Error(r.error ?? "Impossible de définir le contexte.");
+      if (conversationIdRef.current === target) setContextPathState(r.contextPath);
+      return null;
+    } catch (error) {
+      const message = error instanceof Error ? error.message : "Connexion interrompue.";
+      pushAlert(message);
+      return message;
+    } finally { setCtxBusy(false); }
   };
   const clearContext = async (): Promise<void> => {
     if (!conversationId) return;
@@ -1978,19 +2071,17 @@ export function App(): React.ReactElement {
             />
           </Suspense>
         )
-      // Interface v2 : « Accueil » ouvre « Ma journée » même gate éteinte, et
-      // « À valider » son bloc homonyme.
-      : activeNav === "day" && (dayEnabled || uiV2) ? <Suspense fallback={<LazyFallback />}><MyDay onOpen={openDayTarget} inbox={uiV2} /></Suspense>
+      : activeNav === "day" && dayEnabled ? <Suspense fallback={<LazyFallback />}><MyDay onOpen={openDayTarget} inbox={uiV2} /></Suspense>
       : activeNav === "home" && uiV2 ? (
           <Suspense fallback={<LazyFallback />}>
-            {/* v3 : le bureau vivant ouvre l'accueil (qui travaille, sur quoi, à l'instant), le tableau de bord suit. */}
-            {uiV3 && (
-              <section className="v3-home-bureau" aria-label="Votre bureau, en direct">
-                <h2 className="v3-home-bureau__title">Votre bureau, en direct</h2>
-                <Bureau embedded connectors={connectors} onOpen={openDayTarget} onInbox={() => setActiveNav("inbox")} />
-              </section>
-            )}
-            <HomeDashboard event={homeEvent} onAsk={askFromHome} askSettings={{ models: modelsForEstimate(selectedModels, connectors, selected), mode, participantIds: selected, maxRounds, projectName: currentProject?.name ?? null }} onNav={setActiveNav} onOpenTask={openTask} onOpenDay={openDayTarget} />
+            <HomeDashboard event={homeEvent} onAsk={askFromHome} askSettings={{ models: modelsForEstimate(selectedModels, connectors, selected), mode, participantIds: selected, maxRounds, projectName: currentProject?.name ?? null }} onNav={setActiveNav} onOpenTask={openTask} onOpenDay={openDayTarget}
+              office={uiV3 && (
+                <section className="v3-home-bureau" aria-label="Votre bureau, en direct">
+                  <h2 className="v3-home-bureau__title">Votre bureau, en direct</h2>
+                  <Bureau embedded connectors={connectors} onOpen={openDayTarget} onInbox={() => setActiveNav("inbox")} />
+                </section>
+              )}
+            />
           </Suspense>
         )
       : activeNav === "inbox" && uiV2 ? <Suspense key="inbox" fallback={<LazyFallback />}><AValiderV2 onOpen={openDayTarget} /></Suspense>
@@ -2117,7 +2208,7 @@ export function App(): React.ReactElement {
               onSwitchMode={(m: Mode) => setMode(m)}
               onExecuteCommand={handleCommand}
               onToggleRightPanel={toggleRightPanel}
-              navigation={uiV3 ? { here: activeNav, expert: uiExpert, showPacks: packsEnabled, select: setActiveNav, newRequest: openDraft, setExpert: changeExpert } : undefined}
+              navigation={uiV3 ? { here: activeNav, expert: uiExpert, showPacks: packsEnabled, showDay: dayEnabled, select: setActiveNav, newRequest: openDraft, setExpert: changeExpert } : undefined}
               onHaltAll={uiV3 ? () => window.dispatchEvent(new Event(HALT_ALL)) : undefined}
               onToggleSettings={() => setActiveNav("settings")}
             />

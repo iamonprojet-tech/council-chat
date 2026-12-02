@@ -99,6 +99,30 @@ describe("POST /api/projects — création", () => {
     assert.equal(p.slug, "duplo-2");
   });
 
+  it("provisionne deux dossiers distincts pour le même nom long", async () => {
+    const stem = "a".repeat(62);
+    const name = stem + " atelier";
+    const first = await authedPost("/api/projects", { name });
+    const second = await authedPost("/api/projects", { name });
+    assert.equal(first.statusCode, 200);
+    assert.equal(second.statusCode, 200);
+    assert.equal(first.json().slug, stem);
+    assert.equal(second.json().slug, stem.slice(0, 61) + "-2");
+    assert.ok(existsSync(first.json().repo_path) && existsSync(second.json().repo_path));
+  });
+
+  it("refuse une discussion sur un projet disparu ou archivé", async () => {
+    const project = (await authedPost("/api/projects", { name: "Atelier archivé" })).json();
+    const before = (await authedGet("/api/conversations")).json().conversations.length;
+    assert.equal((await authedPost(`/api/projects/${project.id}/archive`, { archived: true })).statusCode, 200);
+    for (const projectId of [project.id, randomUUID()]) {
+      const response = await authedPost("/api/conversations", { title: "Construction", projectId });
+      assert.equal(response.statusCode, 404);
+      assert.equal(response.json().error, "Projet actif introuvable.");
+    }
+    assert.equal((await authedGet("/api/conversations")).json().conversations.length, before);
+  });
+
   it("slug explicite valide → projet créé avec ce slug", async () => {
     const r = await authedPost("/api/projects", { name: "Custom", slug: "my-custom-slug" });
     assert.equal(r.statusCode, 200);

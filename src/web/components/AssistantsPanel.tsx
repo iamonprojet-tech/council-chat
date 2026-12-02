@@ -170,14 +170,26 @@ function AssistantCard(p: CardProps): React.ReactElement {
   const [base, setBase] = useState({ role: p.a.role, notes: p.a.notes });
   const [role, setRole] = useState(p.a.role);
   const [notes, setNotes] = useState(p.a.notes);
-  const [conflict, setConflict] = useState<Assistant | null>(null);
+  type Field = "role" | "notes";
+  const [conflict, setConflict] = useState<{ latest: Assistant; fields: Field[] } | null>(null);
+  const [choices, setChoices] = useState<Partial<Record<Field, "mine" | "latest">>>({});
   const dirty = role !== base.role || notes !== base.notes;
   const adopt = (a: Assistant): void => { setBase({ role: a.role, notes: a.notes }); setRole(a.role); setNotes(a.notes); setConflict(null); };
   // La liste a été relue (autre action, autre fenêtre) : une carte sans saisie en cours se met à jour.
   useEffect(() => { if (!dirty) adopt(p.a); }, [p.a.role, p.a.notes]); // eslint-disable-line react-hooks/exhaustive-deps
-  const save = async (against: { role: string; notes: string }): Promise<void> => {
-    const r = await p.onSave({ ...(role !== against.role && { role }), ...(notes !== against.notes && { notes }) }, against);
-    if (r.saved) adopt(r.saved); else if (r.conflict) setConflict(r.conflict);
+  const save = async (values = { role, notes }): Promise<void> => {
+    const edits = { ...(values.role !== base.role && { role: values.role }), ...(values.notes !== base.notes && { notes: values.notes }) };
+    if (conflict && Object.keys(edits).length === 0) { adopt(conflict.latest); return; }
+    const result = await p.onSave(edits, base);
+    if (result.saved) { adopt(result.saved); return; }
+    const latest = result.conflict;
+    if (!latest) return;
+    const fields = (["role", "notes"] as const).filter(key => key in edits && latest[key] !== base[key] && latest[key] !== values[key]);
+    setBase({ role: latest.role, notes: latest.notes });
+    setRole(edits.role ?? latest.role);
+    setNotes(edits.notes ?? latest.notes);
+    setChoices({});
+    setConflict({ latest, fields });
   };
   return (
     <section className="grid gap-3 rounded-md border border-line-strong p-4!" aria-label={`Assistant ${p.a.name}`}>
@@ -198,17 +210,25 @@ function AssistantCard(p: CardProps): React.ReactElement {
       {conflict && (
         <div role="alert" className="grid gap-2 rounded-md border border-line-strong p-3! text-ui text-ink-1">
           <p>Cet assistant a été modifié dans une autre fenêtre. Votre saisie est conservée ci-dessus ; rien n'a été écrasé.</p>
-          <details><summary className="cursor-pointer text-meta text-ink-2">Voir ce qui est enregistré maintenant</summary>
-            <p className="whitespace-pre-wrap text-meta text-ink-2">Rôle : {conflict.role || "(vide)"}</p>
-            <p className="whitespace-pre-wrap text-meta text-ink-2">Carnet : {conflict.notes || "(vide)"}</p>
-          </details>
+          {conflict.fields.map(key => {
+            const label = key === "role" ? "Son rôle" : "Son carnet";
+            return <fieldset key={key}><legend>{label}</legend>
+              {(["mine", "latest"] as const).map(choice => <label key={choice} className="block">
+                <input type="radio" name={p.a.id + "-" + key} checked={choices[key] === choice}
+                  aria-label={label + (choice === "mine" ? " : garder ma saisie" : " : prendre la version enregistrée")}
+                  onChange={() => setChoices(previous => ({ ...previous, [key]: choice }))} />
+                {choice === "mine" ? "Ma saisie" : "Version enregistrée"} · {(choice === "mine" ? (key === "role" ? role : notes) : conflict.latest[key]) || "(vide)"}
+              </label>)}
+            </fieldset>;
+          })}
           <div className="flex flex-wrap gap-2">
-            <Button size="sm" variant="primary" disabled={p.busy} onClick={() => void save({ role: conflict.role, notes: conflict.notes })}>Garder ma saisie et enregistrer</Button>
-            <Button size="sm" disabled={p.busy} onClick={() => adopt(conflict)}>Reprendre la version enregistrée</Button>
+            <Button size="sm" variant="primary" disabled={p.busy || conflict.fields.some(key => !choices[key])}
+              onClick={() => void save({ role: choices.role === "latest" ? conflict.latest.role : role, notes: choices.notes === "latest" ? conflict.latest.notes : notes })}>Enregistrer la résolution</Button>
+            <Button size="sm" disabled={p.busy} onClick={() => adopt(conflict.latest)}>Reprendre la version enregistrée</Button>
           </div>
         </div>
       )}
-      {dirty && !conflict && <div><Button size="sm" disabled={p.busy} onClick={() => void save(base)}>Enregistrer</Button></div>}
+      {dirty && !conflict && <div><Button size="sm" disabled={p.busy} onClick={() => void save()}>Enregistrer</Button></div>}
 
       <label className="flex items-start gap-2 border-t border-line-strong pt-3! text-ui text-ink-1">
         <input type="checkbox" className="mt-0.5!" checked={p.a.can_build === 1} disabled={p.busy} onChange={() => void p.onToggleBuild()} />

@@ -201,6 +201,7 @@ test("failedReply : échec d'une IA ou pause ; ni un arrêt demandé, ni le comp
   assert.equal(failedReply(msg({ status: "cooldown" })), true);
   assert.equal(failedReply(msg({ status: "done" })), false);
   assert.equal(failedReply(msg({ status: "error", meta: { user_aborted: true } })), false);
+  assert.equal(failedReply(msg({ status: "error", meta: { provider_interrupted: true } })), false);
   // Le moteur Projet finit aussi un arrêt en `error`, avec son journal : ce n'est pas une IA à relancer.
   assert.equal(failedReply(msg({ status: "error", author_id: "engine" })), false);
   assert.equal(failedReply(msg({ status: "error", author_id: "agent" })), false);

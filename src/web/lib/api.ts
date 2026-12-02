@@ -1,6 +1,6 @@
 import type { SearchHit } from "../../server/message_search.ts";
 import type { ProjectBuild } from "../../server/projects/builds.ts";
-type BuildResponse = { ok: boolean; build: ProjectBuild | null; error?: string };
+type BuildResponse = { ok: boolean; build: ProjectBuild | null; error?: string; code?: "sandbox_unavailable" };
 // Client REST minimal vers le backend local.
 import type { ConnectorInfo, Conversation, Message, UsageQuotas, WorkOrder } from "./types.ts";
 import type { IaView } from "./ia_add.ts";
@@ -132,7 +132,7 @@ async function jdel<T>(url: string): Promise<T> {
 }
 
 // Génération d'Idempotency-Key côté client pour les actions critiques.
-function newIdemKey(): string {
+export function newIdemKey(): string {
   return (globalThis.crypto?.randomUUID?.() ?? `${Date.now()}-${Math.random()}`).slice(0, 48);
 }
 
@@ -310,6 +310,7 @@ export const api = {
 
   listProjects: (scope?: "active" | "archived" | "all") =>
     jget<{
+      httpStatus?: number;
       projects: Array<{
         id: string;
         name: string;
@@ -413,13 +414,16 @@ export const api = {
   // Délai court : une lecture bloquée ne doit jamais retenir l'arrêt d'urgence.
   autonomyStatus: () =>
     jget<{ ok?: boolean; halted?: boolean; error?: string }>("/api/autonomy/status", AUTONOMY_STATUS_TIMEOUT_MS),
-  setAutonomyHalt: (halt: boolean) =>
-    jpost<{ ok?: boolean; halted?: boolean; error?: string }>(
-      "/api/autonomy/halt",
-      { halt },
-      undefined,
-      AUTONOMY_HALT_TIMEOUT_MS,
-    ),
+  setAutonomyHalt: async (halt: boolean) => {
+    const unconfirmed = halt ? "Arrêt non confirmé. Vérifiez l’état avant de réessayer." : "Levée de l’arrêt non confirmée. Vérifiez l’état avant de réessayer.";
+    const result = await jpost<{ ok?: boolean; halted?: boolean; httpStatus?: number }>(
+      "/api/autonomy/halt", { halt }, undefined, AUTONOMY_HALT_TIMEOUT_MS,
+    ).catch(() => { throw new Error(unconfirmed); });
+    if (result?.ok !== true || result.halted !== halt || !result.httpStatus || result.httpStatus < 200 || result.httpStatus >= 300) {
+      throw new Error(unconfirmed);
+    }
+    return { halted: halt };
+  },
   addAllowedRoot: (path: string) =>
     jpost<{ ok: boolean; allowedRoots: string[] }>("/api/settings/allowed-root", { path }),
   removeAllowedRoot: (path: string) =>
@@ -502,7 +506,7 @@ export const api = {
     ),
 
   // Kimi Projects lifecycle
-  listProjectTemplates: () => jget<{ templates: import("./types.ts").ProjectTemplate[] }>("/api/projects/templates"),
+  listProjectTemplates: () => jget<{ templates: import("./types.ts").ProjectTemplate[]; httpStatus?: number }>("/api/projects/templates"),
   // `name` est OBLIGATOIRE côté serveur : l'omettre renvoyait un 400
   // « template_id et name sont requis » que l'UI avalait en silence
   // (audit UI 2026-08-10, P0/P1 #11).

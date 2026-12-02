@@ -26,12 +26,24 @@ export function TipProvider({ children }: { children: ReactNode }): ReactElement
 // `:focus-visible` seul ne suffit pas : après un menu parcouru au clavier puis
 // un choix à la souris, Chromium le garde vrai. On retient le dernier geste.
 let lastGesture: "pointer" | "keyboard" = "keyboard";
+const returningMenuFocus = new WeakSet<Element>();
+
+/** Radix rend le focus au bouton juste après onCloseAutoFocus, dans le même tour. */
+export function suppressTipOnMenuFocusRestore(event: Event): void {
+  if (!(event.target instanceof HTMLElement)) return;
+  const triggerId = event.target.getAttribute("aria-labelledby");
+  const trigger = triggerId && event.target.ownerDocument.getElementById(triggerId);
+  if (!trigger) return;
+  returningMenuFocus.add(trigger);
+  queueMicrotask(() => returningMenuFocus.delete(trigger));
+}
+
 if (typeof window !== "undefined") {
   window.addEventListener("pointerdown", () => { lastGesture = "pointer"; }, true);
   window.addEventListener("keydown", () => { lastGesture = "keyboard"; }, true);
 }
 const keyboardOnly = (e: FocusEvent<HTMLElement>): void => {
-  if (lastGesture === "pointer" || !e.currentTarget.matches(":focus-visible")) e.preventDefault();
+  if (returningMenuFocus.has(e.currentTarget) || lastGesture === "pointer" || !e.currentTarget.matches(":focus-visible")) e.preventDefault();
 };
 
 export interface TipProps {

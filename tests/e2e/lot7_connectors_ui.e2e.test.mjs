@@ -161,8 +161,8 @@ describe("lot7 — catalogue de connecteurs", () => {
           ok: true,
           marketplace: [
             entry({ id: "demo-ready", name: "Démo Native Prête", status: "ready" }),
-            entry({ id: "demo-pending", name: "Démo Native Attente", status: "pending" }),
-            entry({ id: "demo-absent", name: "Démo Native Absente", status: "not_installed" }),
+            entry({ id: "demo-pending", name: "Démo Native Attente", status: "pending", connectable: true }),
+            entry({ id: "demo-absent", name: "Démo Native Absente", status: "not_installed", connectable: true }),
           ],
         }));
       },
@@ -207,16 +207,16 @@ describe("lot7 — catalogue de connecteurs", () => {
           marketplace: [
             entry({
               id: "demo-mcp",
-              name: "Démo MCP",
+              name: "Démo MCP", connectable: true,
               auth_type: "mcp_url",
               mcp_url: "https://mcp.example.invalid/mcp",
               mcp_transport: "http",
             }),
-            entry({ id: "demo-key", name: "Démo Clé", auth_type: "api_key" }),
+            entry({ id: "demo-key", name: "Démo Clé", connectable: true, auth_type: "api_key" }),
           ],
         }));
         await p.route("**/api/connectors/marketplace/install/demo-mcp", (route) =>
-          json(route, { ok: true, tools_installed: 2, status: "pending" }));
+          json(route, { ok: true, tools_installed: 0, status: "pending" }));
         await p.route("**/api/connectors/marketplace/install/demo-key", (route) =>
           json(route, { ok: false }));
       },
@@ -278,6 +278,7 @@ describe("lot7 — administration des connecteurs", () => {
 describe("lot7 — réglages", () => {
   it("résume le test de tous les connecteurs, succès comme panne", async () => {
     let failConnectors = false;
+    let geminiReady = false;
     const { ctx, page } = await harness.newPage({
       beforeGoto: async (p) => {
         await mockConversation(p);
@@ -307,7 +308,9 @@ describe("lot7 — réglages", () => {
               {
                 id: "gemini", displayName: "Gemini", tier: 1, kind: "cli", experimental: false,
                 requiresManualLogin: true, supportsGroupDebate: true, supportsStreaming: true,
-                enabled: true, health: {
+                enabled: true, health: geminiReady ? {
+                  ok: true, available: true, authenticated: true, inference_tested: true, failed: false, detail: "prêt",
+                } : {
                   ok: false, available: true, authenticated: null,
                   inference_tested: false, failed: true, detail: "modèle invalide",
                 },
@@ -329,13 +332,18 @@ describe("lot7 — réglages", () => {
     });
     try {
       await openSettingsPage(page);
+      await page.getByRole("navigation", { name: "Sections des réglages" }).getByRole("button", { name: "IA", exact: true }).click();
       const testAll = page.getByRole("button", { name: "Tester tous les connecteurs" });
       await testAll.click();
-      await page.getByText("Résultat du test : 1 opérationnel(s) · 2 en échec · 1 non testé(s)").waitFor({ timeout: 20_000 });
-      await page.getByText("authentification échouée").waitFor({ timeout: 20_000 });
-      await page.getByText("authentification non vérifiée").waitFor({ timeout: 20_000 });
-      await page.getByText("inference_tested").first().waitFor({ timeout: 20_000 });
-      await page.getByText("failed").first().waitFor({ timeout: 20_000 });
+      await page.getByText("Résultat du test : 1 répond · 2 ne répondent pas · 1 pas encore vérifiée").waitFor({ timeout: 20_000 });
+      for (const [agent, label] of [["Claude", "Répond"], ["Codex", "Non connectée"], ["Gemini", "Indisponible"], ["Kimi", "Pas encore vérifiée"]]) {
+        const card = page.locator("div.rounded-xl").filter({ has: page.getByRole("button", { name: `Tester ${agent}`, exact: true }) });
+        await card.getByText(label, { exact: true }).waitFor({ timeout: 20_000 });
+      }
+
+      geminiReady = true;
+      await testAll.click();
+      await page.getByText("Résultat du test : 2 répondent · 1 ne répond pas · 1 pas encore vérifiée").waitFor();
 
       // Panne du rechargement : le résumé dit l'échec, il ne garde pas le
       // chiffre précédent (qui serait périmé et donc mensonger).
@@ -343,7 +351,7 @@ describe("lot7 — réglages", () => {
       await testAll.click();
       await page.getByText(/Résultat du test : Test impossible :/).waitFor({ timeout: 20_000 });
       assert.equal(
-        await page.getByText("Résultat du test : 1 opérationnel(s) · 2 en échec · 1 non testé(s)").count(),
+        await page.getByText("Résultat du test : 2 répondent · 1 ne répond pas · 1 pas encore vérifiée").count(),
         0,
       );
     } finally {

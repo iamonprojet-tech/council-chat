@@ -62,10 +62,16 @@ const STOPWORDS = new Set([
   "ce", "ces", "il", "elle", "que", "qui", "quoi", "où", "comment",
 ]);
 
-const TOKEN_RE = /[a-z0-9_\-]{2,}/gi;
+function foldDiacritics(text: string): string {
+  return text.toLowerCase().normalize("NFD").replace(/\p{M}/gu, "");
+}
+
+// Le moteur de secours lit aussi les extraits indexés avant cette version.
+db.function("memory_v2_fold", { deterministic: true }, value => typeof value === "string" ? foldDiacritics(value) : "");
+const TOKEN_RE = /[\p{L}\p{N}_-]{2,}/gu;
 
 function tokenize(q: string): string[] {
-  const matches = q.toLowerCase().match(TOKEN_RE) ?? [];
+  const matches = foldDiacritics(q).match(TOKEN_RE) ?? [];
   return matches.filter((t) => !STOPWORDS.has(t));
 }
 
@@ -169,7 +175,7 @@ function searchLike(
   const toks = tokenize(query).slice(0, 4);
   if (toks.length === 0) return topByPriority(k, recencyDays, source, scope);
   // LIKE conjonctif sur les 4 premiers tokens
-  const whereLike = toks.map(() => `(title LIKE ? OR content LIKE ?)`).join(" AND ");
+  const whereLike = toks.map(() => `(memory_v2_fold(c.title) LIKE ? OR memory_v2_fold(c.content) LIKE ?)`).join(" AND ");
   const params: unknown[] = [];
   for (const t of toks) {
     params.push(`%${t}%`, `%${t}%`);

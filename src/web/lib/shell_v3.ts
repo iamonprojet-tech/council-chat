@@ -22,8 +22,8 @@ export function spaceLabel(space: Space): string {
 }
 
 /** Écrans d'un espace visibles dans ce mode ; l'écran où l'on est reste toujours atteignable. */
-export function v3Entries(space: Space, showPacks: boolean, expert: boolean, here: NavId): SpaceEntry[] {
-  return spaceEntries(space, showPacks)
+export function v3Entries(space: Space, showPacks: boolean, expert: boolean, here: NavId, showDay = true): SpaceEntry[] {
+  return spaceEntries(space, showPacks, showDay)
     .filter((e) => expert || !EXPERT_ONLY.has(e.nav) || e.nav === here)
     .map((e) => (PLAIN[e.nav] ? { ...e, label: PLAIN[e.nav] as string } : e));
 }
@@ -37,10 +37,10 @@ export function v3Heading(nav: NavId, h: { title: string; sub: string }): { titl
 }
 
 /** Onglets à montrer en tête d'écran : seulement si l'espace en a plusieurs. */
-export function spaceTabs(here: NavId, showPacks: boolean, expert: boolean): SpaceEntry[] {
+export function spaceTabs(here: NavId, showPacks: boolean, expert: boolean, showDay = true): SpaceEntry[] {
   const space = SPACES.find((s) => s.entries.some((e) => e.nav === here));
   if (!space) return [];
-  const entries = v3Entries(space, showPacks, expert, here);
+  const entries = v3Entries(space, showPacks, expert, here, showDay);
   return entries.length > 1 ? entries : [];
 }
 

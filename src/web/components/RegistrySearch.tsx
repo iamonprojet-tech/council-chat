@@ -112,7 +112,7 @@ export function RegistrySearch({ onNeedsKey }: { onNeedsKey?: (url: string) => v
         </ul>
       )}
       {next && <button type="button" className="btn btn--sm" disabled={loading} onClick={() => void search(next)}>Voir plus</button>}
-      <p className="text-[11px] text-muted-dim">
+      <p className="text-[11px] text-muted">
         {expert ? "Données issues du registre MCP officiel." : "Données issues de l'annuaire public des services d'outils pour IA."}{" "}
         Ces services sont proposés par des tiers et ne sont pas vérifiés : vos IA demandent votre accord avant chaque action.
       </p>

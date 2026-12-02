@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Backup chiffré de la base Council Chat / Hermès.
-# Durcissements audit Codex v0.2.0 : umask 077, mkdir-lock atomique,
+# Durcissements audit Codex v0.2.0 : umask 077, verrou noyau,
 # mktemp pour le snapshot, trap nettoyage, openssl AES-256-CBC + HMAC sidecar.
 #
 # Restauration : voir docs/OPS.md.
@@ -15,32 +15,40 @@ DB="$ROOT/data/council.sqlite"
 DEST_DIR="$ROOT/data/backups"
 SERVICE="council-chat"
 ACCOUNT="backup-passphrase"
-LOCKDIR="$DEST_DIR/.backup.lock"
 
 if [ ! -f "$DB" ]; then
   echo "[backup] Aucune base à sauvegarder : $DB introuvable." >&2
-  exit 0
+  exit 1
 fi
 
 mkdir -p "$DEST_DIR"
 chmod 700 "$DEST_DIR"
 
-# Lock atomique : mkdir réussit OU échoue, pas d'état intermédiaire.
-if ! mkdir "$LOCKDIR" 2>/dev/null; then
-  echo "[backup] Un backup tourne déjà ($LOCKDIR). On sort." >&2
-  exit 0
-fi
+# Le descripteur du dossier est partagé par bash et ses enfants. Le noyau
+# libère le verrou au dernier close, y compris après un arrêt brutal.
+exec 9<"$DEST_DIR"
+python3 - <<'LOCK'
+import fcntl, sys
+try:
+    fcntl.flock(9, fcntl.LOCK_EX | fcntl.LOCK_NB)
+except BlockingIOError:
+    print("[backup] Sauvegarde déjà active. Réessayer plus tard.", file=sys.stderr)
+    sys.exit(75)
+LOCK
 
-# Tmpfile sécurisé (mktemp crée en 0600 par défaut sur macOS/Linux).
 TMP="$(mktemp -t council-backup.XXXXXX)"
-
+STAGE=""
 cleanup() {
-  local rc=$?
   rm -f "$TMP"
-  rmdir "$LOCKDIR" 2>/dev/null || true
-  exit "$rc"
+  if [ -n "$STAGE" ]; then
+    rm -f "$STAGE/archive" "$STAGE/hmac"
+    rmdir "$STAGE"
+  fi
 }
-trap cleanup EXIT INT TERM
+trap cleanup EXIT
+trap 'exit 130' INT
+trap 'exit 143' TERM
+STAGE="$(mktemp -d "$DEST_DIR/.en-cours.XXXXXX")"
 
 # Récupère (ou génère) la passphrase.
 #
@@ -84,7 +92,7 @@ else
 fi
 export PASS
 
-STAMP=$(date +%Y%m%d-%H%M%S)
+STAMP="$(date +%Y%m%d-%H%M%S)-${STAGE##*.}"
 OUT="$DEST_DIR/$STAMP.sqlite.enc"
 MAC="$DEST_DIR/$STAMP.sqlite.enc.hmac"
 
@@ -93,13 +101,13 @@ sqlite3 "$DB" ".backup '$TMP'"
 
 # Chiffrement AES-256-CBC + PBKDF2 (passphrase via env, pas argv).
 openssl enc -aes-256-cbc -pbkdf2 -iter 200000 -salt \
-  -in "$TMP" -out "$OUT" -pass env:PASS
+  -in "$TMP" -out "$STAGE/archive" -pass env:PASS
 
 # Sidecar HMAC-SHA256 pour détecter toute altération du fichier chiffré.
 # SÉCU (audit P1) : la clé est lue depuis l'env (PASS), JAMAIS en argv (où
 # `openssl dgst -hmac "$PASS"` l'expose via `ps`). Sortie base64 identique à
 # `openssl ... | openssl base64` (44 chars + \n) pour rester compat restore.
-PASS="$PASS" python3 - "$OUT" "$MAC" <<'PY'
+PASS="$PASS" python3 - "$STAGE/archive" "$STAGE/hmac" <<'PY'
 import base64, hashlib, hmac, os, sys
 key = os.environ["PASS"].encode()
 with open(sys.argv[1], "rb") as fh:
@@ -109,7 +117,10 @@ with open(sys.argv[2], "w") as fh:
 PY
 
 unset PASS
-chmod 600 "$OUT" "$MAC"
+chmod 600 "$STAGE/archive" "$STAGE/hmac"
+# Une archive visible par la procédure de restauration a déjà son HMAC.
+mv "$STAGE/hmac" "$MAC"
+mv "$STAGE/archive" "$OUT"
 
 # Rotation : on garde 7 jours.
 find "$DEST_DIR" -name "*.sqlite.enc" -mtime +7 -delete

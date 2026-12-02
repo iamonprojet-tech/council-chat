@@ -33,7 +33,7 @@ describe("Ma journée", () => {
   it("blocs, état vide et lien vers l'écran", async () => {
     const { ctx, page } = await harness.newPage();
     try {
-      // v3 : « Ma journée » est un onglet de l'Accueil, toujours là ; la gate allume les blocs du jour.
+      // Activer la journée avant de parcourir ses blocs.
       assert.equal((await api(page, "POST", "/api/settings/features", { key: "day.screen.enabled", value: true })).ok, true);
       assert.equal((await api(page, "POST", "/api/routines/enabled", { enabled: true })).ok, true);
       const created = await api(page, "POST", "/api/routines", {

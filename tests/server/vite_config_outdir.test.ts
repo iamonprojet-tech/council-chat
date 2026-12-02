@@ -140,3 +140,20 @@ test("la configuration Vite refuse un laboratoire réellement aliasé vers dist/
     if (!distRootExisted && existsSync(distRoot)) rmdirSync(distRoot);
   }
 });
+
+test("le proxy API et WebSocket utilise le même port que le serveur", async () => {
+  const { loadConfigFromFile } = await import("vite");
+  const original = process.env.COUNCIL_PORT;
+  try {
+    for (const [value, port] of [[undefined, "8787"], ["19231", "19231"]] as const) {
+      if (value === undefined) delete process.env.COUNCIL_PORT;
+      else process.env.COUNCIL_PORT = value;
+      const loaded = await loadConfigFromFile({ command: "serve", mode: "development" }, "vite.config.ts");
+      assert.equal(loaded?.config.server?.proxy?.["/api"], "http://127.0.0.1:" + port);
+      assert.deepEqual(loaded?.config.server?.proxy?.["/ws"], { target: "ws://127.0.0.1:" + port, ws: true });
+    }
+  } finally {
+    if (original === undefined) delete process.env.COUNCIL_PORT;
+    else process.env.COUNCIL_PORT = original;
+  }
+});

@@ -152,6 +152,7 @@ function useDashboard(event: HomeEvent | null): Loaded {
 }
 
 export interface HomeDashboardProps {
+  office?: React.ReactNode;
   event: HomeEvent | null;
   /** Crée une conversation et y envoie le texte ; `cancelled` vrai = l'utilisateur a annulé avant le départ. */
   onAsk: (text: string, cancelled: () => boolean) => Promise<boolean>;
@@ -194,6 +195,7 @@ export function HomeDashboard(props: HomeDashboardProps): React.ReactElement {
           <AskBar onAsk={props.onAsk} settings={props.askSettings} />
           <WaitButton count={data ? data.to_validate : null} onClick={() => props.onNav("inbox")} />
         </div>
+        {props.office}
         {!data ? (
           <p className="v2h-muted v2h__loading" role="status">Lecture du tableau de bord…</p>
         ) : (

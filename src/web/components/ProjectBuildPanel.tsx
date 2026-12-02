@@ -8,9 +8,10 @@ const LABELS: Record<ProjectBuild["status"], string> = {
   interrupted: "Construction interrompue au redémarrage", unconfirmed: "Construction non validée",
 };
 
-/** Sans espace isolé, la construction se fait dans une discussion : même résultat, visible dans le fil. */
-function askInDiscussion(name: string, description?: string | null): void {
+/** Propose la demande dans une discussion rattachée à la fiche qui l’a initiée. */
+function askInDiscussion(projectId: string, name: string, description?: string | null): void {
   window.dispatchEvent(new CustomEvent("boby:demande", { cancelable: true, detail: {
+    projectId,
     text: `Crée-moi le projet « ${name} » : un site complet, prêt à être vu.${description ? `\n\nVoici sa description :\n${description}` : ""}`, reply: () => undefined, expired: () => false,
   } }));
 }
@@ -18,6 +19,7 @@ function askInDiscussion(name: string, description?: string | null): void {
 export function ProjectBuildPanel({ projectId, preparing, name, description }: { projectId: string; preparing: boolean; name?: string; description?: string | null }) {
   const [build, setBuild] = useState<ProjectBuild | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [discussionAvailable, setDiscussionAvailable] = useState(false);
   const [busy, setBusy] = useState(false);
   const [loaded, setLoaded] = useState(false);
   const [preview, setPreview] = useState<string | null>(null);
@@ -47,20 +49,23 @@ export function ProjectBuildPanel({ projectId, preparing, name, description }: {
 
   const start = async () => {
     if (busy) return;
-    setBusy(true); setError(null); setPreview(null);
+    setBusy(true); setError(null); setDiscussionAvailable(false); setPreview(null);
     if (requestKey.current === null) {
       requestKey.current = crypto.randomUUID();
     }
     try {
       const result = await api.startProjectBuild(projectId, requestKey.current);
-      if (!result.ok) setError(result.error ?? "Construction refusée.");
+      if (!result.ok) {
+        setError(result.error ?? "Construction refusée.");
+        setDiscussionAvailable(result.code === "sandbox_unavailable");
+      }
       else { setBuild(result.build); requestKey.current = null; }
     } catch (error) { setError(`Connexion interrompue. Réessayez pour retrouver la même demande : ${String(error)}`); }
     finally { setBusy(false); }
   };
   const stop = async () => {
     if (!build) return;
-    setBusy(true); setError(null);
+    setBusy(true); setError(null); setDiscussionAvailable(false);
     try {
       const result = await api.stopProjectBuild(projectId, build.id);
       if (result.ok) setBuild(result.build);
@@ -79,9 +84,9 @@ export function ProjectBuildPanel({ projectId, preparing, name, description }: {
     {preparing && <p className="text-sm text-muted">La préparation des fichiers doit se terminer avant la construction.</p>}
     {readError && <p role="alert" className="text-sm text-red">{readError} Nouvelle lecture automatique en cours.</p>}
     {error && <p role="alert" className="text-sm text-red">{error}</p>}
-    {error && /espace isolé/i.test(error) && <div className="space-y-2!">
+    {error && discussionAvailable && <div className="space-y-2!">
       <p className="text-sm">Sur cet ordinateur, cet écran ne peut pas construire. Une de vos IA peut le faire dans une discussion : vous verrez le résultat dans le fil.</p>
-      {name && <button className="btn btn--sm btn--primary" onClick={() => askInDiscussion(name, description)}>Construire dans une discussion</button>}
+      {name && <button className="btn btn--sm btn--primary" onClick={() => askInDiscussion(projectId, name, description)}>Construire dans une discussion</button>}
     </div>}
     {build && <>
       <p role="status" className="text-sm font-medium">{LABELS[build.status]}</p>
@@ -99,7 +104,7 @@ export function ProjectBuildPanel({ projectId, preparing, name, description }: {
         <button className="btn btn--sm" onClick={() => setPreview(preview === artifact.id ? null : artifact.id)}>{preview === artifact.id ? "Masquer l’aperçu" : "Voir l’aperçu"}</button>
         <a className="btn btn--sm" href={`${base(artifact.id)}/download`} download>Télécharger le site construit (ZIP)</a>
         <button className="text-xs text-muted underline" disabled={busy} onClick={async () => {
-          setBusy(true); setError(null);
+          setBusy(true); setError(null); setDiscussionAvailable(false);
           try {
             const result = await api.deleteProjectBuildArtifact(projectId, artifact.id);
             if (result.ok) { setArtifacts((rows) => rows.filter((row) => row.id !== artifact.id)); if (preview === artifact.id) setPreview(null); }

@@ -134,6 +134,22 @@ describe("nextAvailableSlug", () => {
     assert.equal(nextAvailableSlug("foo"), "foo-4");
   });
 
+  it("garde un slug valide quand la troncature finit sur un séparateur", () => {
+    const stem = "a".repeat(62);
+    assert.equal(slugify(stem + " autre"), stem);
+  });
+
+  it("réserve la longueur des suffixes, y compris au passage de 9 à 10", () => {
+    const stem = "a".repeat(60) + "-bc";
+    createProject("Initial", null, undefined, stem, null);
+    for (let i = 2; i <= 10; i++) {
+      const slug = nextAvailableSlug(stem);
+      assert.doesNotThrow(() => validateSlug(slug));
+      assert.equal(slug, "a".repeat(60) + "-" + i);
+      createProject("Copie " + i, null, undefined, slug, null);
+    }
+  });
+
   it("rejette base invalide", () => {
     assert.throws(() => nextAvailableSlug("Foo"), (err: unknown) => err instanceof SlugError);
   });

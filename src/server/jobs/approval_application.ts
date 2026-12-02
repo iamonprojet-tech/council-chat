@@ -150,6 +150,14 @@ export function approvalReceiptKey(approval: Approval): string {
   ).digest("hex");
 }
 
+/** Les reçus antérieurs au registre restent vérifiables par leur identité complète. */
+export function matchesRecordedReceipt(
+  approval: Approval,
+  application: ApprovalApplication | null = getApplication(approval.id),
+): boolean {
+  return application === null || application.receiptKey === approvalReceiptKey(approval);
+}
+
 interface Row {
   approval_id: string;
   decision: string;

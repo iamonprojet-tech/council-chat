@@ -3,7 +3,7 @@
 
 /** libellé d'écran → [espace, onglet affiché, réservé au mode Expert] */
 const ECRANS = {
-  "Tableau de bord": ["Accueil"],
+  "Tableau de bord": ["Accueil", "Accueil"],
   "Ma journée": ["Accueil"],
   "À valider": ["À valider"],
   Propositions: ["À valider", "À valider"],

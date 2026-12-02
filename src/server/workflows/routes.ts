@@ -17,7 +17,7 @@ import { auditPath, appendAudit } from "./audit_log.ts";
 import { readFileSync, existsSync } from "node:fs";
 // Brief 2 v0.91.0 — endpoint /approve consomme le confirm_id existant via
 // la même API que /api/tools/confirm (decideConfirm).
-import { confirmActionSha256, decideConfirm, getPendingConfirm, isConfirmReissuable, reissueExpiredConfirm } from "../mcp/gateway/human_confirm.ts";
+import { confirmActionSha256, verifiedConfirmActionSha256, decideConfirm, getPendingConfirm, isConfirmReissuable, reissueExpiredConfirm } from "../mcp/gateway/human_confirm.ts";
 import { canonicalJson, hashSteps, type ProposedStep } from "./proposal.ts";
 import { normalizeApprovalDecision } from "../approval_decision.ts";
 import { syncLinkedProjectsForWorkflow } from "../projects/lifecycle.ts";
@@ -280,7 +280,7 @@ export function registerWorkflowsRoutes(app: FastifyInstance, deps: WorkflowsRou
           error: `Cette action n'attend plus de décision (${shown?.status ?? "introuvable"}) : elle a expiré ou a déjà été traitée.`,
         });
       }
-      if (shown && b.action_sha256 !== confirmActionSha256(shown)) {
+      if (shown && (typeof b.action_sha256 !== "string" || b.action_sha256 !== verifiedConfirmActionSha256(shown))) {
         return reply.code(409).send({
           ok: false,
           code: "ACTION_CHANGED",
@@ -288,22 +288,18 @@ export function registerWorkflowsRoutes(app: FastifyInstance, deps: WorkflowsRou
         });
       }
       const confirm_id = wf.confirm_id;
-      const r = decideConfirm(confirm_id, user_id, decisionNorm);
+      const r = decideConfirm(confirm_id, user_id, decisionNorm, strict && typeof b.action_sha256 === "string" ? b.action_sha256 : undefined);
       if (!r.ok) {
         return reply.code(400).send({ ok: false, error: r.error, final: r.final });
       }
       if (decisionNorm === "denied") {
-        // Faire repasser l'exécuteur sur le checkpoint transforme réellement
-        // le workflow paused en cancelled. Sans cela l'UI disait « refusé »
-        // alors que le workflow restait bloqué indéfiniment.
-        const deniedExec = await execute(id);
-        if (deniedExec.workflow) syncLinkedProjectsForWorkflow(deniedExec.workflow);
-        return reply.send({
-          ok: true,
-          decision: "denied",
-          confirm_id,
-          workflow: deniedExec.workflow,
-        });
+        const stopped = cancel(id, confirm_id);
+        const workflow = getWorkflow(id)!;
+        if (!stopped && workflow.status !== "cancelled") {
+          return reply.code(409).send({ ok: false, code: "CONFIRM_STALE", error: "Le checkpoint actif a changé.", workflow });
+        }
+        syncLinkedProjectsForWorkflow(workflow);
+        return reply.send({ ok: true, decision: "denied", confirm_id, workflow });
       }
       const decidedAt = new Date().toISOString();
       const exec = await execute(id);

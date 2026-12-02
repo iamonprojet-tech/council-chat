@@ -12,9 +12,9 @@
 ## Installer
 
 ```bash
-git clone <url-du-dépôt> council-chat
+git clone https://github.com/iamonprojet-tech/council-chat.git council-chat
 cd council-chat
-npm install
+npm ci
 cp .env.example .env    # optionnel, puis ajuster
 ```
 

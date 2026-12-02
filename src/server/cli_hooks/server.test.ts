@@ -1,4 +1,5 @@
 // Spec 008 — HookBridgeServer : jeton, bornes, séquence, redaction, états, budget, cycle de vie.
+import { randomBytes } from "node:crypto";
 import { strict as assert } from "node:assert";
 import { existsSync, mkdtempSync, readFileSync, rmSync, statSync } from "node:fs";
 import { connect } from "node:net";
@@ -182,8 +183,8 @@ test("trames : seq strictement croissant, décision allow sur PreToolUse, états
 
 test("redaction : un secret factice dans tool_input est absent du WS, de la DB et de l'audit", () => {
   reset();
-  // Fixture allowlistée par .gitleaks.toml (`sk-ant-api03-EXAMPLE.*`) et reconnue par le redactor (anthropic-key).
-  const secret = "sk-ant-api03-EXAMPLEFIXTUREFIXTUREFIXTURE00";
+  // Jeton de test renouvelé à chaque exécution, jamais transmis à un fournisseur.
+  const secret = `sk-ant-api03-${randomBytes(48).toString("hex")}`;
   const h = bridge.registerRun({ runId: "run-red", kind: "council", enforce: true });
   const tok = h.host.env.BOBY_HOOK_TOKEN;
   // Council + Bash → deny (policy lecture seule) ; le secret voyage dans tool_input.

@@ -245,10 +245,10 @@ export function spokenElapsed(seconds: number): string {
 /** Auteurs dont un message en erreur est un compte rendu (journal du moteur Projet, de l'agent), pas une IA à relancer. */
 const REPORTERS = new Set(["engine", "agent"]);
 
-/** Échec réel ou IA en pause ; une réponse interrompue par vous (même statut) reste une réponse. */
+/** Échec réel ou IA en pause ; une réponse interrompue avec du texte conservé reste lisible et relançable. */
 export function failedReply(m: Message): boolean {
   if (REPORTERS.has(m.author_id)) return false;
-  return (m.status === "error" && m.meta?.user_aborted !== true) || m.status === "cooldown";
+  return (m.status === "error" && m.meta?.user_aborted !== true && m.meta?.provider_interrupted !== true) || m.status === "cooldown";
 }
 
 /**

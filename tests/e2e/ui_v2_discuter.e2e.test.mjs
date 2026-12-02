@@ -122,6 +122,12 @@ describe("interface v2, écran Discuter", () => {
       beforeGoto: (p) => p.addInitScript(() => { localStorage.setItem("boby.claudeSys", "1"); }),
     });
     try {
+      const off = await page.evaluate(async () => (await fetch("/api/settings/features", {
+        method: "POST", headers: { "content-type": "application/json" },
+        body: JSON.stringify({ key: "ui.v2.enabled", value: false }),
+      })).json());
+      assert.equal(off.ok, true);
+      await page.reload({ waitUntil: "networkidle" });
       await page.getByRole("button", { name: "Nouvelle conversation", exact: true }).click();
       await page.locator(".bclaude__hero-h").waitFor();
       await page.getByRole("heading", { name: "Mode de session" }).waitFor();
@@ -150,7 +156,7 @@ describe("interface v2, écran Discuter", () => {
       assert.equal(await page.locator(".bclaude__sys").count(), 0, "panneau système fermé par défaut");
       const box = page.locator(".v2-composer--start");
       assert.equal(await box.locator("textarea").getAttribute("aria-label"), "Message au conseil");
-      assert.match(await box.locator(".v2-route").textContent(), /^[^,]+, 1 IA, (environ \d+,\d\d|moins de 0,01) \$$/);
+      assert.equal(await box.locator(".v2-route").textContent(), "boby choisit, 1 IA, abonnement · coût non mesuré");
       assert.equal(await box.getByRole("button", { name: "Envoyer" }).evaluate((el) => getComputedStyle(el).backgroundColor), "rgb(181, 81, 47)");
       await box.getByRole("button", { name: "Joindre un dossier ou un fichier" }).waitFor();
       // Le titre et la zone se suivent, sous la barre d'outils.
@@ -205,7 +211,7 @@ describe("interface v2, écran Discuter", () => {
       assert.equal(await page.getByRole("button", { name: "Envoyer" }).isDisabled(), true);
       await panel.getByRole("button", { name: "@Tous" }).click();
       assert.equal(await claude.getAttribute("aria-pressed"), "true");
-      await panel.getByRole("button", { name: "Équipe Claude · Codex · Kimi" }).click();
+      assert.equal(await panel.getByRole("button", { name: /^Équipe Claude/ }).count(), 0, "une seule IA opérationnelle ne constitue pas une équipe prédéfinie");
       await modes.getByRole("button", { name: /^Discussion/, pressed: true }).waitFor();
       assert.ok((await panel.getByRole("group", { name: "IA participantes" }).getByRole("button").count()) > 1, "toutes les IA listées");
 
@@ -244,7 +250,7 @@ describe("interface v2, écran Discuter", () => {
       await page.getByRole("button", { name: "Joindre un dossier ou un fichier" }).click();
       const dialog = page.getByRole("dialog", { name: "Joindre un dossier ou un fichier" });
       assert.equal(await dialog.getByRole("button", { name: "Joindre" }).isDisabled(), true);
-      await dialog.getByLabel("Chemin du dossier ou du fichier").fill("  /srv/chantier-garnier ");
+      await dialog.getByLabel("Chemin du dossier sur le serveur").fill("  /srv/chantier-garnier ");
       await dialog.getByRole("button", { name: "Joindre" }).click();
       await dialog.waitFor({ state: "detached" });
       for (let i = 0; i < 50 && sent === null; i += 1) await page.waitForTimeout(100);
@@ -284,6 +290,32 @@ describe("interface v2, écran Discuter", () => {
     } finally {
       await ctx.close();
     }
+  });
+
+  it("équipe de deux IA opérationnelles : sélection, mode Discussion, plafond et coût d'abonnement", async () => {
+    const { ctx, page } = await openV2({ beforeGoto: (p) => p.route("**/api/connectors", async route => {
+      if (route.request().method() !== "GET") return route.fallback();
+      const response = await route.fetch();
+      const body = await response.json();
+      const active = body.connectors.find(c => c.id === "claude");
+      assert.ok(active?.enabled && active.health?.ok, "le fournisseur témoin doit être opérationnel");
+      body.connectors = body.connectors.map(c => c.id === "codex" ? { ...c, enabled: true, request_ready: true, health: { ...active.health } } : c);
+      await route.fulfill({ response, json: body });
+    }) });
+    try {
+      await newRequest(page);
+      const route = page.locator(".v2-route");
+      await route.click();
+      const panel = page.getByRole("region", { name: "Réglages avancés" });
+      await panel.getByRole("button", { name: "Équipe Claude · Codex" }).click();
+      await panel.getByRole("group", { name: "Mode de session" }).getByRole("button", { name: /^Discussion/, pressed: true }).waitFor();
+      const team = panel.getByRole("group", { name: "IA participantes" });
+      await team.getByRole("button", { name: /^@Claude/, pressed: true }).waitFor();
+      await team.getByRole("button", { name: /^@Codex/, pressed: true }).waitFor();
+      assert.equal(await team.getByRole("button", { pressed: true }).count(), 2);
+      assert.equal(await panel.getByLabel("Prises de parole max : 3").inputValue(), "3");
+      assert.match(await route.textContent(), /Discussion, 2 IA, abonnement · coût non mesuré/);
+    } finally { await ctx.close(); }
   });
 
   it("fil en mode conseil : synthèse, consensus, avis par IA en onglets, fonctions du fil", async () => {

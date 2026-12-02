@@ -4,7 +4,7 @@
 import { strict as assert } from "node:assert";
 import { describe, it } from "node:test";
 
-import { setupLab, goBureau, openBureau, tag, row, json } from "./ui_v2_bureau_lab.mjs";
+import { seatedPoint, setupLab, goBureau, openBureau, tag, row, json } from "./ui_v2_bureau_lab.mjs";
 
 setupLab(8899);
 
@@ -29,9 +29,8 @@ describe("interface v2 — Le bureau", () => {
       await row(page, "gemini").click();
       assert.equal(await row(page, "gemini").getAttribute("aria-expanded"), "false");
       // Clic sur le canvas, sur le personnage de Claude.
-      const box2 = await page.locator(".v2-office canvas").boundingBox();
-      const claudeSpot = { x: 58 + 8, y: 220 + 10 };
-      await page.mouse.click(box2.x + (claudeSpot.x / 528) * box2.width, box2.y + (claudeSpot.y / 368) * box2.height);
+      const claude = await seatedPoint(page, "claude");
+      await page.mouse.click(claude.x, claude.y);
       assert.equal(await row(page, "claude").getAttribute("aria-expanded"), "true");
       // Workflow : aucune IA ne le désigne.
       const wf = page.locator(".v2-rrow--task", { hasText: "Veille des prix du chêne" });
@@ -101,8 +100,8 @@ describe("interface v2 — Le bureau", () => {
       await page.keyboard.press("Escape");
       assert.equal(await dialog.count(), 0);
       // Clic sur le chef dans la scène.
-      const b = await page.locator(".v2-office canvas").boundingBox();
-      await page.mouse.click(b.x + ((64 + 8) / 528) * b.width, b.y + ((62 + 8) / 368) * b.height);
+      const chef = await seatedPoint(page, "vous");
+      await page.mouse.click(chef.x, chef.y);
       await dialog.waitFor();
       await page.keyboard.press("Escape");
       assert.deepEqual(errors, []);

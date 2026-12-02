@@ -59,6 +59,9 @@ export class WriteRefusedError extends Error {
   }
 }
 
+/** Le runtime de construction est indisponible sur ce poste. */
+export class SandboxUnavailableError extends WriteRefusedError {}
+
 export interface WriteGuardInput {
   /** Projet ciblé (id DB). Requis. */
   project: { id: string; repo_path: string | null; slug: string | null };
@@ -131,39 +134,39 @@ export function assertWriteAllowed(input: WriteGuardInput): { repoPathCanonical:
   // 3. writeEnabled — l'override TESTS bypasse l'agrégation d'un coup.
   const writeEnabled = input.writeEnabledOverride ?? isWriteEnabled();
   if (!writeEnabled) {
-    if (isSandboxLifecycleAbsent()) throw new WriteRefusedError(SANDBOX_ABSENT_MESSAGE);
+    if (isSandboxLifecycleAbsent()) throw new SandboxUnavailableError(SANDBOX_ABSENT_MESSAGE);
     const s = getSandboxStatus();
     // Ordonnance les messages du check le plus structurel au plus runtime.
     if (!s.realWorkspaceSandboxWired) {
-      throw new WriteRefusedError("workspace write executor not wired yet", {
+      throw new SandboxUnavailableError("workspace write executor not wired yet", {
         realWorkspaceSandboxWired: false,
       });
     }
     if (!s.optIn) {
-      throw new WriteRefusedError("sandbox non active (BOBY_SANDBOX_ACTIVE != true)", {
+      throw new SandboxUnavailableError("sandbox non active (BOBY_SANDBOX_ACTIVE != true)", {
         sandboxActiveEnv: process.env.BOBY_SANDBOX_ACTIVE ?? null,
       });
     }
     if (!s.dockerAvailable) {
-      throw new WriteRefusedError("Docker injoignable", {
+      throw new SandboxUnavailableError("Docker injoignable", {
         dockerReason: s.dockerReason ?? null,
       });
     }
     if (!s.dockerRootless) {
-      throw new WriteRefusedError("Docker en mode rootful ou via sudo refusé (rootless requis)", {
+      throw new SandboxUnavailableError("Docker en mode rootful ou via sudo refusé (rootless requis)", {
         dockerEndpoint: s.dockerEndpoint ?? null,
       });
     }
     if (!s.workspaceImageAvailable) {
-      throw new WriteRefusedError(`image workspace ${WORKSPACE_IMAGE_NAME} introuvable (build via deploy/sandbox/build-workspace-executor.sh)`, {
+      throw new SandboxUnavailableError(`image workspace ${WORKSPACE_IMAGE_NAME} introuvable (build via deploy/sandbox/build-workspace-executor.sh)`, {
         imageName: WORKSPACE_IMAGE_NAME,
       });
     }
     if (!s.lifecycleReady) {
-      throw new WriteRefusedError("runtime lifecycle non prêt ou identité daemon modifiée");
+      throw new SandboxUnavailableError("runtime lifecycle non prêt ou identité daemon modifiée");
     }
     // Cas pathologique : writeEnabled false alors que tous les sous-checks sont true.
-    throw new WriteRefusedError("write disabled (état incohérent — fail-closed)");
+    throw new SandboxUnavailableError("write disabled (état incohérent — fail-closed)");
   }
 
   // 4. Allowlist si commande

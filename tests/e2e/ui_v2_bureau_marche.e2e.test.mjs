@@ -1,16 +1,17 @@
 // Interface v2, écran « Le bureau » : marche crédible (plan Bureau v3, PR 6). Vitesse mesurée sur un
-// vrai trajet (poste de Codex → salle de réunion, 280 px), 30 images/s en marche puis 0 au repos ;
+// vrai trajet (poste de Codex → salle de réunion), 30 images/s en marche puis 0 au repos ;
 // l'état (statut, liste, bulle) est à jour avant la fin de la marche. Labo : ui_v2_bureau_lab.mjs.
 
 import { strict as assert } from "node:assert";
 import { describe, it } from "node:test";
 
+import { SCENE_W, SCENE_H } from "../../src/web/lib/office_scene.ts";
 import { setupLab, openBureau, json, startDebate, tag, row } from "./ui_v2_bureau_lab.mjs";
 
 setupLab(8879);
 
 /** Compte les images dessinées sur le canvas visible ; relève la position de l'étiquette de Codex à chaque image. */
-function instrument() {
+function instrument({ width, height }) {
   window.__frames = 0;
   window.__trace = [];
   let busy = false;
@@ -24,8 +25,8 @@ function instrument() {
   }
   const tick = () => {
     const el = document.querySelector('.v2-otag[data-agent="codex"]');
-    // Étiquette posée en % de la scène (528 × 368 px).
-    if (el) window.__trace.push([performance.now(), (parseFloat(el.parentElement.style.left) * 528) / 100, (parseFloat(el.parentElement.style.top) * 368) / 100]);
+    // Étiquette posée en pourcentage des dimensions logiques de la carte.
+    if (el) window.__trace.push([performance.now(), (parseFloat(el.parentElement.style.left) * width) / 100, (parseFloat(el.parentElement.style.top) * height) / 100]);
     requestAnimationFrame(tick);
   };
   requestAnimationFrame(tick);
@@ -46,7 +47,7 @@ describe("interface v2 — Le bureau, marche", () => {
     const { ctx, page, errors, box } = await openBureau({ before: async (p) => {
       // Hors décembre : la guirlande de Noël anime la scène même au repos (12 images/s).
       await p.clock.setFixedTime(new Date("2026-11-16T10:00:00+01:00"));
-      await p.addInitScript(instrument);
+      await p.addInitScript(instrument, { width: SCENE_W, height: SCENE_H });
       await p.route(/\/api\/connectors(?:\?|$)/, (r) => json(r, { connectors: [c("claude", "Claude"), c("codex", "Codex"), c("kimi", "Kimi")] }));
       await p.route(/\/api\/agentic\/runs\?/, (r) => json(r, { runs: [] }));
       await p.route(/\/api\/conversations\?scope=active/, (r) => json(r, { conversations: [] }));
@@ -99,7 +100,7 @@ describe("interface v2 — Le bureau, marche", () => {
   it("après une coupure, un changement rattrapé par la relecture n'est pas une marche", async () => {
     let late = null, fail = false, gone = false, failed = 0;
     const { ctx, page, errors, box } = await openBureau({ before: async (p) => {
-      await p.addInitScript(instrument);
+      await p.addInitScript(instrument, { width: SCENE_W, height: SCENE_H });
       await p.route(/\/api\/connectors(?:\?|$)/, (r) => json(r, { connectors: [c("claude", "Claude"), c("codex", "Codex"), c("kimi", "Kimi")] }));
       await p.route(/\/api\/conversations\?scope=active/, (r) => json(r, { conversations: [] }));
       // Après la coupure, la lecture des demandes d'accord arrive tard et apprend que Codex vous attend.

@@ -9,7 +9,7 @@ import { strict as assert } from "node:assert";
 import { after, before, describe, it } from "node:test";
 
 import { startHarness } from "./harness.mjs";
-import { goTo } from "./nav.mjs";
+import { expert, goTo } from "./nav.mjs";
 
 let harness;
 
@@ -24,7 +24,7 @@ after(async () => {
 describe("lot8 — archivage réversible visible d'un projet", () => {
   it("archive puis restaure la même carte depuis le tableau de bord", async () => {
     let active = [project({ id: "proj-archive", name: "Projet Réversible" })];
-    let archived;
+    let archived = [];
     const decisions = [];
     const { ctx, page } = await harness.newPage({
       beforeGoto: async (p) => {
@@ -32,9 +32,7 @@ describe("lot8 — archivage réversible visible d'un projet", () => {
         await p.route(/\/api\/projects(?:\?.*)?$/, (route) => {
           if (route.request().method() !== "GET") return route.continue();
           const scope = new URL(route.request().url()).searchParams.get("scope");
-          return json(route, scope === "archived" && archived === undefined
-            ? {}
-            : { projects: scope === "archived" ? archived : active });
+          return json(route, { projects: scope === "archived" ? archived : active });
         });
         await p.route("**/api/projects/proj-archive/archive", (route) => {
           const body = route.request().postDataJSON();
@@ -599,6 +597,7 @@ describe("lot8 — bandeau d'approbation de workflow", () => {
     let lifecycleReads = 0;
     let projectName = "Projet Alpha";
     const approvals = [];
+    let reviewAvailable = false;
     const { ctx, page } = await harness.newPage({
       beforeGoto: async (p) => {
         await mockShell(p);
@@ -628,9 +627,12 @@ describe("lot8 — bandeau d'approbation de workflow", () => {
           },
           steps: [
             { step_index: 0, tool_id: "fs.read", args: {}, depends_on: [], status: "done", result: null, error: null },
-            { step_index: 1, tool_id: "shell.run", args: { _requires_confirm: true }, depends_on: [0], status: "pending", result: null, error: null },
+            { step_index: 1, tool_id: "notes.add", args: { _requires_confirm: true }, depends_on: [0], status: "pending", result: null, error: null },
           ],
         }));
+        await p.route("**/api/tools/pending", (route) => json(route, { ok: true, pending: reviewAvailable ? [{
+          id: "cfm-42", tool_id: "notes.add", args_json: JSON.stringify({ note: "Carnet bleu" }), action_sha256: "d".repeat(64),
+        }] : [] }));
         await p.route("**/api/workflows/wf-1/approve", (route) => {
           approvals.push(route.request().postDataJSON());
           workflowStatus = "running";
@@ -646,21 +648,29 @@ describe("lot8 — bandeau d'approbation de workflow", () => {
 
       // Workflow en pause AVEC confirm_id : ce n'est pas « en cours », c'est
       // une validation humaine, et l'étape exacte à juger est nommée.
-      await detail.getByText("⚖ Validation humaine requise", { exact: true }).waitFor({ timeout: 15_000 });
+      await detail.getByText("Validation humaine requise", { exact: true }).waitFor({ timeout: 15_000 });
       const checkpoint = detail.locator(".wf-banner__checkpoint");
       assert.match(await checkpoint.textContent(), /Action à juger/);
       assert.match(await checkpoint.textContent(), /étape 2/);
-      assert.match(await checkpoint.textContent(), /shell\.run/);
+      assert.match(await checkpoint.textContent(), /notes\.add/);
       // Une étape marquée `_requires_confirm` déclenche l'avertissement.
       assert.equal(await detail.locator(".wf-banner__warn").count(), 1);
 
       // Approuver : le corps envoyé porte le confirm_id lu sur le workflow,
       // et le parent est notifié (le détail se rafraîchit).
-      await detail.getByRole("button", { name: "Approuver" }).click();
+      const approve = detail.getByRole("button", { name: "Approuver" });
+      await detail.getByText(/Les détails signés de cette étape sont indisponibles/u).waitFor();
+      assert.equal(await approve.isDisabled(), true);
+      assert.equal(approvals.length, 0);
+      reviewAvailable = true;
+      await detail.getByText(/Carnet bleu/u).waitFor();
+      await approve.click();
       await page.waitForTimeout(1500);
       assert.equal(approvals.length, 1);
       assert.equal(approvals[0].decision, "approved");
       assert.equal(approvals[0].confirm_id, "cfm-42");
+      assert.equal(approvals[0].strict, true);
+      assert.equal(approvals[0].action_sha256, "d".repeat(64));
       await detail.getByText("Action en cours", { exact: true }).waitFor({ timeout: 15_000 });
       const beforePoll = lifecycleReads;
       projectName = "Projet actualisé après approbation";
@@ -705,11 +715,12 @@ describe("lot8 — bandeau d'approbation de workflow", () => {
       await openNav(page, "Projets");
       await page.getByRole("button", { name: "Voir détails" }).first().click();
       const detail = page.getByRole("dialog", { name: "Détails du projet" });
-      await detail.getByText("⚖ Validation humaine requise", { exact: true }).waitFor({ timeout: 25_000 });
+      await detail.getByText("Validation humaine requise", { exact: true }).waitFor({ timeout: 25_000 });
       // Pas d'étape correspondante → aucun encart « Action à juger » inventé,
-      // mais l'approbation reste offerte à l'humain.
+      // le refus reste disponible et l’approbation attend les détails.
       assert.equal(await detail.locator(".wf-banner__checkpoint").count(), 0);
-      assert.equal(await detail.getByRole("button", { name: "Approuver" }).count(), 1);
+      assert.ok(await detail.getByRole("button", { name: "Approuver" }).isDisabled());
+      assert.ok(await detail.getByRole("button", { name: "Refuser" }).isEnabled());
       // payload_sha256 nul → hash vide, jamais un faux identifiant.
       assert.equal(await detail.locator(".wf-banner__hash").textContent(), "#");
     } finally {
@@ -740,6 +751,7 @@ describe("lot8 — page Mémoire", () => {
       },
     });
     try {
+      await expert(page);
       await openNav(page, "Mémoire");
       const field = page.getByLabel("Rechercher dans la mémoire");
       await field.waitFor({ timeout: 30_000 });
@@ -794,6 +806,7 @@ describe("lot8 — mémoire projet du Studio", () => {
     ];
     const { ctx, page } = await harness.newPage({
       beforeGoto: async (p) => {
+        await p.addInitScript(() => localStorage.setItem("boby.currentProjectId", "proj-1"));
         await mockShell(p);
         await p.route("**/api/engine/runs**", (route) => json(route, { ok: true, runs: [] }));
         await p.route("**/api/editor/tree**", (route) => json(route, { ok: true, tree: [] }));

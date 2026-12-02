@@ -61,6 +61,8 @@ export interface ReplyProvenance {
   measuredCostUsd: number | null;
 }
 
+export class InterruptedReplyError extends Error {}
+
 export interface ReplyChunk {
   provenance?: Partial<ReplyProvenance>;
   delta: string;

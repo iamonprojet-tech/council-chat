@@ -103,7 +103,7 @@ describe("gate 99 — parcours applicatifs de App", () => {
   it("affiche l'échec de whoami, réessaie, puis monte l'atelier", async () => {
     const { ctx, page } = await harness.newPage({
       path: "/?classroom=1",
-      readySelector: null,
+      readySelector: "[role=alert]",
       beforeGoto: async (target) => {
         await target.route("**/api/auth/whoami", (route) =>
           json(route, { error: "backend indisponible" }, 503));
@@ -141,7 +141,7 @@ describe("gate 99 — parcours applicatifs de App", () => {
   it("refuse une session que le navigateur n'a pas enregistrée", async () => {
     const { ctx, page } = await harness.newPage({
       path: "/?classroom=1",
-      readySelector: null,
+      readySelector: ".login-cl__input",
       beforeGoto: async (target) => {
         // Aucun cookie : whoami répond réellement 401 → écran de login.
         await target.context().clearCookies();
@@ -173,7 +173,7 @@ describe("gate 99 — parcours applicatifs de App", () => {
   // route normale et la preview ?v3=monolith n'étaient couvertes par rien.
   it("bloque le cockpit sur un whoami en erreur puis sur l'absence de session", async () => {
     const { ctx, page } = await harness.newPage({
-      readySelector: null,
+      readySelector: "[role=alert]",
       beforeGoto: async (target) => {
         await target.route("**/api/auth/whoami", (route) =>
           json(route, { error: "backend indisponible" }, 502));
@@ -199,7 +199,7 @@ describe("gate 99 — parcours applicatifs de App", () => {
   it("renvoie au login quand aucune session n'est présente", async () => {
     // Page distincte : un `reload()` remettrait `globalThis.__coverage__` à zéro.
     const { ctx, page } = await harness.newPage({
-      readySelector: null,
+      readySelector: ".login-cl__input",
       beforeGoto: async (target) => { await target.context().clearCookies(); },
     });
     try {
@@ -234,6 +234,8 @@ describe("gate 99 — parcours applicatifs de App", () => {
 
   it("refuse de sélectionner un agent en panne et distingue @Tous bascule de @Tous mention", async () => {
     const { ctx, page } = await harness.newPage({
+      path: "/?ui=legacy",
+      readySelector: ".cc-shell",
       beforeGoto: async (target) => { await routeConnectors(target); },
     });
     try {
@@ -289,9 +291,11 @@ describe("gate 99 — parcours applicatifs de App", () => {
 
   it("mène un ordre de travail du refus de cible jusqu'au journal d'exécution", async () => {
     let socket = null;
+    let conversationId;
     let generate = () => ({ ok: false, error: "non configuré" });
     let run = () => ({ ok: false, error: "non configuré" });
-    let runDelayMs = 0;
+    let releaseLaunch;
+    let launchGate = Promise.resolve();
     let abortGenerate = false;
 
     const plan = {
@@ -313,7 +317,15 @@ describe("gate 99 — parcours applicatifs de App", () => {
     };
 
     const { ctx, page } = await harness.newPage({
+      path: "/?ui=legacy",
+      readySelector: ".cc-shell",
       beforeGoto: async (target) => {
+        const seeded = await target.request.post(`${harness.baseUrl}/api/conversations`, {
+          data: { title: "Ordre de travail à vérifier", mode: "direct" },
+        });
+        assert.ok(seeded.ok());
+        conversationId = (await seeded.json()).id;
+        await target.addInitScript((id) => localStorage.setItem("boby.currentConversationId", id), conversationId);
         await routeConnectors(target);
         await target.route(SETTINGS_URL, (route) =>
           route.request().method() === "GET"
@@ -329,7 +341,7 @@ describe("gate 99 — parcours applicatifs de App", () => {
         });
         await target.route("**/api/workorder/*/decision", (route) => json(route, { ok: true }));
         await target.route("**/api/executor/run", async (route) => {
-          if (runDelayMs) await new Promise((r) => setTimeout(r, runDelayMs));
+          await launchGate;
           return json(route, run());
         });
         // Serveur WebSocket substitué : les trames émises ci-dessous ont la
@@ -340,10 +352,14 @@ describe("gate 99 — parcours applicatifs de App", () => {
     try {
       // 1) /wo sans projet ni contexte : la cible est vide, la génération doit
       //    être refusée AVANT tout appel réseau, et la vue basculer sur le panneau.
+      // La discussion affichée est chargée avant que sa commande soit saisie.
+      const loaded = page.waitForResponse((response) => new URL(response.url()).pathname === `/api/conversations/${conversationId}` && response.ok());
+      await page.getByText("Ordre de travail à vérifier", { exact: true }).first().click();
+      await loaded;
       const textarea = page.getByRole("textbox", { name: "Message au conseil" });
       await textarea.fill("/wo codex");
       await textarea.press("Enter");
-      const panel = page.getByRole("region", { name: "Ordres de travail" });
+      const panel = page.getByRole("dialog", { name: "Ordres de travail" });
       await panel.waitFor({ timeout: 20_000 });
       const toast = page.locator(".alerts .alert");
       await toast.first().waitFor({ timeout: 10_000 });
@@ -414,7 +430,7 @@ describe("gate 99 — parcours applicatifs de App", () => {
       //     l'alimenter — c'est l'identifiant porté par la trame qui fait foi
       //     tant que la réponse HTTP n'est pas revenue.
       run = () => ({ ok: true, run: { id: "run-42", executor: "claude-code", project_path: "/tmp/boby-lab-root/demo" } });
-      runDelayMs = 6_000;
+      launchGate = new Promise((resolve) => { releaseLaunch = resolve; });
       let runResponded = page.waitForResponse((r) => r.url().includes("/api/executor/run"));
       await panel.getByRole("button", { name: /Réessayer Claude Code/ }).click();
       await page.locator(".logbox-wrapper").waitFor({ timeout: 10_000 });
@@ -443,50 +459,36 @@ describe("gate 99 — parcours applicatifs de App", () => {
 
       // La réponse HTTP tardive complète l'état sans écraser ce que les trames
       // ont déjà écrit : ni les logs, ni le statut « running ».
+      releaseLaunch();
       await runResponded;
-      await page.waitForTimeout(500);
       assert.equal(
         await page.locator(".logbox-wrapper .wo-status").textContent(),
         "running",
       );
       assert.match(await panel.innerText(), /npm test — 42 tests OK/);
 
-      // 11) Course réelle : une nouvelle génération remet la console à zéro
-      //     pendant qu'un lancement est encore en vol. Le lancement qui revient
-      //     doit recréer une console propre, sans ressusciter les anciens logs.
-      runDelayMs = 0;
+      // Une génération crée un nouvel ordre indépendant. La réponse d’un lancement
+      // encore en vol doit s’attacher exclusivement à l’ordre qui l’a demandé.
+      generate = () => ({ ...plan, row: { ...plan.row, id: "wo-2" } });
       await generateButton.click();
-      await page.waitForFunction(
-        () => document.querySelector(".logbox-wrapper") === null,
-        null,
-        { timeout: 10_000 },
-      );
+      await page.locator(".logbox-wrapper").waitFor({ state: "detached" });
       await panel.getByRole("button", { name: /Approuver/ }).click();
       run = () => ({ ok: true, run: { id: "run-77", executor: "claude-code", project_path: "/tmp/boby-lab-root/demo" } });
-      runDelayMs = 6_000;
+      launchGate = new Promise((resolve) => { releaseLaunch = resolve; });
       runResponded = page.waitForResponse((r) => r.url().includes("/api/executor/run"));
       await panel.getByRole("button", { name: /Lancer Claude Code/ }).click();
-      await page.locator(".logbox-wrapper").waitFor({ timeout: 10_000 });
-      // Nouvelle console, donc nouvel identifiant vide : la trame de statut le
-      // renseigne toute seule.
-      socket.send(JSON.stringify({
-        type: "executor.status", workOrderId: "wo-1", runId: "run-77", status: "running", exitCode: null,
-      }));
-      await page.waitForFunction(
-        () => document.querySelector(".logbox-wrapper .wo-status")?.textContent?.trim() === "running",
-        null,
-        { timeout: 10_000 },
-      );
-      await generateButton.click();
-      await page.waitForFunction(
-        () => document.querySelector(".logbox-wrapper") === null,
-        null,
-        { timeout: 10_000 },
-      );
+      await page.locator(".logbox-wrapper").waitFor();
+      assert.equal(await generateButton.isDisabled(), true);
+      socket.send(JSON.stringify({ type: "executor.status", workOrderId: "wo-2", runId: "run-77", status: "running", exitCode: null }));
+      await panel.locator(".logbox-wrapper .wo-status").filter({ hasText: /^running$/ }).waitFor();
+      releaseLaunch();
       await runResponded;
-      await page.locator(".logbox-wrapper").waitFor({ timeout: 15_000 });
       assert.doesNotMatch(await panel.innerText(), /npm test — 42 tests OK/);
-      assert.match(await panel.innerText(), /queued/i);
+      generate = () => ({ ...plan, row: { ...plan.row, id: "wo-3" } });
+      await generateButton.click();
+      await page.locator(".logbox-wrapper").waitFor({ state: "detached" });
+      await panel.getByRole("button", { name: /Approuver/ }).waitFor();
+      assert.doesNotMatch(await panel.innerText(), /npm test — 42 tests OK/);
     } finally {
       await ctx.close();
     }
@@ -522,9 +524,9 @@ describe("gate 99 — parcours applicatifs de App", () => {
       // « Tester tous les connecteurs » relit réellement /api/connectors et
       // résume l'état mesuré (1 sain, 1 en panne), sans l'inventer.
       await settings.getByRole("button", { name: "Tester tous les connecteurs" }).click();
-      const summary = settings.getByRole("status").filter({ hasText: /opérationnel\(s\)/ });
+      const summary = settings.getByRole("status").filter({ hasText: /Résultat du test/ });
       await summary.waitFor({ timeout: 10_000 });
-      assert.match(await summary.innerText(), /1 opérationnel\(s\) · 1 en échec · 0 non testé\(s\)/);
+      assert.match(await summary.innerText(), /1 répond · 1 ne répond pas · 0 pas encore vérifiée/);
 
       await settings.getByRole("navigation", { name: "Sections des réglages" }).getByRole("button", { name: "Avancé", exact: true }).click();
       const removeButton = settings.getByRole("button", {

@@ -27,7 +27,7 @@ import {
   type CreateApprovalInput,
 } from "./approvals.ts";
 import { auditTelegramSend, type TelegramClient } from "./client.ts";
-import { approvalKeyboard, questionCopyText, questionKeyboard, questionMessageText } from "./handlers.ts";
+import { approvalKeyboard, sendPlanReview, questionCopyText, questionKeyboard, questionMessageText } from "./handlers.ts";
 import type { Question } from "../questions/store.ts";
 
 /** Référence vers le client courant (injectée au boot par index.ts). */
@@ -114,11 +114,9 @@ export async function requestDurableApproval(
   for (const chatId of targets) {
     try {
       const replyMarkup = attached ? undefined : approvalKeyboard(approval.id);
-      const msg = await client.sendMessage({
-        chat_id: chatId,
-        text: fullText,
-        reply_markup: replyMarkup,
-      });
+      const msg = approval.kind === "boby.job.gate"
+        ? await sendPlanReview(client, chatId, approval, replyMarkup)
+        : await client.sendMessage({ chat_id: chatId, text: fullText, reply_markup: replyMarkup });
       auditTelegramSend(chatId, "approval_request", { approval_id: approval.id });
       if (!attached) {
         attachTelegramMessage(approval.id, chatId, msg.message_id);

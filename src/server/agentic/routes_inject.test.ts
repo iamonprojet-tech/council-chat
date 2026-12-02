@@ -272,6 +272,19 @@ describe("accord lié à l'action vue (POST /api/agentic/runs/:id/approve)", () 
     assert.equal(getPendingConfirm(confirmation.id)?.status, "pending");
   });
 
+  it("dossier historique incomplet : détail indisponible, refus du run lié à son identifiant", async () => {
+    const { db } = await import("../db.ts");
+    const { getPendingConfirm } = await import("../mcp/gateway/human_confirm.ts");
+    const { run, confirmation } = await paused({ note: "carnet-bleu" });
+    db.prepare("UPDATE tools_pending_confirm SET args_json=? WHERE id=?").run("{}", confirmation.id);
+    const detail = await app.inject({ method: "GET", url: `/api/agentic/runs/${run.id}`, headers: { cookie } });
+    assert.equal(detail.json().run.action_sha256, null);
+    assert.equal(detail.json().run.pending_action, null);
+    const refusal = await approve(run.id, { decision: "denied", confirm_id: confirmation.id });
+    assert.equal(refusal.statusCode, 200, refusal.body);
+    assert.equal(getPendingConfirm(confirmation.id)?.status, "denied");
+  });
+
   it("refus strict correct → appliqué", async () => {
     const { getPendingConfirm } = await import("../mcp/gateway/human_confirm.ts");
     const { run, confirmation, shown } = await paused();

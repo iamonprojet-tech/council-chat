@@ -340,6 +340,11 @@ async function executeInner(workflow_id: string, quietCheckpoint = false): Promi
   if (wf.status === "running") {
     return { ok: true, workflow: wf };
   }
+  // Un refus enregistré reste définitif même si la politique de l'outil a changé.
+  if (wf.status === "paused" && wf.confirm_id && isDecided(wf.confirm_id) === "denied") {
+    cancel(workflow_id, wf.confirm_id);
+    return { ok: false, workflow: getWorkflow(workflow_id)!, error: "validation humaine refusée" };
+  }
   // KILL-SWITCH GLOBAL (autonomy.halt) — audit Codex CRITICAL : un workflow
   // approuvé exécute des tools de façon autonome ; refuse de (re)lancer si halt.
   if (isAutonomyHalted()) {
@@ -693,14 +698,22 @@ async function executeInner(workflow_id: string, quietCheckpoint = false): Promi
   return { ok: true, workflow: getWorkflow(workflow_id)! };
 }
 
-export function cancel(workflow_id: string): boolean {
+export function cancel(workflow_id: string, deniedConfirmId?: string): boolean {
   const wf = getWorkflow(workflow_id);
   if (!wf) return false;
   if (wf.status === "done" || wf.status === "cancelled" || wf.status === "failed") return false;
+  if (deniedConfirmId !== undefined && wf.confirm_id !== deniedConfirmId) return false;
   updateWorkflow(workflow_id, {
     status: "cancelled",
     finished_at: new Date().toISOString(),
+    ...(deniedConfirmId ? { error: "workflow annulé par décision humaine" } : {}),
   });
+  if (deniedConfirmId) {
+    appendAudit({
+      ts: new Date().toISOString(), workflow_id, kind: "checkpoint.denied",
+      payload: { step_index: wf.current_step, confirm_id: deniedConfirmId, decision: "denied", tool_id: wf.dag.find((step) => step.index === wf.current_step)?.tool_id },
+    });
+  }
   // Validation pendante (ou accordée non consommée) révoquée : plus utilisable ensuite.
   const confirmDenied = wf.confirm_id ? revokeConfirm(wf.confirm_id, wf.user_id) : false;
   appendAudit({

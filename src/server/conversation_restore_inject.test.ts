@@ -16,6 +16,7 @@ const { buildApp, SESSION_COOKIE, SESSION_TTL } = await import("./app.ts");
 const {
   createAuthSession,
   createConversation,
+  db,
   getConversation,
   insertMessage,
   listMessages,
@@ -52,6 +53,47 @@ after(async () => {
 });
 
 describe("GET /api/conversations?scope=active|archived", () => {
+  it("pagine les listes actives et archivées avec un ordre stable, y compris à date égale", async (t) => {
+    const tie = db.prepare("UPDATE conversations SET updated_at=? WHERE id=?");
+    const byScope = { active: [] as string[], archived: [] as string[] };
+    t.after(() => {
+      const remove = db.prepare("DELETE FROM conversations WHERE id=?");
+      for (const id of [...byScope.active, ...byScope.archived]) remove.run(id);
+    });
+    for (let i = 0; i < 107; i++) {
+      for (const scope of ["active", "archived"] as const) {
+        const { id } = createConversation(`${scope} ${i}`, "direct");
+        if (scope === "archived") setConversationArchived(id, true);
+        tie.run("2099-01-01T00:00:00.000Z", id);
+        byScope[scope].push(id);
+      }
+    }
+    const readIds = async (query: string): Promise<string[]> => {
+      const res = await app.inject({ method: "GET", url: `/api/conversations${query}`, headers: { cookie } });
+      assert.equal(res.statusCode, 200);
+      return res.json().conversations.map((c: { id: string }) => c.id);
+    };
+    for (const scope of ["active", "archived"] as const) {
+      const base = `?scope=${scope}`;
+      const all = await readIds(base);
+      assert.deepEqual(all.slice(0, 107), byScope[scope]);
+      for (const offset of [0, 50, 100, 1000]) {
+        assert.deepEqual(await readIds(`${base}&limit=50&offset=${offset}`), all.slice(offset, offset + 50));
+      }
+      assert.deepEqual(await readIds(`${base}&limit=50`), all.slice(0, 50));
+      assert.deepEqual(await readIds(`${base}&offset=50`), all.slice(50, 100));
+      assert.deepEqual(await readIds(`${base}&limit=500`), all);
+      if (scope === "active") assert.deepEqual(await readIds(""), all);
+    }
+  });
+
+  it("refuse les tailles et décalages de pagination non valides", async () => {
+    for (const query of ["limit=0", "limit=-1", "limit=501", "limit=1.5", "limit=", "limit=1e2", "limit=1&limit=2", "offset=-1", "offset=", "offset=0.5", "offset=x", "offset=9007199254740992"]) {
+      const res = await app.inject({ method: "GET", url: `/api/conversations?${query}`, headers: { cookie } });
+      assert.equal(res.statusCode, 400, query);
+    }
+  });
+
   it("sépare strictement les conversations actives et archivées", async () => {
     const active = await app.inject({
       method: "GET",

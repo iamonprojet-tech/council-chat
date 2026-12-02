@@ -232,8 +232,12 @@ export function createPendingConfirm(input: CreateConfirmInput, notify = true): 
 }
 
 export function getPendingConfirm(id: string): PendingConfirm | null {
+  return pendingSnapshot(id)?.confirm ?? null;
+}
+
+function pendingSnapshot(id: string): { confirm: PendingConfirm; envelope: string } | null {
   const row = db
-    .prepare("SELECT * FROM tools_pending_confirm WHERE id=?")
+    .prepare("SELECT *, strftime('%Y-%m-%dT%H:%M:%fZ',expires_at) AS utc_expires_at FROM tools_pending_confirm WHERE id=?")
     .get(id) as
       | {
           id: string;
@@ -247,6 +251,7 @@ export function getPendingConfirm(id: string): PendingConfirm | null {
           created_at: string;
           decided_at: string | null;
           expires_at: string;
+          utc_expires_at: string | null;
         }
       | undefined;
   if (!row) return null;
@@ -258,9 +263,13 @@ export function getPendingConfirm(id: string): PendingConfirm | null {
   let conversationId: string | undefined;
   try {
     const env = JSON.parse(row.args_json) as ArgsEnvelope;
-    args_json = JSON.stringify(env.args ?? {});
-    args_signature = typeof env.sig === "string" ? env.sig : "";
-    tool_signature = typeof env.tool_sig === "string" ? env.tool_sig : "";
+    if (env.args && typeof env.args === "object" && !Array.isArray(env.args)) {
+      args_json = JSON.stringify(env.args);
+      if (env.tool_sig === undefined || typeof env.tool_sig === "string" && env.tool_sig.length > 0) {
+        args_signature = typeof env.sig === "string" ? env.sig : "";
+        tool_signature = env.tool_sig ?? "";
+      }
+    }
     if (typeof env.server === "string" && env.server.length > 0) server = env.server;
     if (typeof env.conversationId === "string" && env.conversationId.length > 0) {
       conversationId = env.conversationId;
@@ -270,7 +279,7 @@ export function getPendingConfirm(id: string): PendingConfirm | null {
   }
 
   let status = row.status as ConfirmStatus;
-  if ((status === "pending" || status === "approved") && Date.parse(row.expires_at) < Date.now()) {
+  if ((status === "pending" || status === "approved") && (!row.utc_expires_at || Date.parse(row.utc_expires_at) < Date.now())) {
     const expiredAt = new Date().toISOString();
     const expired = db.prepare(
       "UPDATE tools_pending_confirm SET status=?, decided_at=? WHERE id=? AND status=?",
@@ -295,7 +304,7 @@ export function getPendingConfirm(id: string): PendingConfirm | null {
       ? (row.risk_level as "high" | "medium")
       : "low";
 
-  return {
+  const confirm: PendingConfirm = {
     id: row.id,
     user_id: row.user_id,
     tool_id: row.tool_id,
@@ -310,8 +319,9 @@ export function getPendingConfirm(id: string): PendingConfirm | null {
     status,
     created_at: row.created_at,
     decided_at: row.decided_at,
-    expires_at: row.expires_at,
+    expires_at: row.utc_expires_at ?? row.expires_at,
   };
+  return { confirm, envelope: row.args_json };
 }
 
 /**
@@ -322,18 +332,42 @@ export function confirmActionSha256(c: PendingConfirm): string {
   return sha256Canonical({ tool_id: c.tool_id, args: JSON.parse(c.args_json) as unknown, server: c.server ?? null });
 }
 
+/** Une empreinte publiable exige des arguments authentifiés, y compris au format historique. */
+export function verifiedConfirmActionSha256(c: PendingConfirm): string | null {
+  if (!c.args_signature) return null;
+  try {
+    const args: unknown = JSON.parse(c.args_json);
+    if (typeof args !== "object" || args === null || Array.isArray(args)) return null;
+    const context = { args: args as Record<string, unknown>, server: c.server, conversationId: c.conversationId };
+    if (!verifyConfirmContext(context, c.args_signature)) return null;
+    if (c.tool_signature && !signaturesEqual(signToolBinding(c.tool_id, context), c.tool_signature)) return null;
+    return confirmActionSha256(c);
+  } catch {
+    // Une lecture illisible ou un coffre indisponible laisse le refus accessible.
+    return null;
+  }
+}
+
 export function decideConfirm(
   id: string,
   user_id: string,
   decision: "approved" | "denied",
+  expectedActionSha256?: string,
 ): { ok: boolean; error?: string; final: ConfirmStatus } {
-  const current = getPendingConfirm(id);
-  if (!current) return { ok: false, error: "confirm not found", final: "expired" };
+  const snapshot = pendingSnapshot(id);
+  if (!snapshot) return { ok: false, error: "confirm not found", final: "expired" };
+  const current = snapshot.confirm;
   if (current.user_id !== user_id) {
     return { ok: false, error: "user mismatch", final: current.status };
   }
   if (current.status !== "pending") {
     return { ok: false, error: `already ${current.status}`, final: current.status };
+  }
+  if (decision === "approved" || expectedActionSha256 !== undefined) {
+    const hash = verifiedConfirmActionSha256(current);
+    if (!hash || (expectedActionSha256 !== undefined && expectedActionSha256 !== hash)) {
+      return { ok: false, error: "Action modifiée ou signature non vérifiable", final: current.status };
+    }
   }
   const now = new Date().toISOString();
   // L1.2 (frontier P1.x) hardening — décision ATOMIQUE : la transition n'a lieu
@@ -345,10 +379,12 @@ export function decideConfirm(
   // un double-dispatch d'un outil confirmé (invariant Bibi-autorisateur). Même
   // pattern que decidePatchProposal (db.ts).
   const res = db.prepare(
-    "UPDATE tools_pending_confirm SET status=?, decided_at=? WHERE id=? AND status='pending'",
-  ).run(decision, now, id);
+    `UPDATE tools_pending_confirm SET status=?, decided_at=?
+     WHERE id=? AND status='pending' AND user_id=? AND tool_id=? AND args_json=? AND julianday(expires_at)>=julianday(?)`,
+  ).run(decision, now, id, user_id, current.tool_id, snapshot.envelope, now);
   if (res.changes === 0) {
     const latest = getPendingConfirm(id);
+    if (latest?.status === "pending") return { ok: false, error: "Action modifiée depuis sa lecture", final: latest.status };
     return { ok: false, error: `already ${latest?.status ?? "decided"}`, final: latest?.status ?? "expired" };
   }
   const auditKind =
@@ -485,7 +521,7 @@ export function consumeApprovedConfirm(
   const now = new Date().toISOString();
   const res = db
     .prepare(
-      "UPDATE tools_pending_confirm SET status='used' WHERE id=? AND user_id=? AND status='approved' AND expires_at>=?",
+      "UPDATE tools_pending_confirm SET status='used' WHERE id=? AND user_id=? AND status='approved' AND julianday(expires_at)>=julianday(?)",
     )
     .run(id, user_id, now);
   if (res.changes === 0) {

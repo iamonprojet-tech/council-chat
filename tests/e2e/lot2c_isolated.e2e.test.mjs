@@ -142,6 +142,7 @@ describe("lot2c isolé", () => {
   });
 
   it("McpPanel : mutation 403 + Réessayer", async () => {
+    let attempts = 0;
     const { ctx, page } = await harness.newPage({
       beforeGoto: async (p) => {
         await p.route("**/api/mcp/gateway/status**", (route) =>
@@ -162,25 +163,29 @@ describe("lot2c isolé", () => {
             }),
           }),
         );
-        await p.route("**/api/mcp/gateway/state", (route) =>
-          route.fulfill({
+        await p.route("**/api/mcp/gateway/state", (route) => {
+          attempts++;
+          return route.fulfill({
             status: 403,
             contentType: "application/json",
             body: JSON.stringify({ ok: false, error: "scope denied" }),
-          }),
-        );
+          });
+        });
       },
     });
     try {
       await goTo(page, "Réglages");
       await page.getByRole("navigation", { name: "Sections des réglages" }).getByRole("button", { name: "Avancé", exact: true }).click();
-      await page.locator("input[type=checkbox]").first().waitFor({ timeout: 10_000 });
-      await page.locator("input[type=checkbox]").first().click();
+      await page.getByRole("switch", { name: /Activer Tavily pour cette conversation/i }).waitFor({ timeout: 10_000 });
+      await page.getByRole("switch", { name: /Activer Tavily pour cette conversation/i }).click();
       await page.getByRole("alert").waitFor({ timeout: 10_000 });
       const alert = await page.getByRole("alert").innerText();
       assert.equal(alert.includes("HTTP 403"), true);
       assert.equal(alert.includes("Réessaie") || alert.includes("Réessayer"), true);
+      const retry = page.waitForResponse(r => r.url().endsWith("/api/mcp/gateway/state") && r.status() === 403);
       await page.getByRole("button", { name: "Réessayer", exact: true }).click();
+      await retry;
+      assert.equal(attempts, 2);
       await page.getByRole("alert").waitFor({ timeout: 10_000 });
     } finally {
       await ctx.close();

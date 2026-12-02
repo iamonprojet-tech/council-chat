@@ -42,6 +42,7 @@ import { assistantBlock, assistantOfConversation, assistantTurn } from "./assist
 import { explainConnectorError, pauseDetectedNote, pausedUntilNote } from "./connectors/user_messages.ts";
 import {
   CooldownError,
+  InterruptedReplyError,
   FILES_BLOCK_HEADER,
   type AskRequest,
   type ChatTurn,
@@ -443,11 +444,12 @@ async function runConnector(
       chunkBuffer = "";
     }
   };
-  const finishInterrupted = (): Message => {
+  const finishInterrupted = (source: "user" | "provider" = "user"): Message => {
     flushChunks();
-    const marker = "⏹️ Réponse interrompue par l’utilisateur.";
+    const marker = source === "user" ? "⏹️ Réponse interrompue par l’utilisateur."
+      : "⚠️ Réponse interrompue par le fournisseur. Relancez la demande pour obtenir une réponse complète.";
     const finalContent = content.trim().length > 0 ? `${content}\n\n${marker}` : marker;
-    const meta = { ...(msg.meta ?? {}), provenance, user_aborted: true };
+    const meta = { ...(msg.meta ?? {}), provenance, ...(source === "user" ? { user_aborted: true } : { provider_interrupted: true }) };
     updateMessage(msg.id, {
       content: finalContent,
       status: "error",
@@ -461,8 +463,8 @@ async function runConnector(
     });
     // `meta` : l'interface distingue tout de suite une réponse interrompue d'un échec.
     emit({ type: "message.done", messageId: msg.id, status: "error", thinking: thinking || null, meta });
-    releaseProbeInFlight(c.id);
-    log("orchestrator", { connector: c.id, round, status: "user_aborted", chars: content.length });
+    if (source === "user") releaseProbeInFlight(c.id);
+    log("orchestrator", { connector: c.id, round, status: source === "user" ? "user_aborted" : "provider_interrupted", chars: content.length });
     return {
       ...msg,
       content: finalContent,
@@ -673,14 +675,19 @@ async function runConnector(
       (err instanceof Error &&
         /aborted by user|user.?abort/i.test(err.message));
     if (isUserAbort) return finishInterrupted();
-    if (chunkTimer) clearTimeout(chunkTimer);
-    chunkTimer = null;
-    chunkBuffer = "";
 
     // Une ancienne réponse ne doit pas dégrader le compte qui vient de changer.
     try { assertConnectorRequestCurrent(c); }
     catch (admissionError) { err = admissionError; }
 
+    if (err instanceof InterruptedReplyError && content.trim()) {
+      recordFailure(c.id, err);
+      markConnectorInferenceFailure(c, err);
+      return finishInterrupted("provider");
+    }
+    if (chunkTimer) clearTimeout(chunkTimer);
+    chunkTimer = null;
+    chunkBuffer = "";
     if (err instanceof CooldownError) {
       markConnectorInferenceFailure(c, err);
       setCooldown(err.connectorId, err.cooldownUntil);
@@ -910,6 +917,7 @@ async function runTurnInner(input: SendCommand, emit: Emit, signal?: AbortSignal
     // n'écrivent aucun connecteur en auteur de message).
     const userMeta: Record<string, unknown> = {
       ...input.meta,
+      ...(input.clientRequestId && { client_request_id: input.clientRequestId }),
       participant_ids: normalizeParticipantIds(input.participantIds),
     };
     if (input.judgeId) userMeta.judge_id = input.judgeId;

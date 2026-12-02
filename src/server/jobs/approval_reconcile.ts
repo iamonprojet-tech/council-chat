@@ -30,6 +30,7 @@ import {
   listUnappliedApplications,
   markApplicationApplied,
   markApplicationFailed,
+  matchesRecordedReceipt,
   markKeyboardCleared,
 } from "./approval_application.ts";
 import {
@@ -86,7 +87,8 @@ export function applyApprovalDecision(
   // 1. L'effet existe-t-il DÉJÀ dans l'historique ? On le demande avant de
   //    prendre quoi que ce soit : c'est le cas d'un crash entre l'écriture de
   //    l'event et son marquage, et il se referme sans rien réappliquer.
-  if (isDecisionAlreadyApplied(approval, application.decision)) {
+  const receiptMatches = matchesRecordedReceipt(approval, application);
+  if (receiptMatches && isDecisionAlreadyApplied(approval, application.decision)) {
     markApplicationApplied(approvalId);
     return { ok: true, alreadyApplied: true, failure: "", code: "already_applied" };
   }
@@ -100,6 +102,12 @@ export function applyApprovalDecision(
       failure: "une application de cette décision est déjà en cours",
       code: "claim_busy",
     };
+  }
+
+  if (!receiptMatches) {
+    const failure = "Le reçu courant diffère de la version enregistrée lors de la décision.";
+    markApplicationFailed(approvalId, failure);
+    return { ok: false, alreadyApplied: false, failure, code: "refused" };
   }
 
   // 3. Même pré-validation qu'un premier clic. Sans elle, la reprise serait une

@@ -159,12 +159,7 @@ async function openConversation(page, title) {
   await page.getByText(title, { exact: true }).first().click();
 }
 
-/**
- * Bascule de conversation SANS quitter l'écran courant : la liste latérale
- * n'est affichée que sur l'onglet Discussions, mais la palette de commandes
- * (⌘/Ctrl+K) reste accessible depuis n'importe quel écran. C'est le chemin
- * qu'un utilisateur emprunte réellement pour changer de fil depuis Réglages.
- */
+/** La palette ouvre la discussion choisie ; les réglages MCP se rouvrent sur ce fil. */
 async function switchConversationFromPalette(page, title) {
   await page.keyboard.press("Control+k");
   const palette = page.getByRole("dialog", { name: "Palette de commandes" });
@@ -172,6 +167,7 @@ async function switchConversationFromPalette(page, title) {
   await palette.locator("input.cc-palette-input").fill(title);
   await palette.locator(".cc-palette-item").filter({ hasText: title }).first().click();
   await palette.waitFor({ state: "detached", timeout: 20_000 });
+  await openSettings(page);
 }
 
 async function openSettings(page) {

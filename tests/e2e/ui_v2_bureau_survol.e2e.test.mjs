@@ -7,7 +7,7 @@
 import { strict as assert } from "node:assert";
 import { describe, it } from "node:test";
 
-import { setupLab, openBureau, startDebate, tag } from "./ui_v2_bureau_lab.mjs";
+import { seatedPoint, setupLab, openBureau, startDebate, tag } from "./ui_v2_bureau_lab.mjs";
 
 setupLab(8887);
 
@@ -45,7 +45,7 @@ async function tipsInside(page) {
 }
 /** Bulles posées sur le personnage d'une autre IA (silhouette de 16 × 24 px de scène au-dessus de sa plaque). */
 const bubblesOnOthers = (page) => page.evaluate(() => {
-  const k = document.querySelector(".v2-office").getBoundingClientRect().width / 528;
+  const k = document.querySelector(".v2-office").getBoundingClientRect().width * devicePixelRatio / document.querySelector(".v2-office canvas").width;
   const at = [...document.querySelectorAll(".v2-otag-at")];
   const bodies = at.map((el) => { const p = el.firstElementChild.getBoundingClientRect(); const cx = p.left + p.width / 2; return { el, r: { left: cx - 8 * k, right: cx + 8 * k, top: p.top - 25 * k, bottom: p.top - k } }; });
   return at.flatMap((own) => {
@@ -81,7 +81,8 @@ describe("interface v2 — Le bureau, survol et focus", () => {
       assert.equal(await shownTips(page).count(), 1, "plaque suivante, son info-bulle");
       // Survol du personnage de Claude sur la toile : il l'emporte sur la plaque qui garde le focus.
       const b = await page.locator(".v2-office canvas").boundingBox();
-      await page.mouse.move(b.x + ((58 + 8) / 528) * b.width, b.y + ((220 + 10) / 368) * b.height);
+      const claude = await seatedPoint(page, "claude");
+      await page.mouse.move(claude.x, claude.y);
       await page.locator("#v2-otip-claude").waitFor();
       assert.equal(await shownTips(page).count(), 1);
       assert.match(await page.locator("#v2-otip-claude").innerText(), /Claude[\s\S]*à son poste/);
@@ -91,7 +92,7 @@ describe("interface v2 — Le bureau, survol et focus", () => {
       await page.mouse.move(b.x + 2, b.y + 2);
       await page.waitForTimeout(200);
       assert.equal(await shownTips(page).count(), 0, "Échap vaut aussi pour la plaque qui garde le focus");
-      await page.mouse.move(b.x + ((58 + 8) / 528) * b.width, b.y + ((220 + 10) / 368) * b.height);
+      await page.mouse.move(claude.x, claude.y);
       await page.locator("#v2-otip-claude").waitFor();
       await page.mouse.move(b.x + 2, b.y + 2);
       await page.locator("#v2-otip-claude").waitFor({ state: "hidden" });

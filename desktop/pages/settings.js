@@ -17,9 +17,14 @@ const CAGE = {
   "echec": ["danger", "La préparation n'a pas abouti. Le journal (menu Aide) dit pourquoi.", "Réessayer"],
 };
 let state;
+const targets = [...document.querySelectorAll("[data-target]")];
 
 function render() {
-  for (const b of document.querySelectorAll("[data-target]")) b.setAttribute("aria-checked", String(b.dataset.target === state.target));
+  for (const button of targets) {
+    const selected = button.dataset.target === state.target;
+    button.setAttribute("aria-checked", String(selected));
+    button.tabIndex = selected ? 0 : -1;
+  }
   $("shortcut").textContent = state.shortcutLabel;
   $("shortcut-reset").hidden = state.shortcutIsDefault;
   $("notifications").checked = state.notifications;
@@ -46,8 +51,16 @@ async function load() {
   render();
 }
 
-for (const b of document.querySelectorAll("[data-target]")) {
-  b.addEventListener("click", async () => { state = await api.setTarget(b.dataset.target); render(); });
+for (const [index, button] of targets.entries()) {
+  button.addEventListener("click", async () => { state = await api.setTarget(button.dataset.target); render(); });
+  button.addEventListener("keydown", (event) => {
+    const step = { ArrowRight: 1, ArrowDown: 1, ArrowLeft: -1, ArrowUp: -1 }[event.key];
+    if (!step) return;
+    event.preventDefault();
+    const next = targets[(index + step + targets.length) % targets.length];
+    next.focus();
+    next.click();
+  });
 }
 $("notifications").addEventListener("change", async (e) => { state = await api.setNotifications(e.target.checked); render(); });
 $("login").addEventListener("change", async (e) => { state = await api.setOpenAtLogin(e.target.checked); render(); });

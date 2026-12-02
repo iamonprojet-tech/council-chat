@@ -43,7 +43,7 @@ import {
 import { dbRecorder } from "./run_recorder.ts";
 import { recordAgenticResume } from "./orchestrator_glue.ts";
 import { getGuardSettings } from "../guard/config.ts";
-import { confirmActionSha256, decideConfirm, getPendingConfirm, isConfirmReissuable, reissueExpiredConfirm, revokeConfirm } from "../mcp/gateway/human_confirm.ts";
+import { verifiedConfirmActionSha256, decideConfirm, getPendingConfirm, isConfirmReissuable, reissueExpiredConfirm, revokeConfirm } from "../mcp/gateway/human_confirm.ts";
 import { normalizeApprovalDecision } from "../approval_decision.ts";
 import { bindRunToolResults } from "./tool_result_store.ts";
 import { abortActiveRun, isRunActive } from "./active_runs.ts";
@@ -82,12 +82,13 @@ const mockDispatch: LoopDispatchFn = async (tool_id, args) => ({
 function pendingAction(confirm_id: string | null): Record<string, unknown> {
   const c = confirm_id ? getPendingConfirm(confirm_id) : null;
   // S.1 : expirée = à renouveler (POST …/reissue-confirm), plus décidable telle quelle.
-  if (!c || c.status !== "pending") {
+  const hash = c?.status === "pending" ? verifiedConfirmActionSha256(c) : null;
+  if (!c || !hash) {
     // Réémission vouée à l'échec (confirmation antérieure ou altérée) : pas annoncée.
     return { action_sha256: null, pending_action: null, confirm_reissue_available: isConfirmReissuable(c) };
   }
   return {
-    action_sha256: confirmActionSha256(c),
+    action_sha256: hash,
     pending_action: { tool_id: c.tool_id, args_json: c.args_json, server: c.server ?? null },
     confirm_reissue_available: false,
   };
@@ -363,14 +364,16 @@ export function registerAgenticRoutes(app: FastifyInstance): void {
       if (!shown || shown.status !== "pending") {
         return reply.code(409).send({ ok: false, code: "CONFIRM_CLOSED", error: `Cette action n'attend plus de décision (${shown?.status ?? "introuvable"}) : elle a expiré ou a déjà été traitée.` });
       }
-      if (b.action_sha256 !== confirmActionSha256(shown)) {
+      const hash = verifiedConfirmActionSha256(shown);
+      const refusalWithoutDetails = decision === "denied" && b.strict !== true && hash === null && b.action_sha256 == null;
+      if (!refusalWithoutDetails && (!hash || b.action_sha256 !== hash)) {
         return reply.code(409).send({ ok: false, code: "ACTION_CHANGED", error: "L'action a changé depuis son affichage : relisez-la avant de décider." });
       }
     }
 
     // Consomme le pending_confirm (state machine human-confirm) — même API que
     // /api/workflows/:id/approve.
-    const dec = decideConfirm(run.confirm_id, user_id, decision);
+    const dec = decideConfirm(run.confirm_id, user_id, decision, typeof b.action_sha256 === "string" ? b.action_sha256 : undefined);
     if (!dec.ok) {
       return reply.code(409).send({ ok: false, code: "CONFIRM_CLOSED", error: `Cette action n'attend plus de décision (${dec.error}) : elle a expiré ou a déjà été traitée.`, final: dec.final });
     }

@@ -1,4 +1,4 @@
-import { lazy, Suspense } from "react";
+import { lazy, Suspense, useState } from "react";
 import { createRoot } from "react-dom/client";
 import { App } from "./App.tsx";
 import { ErrorBoundary } from "./components/ErrorBoundary.tsx";
@@ -20,6 +20,32 @@ installSessionGuard();
 // - `?echantillons` → primitives v3 dans leurs états (page interne)
 // - défaut    → App principale boby
 const Echantillons = lazy(() => import("./components/ui/Echantillons.tsx"));
+function canReadLocalStorage(): boolean {
+  try {
+    window.localStorage.getItem("boby.currentConversationId");
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+function Cockpit(): React.ReactElement {
+  const [available, setAvailable] = useState(canReadLocalStorage);
+  const [retried, setRetried] = useState(false);
+  if (available) return <App />;
+  return (
+    <main aria-labelledby="storage-title" className="mx-auto max-w-lg space-y-4 p-6">
+      <h1 id="storage-title" className="text-2xl font-semibold">Stockage du site bloqué</h1>
+      <p>Boby utilise le stockage de ce navigateur pour conserver tes brouillons et reprendre les envois interrompus. Autorise le stockage pour ce site dans les paramètres de ton navigateur, puis réessaie.</p>
+      <button type="button" className="btn btn--primary" onClick={() => {
+        setAvailable(canReadLocalStorage());
+        setRetried(true);
+      }}>Réessayer</button>
+      <p role="status">{retried && "Le stockage est toujours bloqué."}</p>
+    </main>
+  );
+}
+
 function pickRoot(): React.ReactElement {
   const inner =
     typeof window !== "undefined" && new URLSearchParams(window.location.search).has("echantillons") ? (
@@ -27,7 +53,7 @@ function pickRoot(): React.ReactElement {
     ) : typeof window !== "undefined" && window.location.hash === "#theme-v2" ? (
       <BobyClaudeThemeV2 />
     ) : (
-      <App />
+      <Cockpit />
     );
   // ErrorBoundary racine : un crash de rendu affiche un fallback au lieu de
   // white-screener tout le cockpit.

@@ -35,8 +35,9 @@ describe("interface v3 : primitives, partie B", () => {
       assert.deepEqual([surface.radius, surface.padding], ["8px", "4px"]);
       const items = await menu.getByRole("menuitem").evaluateAll((els) => els.map((e) => e.getBoundingClientRect().height));
       assert.deepEqual(items, [30, 30, 30]);
+      await menu.getByRole("menuitem", { name: /^Renommer/ }).and(page.locator(":focus")).waitFor();
       await page.keyboard.press("ArrowDown");
-      assert.match(await activeName(page), /^Archiver/);
+      await menu.getByRole("menuitem", { name: "Archiver", exact: true }).and(page.locator(":focus")).waitFor();
       await page.keyboard.press("Escape");
       await menu.waitFor({ state: "detached" });
       await focusReturnsTo(page, "Actions");
@@ -56,12 +57,16 @@ describe("interface v3 : primitives, partie B", () => {
       // Un menu fermé par Échap rend le focus à son bouton-icône sans rouvrir l'infobulle.
       await page.getByRole("button", { name: "Plus d'actions" }).focus();
       await page.keyboard.press("Enter");
-      await page.getByRole("menu").waitFor();
+      await page.getByRole("menu").getByRole("menuitem", { name: "Archiver", exact: true }).and(page.locator(":focus")).waitFor();
       await page.keyboard.press("Escape");
       await page.getByRole("menu").waitFor({ state: "detached" });
       await page.waitForFunction(() => document.activeElement?.getAttribute("aria-label") === "Plus d'actions", null, { timeout: 2000 });
       await page.waitForTimeout(400);
       assert.equal(await tip.count(), 0, "pas d'infobulle après Échap");
+      // Revenir au même bouton par tabulation doit rouvrir son infobulle.
+      await page.keyboard.press("Tab");
+      await page.keyboard.press("Shift+Tab");
+      await tip.filter({ hasText: "Plus d'actions" }).waitFor();
 
       // Écran bas : le dialogue tient dans la fenêtre et défile.
       await page.setViewportSize({ width: 1440, height: 180 });

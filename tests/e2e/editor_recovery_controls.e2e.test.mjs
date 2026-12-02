@@ -11,7 +11,7 @@ it('personal editor saves through its real isolated endpoint and clears dirty st
   assert.equal(created.status(),200);
  }});
  try{
-  await goTo(page, "Studio");
+  await page.getByRole("complementary", { name: "Navigation principale" }).getByRole("button", { name: "Studio", exact: true }).click();
   await page.getByRole('heading',{level:1,name:'Éditeur boby',exact:true}).waitFor();
   await page.locator('.editor-panel__file').filter({hasText:'notes.ts'}).click();
   const input=page.getByRole('textbox',{name:'Éditeur de code — notes.ts',exact:true});

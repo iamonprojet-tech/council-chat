@@ -24,8 +24,9 @@
 import { spawn, type ChildProcessWithoutNullStreams } from "node:child_process";
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { existsSync } from "node:fs";
+import { DatabaseSync } from "node:sqlite";
 import { dirname, join } from "node:path";
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { scrubbedEnv } from "../services/env_scrub.ts";
 
 import { log } from "../logger.ts";
@@ -273,31 +274,44 @@ async function phaseExtract(ctx: PhaseCtx): Promise<{ problemsPath: string; hold
     "--max", String(ctx.config.nProblems),
     "--holdout", String(Math.max(1, Math.floor(ctx.config.nProblems * 0.1))),
   ]);
-  const problems = await readJsonl<{ id: string; messages: unknown; meta?: Record<string, unknown> }>(problemsPath);
-  const holdouts = await readJsonl<{ id: string; messages: unknown; meta?: Record<string, unknown> }>(holdoutPath);
-  for (const p of problems) {
-    insertProblem({
-      id: p.id ?? randomUUID(),
-      runId: ctx.runId,
-      split: "train",
-      source: typeof p.meta?.source === "string" ? p.meta.source : "git",
-      prompt: JSON.stringify(p.messages),
-      meta: p.meta ?? {},
-    });
+  type ExtractedProblem = {
+    id: string; messages: unknown; source?: string; metadata?: Record<string, unknown>;
+    meta?: Record<string, unknown>; split?: "train" | "holdout";
+  };
+  const problems = await readJsonl<ExtractedProblem>(problemsPath);
+  const holdouts = await readJsonl<ExtractedProblem>(holdoutPath);
+  const heldIds = new Set(holdouts.map((problem) => problem.id));
+  const training = problems.filter((problem) => !heldIds.has(problem.id) && problem.split !== "holdout");
+  for (const [split, group] of [["train", training], ["holdout", holdouts]] as const) {
+    for (const problem of group) {
+      const meta = problem.metadata ?? problem.meta ?? {};
+      insertProblem({
+        id: problem.id ?? randomUUID(), runId: ctx.runId, split,
+        source: problem.source ?? (typeof meta.source === "string" ? meta.source : "git"),
+        prompt: JSON.stringify(problem.messages), meta,
+      });
+    }
   }
-  for (const h of holdouts) {
-    insertProblem({
-      id: h.id ?? randomUUID(),
-      runId: ctx.runId,
-      split: "holdout",
-      source: typeof h.meta?.source === "string" ? h.meta.source : "git",
-      prompt: JSON.stringify(h.messages),
-      meta: h.meta ?? {},
-    });
-  }
-  emitLog(ctx.runId, `extract: ${problems.length} train + ${holdouts.length} holdout`);
+  emitLog(ctx.runId, `extract: ${training.length} train + ${holdouts.length} holdout`);
   emitPhaseEnd(ctx.runId, "extract", t0);
   return { problemsPath, holdoutPath };
+}
+
+// Le journal durable inclut les tentatives facturées ou de coût inconnu même
+// lorsqu'aucune réponse exploitable n'a été produite. Les anciens scripts ne
+// l'écrivent pas : l'import conserve alors leur somme de lignes historiques.
+function recordPhaseCost(runId: string, output: string, fallback: number): number {
+  let usd = fallback;
+  if (existsSync(`${output}.budget.sqlite`)) {
+    const ledger = new DatabaseSync(`${output}.budget.sqlite`, { readOnly: true });
+    try {
+      const row = ledger.prepare("SELECT nanos FROM budget WHERE id=1").get();
+      if (!row || typeof row.nanos !== "number" || row.nanos < 0) throw new Error("Budget Classroom illisible");
+      usd = row.nanos / 1e9;
+    } finally { ledger.close(); }
+  }
+  if (usd > 0) { addRunCost(runId, usd); emitCost(runId, usd); }
+  return usd;
 }
 
 async function phaseTeachers(ctx: PhaseCtx, problemsPath: string): Promise<string> {
@@ -307,23 +321,28 @@ async function phaseTeachers(ctx: PhaseCtx, problemsPath: string): Promise<strin
   await mkdir(outDir, { recursive: true });
   const outPath = join(outDir, `responses_run_${ctx.runId}.jsonl`);
   const configPath = await scopedProviderConfig(ctx);
-  await runPython(ctx, "classroom/scripts/collect_teachers.py", [
-    "--problems", problemsPath,
-    "--config", configPath,
-    "--out", outPath,
-    "--limit", String(ctx.config.nProblems),
-  ], classroomProviderEnvironment());
+  try {
+    await runPython(ctx, "classroom/scripts/collect_teachers.py", [
+      "--problems", problemsPath,
+      "--config", configPath,
+      "--out", outPath,
+      "--limit", String(ctx.config.nProblems),
+    ], classroomProviderEnvironment());
+  } catch (error) {
+    recordPhaseCost(ctx.runId, outPath, 0);
+    throw error;
+  }
   const responses = await readJsonl<{
     id?: string; problem_id: string; teacher: string; content?: string; answer?: string;
     latency_ms?: number; cost_usd?: number; error?: string | null;
   }>(outPath);
   let cost = 0;
   for (const r of responses) {
-    // PRÉSERVER l'id émis par collect_teachers.py — il sert d'ancrage à
-    // judge_filter.py qui produit des judgments référençant cet id. Si on
-    // génère un UUID ici, le FK judgments → responses pète.
-    insertResponse({
-      id: r.id,
+    // judge_filter.py rattache ses notes à l’identifiant émis par collect_teachers.py.
+    // Les lignes historiques sans id suivent le même repli SHA-256 que Python.
+    const id = r.id || `resp_${createHash("sha256").update(`${r.problem_id}\n${r.teacher}`).digest("hex").slice(0, 16)}`;
+    const stored = insertResponse({
+      id,
       runId: ctx.runId,
       problemId: r.problem_id,
       teacher: r.teacher,
@@ -332,9 +351,10 @@ async function phaseTeachers(ctx: PhaseCtx, problemsPath: string): Promise<strin
       costUsd: r.cost_usd ?? null,
       error: r.error ?? null,
     });
+    if (stored.id !== id) throw new Error(`Identifiant de réponse Classroom incohérent pour ${r.problem_id}`);
     if (typeof r.cost_usd === "number") cost += r.cost_usd;
   }
-  if (cost > 0) { addRunCost(ctx.runId, cost); emitCost(ctx.runId, cost); }
+  cost = recordPhaseCost(ctx.runId, outPath, cost);
   emitLog(ctx.runId, `teachers: ${responses.length} réponses (≈$${cost.toFixed(4)})`);
   emitPhaseEnd(ctx.runId, "teachers", t0);
   return outPath;
@@ -353,17 +373,22 @@ async function phaseJudge(ctx: PhaseCtx, problemsPath: string, responsesPath: st
   const pairsPath = join(filteredDir, `preference_pairs_run_${ctx.runId}.jsonl`);
   const judgmentsPath = join(rawDir, `judgments_run_${ctx.runId}.jsonl`);
   const configPath = await scopedProviderConfig(ctx);
-  await runPython(ctx, "classroom/scripts/judge_filter.py", [
-    "--problems", problemsPath,
-    "--responses", responsesPath,
-    "--config", configPath,
-    "--sft-out", sftPath,
-    "--pairs-out", pairsPath,
-    "--judgments-out", judgmentsPath,
-  ], classroomProviderEnvironment());
+  try {
+    await runPython(ctx, "classroom/scripts/judge_filter.py", [
+      "--problems", problemsPath,
+      "--responses", responsesPath,
+      "--config", configPath,
+      "--sft-out", sftPath,
+      "--pairs-out", pairsPath,
+      "--judgments-out", judgmentsPath,
+    ], classroomProviderEnvironment());
+  } catch (error) {
+    recordPhaseCost(ctx.runId, judgmentsPath, 0);
+    throw error;
+  }
   const judgments = await readJsonl<{
     problem_id: string; response_id: string; judge: string;
-    score: number; reasons?: string; raw?: Record<string, unknown>;
+    score: number; reasons?: string; rubric?: Record<string, unknown>; raw?: string | Record<string, unknown>;
     cost_usd?: number;
   }>(judgmentsPath);
   let cost = 0;
@@ -374,12 +399,12 @@ async function phaseJudge(ctx: PhaseCtx, problemsPath: string, responsesPath: st
       responseId: j.response_id,
       judge: j.judge,
       score: j.score,
-      reasons: j.reasons ?? "",
-      raw: j.raw ?? {},
+      reasons: j.reasons ?? (typeof j.rubric?.reason === "string" ? j.rubric.reason : ""),
+      raw: typeof j.raw === "string" ? { text: j.raw, rubric: j.rubric ?? {} } : j.raw ?? {},
     });
     if (typeof j.cost_usd === "number") cost += j.cost_usd;
   }
-  if (cost > 0) { addRunCost(ctx.runId, cost); emitCost(ctx.runId, cost); }
+  cost = recordPhaseCost(ctx.runId, judgmentsPath, cost);
   emitLog(ctx.runId, `judge: ${judgments.length} jugements (≈$${cost.toFixed(4)})`);
   emitPhaseEnd(ctx.runId, "judge", t0);
   return { sftPath, pairsPath, judgmentsPath };

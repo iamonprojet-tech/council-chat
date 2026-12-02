@@ -45,7 +45,7 @@ describe("interface v3 : sélecteur d'IA", () => {
       assert.match(await recap.textContent(), /^boby choisit · Claude/);
       // Le coût se lit en entier (jamais coupé) à 1440 px.
       const cost = page.locator(".bclaude__dock .v3-recap__cost");
-      assert.match(await cost.textContent(), /\$/);
+      assert.match(await cost.textContent(), /abonnement · coût non mesuré/);
       assert.equal(await cost.evaluate((el) => el.scrollWidth <= el.clientWidth + 1), true, "coût entier");
       await page.keyboard.press("ControlOrMeta+Shift+M");
       const picker = page.getByRole("dialog", { name: "Choisir les IA" });
@@ -62,7 +62,7 @@ describe("interface v3 : sélecteur d'IA", () => {
       await picker.getByRole("option", { name: /Mon équipe devis/ }).waitFor();
       await page.keyboard.press("Escape");
       await picker.waitFor({ state: "detached" });
-      assert.equal(await recap.evaluate((el) => el === document.activeElement), true, "Échap rend le focus au récapitulatif");
+      await recap.and(page.locator(":focus")).waitFor({ timeout: 2_000 });
 
       await page.reload({ waitUntil: "networkidle" });
       await page.keyboard.press("ControlOrMeta+Shift+Enter");
@@ -86,10 +86,8 @@ describe("interface v3 : sélecteur d'IA", () => {
       const area = await page.locator(".bclaude__dock textarea").first().boundingBox();
       assert.ok(area.width >= 150, `zone de réponse de ${area.width} px`);
       // Accueil au téléphone : Envoyer reste dans l'écran.
-      await page.getByRole("navigation", { name: "Espaces" }).getByRole("button", { name: "Accueil" }).click().catch(async () => {
-        await page.getByRole("button", { name: "Ouvrir le menu" }).first().click();
-        await page.getByRole("navigation", { name: "Espaces" }).getByRole("button", { name: "Accueil" }).click();
-      });
+      await page.getByRole("button", { name: "Ouvrir le menu" }).click();
+      await page.getByRole("navigation", { name: "Espaces" }).getByRole("button", { name: "Accueil" }).click();
       const send = await page.locator(".v3-home-ask").getByRole("button", { name: "Envoyer", exact: true }).boundingBox();
       assert.ok(send.x + send.width <= 390, `Envoyer dépasse : ${send.x + send.width} px`);
       const who = page.locator(".v3-home-ask .v3-recap__who");

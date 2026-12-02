@@ -23,7 +23,7 @@ import { goTo } from "./nav.mjs";
 let harness;
 
 before(async () => {
-  harness = await startHarness({ port: 8803 });
+  harness = await startHarness({ port: 8803, classroomEnabled: true });
 }, { timeout: 120_000 });
 
 after(async () => {
@@ -116,18 +116,15 @@ describe("#33 formulaire de l'Atelier", () => {
   it("« Nouvelle session » utilise les champs de l'app, pas du HTML brut", async () => {
     const { ctx, page } = await harness.newPage();
     try {
-      // Le serveur de lab garde volontairement l'Atelier OFF. Ce test porte
-      // sur le formulaire, pas sur le feature gate : on simule uniquement la
-      // liste vide disponible, sans provider ni effet externe.
-      await page.route(/\/api\/classroom\/runs(?:\?|$)/, (route) => route.fulfill({
-        status: 200,
-        contentType: "application/json",
-        body: JSON.stringify({ ok: true, runs: [] }),
-      }));
-      await goTo(page, "Atelier");
-      await page.waitForTimeout(900);
-      await page.getByRole("button", { name: /Nouvelle session/ }).first().click();
-      await page.waitForTimeout(700);
+      const [list] = await Promise.all([
+        page.waitForResponse(response => new URL(response.url()).pathname === "/api/classroom/runs" && response.request().method() === "GET"),
+        goTo(page, "Atelier"),
+      ]);
+      assert.equal(list.status(), 200);
+      assert.deepEqual(await list.json(), { ok: true, runs: [] });
+      await page.getByText("Aucune session pour l'instant", { exact: true }).waitFor();
+      await page.getByRole("button", { name: "Nouvelle session", exact: true }).click();
+      await page.getByRole("textbox", { name: "Nom", exact: true }).waitFor();
 
       const form = await page.evaluate(() => {
         const nom = document.querySelector("#classroom-name");
@@ -159,14 +156,12 @@ describe("#34 curseur « Tours auto »", () => {
   it("est stylé et son libellé est lié au champ", async () => {
     const { ctx, page } = await harness.newPage();
     try {
-      // Le curseur n'existe qu'en mode Discussion. On vise la carte de mode et
-      // non le libellé du menu (« Discussions » y ressemble trop).
-      await page
-        .locator(".bclaude__cards--modes button")
-        .filter({ has: page.locator(".bclaude__card-t", { hasText: /^Discussion$/ }) })
-        .first()
-        .click();
-      await page.waitForTimeout(700);
+      await page.keyboard.press("ControlOrMeta+Shift+Enter");
+      await page.locator('.bclaude__dock [aria-keyshortcuts="Meta+Shift+M"]').click();
+      await page.getByRole("button", {name:"Mode et réglages"}).click();
+      const modes = page.getByRole("group", {name:"Mode de session"});
+      await modes.getByRole("button", {name:/^Discussion/}).click();
+      await page.getByRole("slider", {name:/Prises de parole max/}).waitFor();
 
       const curseur = await page.evaluate(() => {
         const el = document.querySelector("#composer-max-rounds");

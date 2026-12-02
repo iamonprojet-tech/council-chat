@@ -6,6 +6,7 @@
 import { strict as assert } from "node:assert";
 import { describe, it } from "node:test";
 
+import { SCENE_W, SCENE_H } from "../../src/web/lib/office_scene.ts";
 import { setupLab, openBureau, json, canvasShot } from "./ui_v2_bureau_lab.mjs";
 
 setupLab(8889);
@@ -66,11 +67,11 @@ describe("interface v2 — Le bureau, moteur", () => {
       await page.waitForTimeout(200);
       assert.equal(await framesDuring(page, 1_000), 0, "pause : aucune image");
       await page.getByRole("button", { name: "Reprendre les animations" }).click();
-      assert.equal(await page.locator(".v2-office canvas").evaluate((c) => c.width), 528);
+      assert.equal(await page.locator(".v2-office canvas").evaluate((c) => c.width), SCENE_W);
       const cdp = await ctx.newCDPSession(page);
       await cdp.send("Emulation.setDeviceMetricsOverride", { width: 1440, height: 900, deviceScaleFactor: 2, mobile: false });
-      await page.waitForFunction(() => document.querySelector(".v2-office canvas").width === 1056, null, { timeout: 2_000 });
-      assert.equal(await page.locator(".v2-office canvas").evaluate((c) => c.height), 736);
+      await page.waitForFunction(width => document.querySelector(".v2-office canvas").width === width, SCENE_W * 2, { timeout: 2_000 });
+      assert.equal(await page.locator(".v2-office canvas").evaluate((c) => c.height), SCENE_H * 2);
       assert.deepEqual(errors, []);
     } finally {
       await ctx.close();
@@ -124,7 +125,7 @@ describe("interface v2 — Le bureau, moteur", () => {
       // changée aussi : sans cela, l'émulation sans affichage ne relance pas l'évaluation des requêtes média.
       const cdp = await ctx.newCDPSession(page);
       await cdp.send("Emulation.setDeviceMetricsOverride", { width: 1439, height: 900, deviceScaleFactor: 2, mobile: false });
-      await page.waitForFunction(() => document.querySelector(".v2-office canvas").width === 1056, null, { timeout: 2_000 });
+      await page.waitForFunction(width => document.querySelector(".v2-office canvas").width === width, SCENE_W * 2, { timeout: 2_000 });
       assert.deepEqual(errors, []);
     } finally {
       await ctx.close();

@@ -6,16 +6,15 @@ from __future__ import annotations
 import argparse
 import asyncio
 import json
-import random
 import re
 import time
 from pathlib import Path
 from typing import Any
 
+from phase_budget import BudgetLimit, PhaseBudget
+
 from common import (
     ROOT,
-    chat_completion,
-    estimate_cost_usd,
     load_provider_config,
     log_event,
     read_jsonl,
@@ -73,24 +72,6 @@ def parse_score(text: str) -> dict[str, Any]:
     return data
 
 
-async def call_judge(provider, messages, retries: int) -> tuple[dict[str, Any], str]:
-    last_err: Exception | None = None
-    for attempt in range(retries + 1):
-        try:
-            raw, _usage = await asyncio.to_thread(
-                chat_completion,
-                provider,
-                messages,
-                temperature=0,
-                max_tokens=512,
-            )
-            return parse_score(raw), raw
-        except Exception as err:  # noqa: BLE001
-            last_err = err
-            await asyncio.sleep((2**attempt) + random.random())
-    raise RuntimeError(str(last_err))
-
-
 async def main_async() -> int:
     parser = argparse.ArgumentParser()
     parser.add_argument("--problems", default=str(ROOT / "classroom" / "datasets" / "raw" / "problems_v1.jsonl"))
@@ -102,6 +83,8 @@ async def main_async() -> int:
     parser.add_argument("--retries", type=int, default=3)
     parser.add_argument("--dry-run", action="store_true")
     args = parser.parse_args()
+    if args.retries < 0:
+        parser.error("--retries doit être non négatif")
 
     budget, judges = load_provider_config(Path(args.config), "judges")
     judges = [j for j in judges if j.enabled and j.api_key]
@@ -120,11 +103,10 @@ async def main_async() -> int:
         log_event("phase4", "blocked_no_judges", config=args.config)
         raise SystemExit("No enabled judge provider has its API key in the environment.")
 
-    lock = asyncio.Lock()
     out = Path(args.judgments_out)
+    ledger = PhaseBudget(out, budget, spent)
 
     async def worker(response: dict[str, Any], judge) -> None:
-        nonlocal spent
         problem = problems.get(response["problem_id"])
         if not problem:
             return
@@ -132,16 +114,11 @@ async def main_async() -> int:
         if key in done:
             return
         messages = judge_messages(problem, response)
-        input_text = json.dumps(messages, ensure_ascii=False)
-        reserve = estimate_cost_usd(input_text, "x" * 512 * 4, judge.input_per_mtok, judge.output_per_mtok)
-        async with lock:
-            if spent + reserve > budget:
-                log_event("phase4", "budget_stop", spent=spent, reserve=reserve, budget=budget)
-                return
         started = time.monotonic()
         try:
-            data, raw = await call_judge(judge, messages, args.retries)
-            cost = estimate_cost_usd(input_text, raw, judge.input_per_mtok, judge.output_per_mtok)
+            data, raw, usage, cost = await ledger.call(
+                judge, messages, temperature=0, max_tokens=512, retries=args.retries, parse=parse_score,
+            )
             row = {
                 "problem_id": response["problem_id"],
                 "response_id": response_identifier(response),
@@ -151,18 +128,24 @@ async def main_async() -> int:
                 "score": data["score"],
                 "rubric": data,
                 "raw": raw,
-                "cost_usd": round(cost, 6),
+                "cost_usd": cost,
+                "usage": usage,
                 "latency_ms": int((time.monotonic() - started) * 1000),
             }
-            async with lock:
-                spent += cost
-                judgments.append(row)
-                write_jsonl(out, judgments)
+            judgments.append(row)
+            write_jsonl(out, judgments)
             log_event("phase4", "judgment", problem_id=response["problem_id"], teacher=response["teacher"], judge=judge.name, score=data["score"], cost_usd=cost)
+        except BudgetLimit:
+            log_event("phase4", "budget_stop", spent=ledger.spent, budget=budget)
         except Exception as err:  # noqa: BLE001
             log_event("phase4", "judge_error", problem_id=response["problem_id"], teacher=response["teacher"], judge=judge.name, error=str(err))
 
-    await asyncio.gather(*(worker(response, judge) for response in responses for judge in judges))
+    try:
+        await asyncio.gather(*(worker(response, judge) for response in responses for judge in judges))
+    finally:
+        spent = ledger.spent
+        ledger.db.close()
+    write_jsonl(out, judgments)
     build_filtered_outputs(problems, responses, judgments, Path(args.sft_out), Path(args.pairs_out))
     log_event("phase4", "complete", judgments=len(judgments), spent_usd=spent)
     print(json.dumps({"judgments": len(judgments), "spent_usd": round(spent, 4)}, indent=2))

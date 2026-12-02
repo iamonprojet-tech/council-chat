@@ -1,6 +1,6 @@
 import type { FastifyInstance, FastifyReply } from "fastify";
 import { getProject } from "../db.ts";
-import { WriteRefusedError } from "./guards.ts";
+import { SandboxUnavailableError, WriteRefusedError } from "./guards.ts";
 import { ProjectBuildCoordinator, BuildRefusedError, getProjectBuild, readBuildFile, readBuildZip, deleteBuildArtifact, listBuildArtifacts } from "./builds.ts";
 
 export const STATIC_PREVIEW_CSP = "sandbox allow-same-origin; default-src 'none'; script-src 'none'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'self'";
@@ -12,6 +12,9 @@ const MIME: Record<string, string> = {
 };
 
 function fail(reply: FastifyReply, error: unknown) {
+  if (error instanceof SandboxUnavailableError) return reply.code(403).send({
+    ok: false, code: "sandbox_unavailable", error: "L’espace isolé de construction est indisponible sur cet ordinateur.",
+  });
   if (error instanceof WriteRefusedError) return reply.code(403).send({ ok: false, error: error.reason });
   if (error instanceof BuildRefusedError) return reply.code(error.statusCode).send({ ok: false, error: error.message });
   throw error;

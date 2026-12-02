@@ -13,7 +13,7 @@
 
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { execFileSync } from "node:child_process";
+import { execFileSync, spawnSync } from "node:child_process";
 import { createHmac, randomBytes } from "node:crypto";
 import { mkdtempSync, mkdirSync, readFileSync, readdirSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -99,4 +99,49 @@ test("backup.sh refuse de générer une passphrase neuve si des archives existen
   } finally {
     rmSync(root, { recursive: true, force: true });
   }
+});
+
+test("un ancien verrou de répertoire abandonné ne bloque pas la sauvegarde", () => {
+  const root = mkdtempSync(join(tmpdir(), "boby-backup-ancien-verrou-"));
+  try {
+    const dest = join(root, "data", "backups");
+    mkdirSync(join(dest, ".backup.lock"), { recursive: true });
+    execFileSync("sqlite3", [join(root, "data", "council.sqlite"), "CREATE TABLE t(x)"]);
+    execFileSync("bash", [SCRIPT], {
+      env: { ...process.env, BOBY_BACKUP_ROOT: root, BACKUP_PASSPHRASE: PASSPHRASE, BACKUP_REQUIRE_OFFSITE: "0" },
+      stdio: "pipe",
+    });
+    const files = readdirSync(dest).filter(f => f.endsWith(".sqlite.enc"));
+    assert.equal(files.length, 1);
+    assert.ok(readFileSync(join(dest, files[0]+".hmac")).length);
+  } finally { rmSync(root, {recursive: true, force: true}); }
+});
+
+test("une sauvegarde concurrente est signalée et le verrou se libère après la fin du détenteur", () => {
+  const root = mkdtempSync(join(tmpdir(), "boby-backup-concurrence-"));
+  try {
+    const dest = join(root, "data", "backups");
+    mkdirSync(dest, {recursive: true});
+    execFileSync("sqlite3", [join(root, "data", "council.sqlite"), "CREATE TABLE t(x)"]);
+    const env = {...process.env, BOBY_BACKUP_ROOT: root, BACKUP_PASSPHRASE: PASSPHRASE, BACKUP_REQUIRE_OFFSITE: "0"};
+    const run = spawnSync("python3", ["-c", [
+      "import fcntl, os, subprocess, sys",
+      "fd = os.open(sys.argv[1], os.O_RDONLY)",
+      "fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)",
+      "sys.exit(subprocess.run(['bash', sys.argv[2]]).returncode)",
+    ].join("\n"), dest, SCRIPT], {env, encoding:"utf8"});
+    assert.equal(run.status, 75, run.stderr);
+    assert.equal(readdirSync(dest).filter(f=>f.endsWith(".sqlite.enc")).length, 0);
+    execFileSync("bash", [SCRIPT], {env, stdio: "pipe"});
+    assert.equal(readdirSync(dest).filter(f=>f.endsWith(".sqlite.enc")).length, 1);
+  } finally { rmSync(root, {recursive: true, force: true}); }
+});
+
+test("l’absence de la base demandée fait échouer la sauvegarde", () => {
+  const root = mkdtempSync(join(tmpdir(), "boby-backup-absente-"));
+  try {
+    const run = spawnSync("bash", [SCRIPT], {env:{...process.env, BOBY_BACKUP_ROOT:root}, encoding:"utf8"});
+    assert.notEqual(run.status, 0);
+    assert.match(run.stderr, /introuvable/);
+  } finally { rmSync(root, {recursive: true, force: true}); }
 });

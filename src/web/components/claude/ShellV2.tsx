@@ -111,6 +111,7 @@ export function useNewRequestShortcut(enabled: boolean, onNew: () => void): void
 interface SideNavProps {
   activeNav: NavId;
   showPacks: boolean;
+  showDay: boolean;
   inboxTotal: number | null;
   onSelectNav: (id: NavId) => void;
   onNew: () => void;
@@ -137,7 +138,7 @@ export function V2SideNav(props: SideNavProps): React.ReactElement {
       <nav className="v2-nav" aria-label="Espaces">
         {SPACES.map((space) => {
           const Icon = SPACE_ICON[space.id];
-          const entries = spaceEntries(space, props.showPacks);
+          const entries = spaceEntries(space, props.showPacks, props.showDay);
           const open = here === space;
           const single = entries.length === 1;
           const count = space.id === "a-valider" ? badge : null;
@@ -268,7 +269,7 @@ export function V2StatusBar(props: StatusBarProps): React.ReactElement {
   const [aiStrong, aiRest] = aiAvailability(props.ready, props.total);
   const StateIcon = state.ok ? CircleCheck : CircleAlert;
   return (
-    <footer className="v2-sbar" aria-label="État de boby">
+    <footer className="v2-sbar" role="group" aria-label="État de boby">
       <span className={`v2-sbar__item ${state.ok ? "v2-sbar__ok" : "v2-sbar__warn"}`} role="status">
         {state.live ? <span className="v2-live" aria-hidden="true" /> : <StateIcon aria-hidden="true" />}
         <span className="v2-sbar__text">{state.text}</span>

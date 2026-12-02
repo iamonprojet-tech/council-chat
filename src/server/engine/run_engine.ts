@@ -597,7 +597,10 @@ async function runEngineInternal(
   const finish = (status: "done" | "error"): EngineRunRow => {
     try {
       updateMessage(msg.id, { content, status });
-    } catch { /* bulle best-effort */ }
+    } catch (error) {
+      // Si la bulle finale ne peut pas être enregistrée, le chemin d'erreur ne doit pas publier « done ».
+      if (status === "done") throw error;
+    }
     opts.emit({ type: "message.done", messageId: msg.id, status });
     auditShadowOutcome(status);
     return getEngineRun(run.id) ?? run;
@@ -1390,12 +1393,6 @@ async function runEngineInternal(
           push("\n\n⏹️ Interrompu : le patch reste à revoir, il n'est pas annoncé comme livrable.");
         } else {
           opts.emit({ type: "engine.phase", runId: run.id, phase: "deliver", status: "started", agents: agRun.agent_ids });
-          push(
-            `\n\n✅ **Livrable prêt** — patch \`${patch.id.slice(0, 8)}\` dans le projet \`${ws.slug}\`. ` +
-              `Rien n'est écrit dans le projet tant que vous ne l'appliquez pas : ` +
-              `utilisez les boutons sous ce message.`,
-          );
-          opts.emit({ type: "engine.phase", runId: run.id, phase: "deliver", status: "done" });
         }
       }
     }
@@ -1415,15 +1412,30 @@ async function runEngineInternal(
     let finalError: string | null = null;
     if (deliveryError !== null) finalError = deliveryError.slice(0, 500);
     else if (!execOk) finalError = String(result.error ?? result.status).slice(0, 500);
-    safeUpdate({
+    // Une écriture terminale refusée doit passer par le traitement d'erreur, sans réexécuter la mission.
+    updateEngineRun(run.id, {
       status: finalDbStatus,
       phase: finalPhase,
       patch_proposal_id: patchId,
       error: finalError,
       finished_at: new Date().toISOString(),
     });
-    log("engine", { run_id: run.id, status: finalDbStatus, phase: finalPhase, patch: patchId });
-    return finish(finalDbStatus === "aborted" ? "error" : finalStatus);
+    const stored = getEngineRun(run.id);
+    // L'écriture conditionnelle du store préserve un arrêt intervenu dans un autre processus.
+    if (stored?.status === "aborted") return finish("error");
+    if (stored?.status !== finalDbStatus || !stored.finished_at) {
+      throw new Error("La clôture de la mission n’a pas pu être confirmée.");
+    }
+    if (stored.status === "done" && finalPhase === "deliver" && patchId) {
+      push(
+        `\n\n✅ **Livrable prêt** — patch \`${patchId.slice(0, 8)}\` dans le projet \`${ws.slug}\`. ` +
+          `Rien n'est écrit dans le projet tant que vous ne l'appliquez pas : ` +
+          `utilisez les boutons sous ce message.`,
+      );
+      opts.emit({ type: "engine.phase", runId: run.id, phase: "deliver", status: "done" });
+    }
+    log("engine", { run_id: run.id, status: stored.status, phase: finalPhase, patch: patchId });
+    return finish(finalStatus);
   } catch (err) {
     const m = err instanceof Error ? err.message : String(err);
     try { insertAuditEvent("engine.error", "engine", { run_id: run.id, error: m.slice(0, 300) }); } catch { /* best-effort */ }

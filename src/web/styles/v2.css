@@ -376,7 +376,7 @@
 .v3 .v3-home-ask .v2-composer:focus-within { box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 18%, transparent); }
 .v3 .bclaude--v2 .v2-composer--start .composer__input { min-height: 48px; }
 .v3 .bclaude--v2 .v2-send { border-radius: 8px; }
-.v3-hint { margin-left: auto; padding-right: 8px; font: 400 12px/16px var(--sans); color: var(--text-4); }
+.v3-hint { margin-left: auto; padding-right: 8px; font: 400 12px/16px var(--sans); color: var(--text-3); }
 /* Au téléphone, l'indice laisse la place au récapitulatif (mode · IA · coût) entier. */
 @media (max-width: 600px) { .v3-hint { display: none; } }
 /* Thème sombre : --text-4 donnait 3,79:1 sur le composeur, sous le seuil AA de 4,5:1 (tests/e2e/contraste). */
@@ -393,9 +393,14 @@
   .v3 .bclaude--v2 .v2-composer--reply .v2-composer__bar { flex: 1 1 100%; justify-content: flex-end; }
 }
 
-/* Le repère complet reste lisible sous le composer quand la barre est étroite. */
+/* Sur une barre étroite, le repère complet passe sous les commandes et peut revenir à la ligne. */
+.v3-mobile-cost { display: none; }
 @media (max-width: 480px) {
   .v3 .bclaude--v2 .v2-route .v3-recap__cost { display: none; }
+  .v3 .bclaude--v2 .v3-mobile-cost {
+    display: block; margin: 4px 2px 0; color: var(--fg-2);
+    font: 500 12px/1.5 var(--sans); overflow-wrap: anywhere;
+  }
 }
 
 /* Accueil : le bureau vivant, sur toute la largeur du contenu et la même gouttière que le reste. */

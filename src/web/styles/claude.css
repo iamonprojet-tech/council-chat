@@ -2398,7 +2398,7 @@ body:has(.bclaude--v2) .pwa-bar { bottom: calc(var(--boby-terminal-h, 32px) + 28
 /* En cours maintenant. */
 .v2h-runs { margin: 0; padding: 0; list-style: none; border-top: 1px solid var(--border); }
 .v2h-run { display: flex; align-items: center; gap: 8px; border-bottom: 1px solid var(--border); }
-.v2h-run--wait { background: linear-gradient(90deg, var(--wait-row), transparent 70%); }
+.v2h-run--wait { --fg-muted: var(--fg-2); background: linear-gradient(90deg, var(--wait-row), transparent 70%); }
 .v2h-run__main {
   flex: 1; min-width: 0; display: grid; grid-template-columns: 52px minmax(0, 1fr) 168px 52px; align-items: center; gap: 12px;
   padding: 9px 0 9px 4px; border: 0; border-radius: 6px; background: none; color: inherit; font: inherit; text-align: left;
@@ -2411,7 +2411,7 @@ body:has(.bclaude--v2) .pwa-bar { bottom: calc(var(--boby-terminal-h, 32px) + 28
 .v2h-run__step { display: grid; gap: 5px; font-size: 12.5px; color: var(--fg-2); }
 .v2h-state { display: inline-flex; align-items: center; gap: 6px; font-size: 12.5px; font-weight: 500; }
 .v2h-state svg { width: 14px; height: 14px; flex: none; }
-.v2h-state--wait { color: var(--primary); }
+.v2h-state--wait { color: var(--primary-hover); }
 .v2h-state--paused, .v2h-state--error { color: var(--danger); }
 .v2h-run__time, .v2h-run__cost { font-size: 12.5px; color: var(--fg-muted); text-align: right; }
 .v2h-run__end { width: 64px; flex: none; display: flex; justify-content: flex-end; color: var(--fg-muted); }

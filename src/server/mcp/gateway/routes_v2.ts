@@ -34,7 +34,7 @@ import {
   type AgentIdentity,
 } from "./policy.ts";
 import {
-  confirmActionSha256,
+  verifiedConfirmActionSha256,
   decideConfirm,
   listPendingForUser,
 } from "./human_confirm.ts";
@@ -201,8 +201,8 @@ export function registerToolsV2Routes(app: FastifyInstance): void {
   app.get("/api/tools/pending", async (req: FastifyRequest, reply: FastifyReply) => {
     const uid = userIdFromReq(req);
     // `action_sha256` : empreinte de l'action affichée, renvoyée par l'accord d'un run agentique ;
-    // `null` pour une ligne expirée à la lecture (rien à décider).
-    const pending = listPendingForUser(uid).map((p) => ({ ...p, action_sha256: p.status === "pending" ? confirmActionSha256(p) : null }));
+    // Une action expirée ou sans signature vérifiable ne peut pas être approuvée.
+    const pending = listPendingForUser(uid).map((p) => ({ ...p, action_sha256: p.status === "pending" ? verifiedConfirmActionSha256(p) : null }));
     return reply.send({ ok: true, pending });
   });
 

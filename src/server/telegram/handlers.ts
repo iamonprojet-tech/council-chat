@@ -25,7 +25,7 @@ import {
 } from "../db.ts";
 import type { TelegramClient } from "./client.ts";
 import { isApprovalActorAllowed, isSenderAllowed } from "./auth.ts";
-import type { TelegramCallbackQuery, TelegramMessage, TelegramUpdate } from "./types.ts";
+import type { InlineKeyboardMarkup, TelegramCallbackQuery, TelegramMessage, TelegramUpdate } from "./types.ts";
 import { decideApproval, getApproval, listRecentApprovals, moveTelegramOrigin, type Approval } from "./approvals.ts";
 import {
   createJob,
@@ -336,11 +336,17 @@ async function handleMessage(
       return;
     }
     for (const a of pending) {
-      const sentMsg = await client.sendMessage({
-        chat_id: chatId,
-        text: `Approval ${a.id} — ${a.subject}\nrequested: ${a.created_at}`,
-        reply_markup: approvalKeyboard(a.id),
-      });
+      if (a.kind === "boby.job.gate" && !describeApprovalAction(a, "approve").ok) {
+        await client.sendMessage({ chat_id: chatId, text: `Plan ${a.id} périmé ou indisponible. Attendez la demande actualisée.` });
+        continue;
+      }
+      const sentMsg = a.kind === "boby.job.gate"
+        ? await sendPlanReview(client, chatId, a, approvalKeyboard(a.id))
+        : await client.sendMessage({
+          chat_id: chatId,
+          text: `Approval ${a.id} — ${a.subject}\nrequested: ${a.created_at}`,
+          reply_markup: approvalKeyboard(a.id),
+        });
       // S.6 — ce message devient l'origine des boutons de l'approval ; l'ancien
       // clavier, désormais refusé, est retiré. Décidée entre-temps : c'est le
       // nouveau clavier, sans origine, qui est retiré (best-effort).
@@ -760,6 +766,32 @@ function parseApprovalCallback(
   const m = /^approval:([A-Za-z0-9_-]{1,64}):(approve|reject|defer)$/.exec(data);
   if (!m) return null;
   return { approvalId: m[1], decision: m[2] as ApprovalDecision };
+}
+
+/** Le clavier est envoyé seulement après la livraison de toutes les parties du même reçu. */
+export async function sendPlanReview(
+  client: TelegramClient, chatId: number, approval: Approval, keyboard?: InlineKeyboardMarkup,
+): Promise<TelegramMessage> {
+  const plan = approval.payload.intent_summary;
+  if (typeof plan !== "string" || !plan.trim()) throw new Error("Texte du plan indisponible");
+  const parts: string[] = [];
+  for (let start = 0; start < plan.length;) {
+    let end = Math.min(start + 3500, plan.length);
+    // Garder les paires UTF-16 ensemble, sans supprimer les espaces ni les retours à la ligne.
+    if (end < plan.length && /[\uD800-\uDBFF]/.test(plan[end - 1]!)) end--;
+    parts.push(plan.slice(start, end));
+    start = end;
+  }
+  const job = approval.ref_id && /^[A-Za-z0-9_-]{1,64}$/.test(approval.ref_id) ? ` · job ${approval.ref_id}` : "";
+  let message: TelegramMessage;
+  for (const [index, part] of parts.entries()) {
+    message = await client.sendMessage({
+      chat_id: chatId,
+      text: `Plan ${approval.id} · partie ${index + 1}/${parts.length}${job}\n\n${part}`,
+      reply_markup: index === parts.length - 1 ? keyboard : undefined,
+    });
+  }
+  return message!;
 }
 
 export function approvalKeyboard(approvalId: string) {

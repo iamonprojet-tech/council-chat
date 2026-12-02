@@ -252,8 +252,8 @@ export function WorkOrderPanel(props: Props): React.ReactElement {
               </div>
             )}
             <div className="field">
-              <label>Dossier projet cible (project_path)</label>
-              <input
+              <label htmlFor="workorder-project-path">Dossier projet cible (project_path)</label>
+              <input id="workorder-project-path"
                 placeholder="/Users/vous/Projets/mon-site"
                 value={projectPath}
                 onChange={(e) => setProjectPath(e.target.value)}

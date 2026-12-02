@@ -54,8 +54,9 @@ export interface ComposerV2Props {
   dictation: { listening: boolean; onToggle: () => void } | null;
   /** Bouton « Document » (fichier de l'ordinateur) ; `null` sans discussion ouverte. */
   attachFile?: ReactNode;
+  chooseFile: () => void;
   /** `null` : pas de discussion où poser un contexte. */
-  onAttach: ((path: string) => Promise<void>) | null;
+  onAttach: ((path: string) => Promise<string | null>) | null;
   connectors: ConnectorInfo[];
   selected: string[];
   mode: Mode;
@@ -76,6 +77,8 @@ const OVERLAYS = '[role="dialog"], [role="menu"], .composer__suggestions, .v2-ad
 export function ComposerV2(p: ComposerV2Props): React.ReactElement {
   const expert = useModelStore((st) => st.expert);
   const [open, setOpen] = useState(false);
+  const [attachError, setAttachError] = useState<string | null>(null);
+  const [attaching, setAttaching] = useState(false);
   const [attachPath, setAttachPath] = useState<string | null>(null);
   const root = useRef<HTMLDivElement>(null);
   const panelId = useId();
@@ -192,7 +195,7 @@ export function ComposerV2(p: ComposerV2Props): React.ReactElement {
         {p.input}
         <div className="v2-composer__bar">
           {p.onAttach && (
-            <button type="button" className="v2-quiet" aria-label="Joindre un dossier ou un fichier" onClick={() => setAttachPath("")}>
+            <button type="button" className="v2-quiet" aria-label="Joindre un dossier ou un fichier" onClick={() => { setAttachError(null); setAttachPath(""); }}>
               <Paperclip aria-hidden="true" /><span>Dossier</span>
             </button>
           )}
@@ -335,8 +338,9 @@ export function ComposerV2(p: ComposerV2Props): React.ReactElement {
         )}
       </div>
       <div className="v2-composer__feedback">
+        {v3 && !p.assistantLabel && cost && <p className="v3-mobile-cost">{cost}</p>}
         {shownCost && moneyDetail(shownCost) && <p className="v2-muted" data-money="composer">{moneyDetail(shownCost)}</p>}
-        {/* Mode Simple : le coût est déjà écrit dans le sélecteur d'IA, pas une seconde fois ici. */}
+        {/* Le mode Expert détaille les hypothèses du repère affiché avant l’envoi. */}
         {cost && expert && <details className="v2-muted" style={{ padding: "0 12px 8px", fontSize: ".75rem" }}>
           <summary>Base du coût : {cost}</summary>
           <p>{estimate.subscription ? "Abonnement/quota ou API : " : ""}Montant facturé inconnu. Le repère API n’est pas un supplément facturé.</p>
@@ -349,23 +353,32 @@ export function ComposerV2(p: ComposerV2Props): React.ReactElement {
       <AppDialog
         open={attachPath !== null}
         title="Joindre un dossier ou un fichier"
-        description="Chemin absolu sur le serveur : il devient le contexte de cette discussion, comme un dépôt par glisser-déposer."
+        description="Choisissez un document sur cet ordinateur, ou saisissez le chemin absolu d’un dossier autorisé sur le serveur."
         confirmLabel="Joindre"
-        confirmDisabled={!attachPath || !attachPath.trim()}
-        onCancel={() => setAttachPath(null)}
-        onConfirm={() => {
-          void (p.onAttach as (path: string) => Promise<void>)((attachPath as string).trim());
-          setAttachPath(null);
+        busy={attaching}
+        confirmDisabled={!attachPath?.trim()}
+        onCancel={() => { if (!attaching) setAttachPath(null); }}
+        onConfirm={async () => {
+          if (!p.onAttach || !attachPath || attaching) return;
+          setAttaching(true);
+          try {
+            const error = await p.onAttach(attachPath.trim());
+            if (error) setAttachError(error);
+            else setAttachPath(null);
+          } finally { setAttaching(false); }
         }}
       >
+        <button type="button" className="v2-quiet" disabled={attaching} onClick={() => { p.chooseFile(); setAttachPath(null); }}>Choisir un fichier sur cet ordinateur</button>
+        {attachError && <p role="alert">{attachError}</p>}
         <input
           type="text"
+          disabled={attaching}
           className="v2-input"
-          aria-label="Chemin du dossier ou du fichier"
+          aria-label="Chemin du dossier sur le serveur"
           placeholder="/home/vous/chantier-garnier"
           data-dialog-autofocus
           value={attachPath ?? ""}
-          onChange={(e) => setAttachPath(e.target.value)}
+          onChange={(e) => { setAttachPath(e.target.value); setAttachError(null); }}
         />
       </AppDialog>
       {p.dialogs}

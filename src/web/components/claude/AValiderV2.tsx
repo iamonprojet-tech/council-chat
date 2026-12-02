@@ -160,7 +160,9 @@ async function sendDecision(item: InboxItem, d: Detail, decision: "approved" | "
     return { done: false, error: errorOf(r), detail: null };
   }
   if (d.kind === "workflow") {
-    const r = await postJson(`/api/workflows/${id}/approve`, workflowDecisionBody(d.wf, decision));
+    const body = workflowDecisionBody(d.wf, decision);
+    if (!body) return { done: false, error: "Détails de l’action indisponibles. Relisez la proposition.", detail: null };
+    const r = await postJson(`/api/workflows/${id}/approve`, body);
     const b = r.body as { needs_human?: unknown } | null;
     // 202 : accord pris, puis arrêt sur une étape à confirmer. Le workflow reste listé (source
     // GET /api/workflows), relu avec l'étape exacte à confirmer.
@@ -169,10 +171,11 @@ async function sendDecision(item: InboxItem, d: Detail, decision: "approved" | "
     // n'offre plus de bouton, aucun second clic sur une confirmation déjà utilisée.
     return r.status < 300 ? okFrom(r) : { done: false, error: errorOf(r), detail: await loadDetail(item, []).catch(() => null) };
   }
-  if (d.kind === "agentic_run" && agenticDecidable(d.pending)) {
+  if (d.kind === "agentic_run" && d.pending && (agenticDecidable(d.pending) || (decision === "denied" && d.pending.status === "pending"))) {
     // Accord porté par la confirmation de la fiche affichée, jamais sans elle.
     if (decision === "approved" && !agenticApprovable(d)) return { done: false, error: "Fiche indisponible : approbation impossible ici", detail: null };
-    const r = await postJson(`/api/agentic/runs/${id}/approve`, agenticDecisionBody(d.pending, decision));
+    const body = agenticDecidable(d.pending) ? agenticDecisionBody(d.pending, decision) : { decision, confirm_id: d.pending.id };
+    const r = await postJson(`/api/agentic/runs/${id}/approve`, body);
     // Action changée, expirée ou déjà traitée : le détail est relu avant tout nouveau clic.
     if (agenticStale(r.body)) return { done: false, error: AGENTIC_STALE, detail: await loadDetail(item, []).catch(() => null) };
     if (r.status !== 200) return { done: false, error: errorOf(r), detail: null };
@@ -277,7 +280,7 @@ function factsOf(d: Detail): Fact[] {
 /** Refuser : la route de décision du type, sauf question (aucune route) et Telegram. */
 function deniable(d: Detail): boolean {
   if (d.kind === "question" || d.kind === "approval") return false;
-  if (d.kind === "agentic_run") return agenticDecidable(d.pending);
+  if (d.kind === "agentic_run") return agenticDecidable(d.pending) || d.pending?.status === "pending";
   if (d.kind === "workflow") return d.wf.checkpoint !== null || d.wf.status === "pending_approval";
   if (d.kind === "engine_plan") return planPending(d.run);
   return d.kind !== "broker" || brokerDecidable(d.effect);
@@ -689,7 +692,7 @@ export function AValiderV2({ onOpen, stack = false }: AValiderV2Props): React.Re
   };
 
   // Demande d'outil expirée (rien à approuver ni refuser) : la seule issue était de la laisser traîner. On l'abandonne.
-  const expiredRun = detail !== null && detail.kind === "agentic_run" && !agenticDecidable(detail.pending) ? detail.run.id : null;
+  const expiredRun = detail !== null && detail.kind === "agentic_run" && !deniable(detail) ? detail.run.id : null;
   const abandon = async (): Promise<void> => {
     if (!current || !expiredRun || busy) return;
     setBusy(true);
@@ -951,7 +954,7 @@ export function AValiderV2({ onOpen, stack = false }: AValiderV2Props): React.Re
           // SYSTEME v3 §1.6 ; une erreur prime : jamais de fausse absence de demandes.
           <div className="col-span-full mx-auto! flex w-full max-w-[720px] flex-col justify-center gap-2 px-6! py-10!">
             {decidedLines}
-            <EmptyState description="Les demandes des IA arrivent ici, et sur Telegram si vous l’avez activé." title="Rien à valider.">
+            <EmptyState description="Les demandes des IA et les propositions de la surveillance autonome arrivent ici. Vous les recevez aussi sur Telegram si vous l’avez activé." title="Rien à valider.">
               <Button onClick={() => onOpen({ nav: "settings" })}>Régler les notifications</Button>
             </EmptyState>
             {takenList}

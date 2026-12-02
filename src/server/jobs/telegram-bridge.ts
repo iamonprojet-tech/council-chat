@@ -29,6 +29,7 @@ import {
 } from "./state-machine.ts";
 import { appendRunEvent, getJob, listJobEvents } from "./store.ts";
 import { canonicalizePayload } from "./hash-chain.ts";
+import { matchesRecordedReceipt } from "./approval_application.ts";
 import {
   deployApprovalId,
   frozenPatchReceiptFromPayload,
@@ -75,7 +76,9 @@ function approvalGeneration(
 }
 
 export function currentPlanApprovalId(jobId: string): string {
-  return planApprovalId(jobId, approvalGeneration(jobId, "AWAITING_APPROVAL"));
+  const job = getJob(jobId);
+  if (!job) throw new Error("Job du plan introuvable");
+  return planApprovalIdentity(jobId, job.intent).id;
 }
 
 export function currentDeployApprovalId(
@@ -91,14 +94,19 @@ export function currentDeployApprovalId(
 
 function planApprovalIdentity(jobId: string, intent: unknown): ApprovalIdentity {
   const generation = approvalGeneration(jobId, "AWAITING_APPROVAL");
-  const summary = summarizeIntent(intent);
+  const summary = typeof intent === "string" ? intent : JSON.stringify(intent);
+  if (!summary?.trim()) throw new Error("Plan vide ou illisible");
+  assertHumanReviewText("intent", summary);
+  // Les anciens reçus courts contenaient déjà le texte intégral. Pour un plan long,
+  // émettre un nouvel ID : un ancien bouton de résumé ne peut approuver ce reçu.
+  const key = summary.length > 500 ? `${jobId}\0full-plan:${createHash("sha256").update(canonicalizePayload(intent), "utf8").digest("hex")}` : jobId;
   const payload: Record<string, unknown> = {
     job_id: jobId,
     intent_summary: summary,
   };
   if (generation > 1) payload.approval_generation = generation;
   return {
-    id: planApprovalId(jobId, generation),
+    id: planApprovalId(key, generation),
     kind: "boby.job.gate",
     ref_id: jobId,
     subject: `${JOB_ID_PREFIX}${jobId}`,
@@ -141,6 +149,9 @@ function assertApprovalIdentity(
   expected: ApprovalIdentity,
   label: string,
 ): void {
+  if (!matchesRecordedReceipt(approval)) {
+    throw new Error(`Empreinte de l'approval ${label} différente du reçu enregistré lors de la décision`);
+  }
   const validStatuses: readonly ApprovalStatus[] = [
     "pending",
     "approved",
@@ -210,8 +221,8 @@ function assertDecisionPersisted(
 /**
  * Hook pipeline → Telegram. À passer à createPipeline({ onAwaitingApproval }).
  *
- * Envoie une requête d'approval Bibi via Telegram avec un summary court
- * de l'intent. Le jobId est encodé dans le subject pour pouvoir
+ * Envoie une requête d'approval Bibi via Telegram avec la totalité de
+ * l’intention du reçu. Le jobId est encodé dans le subject pour pouvoir
  * récupérer le job au moment de la décision.
  */
 export async function sendApprovalToTelegram(
@@ -219,14 +230,9 @@ export async function sendApprovalToTelegram(
   intent: unknown,
 ): Promise<void> {
   const identity = planApprovalIdentity(jobId, intent);
-  const summary = String(identity.payload.intent_summary);
-  assertHumanReviewText("intent", summary);
   // L'ID déterministe permet au pipeline de recréer/livrer la même demande et
   // de rejouer une décision durable après un crash du callback Telegram.
-  const approval = await requestDurableApproval({
-    ...identity,
-    details: `Job ${shortJobId(jobId)}\n\n${summary}`,
-  });
+  const approval = await requestDurableApproval(identity);
   if (approval.tg_chat_id === null) {
     // Si Telegram n'a pas pu envoyer (token absent, chat down...), on
     // logge mais on ne casse pas le pipeline. L'approval reste en DB

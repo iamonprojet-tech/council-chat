@@ -6,7 +6,7 @@
 import { strict as assert } from "node:assert";
 import { describe, it } from "node:test";
 
-import { DESKS } from "../../src/web/lib/office_scene.ts";
+import { INTERN_SPOTS, SCENE_W } from "../../src/web/lib/office_scene.ts";
 import { setupLab, openBureau, json, row } from "./ui_v2_bureau_lab.mjs";
 
 setupLab(8907);
@@ -52,33 +52,40 @@ describe("interface v2 — Le bureau, stagiaires", () => {
       const rest = await page.evaluate(() => window.__frames);
       await page.waitForTimeout(1_500);
       assert.ok(await page.evaluate(() => window.__frames) - rest <= 1, "au repos : pas d'animation");
+      // Compare les pixels contenant le personnage avant puis après son installation.
+      const spots = INTERN_SPOTS.slice(0, 3).map(({ x, y }) => [x, y - 3, 10, 11]);
+      const internPixels = () => page.evaluate(({ rs, width }) => {
+        const cv = document.querySelector(".v2-office canvas"), k = cv.width / width, c = cv.getContext("2d");
+        return rs.map(([x, y, w, h]) => Array.from(c.getImageData(x * k, y * k, w * k, h * k).data).join()).join("|");
+      }, { rs: spots, width: SCENE_W });
+      const empty = await internPixels();
       // Deux sous-tâches simultanées de Claude, une de Codex ; l'outil d'un sous-agent n'en ouvre aucune.
       send(box, hook("claude", "chat-c", "PreToolUse", "Agent", "A"), hook("claude", "chat-c", "PreToolUse", "Agent", "B"),
         hook("codex", "chat-x", "PreToolUse", "Task", "C"), hook("claude", "chat-c", "PreToolUse", "Read", "R"));
       assert.deepEqual(await internsAre(page, 3), ["claude", "claude", "codex"]);
-      assert.deepEqual(await page.locator("[data-intern] .v2-obub").allTextContents(), ["travaille", "travaille", "travaille"]);
+      assert.equal(await page.locator("[data-intern] .v2-obub:visible").count(), 0, "les stagiaires anonymes signalent leur activité sur la toile");
       assert.ok((await row(page, "claude").innerText()).includes("2 sous-tâches en cours"));
       assert.ok((await row(page, "codex").innerText()).includes("1 sous-tâche en cours"));
       assert.match(await page.locator(".v2-office canvas").getAttribute("aria-label"), /Claude, [^.]*, 2 sous-tâches en cours/);
-      // Les stagiaires ne bougent pas. L'IA qui travaille, elle, respire (halo, signaux Bureau v3) : le rendu
-      // continu de la scène n'est donc plus la mesure ; on compare les pixels de leurs seuls emplacements
-      // (postes libres 1, 4 et 5, dans l'ordre d'ouverture, mêmes formules que Bureau.tsx).
-      const spots = [1, 4, 5].map((d) => [DESKS[d][0] + 21 + (d % 2 ? 6 : -4), DESKS[d][1] + 24, 10, 11]);
-      const internPixels = () => page.evaluate((rs) => {
-        const cv = document.querySelector(".v2-office canvas"), k = cv.width / 528, c = cv.getContext("2d");
-        return rs.map(([x, y, w, h]) => Array.from(c.getImageData(x * k, y * k, w * k, h * k).data).join()).join("|");
-      }, spots);
       const f0 = await page.evaluate(() => window.__frames);
       const still = await internPixels();
+      assert.notEqual(still, empty, "les échantillons couvrent bien les personnages dessinés");
       await page.waitForTimeout(2_000);
       assert.ok(await page.evaluate(() => window.__frames) - f0 > 1, "garde-fou du test : la scène tourne bien (l'IA au travail respire)");
-      assert.equal(await internPixels(), still, "stagiaires immobiles : mêmes pixels");
+      assert.notEqual(await internPixels(), empty, "les stagiaires restent à leur poste");
+      await page.getByRole("button", { name: "Mettre en pause les animations" }).click();
+      await page.locator(".v2-office[data-frozen=true]").waitFor();
+      await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+      const frozen = await internPixels();
+      await page.waitForTimeout(500);
+      assert.equal(await internPixels(), frozen, "en pause, les stagiaires cessent de taper");
+      await page.getByRole("button", { name: "Reprendre les animations" }).click();
       // Fin désordonnée : B avant A.
       send(box, hook("claude", "chat-c", "PostToolUse", "Agent", "B"));
       assert.deepEqual(await internsAre(page, 2), ["claude", "codex"]);
-      // Trois postes libres (Claude, Codex et Kimi sont à leur bureau) : au-delà, « +n ».
-      send(box, ...["D", "E", "F"].map((id) => hook("kimi", "chat-k", "PreToolUse", "Agent", id)));
-      assert.deepEqual(await internsAre(page, 3), ["claude", "codex", "kimi"]);
+      // Deux sous-tâches de plus que les places prévues : leur nombre reste visible.
+      send(box, ...Array.from({ length: INTERN_SPOTS.length }, (_, i) => hook("kimi", "chat-k", "PreToolUse", "Agent", "K" + i)));
+      assert.deepEqual(await internsAre(page, INTERN_SPOTS.length), ["claude", "codex", ...Array(INTERN_SPOTS.length - 2).fill("kimi")]);
       assert.equal(await page.locator(".v2-obub--more").innerText(), "+2 sous-tâches");
       // Fin du run de Kimi, échec de la sous-tâche de Codex : il ne reste que celle de Claude.
       send(box, { type: "cli.state", runId: "chat-k", agent: "kimi", state: "ended" }, hook("codex", "chat-x", "PostToolUseFailure", "Task", "C"));
@@ -98,7 +105,7 @@ describe("interface v2 — Le bureau, stagiaires", () => {
       await page.locator(".v2-otag[data-agent='kimi']").waitFor();
       send(box, hook("claude", "chat-c", "PreToolUse", "Agent", "A"), hook("claude", "chat-c", "PreToolUse", "Agent", "B"), hook("codex", "chat-x", "PreToolUse", "Task", "C"));
       assert.deepEqual(await internsAre(page, 3), ["claude", "claude", "codex"]);
-      send(box, ...["D", "E", "F", "G"].map((id) => hook("kimi", "chat-k", "PreToolUse", "Agent", id)));
+      send(box, ...Array.from({ length: INTERN_SPOTS.length - 2 }, (_, i) => hook("kimi", "chat-k", "PreToolUse", "Agent", "K" + i)));
       await page.waitForFunction(() => document.querySelector(".v2-obub--more"), null, { timeout: 2_000 });
       // Aucune bulle (IA, stagiaire, « +n ») ne couvre une plaque ou un personnage : elles ne sont pas affichées.
       const shown = await page.locator(".v2-obub").evaluateAll((els) => els.filter((el) => getComputedStyle(el).display !== "none").length);

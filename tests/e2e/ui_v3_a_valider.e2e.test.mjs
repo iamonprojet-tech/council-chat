@@ -127,7 +127,7 @@ describe("interface v3 : À valider", () => {
       await slow.page.locator("[data-slot=a-valider] [data-slot=skeleton]").first().waitFor();
       assert.equal(await slow.page.getByText(/Chargement/).count(), 0);
       await slow.page.getByText("Rien à valider.", { exact: true }).waitFor();
-      await slow.page.getByText("Les demandes des IA arrivent ici, et sur Telegram si vous l’avez activé.").waitFor();
+      await slow.page.getByText("Les demandes des IA et les propositions de la surveillance autonome arrivent ici. Vous les recevez aussi sur Telegram si vous l’avez activé.").waitFor();
       await slow.page.getByRole("button", { name: "Régler les notifications" }).waitFor();
     } finally { await slow.ctx.close(); }
   });

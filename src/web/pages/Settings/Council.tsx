@@ -68,7 +68,7 @@ export function Council(props: Props): React.ReactElement {
         return c.health.inference_tested !== true && c.health.failed !== true;
       }).length;
       setTestSummary(
-        `${healthy} répondent · ${failed} ne répondent pas · ${untested} pas encore vérifiée(s)`,
+        `${healthy} ${healthy > 1 ? "répondent" : "répond"} · ${failed} ne ${failed > 1 ? "répondent" : "répond"} pas · ${untested} pas encore vérifiée${untested > 1 ? "s" : ""}`,
       );
     } catch (err) {
       setTestSummary(`Test impossible : ${errorMessage(err)}`);

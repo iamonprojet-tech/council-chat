@@ -19,7 +19,7 @@ export type ServerEvent =
       reason: string;
       until: number;
     }
-  | { type: "error"; message: string; conversationId?: string; detail?: string; refused?: boolean }
+  | { type: "error"; message: string; conversationId?: string; detail?: string; clientRequestId?: string; refused?: boolean }
   /** Titre dérivé du 1er message utilisateur (cf conversation_title.ts). */
   | { type: "conversation.renamed"; conversationId: string; title: string }
   /**
@@ -181,6 +181,7 @@ export type Emit = (e: ServerEvent) => void;
 /** Commande envoyée par le client sur la WebSocket. */
 export interface SendCommand {
   type: "send";
+  clientRequestId?: string;
   conversationId: string;
   mode: "direct" | "group" | "debate" | "discussion" | "boss" | "agentique" | "projet" | "boby";
   text: string;

@@ -104,12 +104,21 @@ const brokerEffect = (version = 3) => ({
   },
 });
 
+async function mockBrokerSetting(page, enabled) {
+  await page.route("**/api/settings", async (route) => {
+    const settings = await route.fetch().then(r => r.json()).catch(() => null);
+    if (settings) return json(route, { ...settings, brokerEnabled: enabled });
+  });
+}
+
 /**
  * Sources simulées : plan de mission (confirmation réémise au premier clic),
  * run agentique et sa confirmation d'outil, courtier allumé. Les corps reçus
  * sont rangés dans `sent` pour vérification.
  */
 async function mockSources(page, sent, opts = {}) {
+  // Le réglage du courtier correspond aux réponses du scénario simulé.
+  await mockBrokerSetting(page, !opts.brokerOff);
   let missionConfirm = "k1";
   await page.route(/\/api\/(day$|day\/fiche\/(engine_plan|agentic_run)|workflows\?|workflows\/va-wf-(pause|fail)|engine\/runs\/va-mission|agentic\/runs\/va-run|tools\/pending|broker\/effects)/, async (route) => {
     const req = route.request();
@@ -201,7 +210,7 @@ async function mockSources(page, sent, opts = {}) {
       // L'étape du workflow en pause a sa confirmation vivante tant qu'elle n'est pas décidée.
       // Arguments signés (résolus par l'exécuteur), distincts du DAG brut : ce sont eux qui s'affichent.
       if (sent.workflow.length === 1) {
-        return json(route, { ok: true, pending: [{ id: "wf-cf", tool_id: "fs.write", status: "pending", expires_at: ahead(10 * MIN),
+        return json(route, { ok: true, pending: [{ id: "wf-cf", tool_id: "fs.write", status: "pending", expires_at: ahead(10 * MIN), action_sha256: "c".repeat(64),
           args_json: JSON.stringify({ path: "factures/octobre.csv", content: "9 factures classées" }) }] });
       }
       if (sent.agenticExpired) return json(route, { ok: true, pending: [] });
@@ -265,6 +274,9 @@ describe("interface v2, À valider", () => {
   it("réglage éteint : interface actuelle intacte, aucun élément de l'écran v2", async () => {
     const { ctx, page } = await harness.newPage();
     try {
+      const off = await api(page, "POST", "/api/settings/features", { key: "ui.v2.enabled", value: false });
+      assert.equal(off.ok, true);
+      await page.reload({ waitUntil: "networkidle" });
       assert.equal(await page.locator(".bclaude--v2, .v2av, .v2-tbar__slot").count(), 0);
       await page.getByRole("button", { name: "Discussions", exact: true }).waitFor();
     } finally {
@@ -486,7 +498,7 @@ describe("interface v2, À valider", () => {
       assert.equal(await page.locator(".v2av-open").count(), 0, "aucun autre écran ne traite cette étape");
       await primary(page).click();
       await row(page, "factures d’octobre").waitFor({ state: "detached" });
-      assert.deepEqual(sent.workflow, [{ decision: "approved", payload_sha256: "h", confirm_id: "" }, { decision: "approved", confirm_id: "wf-cf" }]);
+      assert.deepEqual(sent.workflow, [{ decision: "approved", payload_sha256: "h", confirm_id: "" }, { decision: "approved", confirm_id: "wf-cf", strict: true, action_sha256: "c".repeat(64) }]);
       sent.workflow.length = 0;
       // Fiche obligatoire : sans elle, le plan lisible reste non approuvable ; le refus reste possible.
       await row(page, "dépendances").click();
@@ -633,6 +645,7 @@ describe("interface v2, À valider", () => {
     // et une question dont le texte complet manque ne se répond pas ici. Confirmations d'outils en
     // panne : une erreur de lecture, pas une confirmation « expirée ».
     const partial = await harness.newPage({ beforeGoto: async (p) => {
+      await mockBrokerSetting(p, true);
       // Courtier : 200 mais corps informe, une panne aussi.
       await p.route(/\/api\/broker\/effects$/, (route) => json(route, { ok: true }));
       // Réponse JSON valide mais informe (`null`) : seule la source des questions manque.

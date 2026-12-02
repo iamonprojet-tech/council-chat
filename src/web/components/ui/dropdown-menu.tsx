@@ -10,17 +10,22 @@ import { type ComponentProps, useContext } from "react";
 import { cn } from "../../lib/cn.ts";
 import { InDialog } from "./dialog.tsx";
 import { menuItemClass, menuItemFocusClass, menuLabelClass, menuMotionClass, menuSurfaceClass, overDialogClass } from "./menu.ts";
+import { suppressTipOnMenuFocusRestore } from "./tooltip.tsx";
 
 export const DropdownMenu = M.Root;
 export const DropdownMenuTrigger = M.Trigger;
 export const DropdownMenuGroup = M.Group;
 
-export function DropdownMenuContent({ className, sideOffset = 4, collisionPadding = 8, ...props }: ComponentProps<typeof M.Content>): React.ReactElement {
+export function DropdownMenuContent({ className, sideOffset = 4, collisionPadding = 8, onCloseAutoFocus, ...props }: ComponentProps<typeof M.Content>): React.ReactElement {
   return (
     <M.Portal>
       <M.Content
         sideOffset={sideOffset}
         collisionPadding={collisionPadding}
+        onCloseAutoFocus={(event) => {
+          suppressTipOnMenuFocusRestore(event);
+          onCloseAutoFocus?.(event);
+        }}
         className={cn(menuSurfaceClass, useContext(InDialog) && overDialogClass, menuMotionClass, "max-h-(--radix-dropdown-menu-content-available-height)", className)}
         {...props}
       />

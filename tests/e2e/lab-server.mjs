@@ -59,6 +59,7 @@ function applyLabEnv() {
   process.env.COUNCIL_COOKIE_SECURE = "false";
   process.env.BOBY_MEMORY_V2_BOOT_INDEX = "0";
   process.env.BOBY_EVAL_MODE = "0";
+  if (process.argv.includes("--enable-classroom")) process.env.BOBY_CLASSROOM_ENABLED = "1";
   return port;
 }
 
@@ -99,10 +100,14 @@ if (process.argv.includes("--fixture-connector")) {
       return;
     }
     if (handle.internal.prompt.includes("E2E_SCROLL_PROBE")) {
-      for (let i = 0; i < 30; i++) {
+      // Le scénario mesure la saisie pendant le flux, puis l’arrête depuis le bouton du navigateur.
+      const { signal } = handle.internal;
+      if (!signal) throw new Error("Signal d’arrêt de la fixture manquant");
+      for (let i = 0; !signal.aborted; i++) {
         yield { delta: `Avancement du devis ${i}.\n\n` };
-        await delay(1000, undefined, { signal: handle.internal.signal });
+        await delay(1000, undefined, { signal });
       }
+      return;
     }
     if (handle.internal.prompt.includes("E2E_STOP_PROBE")) {
       yield { delta: "Génération simulée en cours." };

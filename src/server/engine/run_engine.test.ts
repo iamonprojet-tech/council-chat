@@ -736,3 +736,36 @@ test("attribution : la mission retient ses planificateurs dès leur choix, puis 
   assert.deepEqual(executed.agent_ids, ["grok_api"]);
   assert.deepEqual(phases(), ["execute:started:grok_api"]);
 });
+
+test("un refus SQLite de clôture ne publie aucun succès et ne rejoue pas le pilote au redémarrage", async () => {
+  const { reconcileEngineRunsAtBoot } = await import("./store.ts");
+  const { listMessages, reconcileStreamingMessagesAtBoot } = await import("../db.ts");
+  let calls = 0;
+  for (const refus of [false, true, false]) {
+    const conv = createConversation("Persistance terminale", "projet", null);
+    const events: ServerEvent[] = [];
+    if (refus) db.exec(`CREATE TEMP TRIGGER refus_cloture BEFORE UPDATE OF status ON engine_runs
+      WHEN NEW.status='done' BEGIN SELECT RAISE(FAIL,'refus terminal de la fixture'); END`);
+    let run;
+    try {
+      run = await runEngine({
+        goal: "résumer un texte", conversationId: conv.id, testMode: true,
+        emit: (e) => events.push(e), workspaceProvider: async () => ws,
+        driver: { ...mockDriver, complete: async () => { calls++; return mockDriver.complete(); } },
+      });
+    } finally { if (refus) db.exec("DROP TRIGGER refus_cloture"); }
+    const attendu = refus ? "error" : "done";
+    const persisted = getEngineRun(run.id);
+    assert.equal(run.status, attendu);
+    assert.equal(persisted?.status, attendu);
+    assert.ok(persisted?.finished_at);
+    const message = listMessages(conv.id).find((m) => m.author_id === "engine");
+    assert.equal(message?.status, attendu);
+    assert.deepEqual(events.filter((e) => e.type === "message.done" && e.messageId === message?.id).map((e) => e.type === "message.done" && e.status), [attendu]);
+    reconcileEngineRunsAtBoot();
+    reconcileStreamingMessagesAtBoot();
+    assert.equal(getEngineRun(run.id)?.status, attendu);
+    assert.equal(listMessages(conv.id).find((m) => m.id === message?.id)?.status, attendu);
+  }
+  assert.equal(calls, 3);
+});
