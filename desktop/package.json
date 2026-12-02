@@ -13,7 +13,7 @@
     "test": "node --test src/*.test.ts",
     "e2e": "node build.mjs && cd .. && NODE_ENV=test node --test --test-force-exit --test-concurrency=1 --test-timeout=300000 desktop/e2e/*.e2e.test.mjs",
     "stage": "node scripts/stage-server.mjs",
-    "dist": "node build.mjs && node scripts/stage-server.mjs && electron-builder --config electron-builder.config.cjs --mac"
+    "dist": "node build.mjs && node scripts/stage-server.mjs && electron-builder --config electron-builder.config.cjs --mac && node scripts/verifier-paquet.mjs"
   },
   "devDependencies": {
     "@types/node": "24.19.1",
@@ -27,15 +27,6 @@
     "esbuild@0.28.2": true
   },
   "overrides": {
-    "@electron/universal": {
-      "minimatch": "^11.0.10",
-      "dir-compare": {
-        "minimatch": "^3.1.5"
-      }
-    },
-    "app-builder-lib": {
-      "minimatch": "^11.0.10"
-    },
     "tar": "^8.0.5"
   }
 }
