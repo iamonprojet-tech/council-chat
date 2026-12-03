@@ -4,11 +4,14 @@ import type { MissionPlan } from "./types.ts";
 
 const BALISE = "donnees_non_fiables";
 
-const BALISES = new RegExp(`<\\s*/?\\s*${BALISE}[^>]*>`, "gi");
+const BALISES = new RegExp(`<[\\s/]*${BALISE}[^>]*>`, "gi");
 
 /** Texte venu d'ailleurs, neutralisé et sans balise de données (retirées jusqu'à stabilité : « </don<balise>nees> » ne doit pas se recomposer). */
-export function propre(texte: string): string {
-  let t = neutralizeToolOutput(texte);
+export function propre(texte: string): string { return sansBalises(neutralizeToolOutput(texte)); }
+
+/** Retire les balises de données jusqu'à stabilité. */
+export function sansBalises(texte: string): string {
+  let t = texte;
   for (let u = t.replace(BALISES, ""); u !== t; u = t.replace(BALISES, "")) t = u;
   return t;
 }

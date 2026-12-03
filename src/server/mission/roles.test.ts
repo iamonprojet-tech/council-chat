@@ -35,3 +35,12 @@ test("P2 : le plan, la construction, la relecture et la correction connaissent l
   assert.match(ROLE_REVIEW, /aucune ressource externe/);
   assert.match(ROLE_REVIEW, /compte comme tenu : ne le juge jamais non tenu/);
 });
+
+test("X2 : « < » suivi de dizaines de milliers d'espaces ne gèle pas le serveur, et la balise voilée reste retirée", async () => {
+  const { sansBalises } = await import("./roles.ts"); // sans le détecteur d'injection (partagé, verrouillé), pour ne mesurer que la regex de Boby
+  const t0 = Date.now();
+  sansBalises(`<${" ".repeat(100_000)}`);
+  sansBalises(`<${"/ ".repeat(50_000)}x`);
+  assert.ok(Date.now() - t0 < 2_000, `trop lent : ${Date.now() - t0} ms`);
+  assert.doesNotMatch(sansBalises("a < / \n donnees_non_fiables x > b"), /donnees_non_fiables/);
+});
