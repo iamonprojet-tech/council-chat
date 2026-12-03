@@ -17,7 +17,7 @@ const GENERIC = ["La page s'ouvre et affiche du contenu", "Les liens mènent que
 export interface RunContext { m: Mission; deps: MissionDeps; signal: AbortSignal; controler: typeof controlerReel }
 
 /** Une version du projet avec ce que les contrôles et la relecture en ont dit. */
-interface Version { files: Map<string, Buffer>; criteria: MissionCriterion[]; findings: MissionFinding[]; problems: string[]; unreadable: boolean; seul: boolean; erreur: boolean; fixed: string[] }
+interface Version { files: Map<string, Buffer>; criteria: MissionCriterion[]; findings: MissionFinding[]; problems: string[]; unreadable: boolean; seul: boolean; erreur: boolean; fixed: string[]; nonRelue?: boolean }
 /** dirty : le projet gardé a pu changer depuis la dernière version évaluée ; reprise : la mission reprend un travail interrompu ; modif : la mission modifie un projet livré ; avant : le projet livré avant ce changement ; autreHS : l'autre IA a répondu en erreur (on ne la rappelle plus). */
 interface Run extends RunContext { best: Version | null; last: Version | null; avant: Version | null; empty: number; fixed: string[]; limit: string | null; dirty: boolean; modif: boolean; reprise: boolean; autreHS: boolean }
 
@@ -114,7 +114,9 @@ export async function makePlan(r: Run): Promise<void> {
   // Jamais de blocage : on retire seulement les critères flous, puis on complète avec des critères génériques jusqu'à 4.
   const bons = p ? p.criteria.filter((c) => !isVague(c)) : [];
   const texts = [...bons, ...GENERIC].slice(0, Math.max(4, bons.length));
-  const plan: MissionPlan = { goal: p?.goal || r.m.request, choices: p?.choices ?? [], criteria: texts.map((text, i) => ({ id: `c${i + 1}`, text, status: "non_teste" as const })) };
+  // Le choix pris en attendant la réponse est un choix fait : la constructrice l'applique (il n'était montré que dans la question).
+  const pris = p?.defaut && !p.choices.includes(p.defaut) ? [`${p.defaut} (choix pris en attendant votre réponse${p.question ? ` à : ${p.question}` : ""})`] : [];
+  const plan: MissionPlan = { goal: p?.goal || r.m.request, choices: [...(p?.choices ?? []), ...pris], criteria: texts.map((text, i) => ({ id: `c${i + 1}`, text, status: "non_teste" as const })) };
   const question = p?.question ? (p.defaut ? `${p.question} (en attendant, j'ai pris : ${p.defaut})` : p.question) : null;
   sync(r, { plan, title: p?.title || court(r.m.request, 50), question });
 }
@@ -194,9 +196,9 @@ async function evaluate(r: Run): Promise<Version> {
   return { files, findings, ...rev, fixed: [...r.fixed] };
 }
 
-const parfait = (v: Version): boolean => v.findings.length === 0 && v.problems.length === 0 && v.criteria.every((c) => c.status === "tenu");
+const parfait = (v: Version): boolean => !v.nonRelue && v.findings.length === 0 && v.problems.length === 0 && v.criteria.every((c) => c.status === "tenu");
 /** Plus de critères tenus, puis moins de constats et de problèmes relevés par la relecture. */
-const defauts = (v: Version): number => v.findings.length + v.problems.length;
+const defauts = (v: Version): number => v.findings.length + v.problems.length + (v.nonRelue ? 1 : 0); // une version reprise sans sa relecture ne vaut pas une version relue
 const meilleure = (a: Version, b: Version): boolean => tenus(a.criteria) > tenus(b.criteria) || (tenus(a.criteria) === tenus(b.criteria) && defauts(a) < defauts(b));
 
 /** Jusqu'à 3 problèmes : les constats d'abord, mais une place au moins est gardée aux critères non tenus (la vraie demande), puis ce que le relecteur ajoute. */
@@ -223,6 +225,7 @@ export async function conduct(r: Run, firstPrompt: string, firstLive: string, ma
     r.last = v; r.dirty = false;
     if (!r.best) r.best = v;
     else if (meilleure(v, r.best)) { r.best = v; sansProgres = 0; } else sansProgres++;
+    if (!r.best.nonRelue) sync(r, { reviewProblems: r.best.problems }); // les problèmes de la version gardée survivent à un arrêt et à une reprise
     if (parfait(v)) return;
     const problemes = problemesA(v);
     if (sansProgres >= 2) { r.limit = "mes corrections n'amélioraient plus rien"; return; }
@@ -237,10 +240,14 @@ export async function conduct(r: Run, firstPrompt: string, firstLive: string, ma
 
 // --- Fin -------------------------------------------------------------------------------------------------
 
-/** Remet la meilleure version si le projet gardé n'est pas elle (dernière version moins bonne, ou tour interrompu en cours d'écriture). */
-function keepBest(r: Run): void {
+/** Remet la meilleure version si le projet gardé n'est pas elle (dernière version moins bonne, ou tour interrompu en cours d'écriture). Renvoie la version réellement gardée (null si on ne sait pas). */
+function keepBest(r: Run): Version | null {
   const b = r.best ?? r.avant; // sans version évaluée, un changement interrompu rend le projet livré d'avant
-  if (b && (r.dirty || r.last !== b)) { try { r.deps.writeProject(r.m.conversationId, b.files); r.last = b; r.dirty = false; } catch { /* le projet reste tel quel */ } }
+  if (b && (r.dirty || r.last !== b)) {
+    try { r.deps.writeProject(r.m.conversationId, b.files); r.last = b; r.dirty = false; }
+    catch { return r.dirty ? null : r.last; } // le projet reste tel quel : c'est la dernière version évaluée
+  }
+  return b;
 }
 
 /** Ce que la version gardée a encore : un point envoyé au correcteur n'est réglé que si son critère est « tenu » (« pas testé » ne prouve rien). */
@@ -258,7 +265,7 @@ function bilanCorrection(b: Version): string {
 /** « a ; b ; c et 2 autres » : trois éléments au plus, pour que la ligne reste lisible. */
 const liste = (items: string[]): string => (items.length > 3 ? `${items.slice(0, 3).join(" ; ")} et ${items.length - 3} autres` : items.join(" ; "));
 
-function summarize(r: Run, b: Version): MissionSummary3 {
+function summarize(r: Run, b: Version, ecartee = false): MissionSummary3 {
   const nom = r.m.reviewer?.name;
   const pasTenus = b.criteria.filter((c) => c.status !== "tenu");
   const constats = b.findings.map((f) => f.message);
@@ -272,6 +279,7 @@ function summarize(r: Run, b: Version): MissionSummary3 {
       ? `Je n'ai pas pu faire vérifier les ${b.criteria.length} points prévus : ${b.unreadable ? "la relecture n'a pas abouti" : "la relecture ne s'est prononcée sur aucun"}.${constats.length ? ` Les contrôles ont aussi relevé : ${liste(constats)}.` : ""}`
       : reste.length ? `Je n'ai pas pu tout vérifier ou tenir : ${liste(reste)}.` : "Tout ce qui était prévu est tenu d'après mes contrôles et la relecture ; je n'ai pas ouvert la page dans un vrai navigateur.",
     r.limit ? `Je me suis arrêté parce que ${r.limit}.` : "",
+    ecartee ? "Je n'ai pas pu remettre la meilleure version : le projet gardé est la dernière, et ce bilan la décrit." : "",
   ].filter(Boolean).join(" ");
   // La phrase sur la relecture ne dit « a relu » que si une relecture lisible a eu lieu.
   const relecture = b.unreadable ? `La relecture${nom ? ` par ${nom}` : ""} n'a pas pu se faire : la réponse n'était pas lisible.`
@@ -285,12 +293,12 @@ function summarize(r: Run, b: Version): MissionSummary3 {
 }
 
 export function finishReady(r: Run): void {
-  keepBest(r);
-  const b = r.best!;
+  const best = r.best!;
+  const b = keepBest(r) ?? best; // le bilan décrit la version réellement gardée
   const files = r.deps.readProject(r.m.conversationId);
   sync(r, {
-    state: "ready", step: 3, live: "C'est prêt", findings: b.findings, plan: { ...r.m.plan!, criteria: b.criteria },
-    hasPreview: [...files.keys()].some((p) => /\.html?$/i.test(p)), summary: summarize(r, b), error: null, finishedAt: r.deps.now().toISOString(),
+    state: "ready", step: 3, live: "C'est prêt", findings: b.findings, plan: { ...r.m.plan!, criteria: b.criteria }, reviewProblems: b.problems,
+    hasPreview: [...files.keys()].some((p) => /\.html?$/i.test(p)), summary: summarize(r, b, b !== best), error: null, finishedAt: r.deps.now().toISOString(),
   });
   try { gardeEmpreinte(r.m.id, empreinteDe(files)); } catch { /* sans empreinte, « C'est bon » ne compare simplement rien */ }
 }
@@ -343,7 +351,7 @@ export const firstBuild = async (r: Run): Promise<{ prompt: string; live: string
 /** Le projet gardé avec les critères déjà jugés, s'il y en a (sinon rien à remettre plus tard). */
 function gardee(r: Run, plan: MissionPlan): Version | null {
   const files = new Map(r.deps.readProject(r.m.conversationId));
-  return files.size > 0 && plan.criteria.some((c) => c.status !== "non_teste") ? { files, criteria: plan.criteria, findings: r.m.findings, problems: [], unreadable: false, seul: r.m.reviewer === null, erreur: false, fixed: [] } : null;
+  return files.size > 0 && plan.criteria.some((c) => c.status !== "non_teste") ? { files, criteria: plan.criteria, findings: r.m.findings, problems: r.m.reviewProblems ?? [], nonRelue: r.m.reviewProblems === undefined, unreadable: false, seul: r.m.reviewer === null, erreur: false, fixed: [] } : null;
 }
 
 /** Reprise ou changement : refait le plan s'il manque, puis une construction ciblée. Un changement entre au plan comme critère à vérifier. */

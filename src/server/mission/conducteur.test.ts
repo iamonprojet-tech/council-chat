@@ -752,3 +752,45 @@ test("X4/X7 : pas de nouveau projet dans une discussion dont le projet est prêt
   assert.equal(getMission(premier.id)?.state, "done");
   assert.equal((await go(h, { conversationId }).done).state, "ready", "validé : un nouveau projet est possible");
 });
+
+test("Y6 : le choix pris en attendant la réponse (defaut) est donné à la constructrice", async () => {
+  const h = harness({ plans: [planJson({ question: "Quel nom ?", defaut: "Salon Léa" })] });
+  const m = await go(h).done;
+  assert.match(h.log.build[0]!.prompt, /Salon Léa/);
+  assert.match(m.plan!.choices.join(" "), /Salon Léa/);
+  assert.match(m.question!, /Salon Léa/);
+});
+
+const PROBLEME = "Le bouton Réserver ne fait rien";
+/** Première mission prête avec un problème relevé par la relecture, puis « continue » : les relectures suivantes sont celles du script. */
+async function repriseApresProbleme(apres: string, oublier: boolean) {
+  const h = harness({ reviews: [verdict(["tenu", "tenu", "tenu", "tenu"], [PROBLEME]), apres] });
+  const m = await go(h, { maxTurns: 1 }).done;
+  assert.equal(m.state, "ready");
+  if (oublier) { const g = getMission(m.id)!; delete g.reviewProblems; saveMission(g); } else assert.deepEqual(getMission(m.id)!.reviewProblems, [PROBLEME]);
+  const m2 = await answerMission(m.id, { kind: "change", text: "oui, continue s'il te plaît" }, { deps: h.deps, signal: new AbortController().signal, controler: sansConstat }).done!;
+  return { h, m2 };
+}
+
+test("Y5 : les problèmes de la relecture survivent à la reprise : la version défectueuse n'est pas tenue pour parfaite", async () => {
+  const { h, m2 } = await repriseApresProbleme(TOUS, false);
+  assert.match(h.log.build[1]!.prompt, /Réserver ne fait rien/, "la reprise dit ce qui reste à corriger");
+  assert.equal(h.project.get("index.html")?.toString(), "v2", "la version corrigée l'emporte sur l'originale défectueuse");
+  assert.doesNotMatch(m2.summary!.untested, /Réserver/);
+});
+
+test("Y5 : sans trace de la relecture (ancienne mission), la version reprise n'est jamais tenue pour parfaite", async () => {
+  const { h, m2 } = await repriseApresProbleme(TOUS, true);
+  assert.equal(m2.state, "ready");
+  assert.equal(h.project.get("index.html")?.toString(), "v2", "la nouvelle version relue remplace celle qu'on ne connaît pas");
+});
+
+test("Y8 : si la meilleure version ne peut pas être remise, le bilan décrit la version réellement gardée et le dit", async () => {
+  const h = harness({ reviews: [verdict(["tenu", "tenu", "tenu", "non_tenu"]), verdict(["tenu", "non_tenu", "non_tenu", "non_tenu"]), verdict(["tenu", "tenu", "non_tenu", "non_tenu"])] });
+  h.deps.writeProject = () => { throw new Error("disque plein"); };
+  const m = await go(h).done;
+  assert.equal(m.state, "ready");
+  assert.equal(h.project.get("index.html")?.toString(), "v3", "le projet est resté tel quel");
+  assert.equal(m.plan!.criteria.filter((c) => c.status === "tenu").length, 2, "les critères sont ceux de la version gardée, pas de la meilleure écartée");
+  assert.match(m.summary!.untested, /pas pu remettre la meilleure version/);
+});

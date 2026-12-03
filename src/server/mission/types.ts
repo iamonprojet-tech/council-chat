@@ -85,6 +85,8 @@ export interface Mission {
   estimate: string;
   /** Derniers constats des contrôles automatiques. */
   findings: MissionFinding[];
+  /** Problèmes relevés par la relecture dans la version gardée (une reprise ne la croit pas parfaite sans eux) ; absent des anciennes missions. */
+  reviewProblems?: string[];
   /** Le projet gardé a une page à montrer (aperçu de la discussion). */
   hasPreview: boolean;
   /** Fin de mission : null tant que ce n'est pas prêt. */
