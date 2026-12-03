@@ -38,5 +38,5 @@ test("rowMeta : langue métier, sans l'état (dit une seule fois, dans la colonn
   assert.equal(rowMeta({ kind: "question", summary: "Question, 2 réponses proposées" }), "Question · 2 réponses proposées");
   assert.equal(rowMeta({ kind: "question", summary: "Question" }), "Question");
   assert.equal(rowMeta({ kind: "workflow", summary: "Workflow, étape à confirmer" }), "Procédure");
-  assert.equal(rowMeta({ kind: "engine_plan", summary: "Mission, plan à renouveler" }), "Améliorer boby");
+  assert.equal(rowMeta({ kind: "engine_plan", summary: "Mission, plan à renouveler" }), "Travail de projet");
 });

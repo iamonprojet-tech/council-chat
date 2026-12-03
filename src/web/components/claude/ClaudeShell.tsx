@@ -764,7 +764,8 @@ export function ClaudeShell(props: ClaudeShellProps): React.ReactElement {
           </PixelAvatarsContext.Provider>
         ) : (
           <>
-          {v3 && props.activeNav === "home" && <div className="v3-home-ask">{composer(true)}</div>}
+          {/* Mode Simple : le bouton « Confier un projet » tient lieu de zone de saisie. */}
+          {expert && props.activeNav === "home" && <div className="v3-home-ask">{composer(true)}</div>}
           <div className={`bclaude__panel-wrap${props.activeNav === "editor" || props.activeNav === "inbox" || props.activeNav === "bureau" ? " bclaude__panel-wrap--full" : (props.activeNav === "projects" || props.activeNav === "marketplace") ? " bclaude__panel-wrap--wide" : ""}`}>{props.legacyPanel}</div>
           </>
         )}

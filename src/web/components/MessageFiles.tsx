@@ -91,7 +91,7 @@ function savedData(key: string): Record<string, string> {
   } catch { return {}; }
 }
 
-function SitePreview({ name, src, download, storeKey, api, data, title = "Votre site, en vrai" }: { name: string; src: string; download: string; storeKey: string; api: string; data: string; title?: string }): React.ReactElement {
+export function SitePreview({ name, src, download, storeKey, api, data, title = "Votre site, en vrai" }: { name: string; src: string; download: string; storeKey: string; api: string; data: string; title?: string }): React.ReactElement {
   const [big, setBig] = useState(false);
   const [phone, setPhone] = useState(false);
   const frame = useRef<HTMLIFrameElement>(null);
