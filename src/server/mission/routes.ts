@@ -7,7 +7,7 @@ import { derivesFromAttachment } from "../conversation_files.ts";
 import { createConversation, getConversation, insertMessage, listMessages } from "../db.ts";
 import { log } from "../logger.ts";
 import type { Emit } from "../protocol.ts";
-import { missionDeps } from "./branchement.ts";
+import { ilSuffitDAttendre, missionDeps } from "./branchement.ts";
 import { answerMission, getMission, listMissions, runMission } from "./index.ts";
 import { RUNNING, saveMission } from "./store.ts";
 import type { Mission, MissionAnswer, MissionDeps } from "./types.ts";
@@ -78,7 +78,9 @@ export function registerMissionRoutes(app: FastifyInstance, opts: MissionRoutesO
     if (models === null) return reply.code(400).send({ error: "Ce choix de modèle n'est pas reconnu." });
     const deps = depsFor(conversationId || "nouvelle");
     if (!deps.participants().some((p) => p.supportsAtelier)) {
-      return reply.code(503).send({ error: "Boby ne peut pas construire sur cet ordinateur pour l'instant : ni Claude ni Codex n'est disponible. Ouvrez l'un des deux une fois pour le connecter, puis réessayez." });
+      return reply.code(503).send({ error: ilSuffitDAttendre()
+        ? "L'IA qui construit est en pause pour le moment (limite d'utilisation atteinte). Réessayez dans quelques minutes."
+        : "Boby ne peut pas construire sur cet ordinateur pour l'instant : ni Claude ni Codex n'est disponible. Ouvrez l'un des deux une fois pour le connecter, puis réessayez." });
     }
     if (!conversationId) conversationId = createConversation(request.slice(0, 60), "boby").id;
     const ctrl = new AbortController();
@@ -120,7 +122,7 @@ export function registerMissionRoutes(app: FastifyInstance, opts: MissionRoutesO
     const answer = parseAnswer(req.body);
     if (!answer) return reply.code(400).send({ error: "Réponse incomprise : « C'est bon », ou écrivez ce qu'il faut changer." });
     if (opts.controllers.has(mission.conversationId)) return reply.code(409).send({ error: BUSY });
-    if (derivesFromAttachment(listMessages(mission.conversationId))) return reply.code(409).send({ error: CONFINEE });
+    if (answer.kind !== "ok" && derivesFromAttachment(listMessages(mission.conversationId))) return reply.code(409).send({ error: CONFINEE }); // « C'est bon » ne lance aucune IA : toujours permis
     const models = parseModels((req.body as { models?: unknown } | null)?.models);
     if (models === null) return reply.code(400).send({ error: "Ce choix de modèle n'est pas reconnu." });
     const ctrl = new AbortController();

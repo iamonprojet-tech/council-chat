@@ -187,3 +187,10 @@ test("script invalide : phrase en français, sans le texte anglais du moteur", (
   assert.doesNotMatch(r[0].message, /Unexpected|token|Invalid/i);
   assert.match(r[0].message, /une faute d'écriture/);
 });
+
+test("M7 : un script de plus de 200 Ko qui fabrique le bouton ou envoie le formulaire ne fait aucun faux constat", () => {
+  const gros = `document.body.append(Object.assign(document.createElement("button"), { textContent: "Rejouer" }));\n${"//x\n".repeat(60_000)}`;
+  assert.ok(gros.length > 200_000);
+  const p = projet({ "index.html": page(`<script src="game.js"></script><form><input name="a"><input name="b"></form>`), "game.js": gros });
+  assert.deepEqual(controler(p, { boutons: ["Rejouer"] }), []);
+});

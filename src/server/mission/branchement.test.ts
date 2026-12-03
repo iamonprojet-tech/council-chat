@@ -10,7 +10,7 @@ import { clearCooldown, getConnector, getCooldown, setCooldown, setKilled } from
 import { CooldownError, type AskRequest } from "../connectors/types.ts";
 import { readProject, writeProject } from "../conversation_project.ts";
 import { createConversation } from "../db.ts";
-import { _resetAllForTest, getBreakerState } from "../health/circuit_breaker.ts";
+import { _resetAllForTest, getBreakerState, recordFailure } from "../health/circuit_breaker.ts";
 import { askTextFor, missionDeps } from "./branchement.ts";
 
 const entree = (): { connectorId: string; prompt: string; system: string; signal: AbortSignal } => ({ connectorId: "mock", prompt: "Relis ce projet", system: "Tu relis.", signal: new AbortController().signal });
@@ -91,4 +91,17 @@ test("IA proposées : ni le faux connecteur, ni une IA en pause ou coupée", () 
   setKilled("claude", true);
   try { assert.ok(!ids().includes("claude")); } finally { setKilled("claude", false); }
   clearCooldown("claude");
+});
+
+test("M10 : disjoncteur ouvert en cours de mission : l'IA n'est plus appelée", async () => {
+  const conv = createConversation("relecture", "boby");
+  _resetAllForTest();
+  let appels = 0;
+  await avecMock(async () => { appels++; return null; }, false, async () => {
+    for (let i = 0; i < 3; i++) recordFailure("mock", new Error("panne"));
+    assert.equal(getBreakerState("mock").state, "open");
+    assert.equal((await askTextFor(conv.id)(entree())).status, "cooldown");
+    assert.equal(appels, 0);
+  });
+  _resetAllForTest();
 });

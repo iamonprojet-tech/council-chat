@@ -6,7 +6,7 @@ import { ConnectorAdmissionError, assertConnectorRequestCurrent, connectorKnownD
 import { CooldownError, type AskRequest, type Connector } from "../connectors/types.ts";
 import { chosenModel } from "../connectors/turn_models.ts";
 import { readProject, writeProject } from "../conversation_project.ts";
-import { getBreakerState, recordFailure, recordSuccess, releaseProbeInFlight } from "../health/circuit_breaker.ts";
+import { canCall, getBreakerState, recordFailure, recordSuccess, releaseProbeInFlight } from "../health/circuit_breaker.ts";
 import { missionBuildTurn } from "../orchestrator.ts";
 import type { MissionDeps } from "./types.ts";
 
@@ -31,6 +31,7 @@ export function askTextFor(conversationId: string): MissionDeps["askText"] {
     if (c && getCooldown(c.id) > 0) return { status: "cooldown", text: "" };
     const prepared = c ? await prepareConnectorRequest(c, input.signal).catch(() => null) : null;
     if (!prepared) return { status: "error", text: "" };
+    if (!canCall(prepared.id)) return { status: "cooldown", text: "" }; // disjoncteur ouvert en cours de mission : on n'appelle plus
     const req: AskRequest = { prompt: input.prompt, system: input.system, history: [], signal: input.signal, model: chosenModel(prepared.id), noTools: true };
     try {
       let text: string;
@@ -42,7 +43,7 @@ export function askTextFor(conversationId: string): MissionDeps["askText"] {
         try { text = await lire(prepared, { ...req, atelierPath: atelier.path, system: `${req.system}\n${COPIE_JETABLE}` }); }
         finally { atelier.release(); }
       }
-      if (input.signal.aborted) return { status: "aborted", text };
+      if (input.signal.aborted) { releaseProbeInFlight(prepared.id); return { status: "aborted", text }; }
       if (!text) throw new Error("empty inference response");
       assertConnectorRequestCurrent(prepared);
       markConnectorInferenceSuccess(prepared);
@@ -50,10 +51,11 @@ export function askTextFor(conversationId: string): MissionDeps["askText"] {
       recordAgentCall(agentNameForModel(prepared.id), "chat"); // sans outils, aucun pont ne compte le coût
       return { status: "done", text };
     } catch (err) {
-      if (input.signal.aborted) return { status: "aborted", text: "" };
+      if (input.signal.aborted) { releaseProbeInFlight(prepared.id); return { status: "aborted", text: "" }; }
       if (err instanceof CooldownError) {
         markConnectorInferenceFailure(prepared, err);
         setCooldown(err.connectorId, err.cooldownUntil);
+        releaseProbeInFlight(prepared.id);
         return { status: "cooldown", text: err.message };
       }
       if (err instanceof ConnectorAdmissionError) releaseProbeInFlight(prepared.id);
@@ -64,8 +66,14 @@ export function askTextFor(conversationId: string): MissionDeps["askText"] {
 }
 
 /** IA que la mission peut employer : activées, visibles, ni en pause ni coupées par le disjoncteur, pas déconnectées. */
+const enPause = (c: Connector): boolean => getCooldown(c.id) > 0 || getBreakerState(c.id).state !== "closed";
 function disponibles(): Connector[] {
-  return getEnabledConnectors().filter((c) => getCooldown(c.id) === 0 && getBreakerState(c.id).state === "closed" && !connectorKnownDisconnected(c.id));
+  return getEnabledConnectors().filter((c) => !enPause(c) && !connectorKnownDisconnected(c.id));
+}
+
+/** Aucune IA n'est disponible, mais l'une de celles qui savent construire n'est qu'en pause : il suffit d'attendre. */
+export function ilSuffitDAttendre(): boolean {
+  return getEnabledConnectors().some((c) => c.supportsAtelier === true && enPause(c) && !connectorKnownDisconnected(c.id));
 }
 
 export function missionDeps(emit: Emit, conversationId: string): MissionDeps {

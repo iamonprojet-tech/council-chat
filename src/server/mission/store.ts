@@ -1,5 +1,6 @@
 // Missions courtes gardées en base : une ligne par mission, la mission entière en JSON.
 import { db } from "../db.ts";
+import { emitIfToValidate } from "../live.ts";
 import type { Mission, MissionState, MissionSummary } from "./types.ts";
 
 db.exec("CREATE TABLE IF NOT EXISTS missions_courtes (id TEXT PRIMARY KEY, conversation_id TEXT NOT NULL, state TEXT NOT NULL, data TEXT NOT NULL, created_at TEXT NOT NULL, updated_at TEXT NOT NULL)");
@@ -34,7 +35,9 @@ export function insertMission(m: Mission): void {
 }
 
 export function saveMission(m: Mission): void {
+  const before = (db.prepare("SELECT state FROM missions_courtes WHERE id = ?").get(m.id) as { state: string } | undefined)?.state ?? null;
   db.prepare("UPDATE missions_courtes SET state = ?, data = ?, updated_at = ? WHERE id = ?").run(m.state, JSON.stringify(m), m.updatedAt, m.id);
+  if (before !== m.state) emitIfToValidate(["ready"], before, m.state); // « À valider » se relit quand un projet devient prêt ou ne l'est plus
 }
 
 export function listMissions(limit = 30): MissionSummary[] {

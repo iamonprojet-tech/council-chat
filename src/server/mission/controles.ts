@@ -149,10 +149,10 @@ export function controler(files: ReadonlyMap<string, Buffer>, opts: ControleOpti
   if (files.size > 0 && !files.has("index.html")) add("fichier_absent", "index.html", "Le projet n'a pas de page d'accueil : index.html est absent.");
   const pages: Page[] = [];
   const scriptTexts: string[] = []; // tous les scripts du projet : en ligne et fichiers .js
-  let analysed = 0;
+  let analysed = 0; let nonLu = false; // nonLu : une page ou un script trop gros n'a pas été lu, il peut créer des boutons ou envoyer le formulaire
   for (const [path, buf] of files) {
     if (!/\.(?:html?|css|js)$/i.test(path)) continue;
-    if (buf.length > MAX_FILE || (analysed += buf.length) > MAX_TOTAL) continue; // trop gros pour être lu sans geler : aucun constat
+    if (buf.length > MAX_FILE || (analysed += buf.length) > MAX_TOTAL) { nonLu ||= !/\.css$/i.test(path); continue; } // trop gros pour être lu sans geler : aucun constat
     const code = text(buf);
     if (!code.trim()) { add("fichier_vide", path, `Le fichier ${path} est vide.`); continue; }
     if (/\.html?$/i.test(path)) pages.push(parsePage(path, code));
@@ -170,7 +170,7 @@ export function controler(files: ReadonlyMap<string, Buffer>, opts: ControleOpti
   };
 
   for (const p of pages) scriptTexts.push(...p.scripts.map((s) => s.body));
-  const submitByScript = scriptTexts.some((t) => /requestSubmit|\.submit\s*\(/.test(t));
+  const submitByScript = nonLu || scriptTexts.some((t) => /requestSubmit|\.submit\s*\(/.test(t));
   for (const page of pages) {
     const { path, markup } = page;
     let hay: string | null = null; // page + scripts locaux, pour retrouver un nom d'ancre cité par un routeur
@@ -234,7 +234,7 @@ export function controler(files: ReadonlyMap<string, Buffer>, opts: ControleOpti
   }
 
   // Boutons promis par le plan : cherchés dans le texte des boutons et liens (y compris ceux qu'un script fabrique).
-  if (pages.length) {
+  if (pages.length && !nonLu) {
     const label = (inner: string): string => {
       let out = ""; let at = 0; // le texte d'une image (alt) compte comme libellé
       for (const t of tags(inner)) if (t.name.toLowerCase() === "img") { out += `${inner.slice(at, t.index)} ${attrs(t.attrs).alt ?? ""} `; at = t.end; }

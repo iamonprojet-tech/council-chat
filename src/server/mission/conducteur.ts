@@ -8,7 +8,8 @@ import { saveMission } from "./store.ts";
 import type { BuildTurnResult, Mission, MissionCriterion, MissionDeps, MissionFinding, MissionPlan, MissionState, MissionSummary3 } from "./types.ts";
 import { applyVerdict, isVague, parsePlan, parseVerdict, weakCriteria, type ParsedPlan } from "./verdict.ts";
 
-export const ESTIMATE = "environ 4 à 11 appels à votre abonnement";
+// Plancher : plan, construction, relecture. Plafond (testé) : 2 plans, 4 tours de construction, 3 relectures lues deux fois.
+export const ESTIMATE = "entre 3 et 12 appels à votre abonnement";
 const GRACE_MS = 2000; // après Stop, on laisse l'IA finir de garder le projet avant de le remettre
 const REVIEW_BYTES = 80 * 1024;
 const GENERIC = ["La page s'ouvre et affiche du contenu", "Les liens mènent quelque part", "Les images s'affichent", "S'il y a un formulaire, il a un bouton d'envoi"];
@@ -103,17 +104,19 @@ async function build(r: Run, prompt: string, system: string, fix: boolean, live:
 // --- 3. Contrôles et relecture -------------------------------------------------------------------------
 
 // Seuls les libellés cités après « bouton », « lien » ou « cliquer » sont des boutons promis (pas un titre ou un champ cité entre guillemets).
-const boutonsDe = (plan: MissionPlan): string[] => plan.criteria.flatMap((c) => [...c.text.matchAll(/(?<!\p{L})(?:bouton|lien|cliqu\p{L}*)(?!\p{L})[^«"»]{0,30}[«"]([^»"]{1,40})[»"]/giu)].map((x) => x[1]!.trim()));
+// Ni la demande de l'utilisateur (« supprime le bouton « Réserver » »), ni, lors d'un changement, un critère que la relecture n'a pas pu vérifier (contredit par le changement) ne promettent un bouton.
+const boutonsDe = (plan: MissionPlan, modif: boolean): string[] => plan.criteria.filter((c) => !/^(?:Changement demandé|Réponse donnée) :/.test(c.text) && !(modif && c.status === "non_teste" && c.note)).flatMap((c) => [...c.text.matchAll(/(?<!\p{L})(?:bouton|lien|cliqu\p{L}*)(?!\p{L})[^«"»]{0,30}[«"]([^»"]{1,40})[»"]/giu)].map((x) => x[1]!.trim()));
 
-const estTexte = (path: string): boolean => /\.(html?|css|js|mjs|json|svg|md)$/i.test(path);
+/** Du texte : pas d'octet nul au début (un .txt, .csv ou .xml se lit ; une image ou une police non). */
+const estTexte = (buf: Buffer): boolean => !buf.subarray(0, 4096).includes(0);
 
 /** Ce que le relecteur voit : la liste de tous les fichiers, puis les textes (pages d'abord), 80 Ko au plus, avec ce qui est coupé ou non montré. */
 function texteDuProjet(files: ReadonlyMap<string, Buffer>): string {
   const paths = [...files.keys()];
-  const liste = paths.slice(0, 200).map((p) => `- ${p}${estTexte(p) ? "" : " (non montré : ce n'est pas du texte)"}`);
+  const liste = paths.slice(0, 200).map((p) => `- ${p}${estTexte(files.get(p)!) ? "" : " (non montré : ce n'est pas du texte)"}`);
   if (paths.length > 200) liste.push(`- … et ${paths.length - 200} autres fichiers non montrés`);
   let out = `Liste des fichiers :\n${liste.join("\n")}\n`;
-  const lisibles = paths.filter(estTexte).sort((a, b) => Number(/\.html?$/i.test(b)) - Number(/\.html?$/i.test(a)));
+  const lisibles = paths.filter((p) => estTexte(files.get(p)!)).sort((a, b) => Number(/\.html?$/i.test(b)) - Number(/\.html?$/i.test(a)));
   let reste = Math.max(0, REVIEW_BYTES - out.length);
   lisibles.forEach((path, i) => {
     const part = Math.floor(reste / (lisibles.length - i)); // le budget se partage ; ce qu'un petit fichier n'utilise pas profite aux suivants
@@ -133,7 +136,10 @@ async function review(r: Run, files: ReadonlyMap<string, Buffer>): Promise<{ cri
   const prompt = reviewPrompt(plan, texteDuProjet(files));
   for (let essai = 0; essai < 2; essai++) {
     let res: Awaited<ReturnType<typeof ask>>;
-    try { res = await ask(r, reviewer.id, seul ? ROLE_REVIEW_ALONE : ROLE_REVIEW, prompt); } catch (e) {
+    try {
+      res = await ask(r, reviewer.id, seul ? ROLE_REVIEW_ALONE : ROLE_REVIEW, prompt);
+      if (res.status === "error" && !seul) throw new Halt("stopped", "", true); // l'autre IA ne répond pas : même repli que la pause
+    } catch (e) {
       // L'autre IA est en pause : la constructrice relit seule plutôt que de tout arrêter.
       if (e instanceof Halt && e.pause && !seul) { reviewer = r.m.builder; seul = true; sync(r, { live: `${reviewer.name} relit le travail` }); continue; }
       throw e;
@@ -147,10 +153,11 @@ async function review(r: Run, files: ReadonlyMap<string, Buffer>): Promise<{ cri
 async function evaluate(r: Run): Promise<Version> {
   sync(r, { state: "reviewing", step: 3, live: "Je vérifie les liens, les images et les boutons" });
   const files = new Map(r.deps.readProject(r.m.conversationId));
-  const findings = r.controler(files, { boutons: boutonsDe(r.m.plan!) });
-  sync(r, { findings, hasPreview: [...files.keys()].some((p) => /\.html?$/i.test(p)) });
   const rev = await review(r, files);
   sync(r, { plan: { ...r.m.plan!, criteria: rev.criteria } });
+  // Les contrôles passent après la relecture : un ancien critère contredit par le changement ne promet plus son bouton.
+  const findings = r.controler(files, { boutons: boutonsDe(r.m.plan!, r.modif) });
+  sync(r, { findings, hasPreview: [...files.keys()].some((p) => /\.html?$/i.test(p)) });
   return { files, findings, ...rev, fixed: [...r.fixed] };
 }
 
@@ -169,8 +176,8 @@ function problemesA(v: Version): string[] {
 // --- La boucle -------------------------------------------------------------------------------------------
 
 /** Construit, contrôle, fait relire, corrige. S'arrête sur « tout tenu », un plafond, ou l'absence de progrès. */
-export async function conduct(r: Run, firstPrompt: string, firstLive: string, maxFixes: number): Promise<void> {
-  let prompt = firstPrompt; let base = firstPrompt; let live = firstLive; let fix = false; let fixes = 0; let sansProgres = 0;
+export async function conduct(r: Run, firstPrompt: string, firstLive: string, maxFixes: number, firstFix = false): Promise<void> {
+  let prompt = firstPrompt; let base = firstPrompt; let live = firstLive; let fix = firstFix; let fixes = 0; let sansProgres = 0;
   for (;;) {
     const produit = await build(r, prompt, fix ? ROLE_FIX : ROLE_BUILD, fix, live);
     if (!produit) {
@@ -254,11 +261,11 @@ function terminer(r: Run, fin: () => void): void {
 }
 
 /** Mène un cycle complet ; ne rejette jamais : toute erreur devient un état final avec une phrase humaine. */
-export async function runCycle(r: Run, start: () => Promise<{ prompt: string; live: string }>, maxFixes: number): Promise<Mission> {
+export async function runCycle(r: Run, start: () => Promise<{ prompt: string; live: string; fix?: boolean }>, maxFixes: number): Promise<Mission> {
   let fin = (): void => finishReady(r);
   try {
-    const { prompt, live } = await start();
-    await conduct(r, prompt, live, maxFixes);
+    const { prompt, live, fix } = await start();
+    await conduct(r, prompt, live, maxFixes, fix);
   } catch (e) {
     fin = e instanceof Halt ? () => finishHalted(r, e.state, e.message) : () => finishHalted(r, "failed", MSG_ECHEC);
   }
@@ -272,13 +279,16 @@ export const firstBuild = async (r: Run): Promise<{ prompt: string; live: string
 };
 
 /** Reprise ou changement : refait le plan s'il manque, puis une construction ciblée. Un changement entre au plan comme critère à vérifier. */
-export const changeBuild = (r: Run, consigne: string, reprise: boolean, label = "Changement demandé", texte = consigne) => async (): Promise<{ prompt: string; live: string }> => {
+export const changeBuild = (r: Run, consigne: string, reprise: boolean, label = "Changement demandé", texte = consigne, gardeFiable = true) => async (): Promise<{ prompt: string; live: string; fix?: boolean }> => {
   if (!r.m.plan) await makePlan(r);
   let plan = r.m.plan!;
   if (reprise) {
-    // La version déjà évaluée du projet gardé reste candidate à « meilleure version ».
+    // La version déjà évaluée du projet gardé reste candidate à « meilleure version » (sauf si le dossier a pu être laissé à moitié écrit).
     const files = new Map(r.deps.readProject(r.m.conversationId));
-    if (files.size > 0 && plan.criteria.some((c) => c.status !== "non_teste")) r.best = r.last = { files, criteria: plan.criteria, findings: r.m.findings, problems: [], unreadable: false, seul: r.m.reviewer === null, fixed: [] };
+    if (gardeFiable && files.size > 0 && plan.criteria.some((c) => c.status !== "non_teste")) r.best = r.last = { files, criteria: plan.criteria, findings: r.m.findings, problems: [], unreadable: false, seul: r.m.reviewer === null, fixed: [] };
+    // Un projet avec des points non tenus : le constructeur reçoit ce qui manque, pas seulement « termine-le ».
+    const manque = r.best && !parfait(r.best) ? problemesA(r.best) : [];
+    if (manque.length) return { prompt: fixPrompt(plan, manque), live: "Je reprends la correction", fix: true };
     return { prompt: resumePrompt(r.m.request, plan), live: "Je reprends la construction" };
   }
   r.modif = true;

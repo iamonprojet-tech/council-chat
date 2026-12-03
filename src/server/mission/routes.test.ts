@@ -3,6 +3,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import Fastify from "fastify";
 import type { ServerEvent } from "../protocol.ts";
+import { clearCooldown, setCooldown } from "../connectors/registry.ts";
 import { chosenModel } from "../connectors/turn_models.ts";
 import { createConversation, insertMessage, listMessages } from "../db.ts";
 import { getMission } from "./store.ts";
@@ -145,5 +146,32 @@ test("écriture finale impossible : la promesse échoue sans rien planter, la mi
   assert.equal(stop.statusCode, 200);
   await waitFor(async () => !controllers.has(mission.conversationId));
   assert.equal(["planning", "building", "reviewing", "fixing"].includes(getMission(mission.id)!.state), false);
+  await app.close();
+});
+
+test("M6 : « C'est bon » reste permis après une pièce jointe, un changement non", async () => {
+  const { app } = await server(fakeDeps());
+  const { mission } = (await app.inject({ method: "POST", url: "/api/missions", payload: { request: "Fais-moi un site pour mon salon de coiffure" } })).json() as { mission: { id: string; conversationId: string } };
+  await waitFor(async () => (await app.inject({ url: `/api/missions/${mission.id}` })).json().mission.state === "ready");
+  insertMessage({ conversation_id: mission.conversationId, role: "user", author_id: "user", author_name: "Vous", content: "Lis ceci", status: "done", meta: { from_attachment: true } });
+  const change = await app.inject({ method: "POST", url: `/api/missions/${mission.id}/answer`, payload: { kind: "change", text: "Change la couleur" } });
+  assert.equal(change.statusCode, 409);
+  const ok = await app.inject({ method: "POST", url: `/api/missions/${mission.id}/answer`, payload: { kind: "ok" } });
+  assert.equal(ok.statusCode, 200);
+  assert.equal(getMission(mission.id)?.state, "done");
+  await app.close();
+});
+
+test("M8 : IA seulement en pause : le message dit d'attendre, pas de la connecter", async () => {
+  const { app } = await server(() => ({ ...fakeDeps()("x"), participants: () => [] }));
+  const payload = { request: "Fais-moi un site" };
+  assert.match((await app.inject({ method: "POST", url: "/api/missions", payload })).json().error, /Ouvrez l'un des deux/);
+  setCooldown("claude", Date.now() + 60_000);
+  try {
+    const res = await app.inject({ method: "POST", url: "/api/missions", payload });
+    assert.equal(res.statusCode, 503);
+    assert.match(res.json().error, /en pause.*Réessayez/);
+    assert.doesNotMatch(res.json().error, /Ouvrez/);
+  } finally { clearCooldown("claude"); }
   await app.close();
 });
