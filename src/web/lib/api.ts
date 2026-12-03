@@ -1,3 +1,4 @@
+import type { CreateMissionBody, Mission, MissionAnswer, MissionSummary } from "../../server/mission/types.ts";
 import type { SearchHit } from "../../server/message_search.ts";
 import type { ProjectBuild } from "../../server/projects/builds.ts";
 type BuildResponse = { ok: boolean; build: ProjectBuild | null; error?: string; code?: "sandbox_unavailable" };
@@ -223,6 +224,12 @@ export interface Settings {
 }
 
 export const api = {
+  // « Confier un projet » : contrat dans src/server/mission/types.ts.
+  createMission: (body: CreateMissionBody) => jpost<{ mission: Mission }>("/api/missions", body),
+  listMissions: () => jget<{ missions: MissionSummary[] }>("/api/missions"),
+  getMission: (id: string) => jget<{ mission: Mission }>(`/api/missions/${encodeURIComponent(id)}`),
+  stopMission: (id: string) => jpost<{ mission: Mission }>(`/api/missions/${encodeURIComponent(id)}/stop`),
+  answerMission: (id: string, answer: MissionAnswer) => jpost<{ mission: Mission }>(`/api/missions/${encodeURIComponent(id)}/answer`, answer),
   searchMessages: (query: string) => jget<{ results: SearchHit[] }>(`/api/search?q=${encodeURIComponent(query)}&limit=8`, 8000),
   projectBuildArtifacts: (id: string) => jget<{ ok: boolean; artifacts: Array<Pick<ProjectBuild, "id" | "created_at" | "artifact_bytes">>; error?: string }>(`/api/projects/${encodeURIComponent(id)}/builds/artifacts`),
   latestProjectBuild: (id: string) => jget<BuildResponse>(`/api/projects/${encodeURIComponent(id)}/builds/latest`),
