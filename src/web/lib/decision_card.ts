@@ -56,6 +56,6 @@ export const hourText = (s: string): string => s.replace(/\b(\d{1,2}):(\d{2})\b/
 
 /** Contexte de la carte, sans machinerie (lexique v3 §1.8) : « Tâche autonome · par Claude, il y a 5 min ». */
 const KIND_V3: Record<InboxKind, string> = {
-  question: "Question", agentic_run: "Tâche autonome", engine_plan: "Améliorer boby", workflow: "Procédure", approval: "Approbation", broker: "Action externe",
+  question: "Question", agentic_run: "Tâche autonome", engine_plan: "Travail de projet", workflow: "Procédure", approval: "Approbation", broker: "Action externe",
 };
 export const cardMeta = (kind: InboxKind, by: string | null, age: string): string => `${KIND_V3[kind]} · ${by ? `par ${by}, ` : ""}${age}`;

@@ -28,6 +28,7 @@ registerHooks({
 
 const { ProjetPage } = await import("../components/claude/ProjetPage.tsx");
 const { CarteMission, answer } = await import("../components/claude/CarteMission.tsx");
+const { HomeSimple } = await import("../components/HomeDashboard.tsx");
 
 const ETATS: MissionState[] = ["planning", "building", "reviewing", "fixing", "ready", "done", "stopped", "failed", "interrupted"];
 const STEP = { planning: 1, building: 2, reviewing: 3, fixing: 4, ready: 4, done: 4, stopped: 2, failed: 2, interrupted: 2 } as const;
@@ -141,4 +142,16 @@ test("aucun mot interdit dans les libellés des fichiers neufs", () => {
     // Pas de style ancien dans les fichiers neufs.
     assert.doesNotMatch(src, /className="[^"]*\b(btn|bg-panel)\b|var\(--fg\)/, f);
   }
+});
+
+test("Accueil simple : trois blocs au plus avant « Tout voir »", () => {
+  const html = rendre(createElement(HomeSimple, { waiting: createElement("section", null, "Vous attendent"), children: createElement("p", null, "le reste") }));
+  const avant = html.slice(0, html.indexOf("<details"));
+  assert.ok(avant.length > 0 && html.includes("Tout voir"));
+  assert.equal((avant.match(/<section/g) ?? []).length, 3);
+  assert.match(avant, /Confier un projet/);
+  assert.match(avant, /Mes projets/);
+  // Rien ne vous attend : deux blocs seulement.
+  const vide = rendre(createElement(HomeSimple, { waiting: null, children: null }));
+  assert.equal((vide.slice(0, vide.indexOf("<details")).match(/<section/g) ?? []).length, 2);
 });

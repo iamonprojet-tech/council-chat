@@ -240,10 +240,14 @@ export function ComposerV2(p: ComposerV2Props): React.ReactElement {
               showModels={p.mode !== "agentique"}
               onSettings={() => { setPicking(false); setOpen(true); }}
             >
-              <button type="button" className="v2-route" aria-label={recap} aria-haspopup="dialog" aria-expanded={picking} aria-keyshortcuts="Meta+Shift+M">
-                {/* Le mode et l'équipe peuvent se couper ; le coût, jamais. */}
-                <span aria-hidden="true" className="v3-recap__who">{recapLabel(p.mode, recapTeam, null)}</span>
-                {cost && <span aria-hidden="true" className="v3-recap__cost">{` · ${cost}`}</span>}
+              <button type="button" className="v2-route" aria-label={expert ? recap : "Boby s'en occupe, options"} aria-haspopup="dialog" aria-expanded={picking} aria-keyshortcuts="Meta+Shift+M">
+                {expert ? (
+                  <>
+                    {/* Le mode et l'équipe peuvent se couper ; le coût, jamais. */}
+                    <span aria-hidden="true" className="v3-recap__who">{recapLabel(p.mode, recapTeam, null)}</span>
+                    {cost && <span aria-hidden="true" className="v3-recap__cost">{` · ${cost}`}</span>}
+                  </>
+                ) : <span aria-hidden="true" className="v3-recap__who">Boby s'en occupe · Options</span>}
                 <ChevronDown aria-hidden="true" />
               </button>
             </AiPicker>
@@ -338,8 +342,8 @@ export function ComposerV2(p: ComposerV2Props): React.ReactElement {
         )}
       </div>
       <div className="v2-composer__feedback">
-        {v3 && !p.assistantLabel && cost && <p className="v3-mobile-cost">{cost}</p>}
-        {shownCost && moneyDetail(shownCost) && <p className="v2-muted" data-money="composer">{moneyDetail(shownCost)}</p>}
+        {v3 && expert && !p.assistantLabel && cost && <p className="v3-mobile-cost">{cost}</p>}
+        {(!v3 || expert) && shownCost && moneyDetail(shownCost) && <p className="v2-muted" data-money="composer">{moneyDetail(shownCost)}</p>}
         {/* Le mode Expert détaille les hypothèses du repère affiché avant l’envoi. */}
         {cost && expert && <details className="v2-muted" style={{ padding: "0 12px 8px", fontSize: ".75rem" }}>
           <summary>Base du coût : {cost}</summary>

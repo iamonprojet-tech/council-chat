@@ -2079,7 +2079,7 @@ export function App(): React.ReactElement {
       : activeNav === "home" && uiV2 && uiV3 && projetId ? <ProjetPage key={projetId} id={projetId} onBack={() => setProjetId(null)} />
       : activeNav === "home" && uiV2 ? (
           <Suspense fallback={<LazyFallback />}>
-            <HomeDashboard event={homeEvent} onAsk={askFromHome} askSettings={{ models: modelsForEstimate(selectedModels, connectors, selected), mode, participantIds: selected, maxRounds, projectName: currentProject?.name ?? null }} onNav={setActiveNav} onOpenTask={openTask} onOpenDay={openDayTarget}
+            <HomeDashboard expert={uiExpert} onOpenProject={setProjetId} event={homeEvent} onAsk={askFromHome} askSettings={{ models: modelsForEstimate(selectedModels, connectors, selected), mode, participantIds: selected, maxRounds, projectName: currentProject?.name ?? null }} onNav={setActiveNav} onOpenTask={openTask} onOpenDay={openDayTarget}
               office={uiV3 && (
                 <section className="v3-home-bureau" aria-label="Votre bureau, en direct">
                   <h2 className="v3-home-bureau__title">Votre bureau, en direct</h2>

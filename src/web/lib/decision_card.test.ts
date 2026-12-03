@@ -45,5 +45,5 @@ test("hourText / cardMeta : heures et contexte en langue métier, sans machineri
   assert.equal(hourText("14:05 puis 9:30"), "14 h 05 puis 9 h 30");
   assert.equal(cardMeta("agentic_run", "Claude", "il y a 5 min"), "Tâche autonome · par Claude, il y a 5 min");
   assert.equal(cardMeta("workflow", null, "il y a 2 h"), "Procédure · il y a 2 h");
-  assert.equal(cardMeta("engine_plan", null, "hier"), "Améliorer boby · hier");
+  assert.equal(cardMeta("engine_plan", null, "hier"), "Travail de projet · hier");
 });

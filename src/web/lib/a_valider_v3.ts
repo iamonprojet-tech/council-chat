@@ -34,7 +34,7 @@ export function rowState(kind: InboxKind, toRenew: boolean): RowState {
 }
 
 const KIND_META: Record<Exclude<InboxKind, "question">, string> = {
-  agentic_run: "Tâche autonome", engine_plan: "Améliorer boby", workflow: "Procédure", approval: "Approbation", broker: "Action externe",
+  agentic_run: "Tâche autonome", engine_plan: "Travail de projet", workflow: "Procédure", approval: "Approbation", broker: "Action externe",
 };
 
 /** Méta de la ligne, en langue métier et sans l'état (déjà dit par la colonne d'état, §1.7). */
