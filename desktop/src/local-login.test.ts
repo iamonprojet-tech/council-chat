@@ -132,3 +132,35 @@ test("reprises : injoignable et 5xx réessayés, refus et verrouillage non", () 
   for (const st of [0, 500, 502, 503]) assert.equal(isTransient(reasonOf(st)), true, String(st));
   for (const st of [401, 429, 403]) assert.equal(isTransient(reasonOf(st)), false, String(st));
 });
+
+import { auPlus, DELAI_SESSION } from "./local-login.ts";
+
+test("ouverture de session sans réponse (fenêtre du Trousseau en attente) : la fenêtre ne reste pas sur « Démarrage »", async () => {
+  // Rapide : la vraie réponse passe.
+  assert.equal(await auPlus(Promise.resolve(null), 1000, DELAI_SESSION), null);
+  // Jamais de réponse : au bout du délai, la suite s'enchaîne quand même.
+  const t0 = Date.now();
+  const r = await auPlus(new Promise<string | null>(() => {}), 50, DELAI_SESSION);
+  assert.equal(r, DELAI_SESSION);
+  assert.ok(Date.now() - t0 < 1000);
+  // Passager : la reconnexion de chaque minute réessaie au lieu de s'arrêter.
+  assert.equal(isTransient(DELAI_SESSION), true);
+});
+
+test("une ouverture de session lente n'est pas doublée : l'appel suivant rejoint celle en cours et reçoit son résultat", async () => {
+  const flight = singleFlight<string, string | null>();
+  let lancees = 0;
+  let finir: (v: string | null) => void = () => {};
+  const lente = (): Promise<string | null> => { lancees++; return new Promise((r) => { finir = r; }); };
+  const premiere = auPlus(flight("http://127.0.0.1:8787", lente), 20, DELAI_SESSION);
+  assert.equal(await premiere, DELAI_SESSION); // la fenêtre n'attend pas
+  const seconde = flight("http://127.0.0.1:8787", lente); // reconnexion suivante
+  assert.equal(lancees, 1, "aucune seconde ouverture tant que la première tourne");
+  finir(null);
+  assert.equal(await seconde, null, "le résultat tardif arrive à la reconnexion");
+  // Une fois terminée, la file se vide : la reconnexion suivante lance une nouvelle ouverture.
+  const troisieme = flight("http://127.0.0.1:8787", lente);
+  assert.equal(lancees, 2);
+  finir("serveur injoignable");
+  assert.equal(await troisieme, "serveur injoignable");
+});
