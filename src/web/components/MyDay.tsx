@@ -7,7 +7,7 @@ import React, { useCallback, useEffect, useState } from "react";
 import { RefreshCw } from "lucide-react";
 import { api } from "../lib/api.ts";
 import {
-  budgetLine, emptyMessage, formatAge, isOpenable, statusLabel, targetLabel,
+  budgetLine, emptyMessage, formatAge, isOpenable, openTarget, statusLabel, targetLabel,
   type Day, type DayBlockId, type DayTarget,
 } from "../lib/my_day.ts";
 import { SkeletonList } from "./Skeleton.tsx";
@@ -78,15 +78,15 @@ export function MyDay({ onOpen, only, title = "Ma journée", inbox = false }: {
                   return (
                     <li key={item.id}>
                       {isOpenable(item.target, inbox) ? (
-                        <button type="button" className="myday__item" onClick={() => onOpen(item.target)}
-                          aria-label={`${item.title}, ${meta}. ${targetLabel(item.target)}`}>
+                        <button type="button" className="myday__item" onClick={() => onOpen(openTarget(item))}
+                          aria-label={`${item.title}, ${meta}. ${targetLabel(openTarget(item))}`}>
                           <span className="myday__item-title">{item.title}</span>
                           <span className="myday__item-meta">{meta}</span>
                         </button>
                       ) : (
                         <div className="myday__item myday__item--static">
                           <span className="myday__item-title">{item.title}</span>
-                          <span className="myday__item-meta">{meta} · {targetLabel(item.target)}</span>
+                          <span className="myday__item-meta">{meta} · {targetLabel(openTarget(item))}</span>
                         </div>
                       )}
                     </li>

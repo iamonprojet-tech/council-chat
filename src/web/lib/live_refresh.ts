@@ -16,6 +16,8 @@ export function liveTopic(e: ServerEvent): LiveTopic | null {
       return "routines";
     case "to_validate.changed":
       return "to_validate";
+    case "mission.updated": // un projet prêt (ou accepté) change « À valider » ; le serveur n'émet pas to_validate.changed pour lui
+      return e.mission.state === "ready" || e.mission.state === "done" ? "to_validate" : null;
     default:
       return null;
   }

@@ -1,6 +1,6 @@
 import { strict as assert } from "node:assert";
 import { describe, it } from "node:test";
-import { budgetLine, emptyMessage, formatAge, isOpenable, stateLabel, statusLabel, targetLabel } from "./my_day.ts";
+import { budgetLine, emptyMessage, formatAge, isOpenable, openTarget, stateLabel, statusLabel, targetLabel } from "./my_day.ts";
 
 const NOW = new Date("2026-10-13T10:00:00.000Z");
 
@@ -51,5 +51,11 @@ describe("my_day", () => {
     assert.match(emptyMessage("to_validate"), /Rien à valider/);
     assert.match(emptyMessage("today"), /Aucun travail/);
     assert.match(emptyMessage("todo"), /Rien à reprendre/);
+  });
+
+  it("openTarget : un projet prêt s'ouvre sur sa page, le reste sur sa cible", () => {
+    const item = { id: "mission:m1", title: "Projet prêt", status: "ready", at: "", target: { nav: "chats" as const, conversation_id: "c" } };
+    assert.deepEqual(openTarget(item), { nav: "home", mission_id: "m1" });
+    assert.deepEqual(openTarget({ ...item, id: "question:q" }), item.target);
   });
 });
