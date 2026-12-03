@@ -5,6 +5,13 @@ import { after, before, test } from "node:test";
 import { startHarness } from "./harness.mjs";
 import { expert } from "./nav.mjs";
 
+/** Les modèles choisis accompagnent chaque réponse : vérifiés, puis retirés pour comparer le reste du corps. */
+function sansModeles(corps) {
+  const { models, ...reste } = corps ?? {};
+  assert.equal(typeof models, "object", "les modèles choisis partent avec la réponse");
+  return reste;
+}
+
 let harness;
 before(async () => { harness = await startHarness({ port: 9611, fixtureConnector: true, fixtureMissions: true }); }, { timeout: 120_000 });
 after(async () => { await harness?.close(); });
@@ -50,7 +57,7 @@ test("Projet prêt : le résultat domine, une seule mise en ligne, le focus suit
   try {
     const envois = [];
     await page.route("**/api/missions/m-pret/answer", async (r) => {
-      envois.push(r.request().postDataJSON());
+      envois.push(sansModeles(r.request().postDataJSON()));
       const { mission } = await (await r.fetch({ url: `${harness.baseUrl}/api/missions/m-pret`, method: "GET", postData: undefined })).json();
       await r.fulfill({ json: { mission: { ...mission, state: "building", step: 2, updatedAt: new Date().toISOString() } } });
     });
@@ -97,7 +104,7 @@ test("Projet en travail : « Changer » est grisé et dit pourquoi, rien n'est e
   const { ctx, page } = await harness.newPage();
   try {
     const envois = [];
-    await page.route("**/api/missions/m-travail/answer", (r) => { envois.push(r.request().postDataJSON()); return r.fulfill({ status: 409, json: { error: "Boby travaille déjà dans cette discussion." } }); });
+    await page.route("**/api/missions/m-travail/answer", (r) => { envois.push(sansModeles(r.request().postDataJSON())); return r.fulfill({ status: 409, json: { error: "Boby travaille déjà dans cette discussion." } }); });
     await accueil(page);
     await ouvrir(page, "Site de la boulangerie");
     const changer = page.getByRole("button", { name: "Changer", exact: true });
@@ -136,7 +143,7 @@ test("Projet prêt avec question : « C'est bon » reste, Ctrl+Entrée dans la r
   const { ctx, page } = await harness.newPage();
   try {
     const envois = [];
-    await page.route("**/api/missions/m-question/answer", async (r) => { envois.push(r.request().postDataJSON()); await r.fulfill({ status: 409, json: { error: "Un tour est déjà en cours." } }); });
+    await page.route("**/api/missions/m-question/answer", async (r) => { envois.push(sansModeles(r.request().postDataJSON())); await r.fulfill({ status: 409, json: { error: "Un tour est déjà en cours." } }); });
     await accueil(page);
     await ouvrir(page, "Logiciel de rendez-vous");
     await page.getByRole("button", { name: /^C'est bon/ }).waitFor();
