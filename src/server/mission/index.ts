@@ -70,7 +70,7 @@ export function answerMission(id: string, answer: MissionAnswer, opts: { deps: M
   // Rien d'autre que le mot (et une politesse) : « reprends le titre en rouge » est un vrai changement.
   const reprise = /^(?:(?:oui|ok|alors)\W+)?(?:continue|continuez|reprends|reprenez)(?:\W+(?:s'il (?:te|vous) pla[iî]t|merci|svp))?\W*$/iu.test(text);
   const gardeFiable = m.state === "ready" || m.state === "stopped"; // après une panne ou une fermeture, le dossier peut être à moitié écrit
-  const consigne = answer.kind === "reply" && m.question ? `À la question « ${propre(m.question)} », l'utilisateur répond : ${text}` : text;
+  const consigne = answer.kind === "reply" && m.question ? `À la question « ${propre(m.question.replace(/ \(en attendant, j'ai pris : [\s\S]*\)$/, ""))} », l'utilisateur répond : ${text}` : text;
   sync(r, { state: "building", step: 2, live: "Je fais le changement demandé", summary: null, error: null, finishedAt: null, question: null, turns: { used: m.turns.used, max: m.turns.used + 2 } });
   return { mission: structuredClone(m), done: runCycle(r, changeBuild(r, consigne, reprise, answer.kind === "reply" ? "Réponse donnée" : "Changement demandé", text, gardeFiable), 1) };
 }

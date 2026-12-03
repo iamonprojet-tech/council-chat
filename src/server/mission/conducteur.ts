@@ -42,6 +42,7 @@ export function court(s: string, n = 110): string {
 // Sensible à la casse et au point suivi d'un nom (« Boby. » ou « document. » en fin de phrase restent lisibles) ; un nom de fichier se lit.
 const TECHNIQUE = /\bboby\.\w|localStorage|sessionStorage|querySelector|getElementBy|addEventListener|\bwindow\.\w|\bdocument\.\w|JSON|json|[{}<>=;]|\w\(\)|\b(?:callbacks?|DOM|async|await|Promise|undefined|null)\b/;
 /** Un critère « Changement demandé : « … » » ou « Réponse donnée : « … » » : le texte de l'utilisateur et la façon de le nommer. */
+const CHOIX_PRIS = "choix pris en attendant votre réponse à : ";
 const DEMANDE = /^(Changement demandé|Réponse donnée) : « ([\s\S]*?) »(?: \(([\s\S]*)\))?$/;
 const nommer = (genre: string, texte: string): string => (genre === "Réponse donnée" ? `votre réponse (${texte})` : `le changement demandé (${texte})`);
 /** Un point à montrer : sans préfixe interne ni guillemets imbriqués, coupé sur un mot ; null s'il est trop technique. */
@@ -115,7 +116,7 @@ export async function makePlan(r: Run): Promise<void> {
   const bons = p ? p.criteria.filter((c) => !isVague(c)) : [];
   const texts = [...bons, ...GENERIC].slice(0, Math.max(4, bons.length));
   // Le choix pris en attendant la réponse est un choix fait : la constructrice l'applique (il n'était montré que dans la question).
-  const pris = p?.defaut && !p.choices.includes(p.defaut) ? [`${p.defaut} (choix pris en attendant votre réponse${p.question ? ` à : ${p.question}` : ""})`] : [];
+  const pris = p?.defaut && !p.choices.includes(p.defaut) ? [`${p.defaut} ${p.question ? `(${CHOIX_PRIS}${p.question})` : "(choix pris à votre place)"}`] : [];
   const plan: MissionPlan = { goal: p?.goal || r.m.request, choices: [...(p?.choices ?? []), ...pris], criteria: texts.map((text, i) => ({ id: `c${i + 1}`, text, status: "non_teste" as const })) };
   const question = p?.question ? (p.defaut ? `${p.question} (en attendant, j'ai pris : ${p.defaut})` : p.question) : null;
   sync(r, { plan, title: p?.title || court(r.m.request, 50), question });
@@ -297,7 +298,7 @@ export function finishReady(r: Run): void {
   const b = keepBest(r) ?? best; // le bilan décrit la version réellement gardée
   const files = r.deps.readProject(r.m.conversationId);
   sync(r, {
-    state: "ready", step: 3, live: "C'est prêt", findings: b.findings, plan: { ...r.m.plan!, criteria: b.criteria }, reviewProblems: b.problems,
+    state: "ready", step: 3, live: "C'est prêt", findings: b.findings, plan: { ...r.m.plan!, criteria: b.criteria }, ...(!b.nonRelue && { reviewProblems: b.problems }),
     hasPreview: [...files.keys()].some((p) => /\.html?$/i.test(p)), summary: summarize(r, b, b !== best), error: null, finishedAt: r.deps.now().toISOString(),
   });
   try { gardeEmpreinte(r.m.id, empreinteDe(files)); } catch { /* sans empreinte, « C'est bon » ne compare simplement rien */ }
@@ -316,7 +317,7 @@ function finishHalted(r: Run, state: MissionState, error: string): void {
   // Rien de gardé : on ne dit pas « votre projet est gardé tel quel ». L'aperçu se lit sur le projet gardé, pas sur la dernière version évaluée.
   // Lecture impossible : on ne devine rien, le message et l'aperçu restent comme ils étaient.
   const vide = files?.size === 0;
-  sync(r, { state, live: state === "failed" ? "Je n'ai pas pu terminer" : "Arrêté", error: vide ? error.replace(/Votre projet est gardé( tel quel)?/, "Rien n'avait encore été construit") : error, ...(files && { hasPreview: [...files.keys()].some((p) => /\.html?$/i.test(p)) }), finishedAt: r.deps.now().toISOString(), ...rendue });
+  sync(r, { state, live: state === "failed" ? "Je n'ai pas pu terminer" : "Arrêté", error: vide ? error.replace(/Votre projet est gardé( tel quel)?/, "Rien n'avait encore été construit") : error, ...(r.last && !r.last.nonRelue && { reviewProblems: r.last.problems }), ...(files && { hasPreview: [...files.keys()].some((p) => /\.html?$/i.test(p)) }), finishedAt: r.deps.now().toISOString(), ...rendue });
 }
 
 /** Écrit l'état final, deux fois si la base refuse une fois ; en dernier recours, un échec simple. Ne rejette jamais. */
@@ -369,6 +370,8 @@ export const changeBuild = (r: Run, consigne: string, reprise: boolean, label = 
     return { prompt: resumePrompt(r.m.request, plan), live: "Je reprends la construction" };
   }
   r.modif = true;
+  // La réponse remplace le choix pris en attendant : on ne montre pas les deux à la constructrice.
+  if (label === "Réponse donnée") plan = { ...plan, choices: plan.choices.filter((c) => !c.includes(`(${CHOIX_PRIS}`)) };
   const g = gardeFiable ? gardee(r, plan) : null;
   if (g) r.avant = r.last = g;
   plan = { ...plan, criteria: [...plan.criteria, { id: `c${plan.criteria.length + 1}`, text: `${label} : « ${court(texte, 200)} »`, status: "non_teste" }] };

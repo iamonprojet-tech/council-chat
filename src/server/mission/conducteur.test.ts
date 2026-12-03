@@ -794,3 +794,37 @@ test("Y8 : si la meilleure version ne peut pas être remise, le bilan décrit la
   assert.equal(m.plan!.criteria.filter((c) => c.status === "tenu").length, 2, "les critères sont ceux de la version gardée, pas de la meilleure écartée");
   assert.match(m.summary!.untested, /pas pu remettre la meilleure version/);
 });
+
+// --- Relecture croisée 2 (passage 2), contre-vérification ---------------------------------------------------
+
+test("Y5 : une version reprise sans relecture, gardée à la fin du tour, n'est pas déclarée « relue sans problème »", async () => {
+  const { m2 } = await repriseApresProbleme(verdict(["tenu", "non_tenu", "non_tenu", "non_tenu"], ["Un autre souci"]), true);
+  assert.equal(m2.state, "ready");
+  assert.equal(m2.reviewProblems, undefined, "rien n'est inventé : la relecture de la version gardée reste inconnue");
+});
+
+test("Y5 : un arrêt dont la restauration échoue décrit une seule version : les problèmes suivent le plan et les constats", async () => {
+  const ac = new AbortController();
+  let h!: ReturnType<typeof harness>;
+  h = harness({
+    reviews: [verdict(["tenu", "tenu", "tenu", "tenu"], ["Souci de la version 1"]), verdict(["tenu", "non_tenu", "non_tenu", "non_tenu"], ["Souci de la version 2"])],
+    builds: [() => ecrire(h, "v1"), () => ecrire(h, "v2"), () => { setTimeout(() => ac.abort(), 20); return JAMAIS() as never; }],
+  });
+  h.deps.writeProject = () => { throw new Error("disque plein"); };
+  const m = await go(h, { signal: ac.signal }).done;
+  assert.equal(m.state, "stopped");
+  assert.equal(m.plan!.criteria.filter((c) => c.status === "tenu").length, 1, "le plan est celui de la dernière version évaluée");
+  assert.deepEqual(m.reviewProblems, ["Souci de la version 2"]);
+});
+
+test("Y6 : la réponse de l'utilisateur remplace le choix pris en attendant, et sans question le choix ne parle pas de réponse", async () => {
+  const h = harness({ plans: [planJson({ question: "Quel nom ?", defaut: "Salon Léa" })] });
+  const m = await go(h).done;
+  const m2 = await answerMission(m.id, { kind: "reply", text: "Atelier Max" }, { deps: h.deps, signal: new AbortController().signal, controler: sansConstat }).done!;
+  assert.doesNotMatch(m2.plan!.choices.join(" "), /Salon Léa/);
+  assert.doesNotMatch(h.log.build.at(-1)!.prompt, /Salon Léa/);
+  assert.match(h.log.build.at(-1)!.prompt, /Atelier Max/);
+  const sans = await go(harness({ plans: [planJson({ defaut: "Style sobre bleu" })] })).done;
+  assert.match(sans.plan!.choices.join(" "), /Style sobre bleu \(choix pris à votre place\)/);
+  assert.doesNotMatch(sans.plan!.choices.join(" "), /en attendant/);
+});
