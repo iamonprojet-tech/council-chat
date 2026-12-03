@@ -1,7 +1,7 @@
 // « Confier un projet » : une phrase, un bouton. Ni réglage, ni choix d'IA, ni mode.
 // Ouvert par l'événement `boby:confier` (voir V3ConfierHost dans ShellV3.tsx).
 import { useRef, useState } from "react";
-import type { Mission } from "../../../server/mission/types.ts";
+import { MISSION_ESTIMATE, type Mission } from "../../../server/mission/types.ts";
 import { api } from "../../lib/api.ts";
 import { Button } from "../ui/button.tsx";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogTitle } from "../ui/dialog.tsx";
@@ -58,7 +58,7 @@ export function ConfierDialog({ open, onClose, onCreated }: Props): React.ReactE
           ))}
         </div>
         {error && <p className="mt-3! mb-0! text-ui text-danger" role="alert">{error}</p>}
-        <p className="mt-4! mb-0! text-meta text-ink-3">Environ 4 à 8 appels à votre abonnement.</p>
+        <p className="mt-4! mb-0! text-meta text-ink-3">{`${MISSION_ESTIMATE[0]!.toUpperCase()}${MISSION_ESTIMATE.slice(1)}.`}</p>
         <DialogFooter>
           <Button variant="quiet" disabled={busy} onClick={onClose}>Annuler</Button>
           <Button variant="primary" loading={busy} disabled={!text.trim()} onClick={() => void send()}>Confier à Boby</Button>

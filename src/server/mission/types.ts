@@ -25,6 +25,9 @@ export type MissionState = "planning" | "building" | "reviewing" | "fixing" | "r
 /** Étape affichée : 1 je prépare, 2 je construis, 3 une autre IA relit, 4 je corrige. */
 export type MissionStep = 1 | 2 | 3 | 4;
 
+/** Annonce de consommation, la même avant et pendant un projet (plancher et plafond comptés par les tests du conducteur). */
+export const MISSION_ESTIMATE = "entre 3 et 12 appels à votre abonnement";
+
 export const MISSION_STEPS: readonly [string, string, string, string] = ["Je prépare", "Je construis", "Une autre IA relit", "Je corrige"];
 
 /** Un point qui doit marcher, écrit au plan (4 à 8), vérifiable sans goût (« le formulaire a un bouton Envoyer »). */

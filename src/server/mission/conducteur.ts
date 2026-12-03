@@ -5,11 +5,11 @@ import { isAutonomyHalted } from "../autonomy/halt.ts";
 import { controler as controlerReel } from "./controles.ts";
 import { ROLE_BUILD, ROLE_FIX, ROLE_PLAN, ROLE_REVIEW, ROLE_REVIEW_ALONE, buildPrompt, changePrompt, emptyPrompt, fixPrompt, planPrompt, reviewPrompt, resumePrompt } from "./roles.ts";
 import { saveMission } from "./store.ts";
-import type { BuildTurnResult, Mission, MissionCriterion, MissionDeps, MissionFinding, MissionPlan, MissionState, MissionSummary3 } from "./types.ts";
+import { MISSION_ESTIMATE, type BuildTurnResult, type Mission, type MissionCriterion, type MissionDeps, type MissionFinding, type MissionPlan, type MissionState, type MissionSummary3 } from "./types.ts";
 import { applyVerdict, isVague, parsePlan, parseVerdict, weakCriteria, type ParsedPlan } from "./verdict.ts";
 
 // Plancher : plan, construction, relecture. Plafond (testé) : 2 plans, 4 tours de construction, 3 relectures lues deux fois.
-export const ESTIMATE = "entre 3 et 12 appels à votre abonnement";
+export const ESTIMATE = MISSION_ESTIMATE;
 const GRACE_MS = 2000; // après Stop, on laisse l'IA finir de garder le projet avant de le remettre
 const REVIEW_BYTES = 80 * 1024;
 const GENERIC = ["La page s'ouvre et affiche du contenu", "Les liens mènent quelque part", "Les images s'affichent", "S'il y a un formulaire, il a un bouton d'envoi"];
