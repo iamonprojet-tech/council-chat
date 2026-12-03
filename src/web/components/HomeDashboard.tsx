@@ -323,8 +323,8 @@ function ProjetsBlock({ onOpen }: { onOpen?: (id: string) => void }): React.Reac
   }, [tries]);
   const shown = list && !all ? list.slice(0, 6) : list;
   return (
-    <section aria-label="Mes projets" className="grid max-w-[720px] gap-2">
-      <h2 className="m-0! text-section font-semibold">Mes projets</h2>
+    <section aria-label="Projets confiés" className="grid max-w-[720px] gap-2">
+      <h2 className="m-0! text-section font-semibold">Projets confiés</h2>
       {failed && (
         <p className="v2h-muted m-0!" role="status">
           Je n'arrive pas à lire vos projets pour l'instant.{" "}

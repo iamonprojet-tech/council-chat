@@ -279,8 +279,8 @@ export function App(): React.ReactElement {
   }, [authState, inSettings]);
   const openDayTarget = (t: DayTarget): void => {
     if (t.nav === "telegram") return;
-    // Un projet prêt s'ouvre sur sa page, pas dans la discussion.
-    if (t.mission_id) { setProjetId(t.mission_id); setActiveNav("home"); return; }
+    // Un projet prêt s'ouvre sur sa page, pas dans la discussion (sans interface v3, la discussion reste la cible).
+    if (t.mission_id && uiV2 && uiV3) { setProjetId(t.mission_id); setActiveNav("home"); return; }
     setProjetId(null);
     if (t.conversation_id) void handleSelectConversation(t.conversation_id);
     setActiveNav(t.nav);

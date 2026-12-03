@@ -40,7 +40,7 @@ describe("a_valider", () => {
   it("itemsFromDay : un projet prêt s'ouvre sur sa page, pas dans sa discussion", () => {
     const [m] = itemsFromDay([day("mission:m1", "2026-10-14T08:00:00Z", "chats")], []);
     assert.deepEqual([m.kind, m.ref, m.summary], ["mission", "m1", "Projet prêt, à valider"]);
-    assert.deepEqual(m.target, { nav: "home", mission_id: "m1" });
+    assert.deepEqual(m.target, { nav: "chats", mission_id: "m1" }, "la discussion reste la cible de repli");
   });
 
   it("itemsFromDay : workflow en pause et courtier listés par le serveur, sans autre écran", () => {

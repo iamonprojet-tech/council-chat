@@ -1,6 +1,6 @@
 // « Confier un projet » : une phrase, un bouton. Ni réglage, ni choix d'IA, ni mode.
 // Ouvert par l'événement `boby:confier` (voir V3ConfierHost dans ShellV3.tsx).
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { MISSION_ESTIMATE, type Mission } from "../../../server/mission/types.ts";
 import { api } from "../../lib/api.ts";
 import { Button } from "../ui/button.tsx";
@@ -23,6 +23,10 @@ export function ConfierDialog({ open, onClose, onCreated }: Props): React.ReactE
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const created = useRef(false);
+  const champ = useRef<HTMLTextAreaElement>(null);
+  // Fenêtre fermée : l'ancien refus ne revient pas à la réouverture. Refus reçu : le champ reprend le focus (il était grisé pendant l'envoi).
+  useEffect(() => { if (!open) setError(null); }, [open]);
+  useEffect(() => { if (error) champ.current?.focus(); }, [error]);
   const send = async (): Promise<void> => {
     if (!text.trim() || busy) return;
     setBusy(true);
@@ -43,6 +47,7 @@ export function ConfierDialog({ open, onClose, onCreated }: Props): React.ReactE
         <DialogTitle>Confier un projet</DialogTitle>
         <DialogDescription>Décrivez ce que vous voulez, comme à un prestataire. Je m'en occupe et je reviens vers vous quand c'est prêt.</DialogDescription>
         <Textarea
+          ref={champ}
           className="mt-4!"
           rows={6}
           aria-label="Ce que vous voulez"

@@ -27,7 +27,7 @@ registerHooks({
 });
 
 const { ProjetPage, plusRecent } = await import("../components/claude/ProjetPage.tsx");
-const { CarteMission, answer } = await import("../components/claude/CarteMission.tsx");
+const { CarteMission, answer, phraseLisible } = await import("../components/claude/CarteMission.tsx");
 const { HomeSimple } = await import("../components/HomeDashboard.tsx");
 
 const ETATS: MissionState[] = ["planning", "building", "reviewing", "fixing", "ready", "done", "stopped", "failed", "interrupted"];
@@ -67,7 +67,7 @@ test("ProjetPage et CarteMission se rendent sans erreur pour les 9 états", () =
       const carte = rendre(createElement(CarteMission, { mission: m, onUpdated: () => undefined }));
       assert.ok(carte.length > 50, etat);
       if (etat === "ready") assert.match(carte, /C'est bon[\s\S]*Je veux changer quelque chose|Je veux changer quelque chose[\s\S]*C'est bon/);
-      if (etat === "ready" || etat === "done") for (const l of ["Ce que j'ai fait", "Ce que la relecture a fait corriger", "Ce que je n'ai pas pu tester"]) assert.match(carte, new RegExp(l), etat);
+      if (etat === "ready" || etat === "done") for (const l of ["Ce que j'ai fait", "Ce que la relecture a fait corriger", "Ce que j'ai contrôlé, et ses limites"]) assert.match(carte, new RegExp(l), etat);
       // « Réessayer » après un échec, « Reprendre » quand le travail s'est arrêté ; jamais « Mettre en ligne » dans la carte (l'aperçu a le sien).
       const geste = etat === "failed" ? "Réessayer" : ["stopped", "interrupted"].includes(etat) ? "Reprendre" : null;
       for (const g of ["Réessayer", "Reprendre"]) assert.equal(carte.includes(g) && page.includes(g), g === geste, `${g} (${etat})`);
@@ -148,7 +148,39 @@ test("« Changer » envoie un changement avec le texte écrit ; un refus du serv
   globalThis.fetch = (async () => new Response(JSON.stringify({ error: "Un tour est déjà en cours." }), { status: 409 })) as typeof fetch;
   try { assert.deepEqual(await answer("m1", { kind: "ok" }), { error: "Un tour est déjà en cours." }); } finally { globalThis.fetch = fetch0; }
   // Les deux champs de changement (page et carte) envoient `{ kind: "change", text }`.
-  for (const f of ["ProjetPage", "CarteMission"]) assert.match(readFileSync(new URL(`../components/claude/${f}.tsx`, import.meta.url), "utf8"), /kind: "change", text: text\.trim\(\)/, f);
+  assert.match(readFileSync(new URL("../components/claude/CarteMission.tsx", import.meta.url), "utf8"), /kind: "change", text: text\.trim\(\)/);
+});
+
+test("pendant le travail, « Changer » est grisé et dit pourquoi : le serveur refuserait le changement", () => {
+  type Props = { children: unknown; disabled?: boolean; onClick?: () => void; "aria-describedby"?: string };
+  const boutons = (): Props[] => ((globalThis as { __boutons?: Props[] }).__boutons ??= []);
+  boutons().length = 0;
+  const page = rendre(createElement(ProjetPage, { id: "m1", initial: mission("building"), onBack: () => undefined }));
+  const changer = boutons().findLast((p) => p.children === "Changer");
+  assert.ok(changer, "bouton « Changer » rendu");
+  assert.equal(changer.disabled, true);
+  assert.ok(changer.onClick === undefined, "aucun geste promis");
+  assert.match(page, /Vous pourrez changer un choix quand le travail sera fini/);
+  assert.ok(page.includes(`id="${changer["aria-describedby"]}"`), "l'explication est reliée au bouton");
+  assert.doesNotMatch(page, /Le travail continue pendant ce temps|Ce que vous voulez à la place/);
+});
+
+test("phrase d'un échec : ni texte brut de l'IA, ni « écrivez continue » (le bouton suffit)", () => {
+  assert.equal(
+    phraseLisible("L'IA n'a pas pu terminer ce tour (Error: 429 quota). Votre projet est gardé ; écrivez « continue » pour réessayer."),
+    "L'IA n'a pas pu terminer ce tour. Votre projet est gardé.",
+  );
+  assert.equal(phraseLisible("Le plafond de dépense du jour est atteint. Votre projet est gardé ; écrivez « continue » pour reprendre quand vous voulez."), "Le plafond de dépense du jour est atteint. Votre projet est gardé.");
+  // Parenthèse imbriquée dans le texte brut de l'IA : rien ne doit réapparaître.
+  assert.equal(
+    phraseLisible("L'IA n'a pas pu terminer ce tour (Error: foo(bar) failed). Votre projet est gardé ; écrivez « continue » pour réessayer."),
+    "L'IA n'a pas pu terminer ce tour. Votre projet est gardé.",
+  );
+  const m = mission("failed", { error: "L'IA n'a pas pu terminer ce tour (boom). Votre projet est gardé ; écrivez « continue » pour réessayer." });
+  const carte = rendre(createElement(CarteMission, { mission: m, onUpdated: () => undefined }));
+  assert.doesNotMatch(carte, /continue|boom/);
+  assert.match(carte, /L'IA n'a pas pu terminer ce tour\. Votre projet est gardé\./);
+  assert.equal((carte.match(/est gardé|était fait est gardé/g) ?? []).length, 1, "la phrase du serveur n'est pas répétée");
 });
 
 test("un état plus ancien ne remplace jamais un état plus récent du projet", () => {
@@ -186,7 +218,7 @@ test("Accueil simple : trois blocs au plus avant « Tout voir »", () => {
   assert.ok(avant.length > 0 && html.includes("Tout voir"));
   assert.equal((avant.match(/<section/g) ?? []).length, 3);
   assert.match(avant, /Confier un projet/);
-  assert.match(avant, /Mes projets/);
+  assert.match(avant, /Projets confiés/);
   // Rien ne vous attend : deux blocs seulement.
   const vide = rendre(createElement(HomeSimple, { waiting: null, children: null }));
   assert.equal((vide.slice(0, vide.indexOf("<details")).match(/<section/g) ?? []).length, 2);

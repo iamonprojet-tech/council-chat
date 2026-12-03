@@ -342,8 +342,8 @@ export function ComposerV2(p: ComposerV2Props): React.ReactElement {
         )}
       </div>
       <div className="v2-composer__feedback">
-        {v3 && expert && !p.assistantLabel && cost && <p className="v3-mobile-cost">{cost}</p>}
-        {(!v3 || expert) && shownCost && moneyDetail(shownCost) && <p className="v2-muted" data-money="composer">{moneyDetail(shownCost)}</p>}
+        {v3 && !p.assistantLabel && cost && <p className="v3-mobile-cost">{cost}</p>}
+        {shownCost && moneyDetail(shownCost) && <p className="v2-muted" data-money="composer">{moneyDetail(shownCost)}</p>}
         {/* Le mode Expert détaille les hypothèses du repère affiché avant l’envoi. */}
         {cost && expert && <details className="v2-muted" style={{ padding: "0 12px 8px", fontSize: ".75rem" }}>
           <summary>Base du coût : {cost}</summary>

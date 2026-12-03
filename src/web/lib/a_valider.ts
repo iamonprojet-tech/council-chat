@@ -72,8 +72,8 @@ export function itemsFromDay(items: DayItem[], questions: HumanQuestion[]): Inbo
       summary: it.state === "to_renew" && RENEW_SUMMARY[k] ? RENEW_SUMMARY[k]
         : k === "question" ? questionSummary(questions.find((q) => q.id === ref))
         : k === "workflow" && it.status === "paused" ? PAUSED_SUMMARY : SUMMARY[k],
-      // Un projet prêt s'ouvre sur sa page ; les autres vont à l'écran qui les traite.
-      target: k === "mission" ? { nav: "home", mission_id: ref } : it.target.nav === "telegram" || it.target.nav === "inbox" ? null : it.target,
+      // Un projet prêt s'ouvre sur sa page (si l'interface v3 est là) ; les autres vont à l'écran qui les traite.
+      target: k === "mission" ? { ...it.target, mission_id: ref } : it.target.nav === "telegram" || it.target.nav === "inbox" ? null : it.target,
       ...(it.state ? { state: it.state } : {}),
     });
   }
