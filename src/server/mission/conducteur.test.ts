@@ -371,7 +371,8 @@ test("D22/D25 : « oui, continue s'il te plaît » reprend, même prête, et la 
 test("D23 : une mission plus ancienne ne peut plus être changée ni validée", async () => {
   const c = conv(); const h = harness();
   const a = await go(h, { conversationId: c }).done;
-  await go(h, { conversationId: c }).done;
+  // Le verrou refuse désormais un second projet tant que le premier attend (X4) : la mission plus récente est posée en base, comme une ancienne donnée.
+  db.prepare("INSERT INTO missions_courtes (id, conversation_id, state, data, created_at, updated_at) SELECT 'plus-recente-' || id, conversation_id, 'ready', data, created_at, updated_at FROM missions_courtes WHERE id = ?").run(a.id);
   assert.throws(() => answerMission(a.id, { kind: "change", text: "autre chose" }, { deps: h.deps, signal: sig() }), /remplacé/);
   assert.throws(() => answerMission(a.id, { kind: "ok" }, { deps: h.deps, signal: sig() }), /remplacé/);
 });
@@ -710,4 +711,34 @@ test("Lecture du projet impossible à l'arrêt : le message ne dit pas « rien n
   assert.equal(m.state, "stopped");
   assert.doesNotMatch(m.error!, /Rien n'avait/);
   assert.equal(m.hasPreview, h.log.published.at(-2)!.hasPreview, "l'aperçu d'avant n'est ni inventé ni effacé");
+});
+
+test("X6 : un problème signalé par la relecture compte : pas « parfait », il part à la correction", async () => {
+  const h = harness({ reviews: [verdict(["tenu", "tenu", "tenu", "tenu"], ["Le bouton Envoyer est caché sous l'image"]), TOUS] });
+  const m = await go(h).done;
+  assert.equal(m.state, "ready");
+  assert.equal(h.log.build.length, 2, "une correction a été lancée");
+  assert.match(h.log.build[1]!.prompt, /bouton Envoyer est caché/);
+  assert.match(m.summary!.fixed, /bouton Envoyer est caché/);
+});
+
+test("X6 : un problème qui reste après les corrections est nommé dans le bilan", async () => {
+  const h = harness({ reviews: [verdict(["tenu", "tenu", "tenu", "tenu"], ["Le bouton Envoyer est caché sous l'image"])] });
+  const m = await go(h).done;
+  assert.equal(m.state, "ready");
+  assert.doesNotMatch(m.summary!.untested, /Tout ce qui était prévu est tenu/);
+  assert.match(m.summary!.untested, /bouton Envoyer est caché/);
+});
+
+test("X4/X7 : pas de nouveau projet dans une discussion dont le projet est prêt et attend « C'est bon »", async () => {
+  const h = harness();
+  const conversationId = conv();
+  const premier = await go(h, { conversationId }).done;
+  assert.equal(premier.state, "ready");
+  assert.throws(() => go(h, { conversationId }), (e: unknown) => e instanceof MissionRefused && /C'est bon/.test(e.message));
+  assert.equal(db.prepare("SELECT COUNT(*) AS n FROM missions_courtes WHERE conversation_id = ?").get(conversationId)?.n, 1, "aucune seconde mission");
+  assert.equal(getMission(premier.id)?.state, "ready", "le premier projet peut encore être validé");
+  answerMission(premier.id, { kind: "ok" }, { deps: h.deps, signal: new AbortController().signal });
+  assert.equal(getMission(premier.id)?.state, "done");
+  assert.equal((await go(h, { conversationId }).done).state, "ready", "validé : un nouveau projet est possible");
 });

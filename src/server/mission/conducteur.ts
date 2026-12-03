@@ -194,9 +194,10 @@ async function evaluate(r: Run): Promise<Version> {
   return { files, findings, ...rev, fixed: [...r.fixed] };
 }
 
-const parfait = (v: Version): boolean => v.findings.length === 0 && v.criteria.every((c) => c.status === "tenu");
-/** Plus de critères tenus, puis moins de constats. */
-const meilleure = (a: Version, b: Version): boolean => tenus(a.criteria) > tenus(b.criteria) || (tenus(a.criteria) === tenus(b.criteria) && a.findings.length < b.findings.length);
+const parfait = (v: Version): boolean => v.findings.length === 0 && v.problems.length === 0 && v.criteria.every((c) => c.status === "tenu");
+/** Plus de critères tenus, puis moins de constats et de problèmes relevés par la relecture. */
+const defauts = (v: Version): number => v.findings.length + v.problems.length;
+const meilleure = (a: Version, b: Version): boolean => tenus(a.criteria) > tenus(b.criteria) || (tenus(a.criteria) === tenus(b.criteria) && defauts(a) < defauts(b));
 
 /** Jusqu'à 3 problèmes : les constats d'abord, mais une place au moins est gardée aux critères non tenus (la vraie demande), puis ce que le relecteur ajoute. */
 function problemesA(v: Version): string[] {
@@ -264,7 +265,8 @@ function summarize(r: Run, b: Version): MissionSummary3 {
   const rienVerifie = b.criteria.length > 0 && b.criteria.every((c) => c.status === "non_teste");
   // Un point pas tenu donne la raison courte de la relecture (sa note), pas seulement le critère.
   const raison = (c: MissionCriterion): string => { const n = c.status === "non_tenu" && c.note ? point(c.note, 70) : null; return `${libelle(c.text, 50)} (${c.status === "non_teste" ? "pas testé" : `pas tenu${n ? ` : ${n}` : ""}`})`; };
-  const reste = [...pasTenus.map(raison), ...constats];
+  const relevés = b.problems.map((p) => point(p, 70) ?? "un point relevé par la relecture"); // les problèmes que la relecture a signalés et qui restent
+  const reste = [...pasTenus.map(raison), ...constats, ...relevés];
   const fin = [
     rienVerifie
       ? `Je n'ai pas pu faire vérifier les ${b.criteria.length} points prévus : ${b.unreadable ? "la relecture n'a pas abouti" : "la relecture ne s'est prononcée sur aucun"}.${constats.length ? ` Les contrôles ont aussi relevé : ${liste(constats)}.` : ""}`

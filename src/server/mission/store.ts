@@ -46,9 +46,10 @@ export function aUnePlusRecente(m: Mission): boolean {
   return !!db.prepare("SELECT 1 FROM missions_courtes WHERE conversation_id = ? AND rowid > (SELECT rowid FROM missions_courtes WHERE id = ?) LIMIT 1").get(m.conversationId, m.id);
 }
 
-/** Crée la mission ; refuse s'il y en a déjà une en cours dans la discussion (le verrou est ici). */
+/** Crée la mission ; refuse s'il y en a déjà une en cours, ou une prête qui attend la validation, dans la discussion (le verrou est ici). */
 export function insertMission(m: Mission): void {
   if (activeMission(m.conversationId)) throw new MissionRefused("Un projet est déjà en cours dans cette discussion : attendez qu'il soit prêt, ou arrêtez-le.");
+  if (db.prepare("SELECT 1 FROM missions_courtes WHERE conversation_id = ? AND state = 'ready' LIMIT 1").get(m.conversationId)) throw new MissionRefused("Le projet précédent attend votre validation : dites « C'est bon », ou demandez un changement.");
   db.prepare("INSERT INTO missions_courtes (id, conversation_id, state, data, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?)").run(m.id, m.conversationId, m.state, JSON.stringify(m), m.startedAt, m.updatedAt);
 }
 
