@@ -244,7 +244,13 @@ function finishHalted(r: Run, state: MissionState, error: string): void {
 
 /** Écrit l'état final, deux fois si la base refuse une fois ; en dernier recours, un échec simple. Ne rejette jamais. */
 function terminer(r: Run, fin: () => void): void {
-  for (const f of [fin, fin, () => finishHalted(r, "failed", MSG_ECHEC)]) { try { f(); return; } catch { /* nouvel essai */ } }
+  // Dernier recours sans passer par les dépendances (horloge, diffusion) : la mission ne reste jamais « en cours » en base.
+  const brut = (): void => {
+    const at = new Date().toISOString();
+    Object.assign(r.m, { state: "failed", live: "Je n'ai pas pu terminer", error: MSG_ECHEC, updatedAt: at, finishedAt: at });
+    saveMission(r.m);
+  };
+  for (const f of [fin, fin, () => finishHalted(r, "failed", MSG_ECHEC), brut]) { try { f(); return; } catch { /* nouvel essai */ } }
 }
 
 /** Mène un cycle complet ; ne rejette jamais : toute erreur devient un état final avec une phrase humaine. */
