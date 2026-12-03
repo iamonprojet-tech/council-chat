@@ -496,3 +496,70 @@ test("M12 : le pire cas réel tient dans l'annonce (3 à 12 appels), le meilleur
   const pire = await go(h, { controler: () => [{ kind: "autre", message: "constat" }] }).done;
   assert.equal(pire.calls, 12);
 });
+
+// --- Dernier tour F1 à F7 --------------------------------------------------------------------------------
+
+test("F1 : arrêt après une version moins bonne : le plan reprend les critères de la meilleure version", async () => {
+  const ac = new AbortController();
+  let h!: ReturnType<typeof harness>;
+  h = harness({
+    reviews: [verdict(["tenu", "tenu", "tenu", "non_tenu"], [], "absent"), verdict(["tenu", "tenu", "non_tenu", "non_tenu"], [], "absent")],
+    builds: [() => ecrire(h, "A"), () => ecrire(h, "B"), () => { setTimeout(() => ac.abort(), 20); return JAMAIS() as never; }],
+  });
+  const m = await go(h, { signal: ac.signal }).done;
+  assert.equal(m.state, "stopped");
+  assert.equal(h.project.get("index.html")?.toString(), "A");
+  assert.equal(m.plan!.criteria.filter((c) => c.status === "tenu").length, 3);
+});
+
+test("F1 : arrêt pendant le premier tour d'un changement : le projet livré et ses critères sont remis", async () => {
+  const ac = new AbortController();
+  let h!: ReturnType<typeof harness>;
+  h = harness({ builds: [() => (h.log.build.length === 1 ? ecrire(h, "v1") : (ecrire(h, "MOITIE"), setTimeout(() => ac.abort(), 20), JAMAIS() as never))] });
+  const m = await go(h).done;
+  const m2 = await answerMission(m.id, { kind: "change", text: "Mets le titre en rouge" }, { deps: h.deps, signal: ac.signal, controler: sansConstat }).done!;
+  assert.equal(m2.state, "stopped");
+  assert.equal(h.project.get("index.html")?.toString(), "v1");
+  assert.equal(m2.plan!.criteria.length, 4);
+  assert.ok(m2.plan!.criteria.every((c) => c.status === "tenu"));
+});
+
+test("F2 : l'autre IA en erreur n'est rappelée qu'une fois, et le bilan ne dit pas « en pause »", async () => {
+  const h = harness({ reviews: [PARTIEL, TOUS], ask: (i) => (i.connectorId === "codex" && i.system !== ROLE_PLAN ? { status: "error", text: "" } : undefined) });
+  const m = await go(h).done;
+  assert.equal(h.log.ask.filter((a) => a.connectorId === "codex" && a.system !== ROLE_PLAN).length, 1);
+  assert.match(m.summary!.done, /Codex n'a pas répondu : j'ai relu moi-même/);
+  assert.doesNotMatch(m.summary!.done, /en pause/);
+});
+
+test("F6 : la phrase vivante n'a pas de préfixe interne et se coupe sur un mot", async () => {
+  const long = "Chaque facture ajoutée apparaît dans la liste avec son client et son montant total en euros";
+  const h = harness({ plans: [planJson({ criteria: [long, "b1 existe", "b2 existe", "b3 existe"] })], reviews: [verdict(["non_tenu", "tenu", "tenu", "tenu"], [], "absent"), TOUS] });
+  await go(h).done;
+  const lives = h.log.published.map((p) => p.live).filter((l) => l.startsWith("Je corrige"));
+  assert.ok(lives.length > 0);
+  for (const l of lives) {
+    assert.doesNotMatch(l, /Critère non tenu/);
+    const t = l.replace("Je corrige : ", "").replace(/…$/, "");
+    assert.ok(long.startsWith(t) && (long[t.length] === " " || t === long), l);
+  }
+});
+
+test("F6/F7 : un point technique n'est jamais recopié : phrase générique", async () => {
+  let n = 0;
+  const messages = ["querySelector introuvable", "boby.donnees détourne les factures", "x = {a}"];
+  const h = harness({ reviews: [TOUS] });
+  const m = await go(h, { controler: () => (n++ === 0 ? messages.map((message) => ({ kind: "autre" as const, message })) : []) }).done;
+  assert.ok(h.log.published.some((p) => p.live === "Je corrige ce que la relecture a trouvé (3 points)"));
+  assert.equal(m.summary!.fixed, "La relecture m'a fait corriger 3 points.");
+});
+
+test("F7 : le bilan des corrections nomme deux points courts au plus, puis « et N autres »", async () => {
+  let n = 0;
+  const messages = ["Le lien « Contact » ne mène nulle part dans la page d'accueil du salon de coiffure", "Une image n'a pas de texte de remplacement", "Le formulaire n'a pas de bouton d'envoi"];
+  const m = await go(harness({ reviews: [TOUS] }), { controler: () => (n++ === 0 ? messages.map((message) => ({ kind: "autre" as const, message })) : []) }).done;
+  const items = m.summary!.fixed.replace(/^La relecture m'a fait corriger : /, "").replace(/ et 1 autre\.$/, "").split(" ; ");
+  assert.equal(items.length, 2);
+  assert.match(m.summary!.fixed, / et 1 autre\.$/);
+  assert.equal(items[0], "Le lien « Contact » ne mène nulle part dans la page…");
+});

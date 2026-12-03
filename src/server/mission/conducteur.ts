@@ -17,9 +17,9 @@ const GENERIC = ["La page s'ouvre et affiche du contenu", "Les liens mènent que
 export interface RunContext { m: Mission; deps: MissionDeps; signal: AbortSignal; controler: typeof controlerReel }
 
 /** Une version du projet avec ce que les contrôles et la relecture en ont dit. */
-interface Version { files: Map<string, Buffer>; criteria: MissionCriterion[]; findings: MissionFinding[]; problems: string[]; unreadable: boolean; seul: boolean; fixed: string[] }
-/** dirty : le projet gardé a pu changer depuis la dernière version évaluée ; modif : la mission modifie un projet livré. */
-interface Run extends RunContext { best: Version | null; last: Version | null; empty: number; fixed: string[]; limit: string | null; dirty: boolean; modif: boolean }
+interface Version { files: Map<string, Buffer>; criteria: MissionCriterion[]; findings: MissionFinding[]; problems: string[]; unreadable: boolean; seul: boolean; erreur: boolean; fixed: string[] }
+/** dirty : le projet gardé a pu changer depuis la dernière version évaluée ; modif : la mission modifie un projet livré ; avant : le projet livré avant ce changement ; autreHS : l'autre IA a répondu en erreur (on ne la rappelle plus). */
+interface Run extends RunContext { best: Version | null; last: Version | null; avant: Version | null; empty: number; fixed: string[]; limit: string | null; dirty: boolean; modif: boolean; autreHS: boolean }
 
 /** Arrêt qui n'est pas une panne du conducteur : la phrase est montrée telle quelle. */
 class Halt extends Error {
@@ -33,9 +33,26 @@ const MSG_STOP = "Arrêté à votre demande. Votre projet est gardé tel quel.";
 const MSG_ECHEC = "Quelque chose s'est mal passé de mon côté. Votre projet est gardé tel quel ; écrivez « continue » pour réessayer.";
 const MSG_PAUSE = "L'IA est en pause pour le moment. Votre projet est gardé ; écrivez « continue » pour reprendre.";
 const court = (s: string, n = 110): string => (s.replace(/\s+/g, " ").trim().length > n ? `${s.replace(/\s+/g, " ").trim().slice(0, n - 1)}…` : s.replace(/\s+/g, " ").trim());
+/** Mots de code : un point qui en contient n'est pas recopié tel quel à l'utilisateur. */
+const TECHNIQUE = /boby\.|localStorage|sessionStorage|querySelector|getElementBy|addEventListener|window\.|document\.|JSON|[{}<>=;]|\w\(\)|\.(?:js|css|html?|json)\b/i;
+/** Un point à montrer : sans préfixe interne, coupé sur un mot ; null s'il est trop technique. */
+function point(p: string, n: number): string | null {
+  const t = p.replace(/^Critère non tenu : /, "").replace(/\s+/g, " ").trim();
+  if (!t || TECHNIQUE.test(t)) return null;
+  if (t.length <= n) return t;
+  return `${(t[n] === " " ? t.slice(0, n) : t.slice(0, n).replace(/\s+\S*$/, "")).replace(/[\s.,;:]+$/, "")}…`;
+}
+const pluriel = (n: number, mot: string): string => `${n} ${mot}${n > 1 ? "s" : ""}`;
+const phraseCorrection = (problemes: string[]): string => { const p = point(problemes[0]!, 60); return p ? `Je corrige : ${p}` : `Je corrige ce que la relecture a trouvé (${pluriel(problemes.length, "point")})`; };
+/** Deux points courts au plus, puis « et N autres ». */
+function bilanCorriges(fixed: string[]): string {
+  const vus = fixed.map((p) => point(p, 60)).filter((p): p is string => p !== null).slice(0, 2);
+  const reste = fixed.length - vus.length;
+  return vus.length ? `La relecture m'a fait corriger : ${vus.join(" ; ")}${reste ? ` et ${reste} autre${reste > 1 ? "s" : ""}` : ""}.` : `La relecture m'a fait corriger ${pluriel(fixed.length, "point")}.`;
+}
 const tenus = (c: MissionCriterion[]): number => c.filter((x) => x.status === "tenu").length;
 
-export function newRun(ctx: RunContext): Run { return { ...ctx, best: null, last: null, empty: 0, fixed: [], limit: null, dirty: false, modif: false }; }
+export function newRun(ctx: RunContext): Run { return { ...ctx, best: null, last: null, avant: null, empty: 0, fixed: [], limit: null, dirty: false, modif: false, autreHS: false }; }
 
 /** Met à jour la mission, la garde en base et la diffuse. */
 export function sync(r: RunContext, patch: Partial<Mission>): void {
@@ -128,26 +145,27 @@ function texteDuProjet(files: ReadonlyMap<string, Buffer>): string {
   return out;
 }
 
-async function review(r: Run, files: ReadonlyMap<string, Buffer>): Promise<{ criteria: MissionCriterion[]; problems: string[]; unreadable: boolean; seul: boolean }> {
+async function review(r: Run, files: ReadonlyMap<string, Buffer>): Promise<{ criteria: MissionCriterion[]; problems: string[]; unreadable: boolean; seul: boolean; erreur: boolean }> {
   const plan = r.m.plan!;
-  let reviewer = r.m.reviewer ?? r.m.builder;
-  let seul = r.m.reviewer === null;
+  let seul = r.m.reviewer === null || r.autreHS;
+  let reviewer = seul ? r.m.builder : r.m.reviewer!;
+  let erreur = r.autreHS;
   sync(r, { live: `${reviewer.name} relit le travail` });
   const prompt = reviewPrompt(plan, texteDuProjet(files));
   for (let essai = 0; essai < 2; essai++) {
     let res: Awaited<ReturnType<typeof ask>>;
     try {
       res = await ask(r, reviewer.id, seul ? ROLE_REVIEW_ALONE : ROLE_REVIEW, prompt);
-      if (res.status === "error" && !seul) throw new Halt("stopped", "", true); // l'autre IA ne répond pas : même repli que la pause
+      if (res.status === "error" && !seul) { erreur = r.autreHS = true; throw new Halt("stopped", "", true); } // l'autre IA ne répond pas : même repli que la pause, et on ne la rappelle plus
     } catch (e) {
       // L'autre IA est en pause : la constructrice relit seule plutôt que de tout arrêter.
       if (e instanceof Halt && e.pause && !seul) { reviewer = r.m.builder; seul = true; sync(r, { live: `${reviewer.name} relit le travail` }); continue; }
       throw e;
     }
     const v = res.status === "done" ? parseVerdict(res.text) : null;
-    if (v) return { criteria: applyVerdict(plan.criteria, v, "La relecture ne l'a pas vérifié."), problems: v.problems, unreadable: false, seul };
+    if (v) return { criteria: applyVerdict(plan.criteria, v, "La relecture ne l'a pas vérifié."), problems: v.problems, unreadable: false, seul, erreur };
   }
-  return { criteria: applyVerdict(plan.criteria, null, "La relecture n'a pas pu être lue."), problems: [], unreadable: true, seul };
+  return { criteria: applyVerdict(plan.criteria, null, "La relecture n'a pas pu être lue."), problems: [], unreadable: true, seul, erreur };
 }
 
 async function evaluate(r: Run): Promise<Version> {
@@ -196,8 +214,8 @@ export async function conduct(r: Run, firstPrompt: string, firstLive: string, ma
     if (r.m.turns.used >= r.m.turns.max) { r.limit = "j'ai atteint le nombre de tours prévu"; return; }
     if (problemes.length === 0) return; // rien de précis à corriger (relecture illisible, par exemple)
     fixes++; fix = true;
-    r.fixed.push(...problemes.map((p) => court(p.replace(/^Critère non tenu : /, ""), 90)));
-    prompt = base = fixPrompt(r.m.plan!, problemes); live = `Je corrige : ${court(problemes[0]!, 80)}`;
+    r.fixed.push(...problemes);
+    prompt = base = fixPrompt(r.m.plan!, problemes); live = phraseCorrection(problemes);
   }
 }
 
@@ -205,7 +223,8 @@ export async function conduct(r: Run, firstPrompt: string, firstLive: string, ma
 
 /** Remet la meilleure version si le projet gardé n'est pas elle (dernière version moins bonne, ou tour interrompu en cours d'écriture). */
 function keepBest(r: Run): void {
-  if (r.best && (r.dirty || r.last !== r.best)) { try { r.deps.writeProject(r.m.conversationId, r.best.files); r.last = r.best; r.dirty = false; } catch { /* le projet reste tel quel */ } }
+  const b = r.best ?? r.avant; // sans version évaluée, un changement interrompu rend le projet livré d'avant
+  if (b && (r.dirty || r.last !== b)) { try { r.deps.writeProject(r.m.conversationId, b.files); r.last = b; r.dirty = false; } catch { /* le projet reste tel quel */ } }
 }
 
 /** « a ; b ; c et 2 autres » : trois éléments au plus, pour que la ligne reste lisible. */
@@ -225,11 +244,11 @@ function summarize(r: Run, b: Version): MissionSummary3 {
   ].filter(Boolean).join(" ");
   // La phrase sur la relecture ne dit « a relu » que si une relecture lisible a eu lieu.
   const relecture = b.unreadable ? `La relecture${nom ? ` par ${nom}` : ""} n'a pas pu se faire : la réponse n'était pas lisible.`
-    : b.seul ? (nom ? `${nom} était en pause : j'ai relu moi-même, en cherchant les défauts.` : "Aucune autre IA n'était disponible : j'ai relu moi-même, en cherchant les défauts.")
+    : b.seul ? (nom ? `${nom} ${b.erreur ? "n'a pas répondu" : "était en pause"} : j'ai relu moi-même, en cherchant les défauts.` : "Aucune autre IA n'était disponible : j'ai relu moi-même, en cherchant les défauts.")
       : `${nom} a relu le travail.`;
   return {
     done: `J'ai ${r.modif ? "modifié" : "construit"} « ${r.m.title} » : ${r.m.plan!.goal}${/[.!?]$/.test(r.m.plan!.goal) ? "" : "."} ${relecture}`,
-    fixed: b.fixed.length ? `La relecture m'a fait corriger : ${b.fixed.slice(0, 3).join(" ; ")}.` : "Rien à corriger.",
+    fixed: b.fixed.length ? bilanCorriges(b.fixed) : "Rien à corriger.",
     untested: fin,
   };
 }
@@ -246,7 +265,10 @@ export function finishReady(r: Run): void {
 
 function finishHalted(r: Run, state: MissionState, error: string): void {
   keepBest(r);
-  sync(r, { state, live: state === "failed" ? "Je n'ai pas pu terminer" : "Arrêté", error, finishedAt: r.deps.now().toISOString() });
+  const b = r.best ?? r.avant;
+  // Le plan redit les critères de la version gardée, pas ceux d'une version écartée.
+  const rendue = b && r.last === b ? { plan: { ...r.m.plan!, criteria: b.criteria }, findings: b.findings } : {};
+  sync(r, { state, live: state === "failed" ? "Je n'ai pas pu terminer" : "Arrêté", error, finishedAt: r.deps.now().toISOString(), ...rendue });
 }
 
 /** Écrit l'état final, deux fois si la base refuse une fois ; en dernier recours, un échec simple. Ne rejette jamais. */
@@ -278,20 +300,28 @@ export const firstBuild = async (r: Run): Promise<{ prompt: string; live: string
   return { prompt: buildPrompt(r.m.request, r.m.plan!), live: "Je construis la première version" };
 };
 
+/** Le projet gardé avec les critères déjà jugés, s'il y en a (sinon rien à remettre plus tard). */
+function gardee(r: Run, plan: MissionPlan): Version | null {
+  const files = new Map(r.deps.readProject(r.m.conversationId));
+  return files.size > 0 && plan.criteria.some((c) => c.status !== "non_teste") ? { files, criteria: plan.criteria, findings: r.m.findings, problems: [], unreadable: false, seul: r.m.reviewer === null, erreur: false, fixed: [] } : null;
+}
+
 /** Reprise ou changement : refait le plan s'il manque, puis une construction ciblée. Un changement entre au plan comme critère à vérifier. */
 export const changeBuild = (r: Run, consigne: string, reprise: boolean, label = "Changement demandé", texte = consigne, gardeFiable = true) => async (): Promise<{ prompt: string; live: string; fix?: boolean }> => {
   if (!r.m.plan) await makePlan(r);
   let plan = r.m.plan!;
   if (reprise) {
     // La version déjà évaluée du projet gardé reste candidate à « meilleure version » (sauf si le dossier a pu être laissé à moitié écrit).
-    const files = new Map(r.deps.readProject(r.m.conversationId));
-    if (gardeFiable && files.size > 0 && plan.criteria.some((c) => c.status !== "non_teste")) r.best = r.last = { files, criteria: plan.criteria, findings: r.m.findings, problems: [], unreadable: false, seul: r.m.reviewer === null, fixed: [] };
+    const g = gardeFiable ? gardee(r, plan) : null;
+    if (g) r.best = r.last = g;
     // Un projet avec des points non tenus : le constructeur reçoit ce qui manque, pas seulement « termine-le ».
     const manque = r.best && !parfait(r.best) ? problemesA(r.best) : [];
     if (manque.length) return { prompt: fixPrompt(plan, manque), live: "Je reprends la correction", fix: true };
     return { prompt: resumePrompt(r.m.request, plan), live: "Je reprends la construction" };
   }
   r.modif = true;
+  const g = gardeFiable ? gardee(r, plan) : null;
+  if (g) r.avant = r.last = g;
   plan = { ...plan, criteria: [...plan.criteria, { id: `c${plan.criteria.length + 1}`, text: `${label} : « ${court(texte, 200)} »`, status: "non_teste" }] };
   sync(r, { plan });
   return { prompt: changePrompt(plan, consigne), live: "Je fais le changement demandé" };

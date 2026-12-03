@@ -8,3 +8,12 @@ test("D28 : la balise de données ne peut pas être recomposée depuis le conten
     assert.doesNotMatch(dedans, /donnees_non_fiables/i, hostile);
   }
 });
+
+test("F5 : la règle des données de Boby est connue de la relecture et de la correction, pas imposée au plan", async () => {
+  const { ROLE_PLAN, ROLE_REVIEW, ROLE_FIX, fixPrompt } = await import("./roles.ts");
+  assert.match(ROLE_PLAN, /d'une ouverture à l'autre/);
+  assert.doesNotMatch(ROLE_PLAN, /localStorage|stockage du navigateur/);
+  assert.match(ROLE_REVIEW, /Ne signale jamais window\.boby\.donnees/);
+  assert.match(ROLE_FIX, /Ne remplace jamais window\.boby\.donnees/);
+  assert.match(fixPrompt({ goal: "g", choices: [], criteria: [] }, ["La présence de boby.donnees détourne les factures"]), /Rappel[^]*window\.boby\.donnees/);
+});

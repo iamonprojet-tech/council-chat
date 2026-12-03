@@ -76,6 +76,11 @@ export function ilSuffitDAttendre(): boolean {
   return getEnabledConnectors().some((c) => c.supportsAtelier === true && enPause(c) && !connectorKnownDisconnected(c.id));
 }
 
+/** Une IA qui construit est en pause pour limite d'utilisation (et non pour une simple panne). */
+export function limiteAtteinte(): boolean {
+  return getEnabledConnectors().some((c) => c.supportsAtelier === true && getCooldown(c.id) > 0 && !connectorKnownDisconnected(c.id));
+}
+
 export function missionDeps(emit: Emit, conversationId: string): MissionDeps {
   return {
     buildTurn: (input) => missionBuildTurn({ ...input, conversationId }, emit),

@@ -7,7 +7,7 @@ import { derivesFromAttachment } from "../conversation_files.ts";
 import { createConversation, getConversation, insertMessage, listMessages } from "../db.ts";
 import { log } from "../logger.ts";
 import type { Emit } from "../protocol.ts";
-import { ilSuffitDAttendre, missionDeps } from "./branchement.ts";
+import { ilSuffitDAttendre, limiteAtteinte, missionDeps } from "./branchement.ts";
 import { answerMission, getMission, listMissions, runMission } from "./index.ts";
 import { RUNNING, saveMission } from "./store.ts";
 import type { Mission, MissionAnswer, MissionDeps } from "./types.ts";
@@ -22,6 +22,10 @@ export interface MissionRoutesOptions {
 
 const BUSY = "Boby travaille déjà dans cette discussion. Attendez la fin ou arrêtez-le d'abord.";
 const STOP_WAIT_MS = 4_500;
+/** Pourquoi l'IA qui construit est indisponible, quand il suffit d'attendre. */
+const enPause = (): string => (limiteAtteinte()
+  ? "L'IA qui construit est en pause pour le moment (limite d'utilisation atteinte). Réessayez dans quelques minutes."
+  : "L'IA qui construit est momentanément indisponible. Réessayez dans quelques minutes.");
 const CONFINEE = "Cette discussion contient une pièce jointe : Boby n'y construit pas de projet. Ouvrez une nouvelle discussion pour confier un projet.";
 
 /** Modèles choisis dans l'interface (id d'IA → modèle) ; null si la liste est invalide. */
@@ -79,7 +83,7 @@ export function registerMissionRoutes(app: FastifyInstance, opts: MissionRoutesO
     const deps = depsFor(conversationId || "nouvelle");
     if (!deps.participants().some((p) => p.supportsAtelier)) {
       return reply.code(503).send({ error: ilSuffitDAttendre()
-        ? "L'IA qui construit est en pause pour le moment (limite d'utilisation atteinte). Réessayez dans quelques minutes."
+        ? enPause()
         : "Boby ne peut pas construire sur cet ordinateur pour l'instant : ni Claude ni Codex n'est disponible. Ouvrez l'un des deux une fois pour le connecter, puis réessayez." });
     }
     if (!conversationId) conversationId = createConversation(request.slice(0, 60), "boby").id;
@@ -125,6 +129,8 @@ export function registerMissionRoutes(app: FastifyInstance, opts: MissionRoutesO
     if (answer.kind !== "ok" && derivesFromAttachment(listMessages(mission.conversationId))) return reply.code(409).send({ error: CONFINEE }); // « C'est bon » ne lance aucune IA : toujours permis
     const models = parseModels((req.body as { models?: unknown } | null)?.models);
     if (models === null) return reply.code(400).send({ error: "Ce choix de modèle n'est pas reconnu." });
+    // L'IA qui construit est en pause : on le dit tout de suite, sans lancer un cycle qui s'arrêterait aussitôt.
+    if (answer.kind !== "ok" && !depsFor(mission.conversationId).participants().some((p) => p.id === mission.builder.id)) return reply.code(503).send({ error: enPause() });
     const ctrl = new AbortController();
     opts.controllers.set(mission.conversationId, ctrl);
     try {

@@ -6,6 +6,7 @@ import type { ServerEvent } from "../protocol.ts";
 import { clearCooldown, setCooldown } from "../connectors/registry.ts";
 import { chosenModel } from "../connectors/turn_models.ts";
 import { createConversation, insertMessage, listMessages } from "../db.ts";
+import { _resetAllForTest, recordFailure } from "../health/circuit_breaker.ts";
 import { getMission } from "./store.ts";
 import type { MissionDeps } from "./types.ts";
 
@@ -173,5 +174,32 @@ test("M8 : IA seulement en pause : le message dit d'attendre, pas de la connecte
     assert.match(res.json().error, /en pause.*Réessayez/);
     assert.doesNotMatch(res.json().error, /Ouvrez/);
   } finally { clearCooldown("claude"); }
+  await app.close();
+});
+
+test("F3 : disjoncteur ouvert : le message ne parle pas de limite d'utilisation", async () => {
+  const { app } = await server(() => ({ ...fakeDeps()("x"), participants: () => [] }));
+  _resetAllForTest();
+  for (let i = 0; i < 3; i++) recordFailure("claude", new Error("panne"));
+  try {
+    const res = await app.inject({ method: "POST", url: "/api/missions", payload: { request: "Fais-moi un site" } });
+    assert.equal(res.statusCode, 503);
+    assert.match(res.json().error, /indisponible.*Réessayez/);
+    assert.doesNotMatch(res.json().error, /limite d'utilisation/);
+  } finally { _resetAllForTest(); }
+  await app.close();
+});
+
+test("F4 : « continue » avec le constructeur en pause est refusé tout de suite, sans rien lancer", async () => {
+  let pause = false;
+  const { app, controllers } = await server((id) => { const d = fakeDeps()(id); return { ...d, participants: () => (pause ? [] : d.participants()) }; });
+  const { mission } = (await app.inject({ method: "POST", url: "/api/missions", payload: { request: "Fais-moi un site" } })).json() as { mission: { id: string; conversationId: string } };
+  await waitFor(async () => (await app.inject({ url: `/api/missions/${mission.id}` })).json().mission.state === "ready");
+  pause = true;
+  const res = await app.inject({ method: "POST", url: `/api/missions/${mission.id}/answer`, payload: { kind: "change", text: "continue" } });
+  assert.equal(res.statusCode, 503);
+  assert.match(res.json().error, /Réessayez/);
+  assert.equal(controllers.has(mission.conversationId), false);
+  assert.equal(getMission(mission.id)?.state, "ready");
   await app.close();
 });
