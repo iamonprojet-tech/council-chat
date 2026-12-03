@@ -46,3 +46,10 @@ test("D4 : « non_verifiable » est lu, puis devient non_teste avec la note du r
   const out = applyVerdict([1, 2].map((n) => ({ id: `c${n}`, text: `t${n}`, status: "non_teste" as const })), v, "pas vu");
   assert.deepEqual(out.map((c) => [c.status, c.note]), [["non_teste", "image"], ["non_teste", "pas vu"]]);
 });
+
+test("R11 : des milliers d'accolades non fermées ne rendent pas la lecture quadratique", () => {
+  const t0 = performance.now();
+  assert.equal(extractJson("{".repeat(200_000)), null);
+  assert.deepEqual(extractJson(`${"{".repeat(30)} {"criteria":[]}`), { criteria: [] });
+  assert.ok(performance.now() - t0 < 5_000);
+});

@@ -5,8 +5,11 @@ export interface ParsedPlan { goal: string; title: string; choices: string[]; cr
 export interface ParsedVerdict { criteria: Array<{ id: string; status: "tenu" | "non_tenu" | "non_verifiable"; note?: string }>; problems: string[] }
 
 /** Premier objet { … } équilibré du texte (les accolades dans les chaînes sont comptées : on tente chaque départ). */
-function firstObject(text: string): unknown {
-  for (let start = text.indexOf("{"); start >= 0; start = text.indexOf("{", start + 1)) {
+// Réponse bornée (50 Ko, 100 départs) : des accolades jamais fermées ne rendent pas la lecture quadratique.
+function firstObject(all: string): unknown {
+  const text = all.slice(0, 50_000);
+  let essais = 0;
+  for (let start = text.indexOf("{"); start >= 0 && essais++ < 100; start = text.indexOf("{", start + 1)) {
     let depth = 0; let inStr = false;
     for (let i = start; i < text.length; i++) {
       const ch = text[i];

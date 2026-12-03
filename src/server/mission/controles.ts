@@ -175,7 +175,8 @@ export function controler(files: ReadonlyMap<string, Buffer>, opts: ControleOpti
     const { path, markup } = page;
     let hay: string | null = null; // page + scripts locaux, pour retrouver un nom d'ancre cité par un routeur
     const quoted = (name: string): boolean => {
-      hay ??= page.html + page.scripts.map((s) => { const t = s.a.src && target(path, s.a.src); const b = t ? files.get(t) : undefined; return b ? text(b) : ""; }).join("\n");
+      // Chaque script local une seule fois : mille balises vers le même fichier ne multiplient pas le texte.
+      hay ??= page.html + [...new Set(page.scripts.map((s) => s.a.src && target(path, s.a.src)))].map((t) => { const b = t ? files.get(t) : undefined; return b ? text(b) : ""; }).join("\n");
       return new RegExp(`["'\`]${escRe(name)}["'\`]`, "i").test(hay);
     };
     const noBase = !/<base\b/i.test(markup); // une balise <base> change tous les chemins : on ne juge plus
@@ -190,7 +191,8 @@ export function controler(files: ReadonlyMap<string, Buffer>, opts: ControleOpti
         const label = strip(markup.slice(m.end, m.end + 400).split(/<\/a\s*>/i)[0]) || a["aria-label"] || a.href;
         const nom = `« ${cut(label)} » de ${path}`;
         if (a.href.startsWith("#")) {
-          const name = decodeURIComponent(a.href.slice(1).replace(/%(?![0-9a-f]{2})/gi, "%25"));
+          let name = "";
+          try { name = decodeURIComponent(a.href.slice(1).replace(/%(?![0-9a-f]{2})/gi, "%25")); } catch { /* adresse mal encodée (« #caf%E9 ») : on ne juge pas ce lien */ }
           if (name && name !== "top" && !/^[!/]/.test(name) && !quoted(name)) add("lien_casse", path, `Le lien ${nom} mène à #${name}, mais rien dans la page ne porte ce nom.`);
         } else if (!EXTERNAL.test(a.href)) {
           const t = /\.[a-z0-9]+$/i.test(a.href.split(/[?#]/)[0]) ? target(path, a.href) : null; // sans extension : adresse « propre » possible

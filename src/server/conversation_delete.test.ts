@@ -21,3 +21,16 @@ test("suppression définitive : refusée tant que la discussion n'est pas archiv
   assert.equal(deleteConversationForever(conv.id), "missing");
   assert.equal(deleteConversationForever("../../etc"), "missing");
 });
+
+test("R23 : supprimer la discussion supprime ses projets confiés, dont celui qui attendait « C'est bon »", async () => {
+  const { insertMission, getMission } = await import("./mission/store.ts");
+  const conv = createConversation("Projet confié", "boby");
+  const autre = createConversation("Autre", "boby");
+  const now = new Date().toISOString();
+  const mk = (id: string, conversationId: string) => ({ id, conversationId, request: "x", title: "t", state: "ready", step: 3, live: "", plan: null, builder: { id: "claude", name: "Claude" }, reviewer: null, turns: { used: 1, max: 4 }, calls: 1, estimate: "", findings: [], hasPreview: true, summary: null, question: null, error: null, startedAt: now, updatedAt: now, finishedAt: now }) as never;
+  insertMission(mk("m-sup-1", conv.id)); insertMission(mk("m-sup-2", autre.id));
+  setConversationArchived(conv.id, true);
+  assert.equal(deleteConversationForever(conv.id), "deleted");
+  assert.equal(getMission("m-sup-1"), null);
+  assert.ok(getMission("m-sup-2"), "la mission d'une autre discussion reste");
+});
