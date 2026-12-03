@@ -71,20 +71,24 @@ export function restoreProject(conversationId: string, atelierPath: string): voi
   writeTree(target, readProject(conversationId));
 }
 
+/** Remplace le projet gardé par ces fichiers (écriture atomique : dossier `.nouveau`, puis renommage). */
+export function writeProject(conversationId: string, files: ReadonlyMap<string, Buffer>): void {
+  const store = storeOf(conversationId);
+  const fresh = `${store}.nouveau`;
+  rmSync(fresh, { recursive: true, force: true });
+  mkdirSync(fresh, { recursive: true, mode: 0o700 });
+  writeTree(fresh, files);
+  rmSync(store, { recursive: true, force: true });
+  renameSync(fresh, store);
+}
+
 /** Garde le dossier `projet/` de l'atelier. Renvoie son état, et s'il a changé pendant ce tour. */
 export function saveProject(conversationId: string, atelierPath: string): { files: number; page: boolean; changed: boolean } {
   const store = storeOf(conversationId);
   const before = digest(readTree(store));
   const now = readTree(join(atelierPath, PROJECT_DIR));
   const changed = digest(now) !== before;
-  if (changed) {
-    const fresh = `${store}.nouveau`;
-    rmSync(fresh, { recursive: true, force: true });
-    mkdirSync(fresh, { recursive: true, mode: 0o700 });
-    writeTree(fresh, now);
-    rmSync(store, { recursive: true, force: true });
-    renameSync(fresh, store);
-  }
+  if (changed) writeProject(conversationId, now);
   return { files: now.size, page: [...now.keys()].some((p) => /\.html?$/i.test(p)), changed };
 }
 
