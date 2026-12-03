@@ -5,7 +5,7 @@ import Fastify from "fastify";
 import type { ServerEvent } from "../protocol.ts";
 import { clearCooldown, setCooldown } from "../connectors/registry.ts";
 import { chosenModel } from "../connectors/turn_models.ts";
-import { createConversation, insertMessage, listMessages } from "../db.ts";
+import { createConversation, db, insertMessage, listMessages } from "../db.ts";
 import { _resetAllForTest, recordFailure } from "../health/circuit_breaker.ts";
 import { getMission } from "./store.ts";
 import type { MissionDeps } from "./types.ts";
@@ -227,5 +227,18 @@ test("G3 : projet déjà validé avec le constructeur en pause : le refus « dé
     assert.equal(res.statusCode, 409);
     assert.match(res.json().error, /déjà validé/);
   } finally { clearCooldown("claude"); }
+  await app.close();
+});
+
+test("R25 : refus tardif (la pause tombe entre deux appels) : 503, et aucune discussion vide n'est laissée", async () => {
+  const base = fakeDeps();
+  let appels = 0;
+  const { app, controllers } = await server((id) => ({ ...base(id), participants: () => (appels++ === 0 ? [{ id: "claude", name: "Claude", supportsAtelier: true }] : []) }));
+  const compte = (): number => (db.prepare("SELECT COUNT(*) AS n FROM conversations").get() as { n: number }).n;
+  const avant = compte();
+  const res = await app.inject({ method: "POST", url: "/api/missions", payload: { request: "Fais-moi un site pour mon salon de coiffure" } });
+  assert.equal(res.statusCode, 503);
+  assert.equal(compte(), avant);
+  assert.equal(controllers.size, 0);
   await app.close();
 });

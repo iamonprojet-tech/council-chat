@@ -4,12 +4,12 @@ import type { FastifyInstance } from "fastify";
 import { hasModel } from "../connectors/model_catalog.ts";
 import { runWithTurnModels } from "../connectors/turn_models.ts";
 import { derivesFromAttachment } from "../conversation_files.ts";
-import { createConversation, getConversation, insertMessage, listMessages } from "../db.ts";
+import { createConversation, db, getConversation, insertMessage, listMessages } from "../db.ts";
 import { log } from "../logger.ts";
 import type { Emit } from "../protocol.ts";
 import { ilSuffitDAttendre, limiteAtteinte, missionDeps } from "./branchement.ts";
 import { answerMission, getMission, listMissions, runMission, verifierReponse } from "./index.ts";
-import { RUNNING, saveMission } from "./store.ts";
+import { MissionRefused, RUNNING, saveMission } from "./store.ts";
 import type { Mission, MissionAnswer, MissionDeps } from "./types.ts";
 
 export interface MissionRoutesOptions {
@@ -26,6 +26,10 @@ const STOP_WAIT_MS = 4_500;
 const enPause = (id?: string): string => (limiteAtteinte(id)
   ? "L'IA qui construit est en pause pour le moment (limite d'utilisation atteinte). Réessayez dans quelques minutes."
   : "L'IA qui construit est momentanément indisponible. Réessayez dans quelques minutes.");
+/** Refus 503 quand aucune IA ne peut construire (en route d'entrée, ou si la pause tombe entre deux appels). */
+const sansIA = (): string => (ilSuffitDAttendre()
+  ? enPause()
+  : "Boby ne peut pas construire sur cet ordinateur pour l'instant : ni Claude ni Codex n'est disponible. Ouvrez l'un des deux une fois pour le connecter, puis réessayez.");
 const CONFINEE = "Cette discussion contient une pièce jointe : Boby n'y construit pas de projet. Ouvrez une nouvelle discussion pour confier un projet.";
 
 /** Modèles choisis dans l'interface (id d'IA → modèle) ; null si la liste est invalide. */
@@ -82,11 +86,10 @@ export function registerMissionRoutes(app: FastifyInstance, opts: MissionRoutesO
     if (models === null) return reply.code(400).send({ error: "Ce choix de modèle n'est pas reconnu." });
     const deps = depsFor(conversationId || "nouvelle");
     if (!deps.participants().some((p) => p.supportsAtelier)) {
-      return reply.code(503).send({ error: ilSuffitDAttendre()
-        ? enPause()
-        : "Boby ne peut pas construire sur cet ordinateur pour l'instant : ni Claude ni Codex n'est disponible. Ouvrez l'un des deux une fois pour le connecter, puis réessayez." });
+      return reply.code(503).send({ error: sansIA() });
     }
-    if (!conversationId) conversationId = createConversation(request.slice(0, 60), "boby").id;
+    const neuve = !conversationId;
+    if (neuve) conversationId = createConversation(request.slice(0, 60), "boby").id;
     const ctrl = new AbortController();
     opts.controllers.set(conversationId, ctrl);
     try {
@@ -98,6 +101,9 @@ export function registerMissionRoutes(app: FastifyInstance, opts: MissionRoutesO
       return reply.code(201).send({ mission });
     } catch (err) {
       if (opts.controllers.get(conversationId) === ctrl) opts.controllers.delete(conversationId);
+      // Refus tardif : la discussion créée pour l'occasion ne reste pas, vide, dans la liste.
+      if (neuve) try { db.prepare("DELETE FROM conversations WHERE id = ?").run(conversationId); } catch { /* elle restera, vide */ }
+      if (err instanceof MissionRefused && !depsFor(conversationId).participants().some((p) => p.supportsAtelier)) return reply.code(503).send({ error: sansIA() });
       return reply.code(409).send({ error: err instanceof Error ? err.message : BUSY });
     }
   });
