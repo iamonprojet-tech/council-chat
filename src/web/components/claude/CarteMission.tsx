@@ -33,7 +33,7 @@ const surEntree = (envoyer: () => void) => (e: KeyboardEvent): void => {
 
 /** Phrase du serveur pour l'écran : sans le texte brut de l'IA (entre parenthèses) ni la consigne « écrivez continue » (le bouton suffit). */
 export const phraseLisible = (s: string): string =>
-  s.replace(/\s*\([^)]*\)/g, "").replace(/\s*;?\s*écrivez\s*«\s*continue\s*»[^.]*\./g, ".").replace(/\.{2,}/g, ".");
+  s.replace(/\s*\(.*\)(?=\. Votre projet)/, "").replace(/\s*;?\s*écrivez\s*«\s*continue\s*»[^.]*\./g, ".").replace(/\.{2,}/g, ".");
 
 /** Phrase humaine pour un travail arrêté, en échec ou interrompu. */
 const PHRASE: Partial<Record<Mission["state"], string>> = {

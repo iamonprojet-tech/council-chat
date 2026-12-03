@@ -171,6 +171,11 @@ test("phrase d'un échec : ni texte brut de l'IA, ni « écrivez continue » (le
     "L'IA n'a pas pu terminer ce tour. Votre projet est gardé.",
   );
   assert.equal(phraseLisible("Le plafond de dépense du jour est atteint. Votre projet est gardé ; écrivez « continue » pour reprendre quand vous voulez."), "Le plafond de dépense du jour est atteint. Votre projet est gardé.");
+  // Parenthèse imbriquée dans le texte brut de l'IA : rien ne doit réapparaître.
+  assert.equal(
+    phraseLisible("L'IA n'a pas pu terminer ce tour (Error: foo(bar) failed). Votre projet est gardé ; écrivez « continue » pour réessayer."),
+    "L'IA n'a pas pu terminer ce tour. Votre projet est gardé.",
+  );
   const m = mission("failed", { error: "L'IA n'a pas pu terminer ce tour (boom). Votre projet est gardé ; écrivez « continue » pour réessayer." });
   const carte = rendre(createElement(CarteMission, { mission: m, onUpdated: () => undefined }));
   assert.doesNotMatch(carte, /continue|boom/);
