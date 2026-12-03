@@ -22,6 +22,11 @@ export function activeMission(conversationId: string): Mission | null {
   return row ? (JSON.parse(row.data) as Mission) : null;
 }
 
+/** Une mission plus récente existe-t-elle dans la même discussion ? (Le projet gardé est alors le sien.) */
+export function aUnePlusRecente(m: Mission): boolean {
+  return !!db.prepare("SELECT 1 FROM missions_courtes WHERE conversation_id = ? AND rowid > (SELECT rowid FROM missions_courtes WHERE id = ?) LIMIT 1").get(m.conversationId, m.id);
+}
+
 /** Crée la mission ; refuse s'il y en a déjà une en cours dans la discussion (le verrou est ici). */
 export function insertMission(m: Mission): void {
   if (activeMission(m.conversationId)) throw new MissionRefused("Un projet est déjà en cours dans cette discussion : attendez qu'il soit prêt, ou arrêtez-le.");

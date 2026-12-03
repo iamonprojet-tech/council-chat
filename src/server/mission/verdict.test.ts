@@ -23,6 +23,9 @@ test("weakCriteria : moins de 4, critère de goût, liste correcte", () => {
   assert.match(weakCriteria(["a", "b"])!, /entre 4 et 8/);
   assert.match(weakCriteria(["a", "b", "c", "Un design moderne"])!, /goût/);
   assert.match(weakCriteria(["a", "b", "c", "Le site est beau"])!, /goût/);
+  assert.match(weakCriteria(["a", "b", "c", "Un design élégant"])!, /goût/, "D10 : mot accentué en début");
+  assert.match(weakCriteria(["a", "b", "c", "Un texte soigné"])!, /goût/, "D10 : mot accentué en fin");
+  assert.equal(weakCriteria(["a", "b", "c", "Chaque produit a sa propre page"]), null, "« propre » n'est plus flou");
   assert.equal(weakCriteria(["La page a un bouton « Envoyer »", "b", "c", "d"]), null);
 });
 
@@ -36,4 +39,10 @@ test("parseVerdict et applyVerdict : id « 1 » ou « c1 », critère non jugé 
   assert.equal(out[2]!.note, "pas vu");
   assert.equal(parseVerdict("{\"criteria\":[]}"), null);
   assert.equal(parseVerdict("tout est bon"), null);
+});
+
+test("D4 : « non_verifiable » est lu, puis devient non_teste avec la note du relecteur", () => {
+  const v = parseVerdict('{"criteria":[{"id":"c1","status":"non_verifiable","note":"image"},{"id":"c2","status":"non_verifiable"}]}')!;
+  const out = applyVerdict([1, 2].map((n) => ({ id: `c${n}`, text: `t${n}`, status: "non_teste" as const })), v, "pas vu");
+  assert.deepEqual(out.map((c) => [c.status, c.note]), [["non_teste", "image"], ["non_teste", "pas vu"]]);
 });

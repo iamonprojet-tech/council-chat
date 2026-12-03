@@ -2,7 +2,7 @@
 import type { MissionCriterion } from "./types.ts";
 
 export interface ParsedPlan { goal: string; title: string; choices: string[]; criteria: string[]; question: string | null; defaut: string | null }
-export interface ParsedVerdict { criteria: Array<{ id: string; status: "tenu" | "non_tenu"; note?: string }>; problems: string[] }
+export interface ParsedVerdict { criteria: Array<{ id: string; status: "tenu" | "non_tenu" | "non_verifiable"; note?: string }>; problems: string[] }
 
 /** Premier objet { … } équilibré du texte (les accolades dans les chaînes sont comptées : on tente chaque départ). */
 function firstObject(text: string): unknown {
@@ -36,12 +36,14 @@ export function parsePlan(text: string): ParsedPlan | null {
   return { goal, title: str(o.title, 80), choices: strings(o.choices, 8), criteria, question: str(o.question) || null, defaut: str(o.defaut) || null };
 }
 
-const VAGUE = /\b(beau|belle|beaux|joli|jolie|jolis|moderne|professionnel|professionnelle|agréable|intuitif|intuitive|élégant|élégante|esthétique|attrayant|attrayante|soigné|soignée|harmonieux|harmonieuse|convivial|conviviale|sympa|propre)\b/i;
+// \b ne connaît que l'ASCII : on borne par « pas une lettre » pour les mots accentués (élégant, soigné).
+const VAGUE = /(?<!\p{L})(?:beau|belle|beaux|joli|jolie|jolis|moderne|professionnel|professionnelle|agréable|intuitif|intuitive|élégant|élégante|esthétique|attrayant|attrayante|soigné|soignée|harmonieux|harmonieuse|convivial|conviviale)(?!\p{L})/iu;
+export const isVague = (critere: string): boolean => VAGUE.test(critere);
 
 /** Pourquoi cette liste de critères n'est pas vérifiable (phrase pour l'IA), ou null si elle convient. */
 export function weakCriteria(criteria: string[]): string | null {
   if (criteria.length < 4) return `il en faut entre 4 et 8, tu en as donné ${criteria.length}`;
-  const flou = criteria.find((c) => VAGUE.test(c));
+  const flou = criteria.find(isVague);
   return flou ? `« ${flou} » est une affaire de goût : écris un point qu'on peut constater (un élément présent, un lien qui mène quelque part, un texte affiché)` : null;
 }
 
@@ -53,16 +55,17 @@ export function parseVerdict(text: string): ParsedVerdict | null {
   for (const c of o.criteria) {
     const r = (c ?? {}) as Record<string, unknown>;
     const id = String(r.id ?? "").trim().toLowerCase();
-    const status = r.status === "tenu" || r.status === "non_tenu" ? r.status : null;
+    const status = r.status === "tenu" || r.status === "non_tenu" || r.status === "non_verifiable" ? r.status : null;
     if (id && status) criteria.push({ id: /^\d+$/.test(id) ? `c${id}` : id, status, note: str(r.note, 200) || undefined });
   }
   return criteria.length > 0 ? { criteria, problems: strings(o.problems, 10) } : null;
 }
 
-/** Applique un verdict aux critères du plan : ce qui n'est pas jugé reste « non_teste ». */
+/** Applique un verdict aux critères du plan : ce qui n'est pas jugé (ou « non_verifiable », statut interne) reste « non_teste ». */
 export function applyVerdict(plan: MissionCriterion[], v: ParsedVerdict | null, why: string): MissionCriterion[] {
   return plan.map((c) => {
     const j = v?.criteria.find((x) => x.id === c.id);
-    return j ? { ...c, status: j.status, note: j.note } : { ...c, status: "non_teste" as const, note: why };
+    if (!j || j.status === "non_verifiable") return { ...c, status: "non_teste" as const, note: j?.note || why };
+    return { ...c, status: j.status, note: j.note };
   });
 }
