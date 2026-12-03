@@ -30,7 +30,16 @@ interface Props {
 }
 
 /** Un état plus ancien ne remplace jamais un état plus récent (lecture tardive, réponse arrivée après un événement). */
-export const plusRecent = (cur: Mission | null, m: Mission): Mission => (cur && cur.id === m.id && cur.updatedAt > m.updatedAt ? cur : m);
+export const plusRecent = (cur: Mission | null, m: Mission): Mission => {
+  if (!cur || cur.id !== m.id) return m;
+  const base = cur.updatedAt > m.updatedAt ? cur : m;
+  // « Remplacé » ne se défait jamais : seule la lecture du projet le dit, un événement ne le porte pas.
+  const remplace = cur.remplaceePar ?? m.remplaceePar;
+  return remplace && base.remplaceePar !== remplace ? { ...base, remplaceePar: remplace } : base;
+};
+/** Un projet plus récent de la même discussion remplace celui-ci, sans attendre une relecture. */
+export const remplacePar = (cur: Mission | null, autre: Mission): Mission | null =>
+  cur && autre.id !== cur.id && autre.conversationId === cur.conversationId && autre.startedAt > cur.startedAt ? { ...cur, remplaceePar: autre.id } : cur;
 
 /** Dite aux lecteurs d'écran quand le travail se termine (la zone reste en place, le texte change). */
 const FIN: Partial<Record<MissionState, string>> = {
@@ -52,7 +61,7 @@ export function ProjetPage({ id, initial = null, onBack, onOpen }: Props): React
       }, () => { if (alive) setProblem("read"); });
     };
     read();
-    const off = onServerEvent((e) => { if (e.type === "mission.updated" && e.mission.id === id) update(e.mission); });
+    const off = onServerEvent((e) => { if (e.type !== "mission.updated") return; if (e.mission.id === id) update(e.mission); else setMission((cur) => remplacePar(cur, e.mission)); });
     const offReconnect = onServerReconnect(read); // événements perdus pendant une coupure
     return () => { alive = false; off(); offReconnect(); };
   }, [id, tries]);

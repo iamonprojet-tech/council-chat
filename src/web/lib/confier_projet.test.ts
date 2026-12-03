@@ -26,7 +26,7 @@ registerHooks({
   },
 });
 
-const { ProjetPage, plusRecent } = await import("../components/claude/ProjetPage.tsx");
+const { ProjetPage, plusRecent, remplacePar } = await import("../components/claude/ProjetPage.tsx");
 const { CarteMission, answer, phraseLisible } = await import("../components/claude/CarteMission.tsx");
 const { HomeSimple } = await import("../components/HomeDashboard.tsx");
 
@@ -193,6 +193,19 @@ test("un état plus ancien ne remplace jamais un état plus récent du projet", 
   assert.equal(plusRecent(ancien, recent), recent);
   assert.equal(plusRecent(null, ancien), ancien);
   assert.equal(plusRecent(recent, { ...recent }).state, "ready");
+});
+
+test("remplaceePar survit à un événement ou une réponse plus récents, et un projet plus récent remplace celui-ci sans relecture", () => {
+  const a = mission("ready", { remplaceePar: "m2", updatedAt: "2026-12-03T10:00:00Z" });
+  const evenement = mission("ready", { updatedAt: "2026-12-03T10:09:00Z" }); // sans remplaceePar
+  assert.equal(plusRecent(a, evenement).remplaceePar, "m2");
+  assert.equal(plusRecent(evenement, a).remplaceePar, "m2");
+  const seul = mission("ready", { startedAt: "2026-12-03T09:00:00Z" });
+  const b = mission("building", { id: "m2", startedAt: "2026-12-03T10:00:00Z" });
+  assert.equal(remplacePar(seul, b)!.remplaceePar, "m2");
+  assert.equal(remplacePar(seul, { ...b, conversationId: "autre" }), seul, "autre discussion : rien ne change");
+  assert.equal(remplacePar(b, seul), b, "un projet plus ancien ne remplace pas");
+  assert.equal(remplacePar(seul, seul), seul);
 });
 
 test("la fenêtre « Confier un projet » dit « Confier à Boby »", () => {
