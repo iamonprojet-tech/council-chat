@@ -1,6 +1,6 @@
 // Routes « Confier un projet » (contrat : types.ts). Une mission occupe le tour de sa discussion :
 // le bouton Stop habituel l'arrête aussi, et aucun autre tour ne démarre pendant qu'elle travaille.
-import type { FastifyInstance } from "fastify";
+import type { FastifyInstance, FastifyReply } from "fastify";
 import { hasModel } from "../connectors/model_catalog.ts";
 import { runWithTurnModels } from "../connectors/turn_models.ts";
 import { derivesFromAttachment } from "../conversation_files.ts";
@@ -11,6 +11,13 @@ import { ilSuffitDAttendre, limiteAtteinte, missionDeps } from "./branchement.ts
 import { answerMission, getMission, listMissions, runMission, verifierReponse } from "./index.ts";
 import { MissionRefused, RUNNING, saveMission } from "./store.ts";
 import type { Mission, MissionAnswer, MissionDeps } from "./types.ts";
+
+/** Seul un refus voulu (MissionRefused) montre son message ; toute autre erreur reste dans le journal du serveur. */
+function repondreErreur(reply: FastifyReply, err: unknown, scope: string): FastifyReply {
+  if (err instanceof MissionRefused) return reply.code(409).send({ error: err.message });
+  log("error", { scope, error: err instanceof Error ? err.message : String(err) });
+  return reply.code(500).send({ error: "Une erreur est survenue de mon côté. Réessayez dans un instant." });
+}
 
 export interface MissionRoutesOptions {
   emit: Emit;
@@ -105,7 +112,7 @@ export function registerMissionRoutes(app: FastifyInstance, opts: MissionRoutesO
       // Refus tardif : la discussion créée pour l'occasion ne reste pas, vide, dans la liste.
       if (neuve) try { db.prepare("DELETE FROM conversations WHERE id = ?").run(conversationId); } catch { /* elle restera, vide */ }
       if (err instanceof MissionRefused && !depsFor(conversationId).participants().some((p) => p.supportsAtelier)) return reply.code(503).send({ error: sansIA() });
-      return reply.code(409).send({ error: err instanceof Error ? err.message : BUSY });
+      return repondreErreur(reply, err, "mission.start");
     }
   });
 
@@ -138,7 +145,7 @@ export function registerMissionRoutes(app: FastifyInstance, opts: MissionRoutesO
     // L'IA qui construit est en pause : on le dit tout de suite, sans lancer un cycle qui s'arrêterait aussitôt.
     // Les refus clairs (déjà validé, projet remplacé…) passent d'abord ; puis pause, ou IA déconnectée (à reconnecter, pas à attendre).
     if (answer.kind !== "ok") {
-      try { verifierReponse(mission.id, answer); } catch (err) { return reply.code(409).send({ error: err instanceof Error ? err.message : BUSY }); }
+      try { verifierReponse(mission.id, answer); } catch (err) { return repondreErreur(reply, err, "mission.answer"); }
       if (!depsFor(mission.conversationId).participants().some((p) => p.id === mission.builder.id)) {
         return reply.code(503).send({ error: ilSuffitDAttendre(mission.builder.id) ? enPause(mission.builder.id) : `${mission.builder.name} n'est plus connecté ou activé. Reconnectez-le dans les réglages, puis réessayez.` });
       }
@@ -159,7 +166,7 @@ export function registerMissionRoutes(app: FastifyInstance, opts: MissionRoutesO
     } catch (err) {
       if (lance) { ctrl.abort(); return reply.code(500).send({ error: ECRITURE }); }
       if (opts.controllers.get(mission.conversationId) === ctrl) opts.controllers.delete(mission.conversationId);
-      return reply.code(409).send({ error: err instanceof Error ? err.message : BUSY });
+      return repondreErreur(reply, err, "mission.answer");
     }
   });
 }

@@ -260,3 +260,22 @@ test("message de l'utilisateur impossible à écrire après le démarrage : le t
     await app.close();
   } finally { db.exec("DROP TRIGGER IF EXISTS ecriture_refusee"); }
 });
+
+test("X5 : une panne interne n'est jamais recopiée au client : 500 et phrase générique, sur les deux routes", async () => {
+  const base = fakeDeps();
+  const panne = "SQLITE_BUSY: database is locked";
+  let casse = false; let fin = false;
+  const { app } = await server((id) => ({ ...base(id), now: () => { if (casse || fin) throw new Error(panne); return new Date(); } }));
+  casse = true;
+  const res = await app.inject({ method: "POST", url: "/api/missions", payload: { request: "Fais-moi un site pour mon salon de coiffure" } });
+  assert.equal(res.statusCode, 500);
+  assert.doesNotMatch(res.body, /SQLITE|locked/i);
+  casse = false;
+  const { mission } = (await app.inject({ method: "POST", url: "/api/missions", payload: { request: "Fais-moi un site pour mon salon" } })).json() as { mission: { id: string } };
+  await waitFor(async () => (await app.inject({ url: `/api/missions/${mission.id}` })).json().mission.state === "ready");
+  fin = true; // « C'est bon » : la base tombe en panne pendant l'écriture
+  const rep = await app.inject({ method: "POST", url: `/api/missions/${mission.id}/answer`, payload: { kind: "ok" } });
+  assert.equal(rep.statusCode, 500);
+  assert.doesNotMatch(rep.body, /SQLITE|locked/i);
+  await app.close();
+});
