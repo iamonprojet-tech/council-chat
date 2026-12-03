@@ -9,7 +9,7 @@ import { execFile } from "node:child_process";
 import { mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { readFile } from "node:fs/promises";
 import { join } from "node:path";
-import { autoLogin, FALLBACK_NOTICE, isTransient, logoutOrigin, reasonOf, rotateIfDue, ROTATE_NOTICE, singleFlight, submitToken, type Who } from "./local-login.ts";
+import { auPlus, autoLogin, DELAI_SESSION, FALLBACK_NOTICE, isTransient, logoutOrigin, reasonOf, rotateIfDue, ROTATE_NOTICE, singleFlight, submitToken, type Who } from "./local-login.ts";
 import { isPage, isWaitingPage, PAGE_ORIGIN, pageUrl, resolvePage } from "./pages.ts";
 import { badgeText, freshItems, parseDay, type Inbox } from "./inbox.ts";
 import { navigationAllowed, permissionAllowed, windowOpenDecision } from "./policy.ts";
@@ -180,7 +180,7 @@ function openTarget(): void {
     const origin = target.origin;
     // Mon boby en ligne : session rouverte avec le jeton gardé chiffré ; sinon il est demandé une fois, dans une fenêtre de l'app.
     const asked = target;
-    void openSession(target.origin, () => readSavedToken(origin), true).then(async (reason) => {
+    void auPlus(openSession(target.origin, () => readSavedToken(origin), true), SESSION_MS, DELAI_SESSION).then(async (reason) => {
       if (target !== asked) return; // la cible a changé pendant l'attente : ce résultat ne la concerne plus
       if (reason !== null && needsToken(reason)) showTokenWindow(reason === "jeton absent" ? "" : "Le jeton enregistré n'est plus accepté : saisis le jeton actuel.");
       // Session déjà ouverte (mise à jour, connexion dans la page) mais aucun jeton gardé : une saisie, pour que la suite soit automatique.
@@ -195,7 +195,7 @@ function openTarget(): void {
     if (win.isDestroyed() || target?.id !== "local") return;
     if (!ok) return showStatus(win, "injoignable");
     // Serveur lancé par l'app : session ouverte ici, avant le chargement. Un serveur lancé à la main garde l'écran de connexion.
-    if (ownsServer()) await openSession(target.origin, readLocalToken, false);
+    if (ownsServer()) await auPlus(openSession(target.origin, readLocalToken, false), SESSION_MS, DELAI_SESSION);
     open();
   });
 }
@@ -204,6 +204,8 @@ function openTarget(): void {
 // Le jeton ne vit que dans ce processus : Trousseau (serveur local) ou fichier chiffré par
 // safeStorage (en ligne). Jamais dans une page de boby, une URL ou un journal.
 const KEEP_MS = 60_000;
+/** Au-delà, la fenêtre quitte « Démarrage » quand même (écran de connexion si besoin) ; la reconnexion de chaque minute prend le relais. */
+const SESSION_MS = 20_000;
 /** Jetons (par origine) renouvelés ou saisis mais pas encore écrits sur disque : ne jamais les perdre. */
 const memTokens = new Map<string, string>();
 let keeping = false;
@@ -342,7 +344,7 @@ async function keepSession(): Promise<void> {
     }
     if (loggedOut.has(origin)) return;
     if (online && !(await readSavedToken(origin))) return;
-    const reason = await openSession(origin, online ? () => readSavedToken(origin) : readLocalToken, online);
+    const reason = await auPlus(openSession(origin, online ? () => readSavedToken(origin) : readLocalToken, online), SESSION_MS, DELAI_SESSION);
     if (target?.origin !== origin) return; // cible changée pendant l'attente
     if (reason !== null) {
       // Panne passagère : on réessaie au prochain contrôle ; refus du jeton ou verrouillage : on s'arrête jusqu'à la prochaine ouverture.

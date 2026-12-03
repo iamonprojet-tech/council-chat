@@ -112,4 +112,13 @@ export function singleFlight<K>(): (key: K, fn: () => Promise<void>) => Promise<
 }
 
 /** Échec passager (serveur injoignable ou en erreur 5xx) : on réessaie au prochain contrôle ; le reste (refus, verrouillage) arrête les reprises. */
-export const isTransient = (reason: string): boolean => reason === reasonOf(0) || /^réponse 5\d\d$/.test(reason);
+/** L'ouverture de session n'a pas répondu à temps (fenêtre du Trousseau en attente, réseau d'Electron suspendu) : passager. */
+export const DELAI_SESSION = "délai dépassé";
+export const isTransient = (reason: string): boolean => reason === reasonOf(0) || reason === DELAI_SESSION || /^réponse 5\d\d$/.test(reason);
+
+/** Attend `p` au plus `ms`, puis rend `sinon` : une attente qui ne répond jamais ne fige plus la fenêtre ni les reconnexions. */
+export function auPlus<T>(p: Promise<T>, ms: number, sinon: T): Promise<T> {
+  let minuterie: ReturnType<typeof setTimeout> | undefined;
+  const delai = new Promise<T>((resolve) => { minuterie = setTimeout(() => resolve(sinon), ms); });
+  return Promise.race([p, delai]).finally(() => clearTimeout(minuterie));
+}

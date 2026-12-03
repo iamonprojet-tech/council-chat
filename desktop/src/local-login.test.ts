@@ -132,3 +132,17 @@ test("reprises : injoignable et 5xx réessayés, refus et verrouillage non", () 
   for (const st of [0, 500, 502, 503]) assert.equal(isTransient(reasonOf(st)), true, String(st));
   for (const st of [401, 429, 403]) assert.equal(isTransient(reasonOf(st)), false, String(st));
 });
+
+import { auPlus, DELAI_SESSION } from "./local-login.ts";
+
+test("ouverture de session sans réponse (fenêtre du Trousseau en attente) : la fenêtre ne reste pas sur « Démarrage »", async () => {
+  // Rapide : la vraie réponse passe.
+  assert.equal(await auPlus(Promise.resolve(null), 1000, DELAI_SESSION), null);
+  // Jamais de réponse : au bout du délai, la suite s'enchaîne quand même.
+  const t0 = Date.now();
+  const r = await auPlus(new Promise<string | null>(() => {}), 50, DELAI_SESSION);
+  assert.equal(r, DELAI_SESSION);
+  assert.ok(Date.now() - t0 < 1000);
+  // Passager : la reconnexion de chaque minute réessaie au lieu de s'arrêter.
+  assert.equal(isTransient(DELAI_SESSION), true);
+});
