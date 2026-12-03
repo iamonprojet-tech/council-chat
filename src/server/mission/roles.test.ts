@@ -17,3 +17,11 @@ test("F5 : la règle des données de Boby est connue de la relecture et de la co
   assert.match(ROLE_FIX, /Ne remplace jamais window\.boby\.donnees/);
   assert.match(fixPrompt({ goal: "g", choices: [], criteria: [] }, ["La présence de boby.donnees détourne les factures"]), /Rappel[^]*window\.boby\.donnees/);
 });
+
+test("G4 : la relecture connaît les règles de données de la construction (rechargement, pas d'export maison)", async () => {
+  const { ROLE_REVIEW, ROLE_FIX, ROLE_BUILD } = await import("./roles.ts");
+  assert.match(ROLE_REVIEW, /jamais depuis une variable/);
+  assert.match(ROLE_REVIEW, /bouton d'export/);
+  assert.match(ROLE_BUILD, /celle-ci prime/);
+  assert.ok(ROLE_FIX.length > 0);
+});

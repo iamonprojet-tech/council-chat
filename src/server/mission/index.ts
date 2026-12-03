@@ -38,21 +38,30 @@ export function runMission(opts: { conversationId: string; request: string; deps
 
 const REFUS_EN_COURS = "Je suis encore en train de travailler sur ce projet. Attendez la fin, ou appuyez sur Arrêter.";
 
-export function answerMission(id: string, answer: MissionAnswer, opts: { deps: MissionDeps; signal: AbortSignal; controler?: typeof controlerReel }): { mission: Mission; done: Promise<Mission> | null } {
+/** Les refus d'une réponse, sans rien lancer ni écrire (la route les passe avant de parler de pause). */
+export function verifierReponse(id: string, answer: MissionAnswer): Mission {
   const m = getMission(id);
   if (!m) throw new MissionRefused("Ce projet n'existe plus.");
   if ((RUNNING as readonly string[]).includes(m.state)) throw new MissionRefused(REFUS_EN_COURS);
   if (aUnePlusRecente(m)) throw new MissionRefused("Ce projet a été remplacé par un plus récent dans cette discussion.");
-  const r = newRun({ m, deps: opts.deps, signal: opts.signal, controler: opts.controler ?? controlerReel });
   if (answer.kind === "ok") {
     if (m.state !== "ready") throw new MissionRefused("Il n'y a pas encore de résultat à valider.");
+    return m;
+  }
+  if (!answer.text.trim()) throw new MissionRefused("Écrivez ce que vous voulez changer ou répondre.");
+  if (m.state === "done") throw new MissionRefused("Ce projet est déjà validé. Confiez-moi un nouveau projet pour aller plus loin.");
+  if (activeMission(m.conversationId)) throw new MissionRefused("Un projet est déjà en cours dans cette discussion.");
+  return m;
+}
+
+export function answerMission(id: string, answer: MissionAnswer, opts: { deps: MissionDeps; signal: AbortSignal; controler?: typeof controlerReel }): { mission: Mission; done: Promise<Mission> | null } {
+  const m = verifierReponse(id, answer);
+  const r = newRun({ m, deps: opts.deps, signal: opts.signal, controler: opts.controler ?? controlerReel });
+  if (answer.kind === "ok") {
     sync(r, { state: "done", live: "Projet validé", finishedAt: opts.deps.now().toISOString() });
     return { mission: structuredClone(m), done: null };
   }
   const text = answer.text.trim();
-  if (!text) throw new MissionRefused("Écrivez ce que vous voulez changer ou répondre.");
-  if (m.state === "done") throw new MissionRefused("Ce projet est déjà validé. Confiez-moi un nouveau projet pour aller plus loin.");
-  if (activeMission(m.conversationId)) throw new MissionRefused("Un projet est déjà en cours dans cette discussion.");
   // « continue », « oui, continue s'il te plaît », « reprends » : reprendre, pas un changement à faire.
   // Rien d'autre que le mot (et une politesse) : « reprends le titre en rouge » est un vrai changement.
   const reprise = /^(?:(?:oui|ok|alors)\W+)?(?:continue|continuez|reprends|reprenez)(?:\W+(?:s'il (?:te|vous) pla[iî]t|merci|svp))?\W*$/iu.test(text);

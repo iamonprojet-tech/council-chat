@@ -8,7 +8,7 @@ import { createConversation, getConversation, insertMessage, listMessages } from
 import { log } from "../logger.ts";
 import type { Emit } from "../protocol.ts";
 import { ilSuffitDAttendre, limiteAtteinte, missionDeps } from "./branchement.ts";
-import { answerMission, getMission, listMissions, runMission } from "./index.ts";
+import { answerMission, getMission, listMissions, runMission, verifierReponse } from "./index.ts";
 import { RUNNING, saveMission } from "./store.ts";
 import type { Mission, MissionAnswer, MissionDeps } from "./types.ts";
 
@@ -23,7 +23,7 @@ export interface MissionRoutesOptions {
 const BUSY = "Boby travaille déjà dans cette discussion. Attendez la fin ou arrêtez-le d'abord.";
 const STOP_WAIT_MS = 4_500;
 /** Pourquoi l'IA qui construit est indisponible, quand il suffit d'attendre. */
-const enPause = (): string => (limiteAtteinte()
+const enPause = (id?: string): string => (limiteAtteinte(id)
   ? "L'IA qui construit est en pause pour le moment (limite d'utilisation atteinte). Réessayez dans quelques minutes."
   : "L'IA qui construit est momentanément indisponible. Réessayez dans quelques minutes.");
 const CONFINEE = "Cette discussion contient une pièce jointe : Boby n'y construit pas de projet. Ouvrez une nouvelle discussion pour confier un projet.";
@@ -130,7 +130,13 @@ export function registerMissionRoutes(app: FastifyInstance, opts: MissionRoutesO
     const models = parseModels((req.body as { models?: unknown } | null)?.models);
     if (models === null) return reply.code(400).send({ error: "Ce choix de modèle n'est pas reconnu." });
     // L'IA qui construit est en pause : on le dit tout de suite, sans lancer un cycle qui s'arrêterait aussitôt.
-    if (answer.kind !== "ok" && !depsFor(mission.conversationId).participants().some((p) => p.id === mission.builder.id)) return reply.code(503).send({ error: enPause() });
+    // Les refus clairs (déjà validé, projet remplacé…) passent d'abord ; puis pause, ou IA déconnectée (à reconnecter, pas à attendre).
+    if (answer.kind !== "ok") {
+      try { verifierReponse(mission.id, answer); } catch (err) { return reply.code(409).send({ error: err instanceof Error ? err.message : BUSY }); }
+      if (!depsFor(mission.conversationId).participants().some((p) => p.id === mission.builder.id)) {
+        return reply.code(503).send({ error: ilSuffitDAttendre(mission.builder.id) ? enPause(mission.builder.id) : `${mission.builder.name} n'est plus connecté ou activé. Reconnectez-le dans les réglages, puis réessayez.` });
+      }
+    }
     const ctrl = new AbortController();
     opts.controllers.set(mission.conversationId, ctrl);
     try {

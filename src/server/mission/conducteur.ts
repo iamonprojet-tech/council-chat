@@ -34,7 +34,8 @@ const MSG_ECHEC = "Quelque chose s'est mal passé de mon côté. Votre projet es
 const MSG_PAUSE = "L'IA est en pause pour le moment. Votre projet est gardé ; écrivez « continue » pour reprendre.";
 const court = (s: string, n = 110): string => (s.replace(/\s+/g, " ").trim().length > n ? `${s.replace(/\s+/g, " ").trim().slice(0, n - 1)}…` : s.replace(/\s+/g, " ").trim());
 /** Mots de code : un point qui en contient n'est pas recopié tel quel à l'utilisateur. */
-const TECHNIQUE = /boby\.|localStorage|sessionStorage|querySelector|getElementBy|addEventListener|window\.|document\.|JSON|[{}<>=;]|\w\(\)|\.(?:js|css|html?|json)\b/i;
+// Sensible à la casse et au point suivi d'un nom (« Boby. » ou « document. » en fin de phrase restent lisibles) ; un nom de fichier se lit.
+const TECHNIQUE = /\bboby\.\w|localStorage|sessionStorage|querySelector|getElementBy|addEventListener|\bwindow\.\w|\bdocument\.\w|JSON|json|[{}<>=;]|\w\(\)|\b(?:callbacks?|DOM|async|await|Promise|undefined|null)\b/;
 /** Un point à montrer : sans préfixe interne, coupé sur un mot ; null s'il est trop technique. */
 function point(p: string, n: number): string | null {
   const t = p.replace(/^Critère non tenu : /, "").replace(/\s+/g, " ").trim();
@@ -214,7 +215,7 @@ export async function conduct(r: Run, firstPrompt: string, firstLive: string, ma
     if (r.m.turns.used >= r.m.turns.max) { r.limit = "j'ai atteint le nombre de tours prévu"; return; }
     if (problemes.length === 0) return; // rien de précis à corriger (relecture illisible, par exemple)
     fixes++; fix = true;
-    r.fixed.push(...problemes);
+    r.fixed.push(...problemes.filter((p) => !r.fixed.includes(p))); // un point non réglé revient au tour suivant : compté une fois
     prompt = base = fixPrompt(r.m.plan!, problemes); live = phraseCorrection(problemes);
   }
 }
@@ -267,7 +268,8 @@ function finishHalted(r: Run, state: MissionState, error: string): void {
   keepBest(r);
   const b = r.best ?? r.avant;
   // Le plan redit les critères de la version gardée, pas ceux d'une version écartée.
-  const rendue = b && r.last === b ? { plan: { ...r.m.plan!, criteria: b.criteria }, findings: b.findings } : {};
+  // Les critères ajoutés depuis (le changement demandé) sont gardés : « continue » doit encore le voir.
+  const rendue = b && r.last === b ? { plan: { ...r.m.plan!, criteria: [...b.criteria, ...r.m.plan!.criteria.filter((c) => !b.criteria.some((x) => x.id === c.id))] }, findings: b.findings } : {};
   sync(r, { state, live: state === "failed" ? "Je n'ai pas pu terminer" : "Arrêté", error, finishedAt: r.deps.now().toISOString(), ...rendue });
 }
 

@@ -520,8 +520,10 @@ test("F1 : arrêt pendant le premier tour d'un changement : le projet livré et 
   const m2 = await answerMission(m.id, { kind: "change", text: "Mets le titre en rouge" }, { deps: h.deps, signal: ac.signal, controler: sansConstat }).done!;
   assert.equal(m2.state, "stopped");
   assert.equal(h.project.get("index.html")?.toString(), "v1");
-  assert.equal(m2.plan!.criteria.length, 4);
-  assert.ok(m2.plan!.criteria.every((c) => c.status === "tenu"));
+  // Les 4 critères d'avant sont rendus tels quels ; le changement demandé reste au plan, non testé (voir G1).
+  assert.equal(m2.plan!.criteria.length, 5);
+  assert.ok(m2.plan!.criteria.slice(0, 4).every((c) => c.status === "tenu"));
+  assert.equal(m2.plan!.criteria[4]!.status, "non_teste");
 });
 
 test("F2 : l'autre IA en erreur n'est rappelée qu'une fois, et le bilan ne dit pas « en pause »", async () => {
@@ -562,4 +564,33 @@ test("F7 : le bilan des corrections nomme deux points courts au plus, puis « et
   assert.equal(items.length, 2);
   assert.match(m.summary!.fixed, / et 1 autre\.$/);
   assert.equal(items[0], "Le lien « Contact » ne mène nulle part dans la page…");
+});
+
+// --- Contre-vérification finale ----------------------------------------------------------------------------
+
+test("G1 : arrêt pendant le premier tour d'un changement, puis « continue » : le changement demandé n'est pas oublié", async () => {
+  const ac = new AbortController();
+  let h!: ReturnType<typeof harness>;
+  h = harness({ builds: [() => (h.log.build.length === 1 ? ecrire(h, "v1") : h.log.build.length === 2 ? (setTimeout(() => ac.abort(), 20), JAMAIS() as never) : ecrire(h, "v2"))] });
+  const m = await go(h).done;
+  const m2 = await answerMission(m.id, { kind: "change", text: "Mets le titre en rouge" }, { deps: h.deps, signal: ac.signal, controler: sansConstat }).done!;
+  assert.equal(m2.state, "stopped");
+  assert.ok(m2.plan!.criteria.some((c) => /Changement demandé : « Mets le titre en rouge »/.test(c.text)));
+  await answerMission(m.id, { kind: "change", text: "continue" }, { deps: h.deps, signal: new AbortController().signal, controler: sansConstat }).done!;
+  assert.match(h.log.build.at(-1)!.prompt, /Mets le titre en rouge/);
+});
+
+test("G2 : un point qui revient au tour suivant n'est compté qu'une fois dans le bilan", async () => {
+  let n = 0;
+  const lots = [["Point A", "Point B", "Point C"], ["Point B", "Point C", "Point D"]];
+  const m = await go(harness({ reviews: [TOUS] }), { controler: () => (n < 2 ? lots[n++]!.map((message) => ({ kind: "autre" as const, message })) : []) }).done;
+  assert.equal(m.summary!.fixed, "La relecture m'a fait corriger : Point A ; Point B et 2 autres.");
+});
+
+test("G5 : un mot de code est détecté, pas un point de fin de phrase ni un nom de fichier", async () => {
+  const run = async (message: string) => (await go(harness({ reviews: [TOUS] }), { controler: (() => { let n = 0; return () => (n++ === 0 ? [{ kind: "autre" as const, message }] : []); })() }).done).summary!.fixed;
+  assert.equal(await run("Le menu ne s'ouvre pas, voir Boby."), "La relecture m'a fait corriger : Le menu ne s'ouvre pas, voir Boby..");
+  assert.equal(await run("Le lien vers contact.html est cassé"), "La relecture m'a fait corriger : Le lien vers contact.html est cassé.");
+  assert.equal(await run("Le callback ne renvoie rien"), "La relecture m'a fait corriger 1 point.");
+  assert.equal(await run("Le DOM est modifié trop tard"), "La relecture m'a fait corriger 1 point.");
 });

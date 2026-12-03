@@ -72,13 +72,13 @@ function disponibles(): Connector[] {
 }
 
 /** Aucune IA n'est disponible, mais l'une de celles qui savent construire n'est qu'en pause : il suffit d'attendre. */
-export function ilSuffitDAttendre(): boolean {
-  return getEnabledConnectors().some((c) => c.supportsAtelier === true && enPause(c) && !connectorKnownDisconnected(c.id));
+export function ilSuffitDAttendre(id?: string): boolean {
+  return getEnabledConnectors().some((c) => (!id || c.id === id) && c.supportsAtelier === true && enPause(c) && !connectorKnownDisconnected(c.id));
 }
 
 /** Une IA qui construit est en pause pour limite d'utilisation (et non pour une simple panne). */
-export function limiteAtteinte(): boolean {
-  return getEnabledConnectors().some((c) => c.supportsAtelier === true && getCooldown(c.id) > 0 && !connectorKnownDisconnected(c.id));
+export function limiteAtteinte(id?: string): boolean {
+  return getEnabledConnectors().some((c) => (!id || c.id === id) && c.supportsAtelier === true && getCooldown(c.id) > 0 && !connectorKnownDisconnected(c.id));
 }
 
 export function missionDeps(emit: Emit, conversationId: string): MissionDeps {

@@ -196,10 +196,36 @@ test("F4 : « continue » avec le constructeur en pause est refusé tout de suit
   const { mission } = (await app.inject({ method: "POST", url: "/api/missions", payload: { request: "Fais-moi un site" } })).json() as { mission: { id: string; conversationId: string } };
   await waitFor(async () => (await app.inject({ url: `/api/missions/${mission.id}` })).json().mission.state === "ready");
   pause = true;
-  const res = await app.inject({ method: "POST", url: `/api/missions/${mission.id}/answer`, payload: { kind: "change", text: "continue" } });
+  setCooldown("claude", Date.now() + 60_000);
+  let res;
+  try { res = await app.inject({ method: "POST", url: `/api/missions/${mission.id}/answer`, payload: { kind: "change", text: "continue" } }); } finally { clearCooldown("claude"); }
   assert.equal(res.statusCode, 503);
   assert.match(res.json().error, /Réessayez/);
   assert.equal(controllers.has(mission.conversationId), false);
   assert.equal(getMission(mission.id)?.state, "ready");
+  await app.close();
+});
+
+test("G3 : projet déjà validé avec le constructeur en pause : le refus « déjà validé » passe d'abord ; IA déconnectée : on dit de la reconnecter", async () => {
+  let pause = false;
+  const { app } = await server((id) => { const d = fakeDeps()(id); return { ...d, participants: () => (pause ? [] : d.participants()) }; });
+  const { mission } = (await app.inject({ method: "POST", url: "/api/missions", payload: { request: "Fais-moi un site" } })).json() as { mission: { id: string } };
+  await waitFor(async () => (await app.inject({ url: `/api/missions/${mission.id}` })).json().mission.state === "ready");
+  const url = `/api/missions/${mission.id}/answer`;
+  pause = true;
+  // Déconnectée (ni en pause ni coupée) : il faut la reconnecter, pas attendre.
+  const hs = await app.inject({ method: "POST", url, payload: { kind: "change", text: "Mets le titre en rouge" } });
+  assert.equal(hs.statusCode, 503);
+  assert.match(hs.json().error, /Reconnectez/);
+  assert.doesNotMatch(hs.json().error, /Réessayez dans quelques minutes/);
+  pause = false;
+  assert.equal((await app.inject({ method: "POST", url, payload: { kind: "ok" } })).statusCode, 200);
+  pause = true;
+  setCooldown("claude", Date.now() + 60_000);
+  try {
+    const res = await app.inject({ method: "POST", url, payload: { kind: "change", text: "Mets le titre en rouge" } });
+    assert.equal(res.statusCode, 409);
+    assert.match(res.json().error, /déjà validé/);
+  } finally { clearCooldown("claude"); }
   await app.close();
 });
