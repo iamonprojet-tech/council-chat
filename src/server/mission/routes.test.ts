@@ -80,6 +80,22 @@ test("Stop arrête vraiment le travail en moins de 5 s", async () => {
   await app.close();
 });
 
+test("un tour lâché garde la discussion occupée jusqu'à sa fin : pas de reprise en parallèle", async () => {
+  const deps = fakeDeps({ slow: true });
+  // La construction ignore Stop et n'a pas fini 2 s plus tard (plafond d'attente) : elle est « lâchée ».
+  const lente = (id: string): MissionDeps => ({ ...deps(id), buildTurn: () => new Promise((ok) => setTimeout(() => ok({ status: "done", text: "", projectChanged: true, files: 1, page: true, messageId: "m" }), 3_000)) });
+  const { app, controllers } = await server(lente);
+  const { mission } = (await app.inject({ method: "POST", url: "/api/missions", payload: { request: "Fais-moi un site pour mon salon de coiffure" } })).json() as { mission: { id: string; conversationId: string } };
+  await waitFor(async () => (await app.inject({ url: `/api/missions/${mission.id}` })).json().mission.state === "building");
+  const stop = await app.inject({ method: "POST", url: `/api/missions/${mission.id}/stop` });
+  assert.equal(stop.json().mission.state, "stopped");
+  assert.equal(controllers.has(mission.conversationId), true, "le tour écrit encore : la discussion reste occupée");
+  const again = await app.inject({ method: "POST", url: `/api/missions/${mission.id}/answer`, payload: { kind: "change", text: "continue" } });
+  assert.equal(again.statusCode, 409);
+  await waitFor(async () => !controllers.has(mission.conversationId));
+  await app.close();
+});
+
 test("refus clairs : demande vide, discussion occupée, aucune IA capable de construire, réponse incomprise", async () => {
   const { app, controllers } = await server(fakeDeps({ slow: true }));
   assert.equal((await app.inject({ method: "POST", url: "/api/missions", payload: { request: " " } })).statusCode, 400);

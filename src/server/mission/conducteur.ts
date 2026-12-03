@@ -32,7 +32,7 @@ class Halt extends Error {
 }
 
 const MSG_STOP = "Arrêté à votre demande. Votre projet est gardé tel quel.";
-const MSG_LACHE = "Arrêté à votre demande, mais l'IA n'avait pas fini de s'arrêter : je n'ai pas remis la meilleure version, et le projet peut encore bouger un instant. Écrivez « continue » dans un moment pour reprendre.";
+const MSG_LACHE = "Arrêté à votre demande, mais l'IA n'avait pas fini de s'arrêter : je n'ai pas remis la meilleure version, et le projet peut encore bouger un instant. Dès qu'elle aura fini, écrivez « continue » pour reprendre.";
 const MSG_ECHEC = "Quelque chose s'est mal passé de mon côté. Votre projet est gardé tel quel ; écrivez « continue » pour réessayer.";
 const MSG_PAUSE = "L'IA est en pause pour le moment. Votre projet est gardé ; écrivez « continue » pour reprendre.";
 /** Texte sur une ligne, coupé sur un mot (jamais en plein mot) avec « … ». */
@@ -86,6 +86,21 @@ function guard(r: Run): void {
   if (budgetRefusal()) throw new Halt("stopped", "Le plafond de dépense du jour est atteint. Votre projet est gardé ; écrivez « continue » pour reprendre quand vous voulez.");
 }
 
+const LACHE_MAX_MS = 5 * 60_000;
+const laches = new Map<string, Promise<unknown>>();
+const lacher = (conversationId: string, tour: Promise<unknown>): void => {
+  const fin = tour.then(() => {}, () => {}).finally(() => { if (laches.get(conversationId) === fin) laches.delete(conversationId); });
+  laches.set(conversationId, fin);
+};
+/** Résolu quand le tour lâché de cette discussion a vraiment fini (au plus 5 min) : tant qu'il écrit, aucun autre tour ne doit démarrer. */
+export async function attendreTourLache(conversationId: string): Promise<void> {
+  const fin = laches.get(conversationId);
+  if (!fin) return;
+  let t: ReturnType<typeof setTimeout> | undefined;
+  await Promise.race([fin, new Promise((ok) => { t = setTimeout(ok, LACHE_MAX_MS); t.unref(); })]);
+  clearTimeout(t);
+}
+
 /** Un appel IA compté, interrompu par Stop même si l'IA n'écoute pas le signal. `ecrit` : l'appel écrit le projet (tour de construction). */
 async function call<T extends { status: BuildTurnResult["status"] }>(r: Run, f: () => Promise<T>, ecrit = false): Promise<T> {
   guard(r);
@@ -95,7 +110,7 @@ async function call<T extends { status: BuildTurnResult["status"] }>(r: Run, f: 
   p.then(() => { fini = true; }, () => { fini = true; });
   const res = await new Promise<T>((resolve, reject) => {
     // Stop : on attend la vraie fin du tour (jusqu'au plafond) avant de rendre la main ; passé le plafond, un tour qui écrit est « lâché ».
-    const onAbort = (): void => { void Promise.race([p.catch(() => {}), new Promise((ok) => setTimeout(ok, GRACE_MS))]).then(() => { const lache = ecrit && !fini; reject(new Halt("stopped", lache ? MSG_LACHE : MSG_STOP, false, lache)); }); };
+    const onAbort = (): void => { void Promise.race([p.catch(() => {}), new Promise((ok) => setTimeout(ok, GRACE_MS))]).then(() => { const lache = ecrit && !fini; if (lache) lacher(r.m.conversationId, p); reject(new Halt("stopped", lache ? MSG_LACHE : MSG_STOP, false, lache)); }); };
     r.signal.addEventListener("abort", onAbort, { once: true });
     p.then(resolve, reject).finally(() => r.signal.removeEventListener("abort", onAbort));
   });

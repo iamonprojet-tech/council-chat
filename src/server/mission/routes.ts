@@ -7,6 +7,7 @@ import { derivesFromAttachment } from "../conversation_files.ts";
 import { createConversation, db, getConversation, insertMessage, listMessages } from "../db.ts";
 import { log } from "../logger.ts";
 import type { Emit } from "../protocol.ts";
+import { attendreTourLache } from "./conducteur.ts";
 import { ilSuffitDAttendre, limiteAtteinte, missionDeps } from "./branchement.ts";
 import { answerMission, getMission, listMissions, runMission, verifierReponse } from "./index.ts";
 import { MissionRefused, RUNNING, plusRecenteDe, saveMission } from "./store.ts";
@@ -72,7 +73,8 @@ export function registerMissionRoutes(app: FastifyInstance, opts: MissionRoutesO
       } catch { /* la base est encore en panne : le redémarrage remettra la mission en ordre */ }
     });
     running.set(missionId, settled); // ne rejette jamais : « Arrêter » n'attend pas une promesse en échec
-    void settled.finally(() => {
+    // L'état final est déjà montré ; la discussion reste occupée tant qu'un tour lâché peut encore écrire.
+    void settled.then(() => attendreTourLache(conversationId)).finally(() => {
       running.delete(missionId);
       if (opts.controllers.get(conversationId) === ctrl) opts.controllers.delete(conversationId);
       opts.emit({ type: "turn.complete", conversationId });

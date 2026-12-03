@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { addLiveEmit } from "../live.ts";
 import { saveMission } from "./store.ts";
-import { ESTIMATE } from "./conducteur.ts";
+import { ESTIMATE, attendreTourLache } from "./conducteur.ts";
 import { setAutonomyHalt } from "../autonomy/halt.ts";
 import { recordAgentCall, setDailyBudgetUsd } from "../billing/budget.ts";
 import { answerMission, activeMission, getMission, listMissions, MissionRefused, reconcileMissionsAtBoot, runMission } from "./index.ts";
@@ -179,6 +179,20 @@ test("Z1 : un tour qui n'a pas fini de s'arrêter n'est pas écrasé : rien n'es
   assert.equal(h.log.writes, 0);
   assert.equal(h.project.get("index.html")?.toString(), "B", "le projet reste celui que le tour a écrit, sans que le conducteur y touche");
   assert.equal(getMission(mission.id)?.state, "stopped");
+});
+
+test("un tour lâché reste signalé jusqu'à sa vraie fin (la discussion ne repart pas en parallèle)", async () => {
+  const ac = new AbortController();
+  let fin = 0;
+  const h = harness({ builds: [() => { setTimeout(() => ac.abort(), 20); return SARRETE(ac).then(async (r) => { await new Promise((ok) => setTimeout(ok, 2600)); fin = Date.now(); return r; }) as never; }] });
+  const { mission, done } = go(h, { signal: ac.signal });
+  const m = await done;
+  assert.equal(m.state, "stopped");
+  assert.equal(fin, 0, "le tour écrit encore quand l'arrêt est rendu");
+  await attendreTourLache(mission.conversationId);
+  assert.ok(fin > 0, "l'attente ne se termine qu'à la fin du tour lâché");
+  const t0 = Date.now(); await attendreTourLache(mission.conversationId);
+  assert.ok(Date.now() - t0 < 100, "plus rien à attendre ensuite");
 });
 
 test("Z1 : un tour qui finit pendant le délai d'attente : la meilleure version est remise après sa fin", async () => {
