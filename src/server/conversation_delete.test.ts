@@ -47,3 +47,21 @@ test("X3 : un projet confié encore en cours empêche la suppression définitive
   assert.equal(deleteConversationForever(conv.id), "running");
   assert.ok(getConversation(conv.id) && existsSync(dir) && getMission("m-run-1"), "rien n'a bougé");
 });
+
+test("Y4 : si les projets confiés ne peuvent pas être supprimés, la discussion reste entière et l'erreur remonte", async () => {
+  const { insertMission, getMission } = await import("./mission/store.ts");
+  const { db } = await import("./db.ts");
+  const conv = createConversation("Suppression refusée", "boby");
+  const now = new Date().toISOString();
+  const dir = join(dataRoot(), "conversation-projects", conv.id);
+  mkdirSync(dir, { recursive: true });
+  writeFileSync(join(dir, "index.html"), "<h1>x</h1>");
+  insertMission({ id: "m-del-1", conversationId: conv.id, request: "x", title: "t", state: "ready", step: 3, live: "", plan: null, builder: { id: "claude", name: "Claude" }, reviewer: null, turns: { used: 1, max: 4 }, calls: 1, estimate: "", findings: [], hasPreview: true, summary: null, question: null, error: null, startedAt: now, updatedAt: now, finishedAt: now } as never);
+  setConversationArchived(conv.id, true);
+  db.exec("CREATE TRIGGER y4_refus BEFORE DELETE ON missions_courtes BEGIN SELECT RAISE(ABORT, 'refus'); END");
+  try {
+    assert.throws(() => deleteConversationForever(conv.id), /refus/);
+    assert.ok(getConversation(conv.id) && getMission("m-del-1") && existsSync(dir), "rien n'a été supprimé à moitié");
+  } finally { db.exec("DROP TRIGGER y4_refus"); }
+  assert.equal(deleteConversationForever(conv.id), "deleted");
+});
