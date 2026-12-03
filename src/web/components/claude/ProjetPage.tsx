@@ -1,7 +1,7 @@
 // Page d'un projet confié : pendant le travail, frise des 4 étapes, phrase vivante, choix faits à votre
 // place, points à tenir, aperçu ; à la fin, la carte finale et l'aperçu passent devant, le détail dessous. Relue à l'ouverture,
 // et suivie en direct par l'événement `mission.updated`.
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useId, useRef, useState } from "react";
 import { ArrowLeft, Check, ChevronRight, CircleDashed, Wrench } from "lucide-react";
 import { MISSION_STEPS, type Mission, type MissionState } from "../../../server/mission/types.ts";
 import { api } from "../../lib/api.ts";
@@ -9,9 +9,8 @@ import { onServerEvent, onServerReconnect } from "../../lib/ws.ts";
 import { cn } from "../../lib/cn.ts";
 import { Button } from "../ui/button.tsx";
 import { ErrorState } from "../ui/error-state.tsx";
-import { Textarea } from "../ui/textarea.tsx";
 import { SitePreview } from "../MessageFiles.tsx";
-import { CarteMission, answer } from "./CarteMission.tsx";
+import { CarteMission } from "./CarteMission.tsx";
 
 const EN_COURS: readonly MissionState[] = ["planning", "building", "reviewing", "fixing"];
 
@@ -58,6 +57,15 @@ export function ProjetPage({ id, initial = null, onBack }: Props): React.ReactEl
   // Le clavier repart du titre du projet ouvert, pas du haut de la page.
   const ouvert = mission !== null;
   useEffect(() => { if (ouvert) titre.current?.focus({ preventScroll: true }); }, [ouvert, id]);
+  // Un geste (« C'est bon », « Arrêter », « Reprendre », « Envoyer »…) change l'état et retire le bouton touché :
+  // si le focus est tombé sur la page, il revient au titre au lieu de repartir du haut.
+  const etat = mission ? `${mission.state}|${mission.question ?? ""}` : null;
+  const etatAvant = useRef(etat);
+  useEffect(() => {
+    const change = etatAvant.current !== null && etat !== etatAvant.current;
+    etatAvant.current = etat;
+    if (change && (!document.activeElement || document.activeElement === document.body)) titre.current?.focus({ preventScroll: true });
+  }, [etat]);
 
   if (!mission) {
     return problem
@@ -78,7 +86,7 @@ export function ProjetPage({ id, initial = null, onBack }: Props): React.ReactEl
     <>
       <Frise mission={mission} working={working} />
       <p className="m-0! text-meta text-ink-3">{mission.estimate}</p>
-      {mission.plan && mission.plan.choices.length > 0 && <Choix mission={mission} working={working} onUpdated={update} />}
+      {mission.plan && mission.plan.choices.length > 0 && <Choix mission={mission} working={working} />}
       {mission.plan && mission.plan.criteria.length > 0 && <Points mission={mission} working={working} />}
     </>
   );
@@ -158,34 +166,19 @@ function Frise({ mission, working }: { mission: Mission; working: boolean }): Re
   );
 }
 
-/** Choix faits pour vous : « Changer » ouvre un champ, sans rien bloquer ni mettre en attente. */
-function Choix({ mission, working, onUpdated }: { mission: Mission; working: boolean; onUpdated: (m: Mission) => void }): React.ReactElement {
-  const [open, setOpen] = useState(false);
-  const [text, setText] = useState("");
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-  const envoyer = async (): Promise<void> => {
-    setBusy(true);
-    const r = await answer(mission.id, { kind: "change", text: text.trim() });
-    setBusy(false);
-    if ("mission" in r) { setOpen(false); setText(""); setError(null); onUpdated(r.mission); } else setError(r.error);
-  };
+/** Choix faits pour vous : le serveur refuse un changement pendant le travail ; « Changer » est donc grisé, et dit pourquoi. */
+function Choix({ mission, working }: { mission: Mission; working: boolean }): React.ReactElement {
+  const note = useId();
   return (
     <section aria-label="Choix faits pour vous" className="grid gap-2">
       <div className="flex items-baseline gap-3">
         <h2 className="m-0! text-section font-semibold">Choix faits pour vous</h2>
-        {working /* fini : « Je veux changer quelque chose » suffit */ && <Button variant="text" size="sm" aria-expanded={open} onClick={() => setOpen(!open)}>Changer</Button>}
+        {working /* fini : « Je veux changer quelque chose » suffit */ && <Button variant="text" size="sm" disabled aria-describedby={note}>Changer</Button>}
       </div>
+      {working && <p id={note} className="m-0! text-meta text-ink-3">Vous pourrez changer un choix quand le travail sera fini, avec « Je veux changer quelque chose ».</p>}
       <ul className="m-0! list-disc pl-5! text-ui text-ink-2">
         {mission.plan!.choices.map((c) => <li key={c} className="[overflow-wrap:anywhere]">{c}</li>)}
       </ul>
-      {working && open && (
-        <div className="grid gap-2">
-          <Textarea rows={2} aria-label="Ce que vous voulez à la place" placeholder="Dites ce que vous voulez à la place. Le travail continue pendant ce temps." value={text} onChange={(e) => setText(e.target.value)} />
-          {error && <p className="m-0! text-meta text-danger" role="alert">{error}</p>}
-          <div className="flex justify-end"><Button variant="primary" disabled={!text.trim()} loading={busy} onClick={() => void envoyer()}>Envoyer</Button></div>
-        </div>
-      )}
     </section>
   );
 }

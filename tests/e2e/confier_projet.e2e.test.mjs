@@ -11,7 +11,7 @@ after(async () => { await harness?.close(); });
 
 const accueil = (page) => page.getByRole("navigation", { name: "Espaces" }).getByRole("button", { name: "Accueil", exact: true }).click();
 const ouvrir = async (page, titre) => {
-  await page.getByRole("region", { name: "Mes projets" }).getByRole("button", { name: new RegExp(titre) }).click();
+  await page.getByRole("region", { name: "Projets confiés" }).getByRole("button", { name: new RegExp(titre) }).click();
   await page.getByRole("heading", { level: 1, name: titre }).waitFor();
 };
 
@@ -23,7 +23,7 @@ test("Accueil simple : bouton, zone de saisie dessous, projets limités à six p
     await bouton.waitFor();
     const zone = await page.locator(".v3-home-ask--simple textarea").boundingBox();
     assert.ok(zone.y > (await bouton.boundingBox()).y, "la zone de saisie vient sous le bouton");
-    const projets = page.getByRole("region", { name: "Mes projets" });
+    const projets = page.getByRole("region", { name: "Projets confiés" });
     await projets.getByRole("button", { name: /Site du salon/ }).waitFor();
     assert.equal(await projets.locator("li").count(), 6);
     await projets.getByRole("button", { name: "Voir les 2 autres" }).click();
@@ -41,7 +41,7 @@ test("Accueil : un échec de lecture des projets ne dit pas « Aucun projet » e
     assert.equal(await page.getByText("Aucun projet pour l'instant.").count(), 0);
     await page.unroute("**/api/missions");
     await page.getByRole("button", { name: "Réessayer" }).click();
-    await page.getByRole("region", { name: "Mes projets" }).getByRole("button", { name: /Site du salon/ }).waitFor();
+    await page.getByRole("region", { name: "Projets confiés" }).getByRole("button", { name: /Site du salon/ }).waitFor();
   } finally { await ctx.close(); }
 });
 
@@ -71,6 +71,64 @@ test("Projet prêt : le résultat domine, une seule mise en ligne, le focus suit
     await champ.press("ControlOrMeta+Enter");
     await page.getByRole("button", { name: "Arrêter" }).waitFor();
     assert.deepEqual(envois, [{ kind: "change", text: "Plutôt en bleu" }]);
+    // Le champ a disparu avec la carte : le focus revient au titre, pas en haut de la page.
+    await page.waitForFunction(() => document.activeElement?.tagName === "H1");
+  } finally { await page.unrouteAll({ behavior: "wait" }); await ctx.close(); }
+});
+
+test("« C'est bon » au clavier : le focus revient au titre du projet, pas en haut de la page", async () => {
+  const { ctx, page } = await harness.newPage();
+  try {
+    await page.route("**/api/missions/m-pret/answer", async (r) => {
+      const { mission } = await (await r.fetch({ url: `${harness.baseUrl}/api/missions/m-pret`, method: "GET", postData: undefined })).json();
+      await r.fulfill({ json: { mission: { ...mission, state: "done", updatedAt: new Date().toISOString() } } });
+    });
+    await accueil(page);
+    await ouvrir(page, "Site du salon");
+    const cestBon = page.getByRole("button", { name: /^C'est bon/ });
+    await cestBon.focus();
+    await page.keyboard.press("Enter");
+    await page.getByRole("heading", { name: "Projet accepté" }).waitFor();
+    await page.waitForFunction(() => document.activeElement?.tagName === "H1");
+  } finally { await page.unrouteAll({ behavior: "wait" }); await ctx.close(); }
+});
+
+test("Projet en travail : « Changer » est grisé et dit pourquoi, rien n'est envoyé au serveur", async () => {
+  const { ctx, page } = await harness.newPage();
+  try {
+    const envois = [];
+    await page.route("**/api/missions/m-travail/answer", (r) => { envois.push(r.request().postDataJSON()); return r.fulfill({ status: 409, json: { error: "Boby travaille déjà dans cette discussion." } }); });
+    await accueil(page);
+    await ouvrir(page, "Site de la boulangerie");
+    const changer = page.getByRole("button", { name: "Changer", exact: true });
+    await changer.waitFor();
+    assert.equal(await changer.isDisabled(), true);
+    await page.getByText(/Vous pourrez changer un choix quand le travail sera fini/).waitFor();
+    assert.match(await changer.getAttribute("aria-describedby") ?? "", /./);
+    await changer.click({ force: true });
+    assert.equal(await page.getByRole("textbox", { name: "Ce que vous voulez à la place" }).count(), 0);
+    assert.deepEqual(envois, []);
+  } finally { await page.unrouteAll({ behavior: "wait" }); await ctx.close(); }
+});
+
+test("Fenêtre « Confier un projet » : un refus rend le focus au champ, et l'ancien refus ne revient pas à la réouverture", async () => {
+  const { ctx, page } = await harness.newPage();
+  try {
+    await page.route("**/api/missions", (r) => r.request().method() === "POST" ? r.fulfill({ status: 409, json: { error: "Boby travaille déjà dans cette discussion." } }) : r.continue());
+    await accueil(page);
+    const ouvrirFenetre = () => page.getByRole("button", { name: "Confier un projet", exact: true }).click();
+    await ouvrirFenetre();
+    const dialog = page.getByRole("dialog", { name: "Confier un projet" });
+    const champ = dialog.getByRole("textbox", { name: "Ce que vous voulez" });
+    await champ.fill("Un site pour ma boulangerie");
+    await champ.press("ControlOrMeta+Enter");
+    await dialog.getByRole("alert").filter({ hasText: "Boby travaille déjà" }).waitFor();
+    await page.waitForFunction(() => document.activeElement?.getAttribute("aria-label") === "Ce que vous voulez");
+    await dialog.getByRole("button", { name: "Annuler" }).click();
+    await dialog.waitFor({ state: "detached" });
+    await ouvrirFenetre();
+    await page.getByRole("dialog", { name: "Confier un projet" }).getByRole("textbox", { name: "Ce que vous voulez" }).waitFor();
+    assert.equal(await page.getByRole("dialog", { name: "Confier un projet" }).getByRole("alert").count(), 0);
   } finally { await page.unrouteAll({ behavior: "wait" }); await ctx.close(); }
 });
 
@@ -110,16 +168,16 @@ test("Lecture ratée d'un projet : « Réessayer » ; projet absent : « Je ne r
   const { ctx, page } = await harness.newPage();
   try {
     await accueil(page);
-    await page.getByRole("region", { name: "Mes projets" }).getByRole("button", { name: /Site du salon/ }).waitFor();
+    await page.getByRole("region", { name: "Projets confiés" }).getByRole("button", { name: /Site du salon/ }).waitFor();
     await page.route("**/api/missions/m-pret", (r) => r.request().method() === "GET" ? r.fulfill({ status: 500, json: { error: "panne" } }) : r.continue());
-    await page.getByRole("region", { name: "Mes projets" }).getByRole("button", { name: /Site du salon/ }).click();
+    await page.getByRole("region", { name: "Projets confiés" }).getByRole("button", { name: /Site du salon/ }).click();
     await page.getByText("Je n'arrive pas à lire ce projet.").waitFor();
     await page.unroute("**/api/missions/m-pret");
     await page.getByRole("button", { name: "Réessayer" }).click();
     await page.getByRole("heading", { level: 1, name: "Site du salon" }).waitFor();
     await page.locator("header", { has: page.locator("h1") }).getByRole("button", { name: "Accueil", exact: true }).click();
     await page.route("**/api/missions/m-pret", (r) => r.fulfill({ status: 404, json: { error: "Projet introuvable." } }));
-    await page.getByRole("region", { name: "Mes projets" }).getByRole("button", { name: /Site du salon/ }).click();
+    await page.getByRole("region", { name: "Projets confiés" }).getByRole("button", { name: /Site du salon/ }).click();
     await page.getByText("Je ne retrouve pas ce projet.").waitFor();
   } finally { await page.unrouteAll({ behavior: "wait" }); await ctx.close(); }
 });
@@ -175,8 +233,8 @@ test("Mode Expert : blocs sur toute la largeur, pas de zone de saisie au-dessus 
     await accueil(page);
     const bouton = page.getByRole("button", { name: "Confier un projet", exact: true });
     await bouton.waitFor();
-    const projets = await page.getByRole("region", { name: "Mes projets" }).boundingBox();
-    assert.ok(projets.y > (await bouton.boundingBox()).y && Math.abs(projets.x - (await bouton.boundingBox()).x) < 2, "Mes projets sous le bouton, même colonne");
+    const projets = await page.getByRole("region", { name: "Projets confiés" }).boundingBox();
+    assert.ok(projets.y > (await bouton.boundingBox()).y && Math.abs(projets.x - (await bouton.boundingBox()).x) < 2, "Projets confiés sous le bouton, même colonne");
     assert.ok(await page.locator(".v3-home-ask").isVisible());
     await ouvrir(page, "Site du salon");
     assert.equal(await page.locator(".v3-home-ask").count(), 0);

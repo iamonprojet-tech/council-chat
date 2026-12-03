@@ -21,7 +21,7 @@ export async function answer(id: string, a: MissionAnswer): Promise<{ mission: M
   return { error: r?.error ?? PANNE };
 }
 
-const LIGNES = [["done", "Ce que j'ai fait"], ["fixed", "Ce que la relecture a fait corriger"], ["untested", "Ce que je n'ai pas pu tester"]] as const;
+const LIGNES = [["done", "Ce que j'ai fait"], ["fixed", "Ce que la relecture a fait corriger"], ["untested", "Ce que j'ai contrôlé, et ses limites"]] as const;
 
 /** Ctrl/Cmd+Entrée dans un champ de la carte envoie ce champ, et ne décide rien d'autre (la carte accepterait le projet). */
 const surEntree = (envoyer: () => void) => (e: KeyboardEvent): void => {
@@ -30,6 +30,10 @@ const surEntree = (envoyer: () => void) => (e: KeyboardEvent): void => {
   e.stopPropagation();
   envoyer();
 };
+
+/** Phrase du serveur pour l'écran : sans le texte brut de l'IA (entre parenthèses) ni la consigne « écrivez continue » (le bouton suffit). */
+export const phraseLisible = (s: string): string =>
+  s.replace(/\s*\([^)]*\)/g, "").replace(/\s*;?\s*écrivez\s*«\s*continue\s*»[^.]*\./g, ".").replace(/\.{2,}/g, ".");
 
 /** Phrase humaine pour un travail arrêté, en échec ou interrompu. */
 const PHRASE: Partial<Record<Mission["state"], string>> = {
@@ -64,12 +68,12 @@ export function CarteMission({ mission, onUpdated }: Props): React.ReactElement 
   };
 
   if (mission.state in PHRASE) {
-    const phrase = mission.error ?? PHRASE[mission.state] as string;
+    const phrase = mission.error ? phraseLisible(mission.error) : PHRASE[mission.state] as string;
     const Etat = mission.state === "stopped" ? EmptyState : ErrorState;
     // « Réessayer » après un échec, « Reprendre » quand le travail s'est seulement arrêté.
     const geste = mission.state === "failed" ? "Réessayer" : "Reprendre";
     return (
-      <Etat title={phrase} description={mission.state === "failed" ? "Ce qui était fait est gardé. Je peux réessayer." : undefined}>
+      <Etat title={phrase} description={mission.state === "failed" && !mission.error ? "Ce qui était fait est gardé. Je peux réessayer." : undefined}>
         <Button variant="primary" loading={busy} onClick={() => void send({ kind: "change", text: "continue" })}>{geste}</Button>
         {error && <p className="m-0! w-full text-meta text-danger" role="alert">{error}</p>}
       </Etat>
