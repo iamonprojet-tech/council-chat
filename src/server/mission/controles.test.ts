@@ -218,3 +218,31 @@ test("des milliers d'ancres absentes et un gros script ne bloquent pas Boby", ()
   assert.ok(constats.some((c) => c.kind === "lien_casse" && /absente-0/.test(c.message)), "une ancre absente reste signalée");
   assert.ok(!constats.some((c) => /#page-7\b/.test(c.message)), "une ancre citée par le routeur n'est pas signalée");
 });
+
+test("X1 : url( suivi de dizaines de milliers d'espaces sans parenthèse : lu sans geler le serveur", () => {
+  const t0 = Date.now();
+  for (const css of [`a{background:url(${" ".repeat(60_000)}`, `@import${" ".repeat(60_000)}`, `url(${" ".repeat(30_000)}url(${" ".repeat(30_000)}`]) {
+    controler(projet({ "index.html": page("<p>Bonjour</p>"), "a.css": css, "b.html": page(`<p style="background:url(${" ".repeat(60_000)}">x</p>`) }));
+  }
+  assert.ok(Date.now() - t0 < 5_000, `trop lent : ${Date.now() - t0} ms`);
+});
+
+test("X1 : les adresses url(…) et @import restent bien lues (guillemets, espaces, majuscules)", () => {
+  const r = controler(projet({ "index.html": page("<p>a</p>"), "a.css": `a{background:URL( 'img/un.png' )} b{background:url( img/deux.png )} @import "autre.css"; c{background:url("data:image/png;base64,AAAA")}` }));
+  assert.deepEqual(r.map((f) => f.message.match(/ (\S+), qui/)?.[1]), ["img/un.png", "img/deux.png", "autre.css"]);
+});
+
+test("X8 : un script référencé trop gros n'est ni lu ni compilé (mêmes limites que les autres fichiers)", () => {
+  const gros = `${"var a = 1;\n".repeat(25_000)}function (`; // plus de 200 000 octets, avec une faute à la fin
+  assert.ok(gros.length > 200_000);
+  const r = controler(projet({ "index.html": page(`<a href="#galerie">Galerie</a><script src="gros.js"></script>`), "gros.js": gros }));
+  assert.deepEqual(r, [], "ni faute de script, ni lien dit cassé : on ne peut rien affirmer d'un script non lu");
+});
+
+test("X8 : le total lu reste borné aussi pour les scripts relus (aucun n'est compilé au-delà de la limite)", () => {
+  const faute = `${"var a = 1;\n".repeat(17_000)}function (`; // ~187 000 octets : 15 tiennent dans les 3 000 000
+  const o: Record<string, string> = { "index.html": page(Array.from({ length: 40 }, (_, i) => `<script src="s${i}.js"></script>`).join("")) };
+  for (let i = 0; i < 40; i++) o[`s${i}.js`] = faute;
+  const r = controler(projet(o));
+  assert.ok(r.filter((f) => f.kind === "script_invalide").length < 20, "les 40 scripts ne sont pas tous lus"); // 20 constats au plus de toute façon
+});

@@ -118,6 +118,27 @@ function bodyOf(markup: string): string | null {
   return markup.slice(gt + 1, close ? gt + 1 + close.index : undefined);
 }
 
+/** Adresses citées par url(…) et @import dans du CSS, lues par balayage borné (500 caractères) : aucun retour arrière, donc aucun piège de durée. */
+function cssUrls(css: string): string[] {
+  const out: string[] = [];
+  const blancs = (i: number): number => { while (i < css.length && /\s/.test(css[i]!)) i++; return i; };
+  const re = /url\(|@import/gi;
+  for (let m = re.exec(css); m; m = re.exec(css)) {
+    const imp = m[0][0] === "@"; const debut = m.index + m[0].length;
+    const i = blancs(debut);
+    if (imp && i === debut) continue; // « @import » sans espace avant l'adresse : pas une instruction
+    const q = css[i]; const guillemet = q === "'" || q === '"';
+    if (imp && !guillemet) continue;
+    const fenetre = css.slice(guillemet ? i + 1 : i, i + 501);
+    const fin = fenetre.indexOf(guillemet ? q! : ")");
+    if (fin < 0 || fenetre.slice(0, fin).includes("\n")) continue;
+    const ref = guillemet ? fenetre.slice(0, fin) : fenetre.slice(0, fin).trimEnd();
+    if (!imp && guillemet && css[blancs(i + 1 + fin + 1)] !== ")") continue;
+    out.push(ref);
+  }
+  return out;
+}
+
 /** Projet gardé (chemins relatifs avec « / ») → constats certains, au plus 20. */
 export function controler(files: ReadonlyMap<string, Buffer>, opts: ControleOptions = {}): MissionFinding[] {
   const found: MissionFinding[] = [];
@@ -141,19 +162,25 @@ export function controler(files: ReadonlyMap<string, Buffer>, opts: ControleOpti
     const t = target(from, ref);
     if (t && !files.has(t)) add(kind ?? (IMG.test(t) ? "image_absente" : "fichier_absent"), from, `${from} utilise ${what} ${t}, qui n'existe pas.`);
   };
-  const cssRefs = (css: string, from: string): void => {
-    for (const m of spans(css, "/*", "*/", () => "").matchAll(/url\(\s*(['"]?)(.{0,500}?)\1\s*\)|@import\s+(['"])(.{0,500}?)\3/gi)) use(from, m[2] ?? m[4], "le fichier");
-  };
+  const cssRefs = (css: string, from: string): void => { for (const ref of cssUrls(spans(css, "/*", "*/", () => ""))) use(from, ref, "le fichier"); };
 
   // Fichiers : page d'accueil et fichiers vides.
   if (files.size > 0 && !files.has("index.html")) add("fichier_absent", "index.html", "Le projet n'a pas de page d'accueil : index.html est absent.");
   const pages: Page[] = [];
   const scriptTexts: string[] = []; // tous les scripts du projet : en ligne et fichiers .js
   let analysed = 0; let nonLu = false; // nonLu : une page ou un script trop gros n'a pas été lu, il peut créer des boutons ou envoyer le formulaire
-  for (const [path, buf] of files) {
+  // Toute lecture d'un fichier passe ici : mêmes limites pour les pages, les feuilles et les scripts relus ensuite. null = trop gros, jamais lu.
+  const lus = new Map<string, string | null>();
+  const lire = (path: string): string | null => {
+    if (lus.has(path)) return lus.get(path)!;
+    const buf = files.get(path); let t: string | null = null;
+    if (buf && buf.length <= MAX_FILE && (analysed += buf.length) <= MAX_TOTAL) t = text(buf);
+    lus.set(path, t); return t;
+  };
+  for (const path of files.keys()) {
     if (!/\.(?:html?|css|js)$/i.test(path)) continue;
-    if (buf.length > MAX_FILE || (analysed += buf.length) > MAX_TOTAL) { nonLu ||= !/\.css$/i.test(path); continue; } // trop gros pour être lu sans geler : aucun constat
-    const code = text(buf);
+    const code = lire(path);
+    if (code === null) { nonLu ||= !/\.css$/i.test(path); continue; } // trop gros pour être lu sans geler : aucun constat
     if (!code.trim()) { add("fichier_vide", path, `Le fichier ${path} est vide.`); continue; }
     if (/\.html?$/i.test(path)) pages.push(parsePage(path, code));
     else if (/\.css$/i.test(path)) cssRefs(code, path);
@@ -173,13 +200,15 @@ export function controler(files: ReadonlyMap<string, Buffer>, opts: ControleOpti
   const submitByScript = nonLu || scriptTexts.some((t) => /requestSubmit|\.submit\s*\(/.test(t));
   for (const page of pages) {
     const { path, markup } = page;
-    let cites: Set<string> | null = null; // textes entre guillemets de la page et de ses scripts locaux (routeur maison)
+    let cites: Set<string> | true | null = null; // true : un script local trop gros n'a pas été lu, on ne peut rien affirmer
     const quoted = (name: string): boolean => {
       // Lu une seule fois par page, en un passage : mille ancres absentes ne relisent pas mille fois la page.
       // Chaque script local une seule fois : mille balises vers le même fichier ne multiplient pas le texte.
-      cites ??= new Set((page.html + [...new Set(page.scripts.map((s) => s.a.src && target(path, s.a.src)))].map((t) => { const b = t ? files.get(t) : undefined; return b ? text(b) : ""; }).join("\n"))
-        .split(/["'`]/).slice(1, -1).filter((x) => x.length <= 200).map((x) => x.toLowerCase()));
-      return cites.has(name.toLowerCase());
+      if (cites === null) {
+        const locaux = [...new Set(page.scripts.map((s) => s.a.src && target(path, s.a.src)))].map((t) => (t && files.has(t) ? lire(t) : ""));
+        cites = locaux.includes(null) ? true : new Set((`${page.html}\n${locaux.join("\n")}`).split(/["'`]/).slice(1, -1).filter((x) => x.length <= 200).map((x) => x.toLowerCase()));
+      }
+      return cites === true || cites.has(name.toLowerCase());
     };
     const noBase = !/<base\b/i.test(markup); // une balise <base> change tous les chemins : on ne juge plus
     let formAttr = false; let roleButton = false;
@@ -216,8 +245,8 @@ export function controler(files: ReadonlyMap<string, Buffer>, opts: ControleOpti
     for (const s of page.scripts) {
       if (!JS_TYPES.test((s.a.type ?? "").trim())) continue;
       if (s.a.src !== undefined) {
-        const t = s.a.src && target(path, s.a.src); const b = t ? files.get(t) : undefined;
-        if (t && b && !compiled.has(t)) { compiled.add(t); compile(text(b), t, 0); }
+        const t = s.a.src && target(path, s.a.src);
+        if (t && files.has(t) && !compiled.has(t)) { compiled.add(t); const code = lire(t); if (code !== null) compile(code, t, 0); } // trop gros : pas compilé
       } else if (s.body.trim()) compile(s.body, path, s.line);
     }
 
