@@ -26,7 +26,7 @@ registerHooks({
   },
 });
 
-const { ProjetPage } = await import("../components/claude/ProjetPage.tsx");
+const { ProjetPage, plusRecent } = await import("../components/claude/ProjetPage.tsx");
 const { CarteMission, answer } = await import("../components/claude/CarteMission.tsx");
 const { HomeSimple } = await import("../components/HomeDashboard.tsx");
 
@@ -68,12 +68,30 @@ test("ProjetPage et CarteMission se rendent sans erreur pour les 9 états", () =
       assert.ok(carte.length > 50, etat);
       if (etat === "ready") assert.match(carte, /C'est bon[\s\S]*Je veux changer quelque chose|Je veux changer quelque chose[\s\S]*C'est bon/);
       if (etat === "ready" || etat === "done") for (const l of ["Ce que j'ai fait", "Ce que la relecture a fait corriger", "Ce que je n'ai pas pu tester"]) assert.match(carte, new RegExp(l), etat);
-      if (["stopped", "failed", "interrupted"].includes(etat)) assert.match(carte, /Reprendre/, etat);
-      assert.equal(page.includes("Reprendre"), ["stopped", "failed", "interrupted"].includes(etat), etat);
+      // « Réessayer » après un échec, « Reprendre » quand le travail s'est arrêté ; jamais « Mettre en ligne » dans la carte (l'aperçu a le sien).
+      const geste = etat === "failed" ? "Réessayer" : ["stopped", "interrupted"].includes(etat) ? "Reprendre" : null;
+      for (const g of ["Réessayer", "Reprendre"]) assert.equal(carte.includes(g) && page.includes(g), g === geste, `${g} (${etat})`);
+      assert.doesNotMatch(carte, /Mettre en ligne/, etat);
+      // Le « Changer » des choix : seulement pendant le travail, et jamais dans le titre h2 ; aucune étape « en cours » une fois le travail fini.
+      assert.equal(page.includes(">Changer<"), enCours, `Changer (${etat})`);
+      assert.doesNotMatch(page, /<h2[^>]*>[^<]*<button/, etat);
+      assert.equal(page.includes('aria-current="step"'), enCours, `étape en cours (${etat})`);
+      // Zone d'annonce toujours là (phrase vivante, puis phrase de fin) ; étapes terminées dites au lecteur d'écran.
+      assert.match(page, /role="status" aria-live="polite">[^<]+</, `zone d'annonce (${etat})`);
+      assert.equal(page.includes("(terminé)"), ["ready", "done"].includes(etat) || STEP[etat] > 1, `étapes terminées dites (${etat})`);
+      // Le résultat domine à la fin : carte, puis aperçu, puis détail replié ; pendant le travail, frise puis aperçu.
+      const at = (t: string): number => page.indexOf(t);
+      if (["ready", "done"].includes(etat)) {
+        assert.ok(at(etat === "ready" ? "Votre projet est prêt" : "Projet accepté") < at("Votre site, en vrai"), `carte avant aperçu (${etat})`);
+        assert.ok(at("Votre site, en vrai") < at("<details") && at("<details") < at("Avancement") && at("Avancement") < at("Ce qui doit marcher"), `détail replié sous l'aperçu (${etat})`);
+      } else if (enCours) assert.ok(at("Avancement") < at("Votre site, en vrai"), `frise avant aperçu (${etat})`);
     }
     // Sans aperçu, pas de cadre ; avec une question, la réponse est dans la carte.
     assert.doesNotMatch(rendre(createElement(ProjetPage, { id: "m1", initial: mission("building", { hasPreview: false }), onBack: () => undefined })), /Votre site, en vrai/);
-    assert.match(rendre(createElement(CarteMission, { mission: mission("ready", { question: "Quelle couleur ?" }), onUpdated: () => undefined })), /Quelle couleur ?[\s\S]*Répondre/);
+    // Avec une question, « C'est bon » reste (accepter tel quel) et « Répondre » est secondaire, avec un champ facultatif.
+    const avecQuestion = rendre(createElement(CarteMission, { mission: mission("ready", { question: "Quelle couleur ?" }), onUpdated: () => undefined }));
+    assert.match(avecQuestion, /Quelle couleur ?[\s\S]*Répondre/);
+    assert.match(avecQuestion, /C'est bon/);
     assert.deepEqual(erreurs, []);
   } finally {
     console.error = console_error;
@@ -105,12 +123,17 @@ test("« C'est bon » et « Reprendre » appellent la route de réponse avec le 
     rendre(createElement(CarteMission, { mission: mission("interrupted"), onUpdated: () => undefined }));
     bouton("Reprendre").onClick();
     rendre(createElement(CarteMission, { mission: mission("ready", { question: "Quelle couleur ?" }), onUpdated: () => undefined }));
+    bouton("C'est bon").onClick(); // la question ne retire pas « C'est bon »
     bouton("Répondre").onClick();
+    rendre(createElement(CarteMission, { mission: mission("failed"), onUpdated: () => undefined }));
+    bouton("Réessayer").onClick();
     await new Promise((r) => setTimeout(r, 20));
     assert.deepEqual(appels, [
       { url: "/api/missions/m1/answer", body: { kind: "ok" } },
       { url: "/api/missions/m1/answer", body: { kind: "change", text: "continue" } },
+      { url: "/api/missions/m1/answer", body: { kind: "ok" } },
       { url: "/api/missions/m1/answer", body: { kind: "reply", text: "Choisis à ma place" } },
+      { url: "/api/missions/m1/answer", body: { kind: "change", text: "continue" } },
     ]);
   });
 });
@@ -126,6 +149,19 @@ test("« Changer » envoie un changement avec le texte écrit ; un refus du serv
   try { assert.deepEqual(await answer("m1", { kind: "ok" }), { error: "Un tour est déjà en cours." }); } finally { globalThis.fetch = fetch0; }
   // Les deux champs de changement (page et carte) envoient `{ kind: "change", text }`.
   for (const f of ["ProjetPage", "CarteMission"]) assert.match(readFileSync(new URL(`../components/claude/${f}.tsx`, import.meta.url), "utf8"), /kind: "change", text: text\.trim\(\)/, f);
+});
+
+test("un état plus ancien ne remplace jamais un état plus récent du projet", () => {
+  const ancien = mission("building", { updatedAt: "2026-12-03T10:05:00Z" });
+  const recent = mission("ready", { updatedAt: "2026-12-03T10:09:00Z" });
+  assert.equal(plusRecent(recent, ancien), recent, "lecture tardive ignorée");
+  assert.equal(plusRecent(ancien, recent), recent);
+  assert.equal(plusRecent(null, ancien), ancien);
+  assert.equal(plusRecent(recent, { ...recent }).state, "ready");
+});
+
+test("la fenêtre « Confier un projet » dit « Confier à Boby »", () => {
+  assert.match(readFileSync(new URL("../components/claude/ConfierDialog.tsx", import.meta.url), "utf8"), />Confier à Boby</);
 });
 
 test("aucun mot interdit dans les libellés des fichiers neufs", () => {

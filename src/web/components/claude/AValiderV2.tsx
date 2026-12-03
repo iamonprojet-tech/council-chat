@@ -46,6 +46,7 @@ type Detail =
   | { kind: "engine_plan"; run: EngineRun; fiche: Fiche | null }
   | { kind: "workflow"; wf: Workflow }
   | { kind: "approval" }
+  | { kind: "mission" } // projet prêt : se décide sur sa page
   | { kind: "broker"; effect: BrokerEffect };
 
 interface Reply {
@@ -90,6 +91,7 @@ async function loadDetail(item: InboxItem, questions: HumanQuestion[]): Promise<
   const id = encodeURIComponent(item.ref);
   if (item.kind === "question") return { kind: "question", q: questions.find((q) => q.id === item.ref) ?? null };
   if (item.kind === "approval") return { kind: "approval" };
+  if (item.kind === "mission") return { kind: "mission" };
   if (item.kind === "agentic_run") {
     const run = parseAgenticRun((await getJson(`/api/agentic/runs/${id}`)).body);
     if (!run) throw unreadable("Run");
@@ -267,6 +269,7 @@ function crumbOf(item: InboxItem, d: Detail, now: Date): CrumbProps {
   }
   if (d.kind === "workflow") return { context: "Proposition", requested: `créée ${age}`, model: null };
   if (d.kind === "approval") return { context: "Approbation", requested: `demandée ${age}`, model: null };
+  if (d.kind === "mission") return { context: "Projet confié", requested: `prêt ${age}`, model: null };
   return { context: "Action externe", requested: `proposée ${age}`, model: null };
 }
 
@@ -279,7 +282,7 @@ function factsOf(d: Detail): Fact[] {
 
 /** Refuser : la route de décision du type, sauf question (aucune route) et Telegram. */
 function deniable(d: Detail): boolean {
-  if (d.kind === "question" || d.kind === "approval") return false;
+  if (d.kind === "question" || d.kind === "approval" || d.kind === "mission") return false;
   if (d.kind === "agentic_run") return agenticDecidable(d.pending) || d.pending?.status === "pending";
   if (d.kind === "workflow") return d.wf.checkpoint !== null || d.wf.status === "pending_approval";
   if (d.kind === "engine_plan") return planPending(d.run);
@@ -303,6 +306,7 @@ function primaryOf(d: Detail): string | null {
 
 function noteOf(d: Detail): string {
   if (d.kind === "approval") return "Se décide sur Telegram";
+  if (d.kind === "mission") return "Ouvrez le projet pour dire « C'est bon » ou demander un changement";
   if ((d.kind === "agentic_run" || d.kind === "engine_plan") && !ficheReady(d.fiche, d.run.confirm_id)) return "Fiche indisponible : approbation impossible ici";
   if (d.kind === "question" && !d.q) return "Question illisible pour l’instant : réponse impossible ici";
   if (d.kind === "agentic_run" && agenticDecidable(d.pending) && !agenticApprovable(d)) return "Arguments de l’appel illisibles : approbation impossible ici";
@@ -414,6 +418,7 @@ function Preview({ d, draft, editing, onDraft, onEdit, numbered }: PreviewProps)
       </div>
     );
   }
+  if (d.kind === "mission") return <p className="v2av-preview v2av-note">Votre projet est prêt. Ouvrez-le pour le voir, puis dites « C'est bon » ou ce que vous voulez changer.</p>;
   if (d.kind === "approval") {
     return <p className="v2av-preview v2av-note">Cette demande a été envoyée sur Telegram et se décide là-bas : aucune décision possible ici.</p>;
   }

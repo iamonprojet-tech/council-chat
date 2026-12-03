@@ -1,6 +1,8 @@
 import { strict as assert } from "node:assert";
 import { mock, test } from "node:test";
 import { coalesce, liveTopic } from "./live_refresh.ts";
+import type { ServerEvent } from "./types.ts";
+import type { Mission } from "../../server/mission/types.ts";
 
 test("liveTopic : chaque événement temps réel vise sa relecture, les autres rien", () => {
   assert.equal(liveTopic({ type: "agentic.run", runId: "r", status: "done" }), "tasks");
@@ -9,6 +11,11 @@ test("liveTopic : chaque événement temps réel vise sa relecture, les autres r
   assert.equal(liveTopic({ type: "engine.phase", runId: "m", phase: "plan", status: "done" }), "tasks");
   assert.equal(liveTopic({ type: "routine.run", routineId: "a", runId: "b", status: "ok" }), "routines");
   assert.equal(liveTopic({ type: "to_validate.changed" }), "to_validate");
+  // Un projet prêt arrive dans « À valider » ; ses phrases de travail ne relisent rien.
+  const projet = (state: Mission["state"]): ServerEvent => ({ type: "mission.updated", mission: { state } as Mission });
+  assert.equal(liveTopic(projet("ready")), "to_validate");
+  assert.equal(liveTopic(projet("done")), "to_validate");
+  assert.equal(liveTopic(projet("building")), null);
   assert.equal(liveTopic({ type: "turn.complete", conversationId: "c" }), null);
 });
 

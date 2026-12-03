@@ -1,8 +1,8 @@
-// Page d'un projet confié : une seule page suit l'avancement (frise des 4 étapes, phrase vivante,
-// choix faits à votre place, points à tenir, aperçu), puis la carte finale. Relue à l'ouverture,
+// Page d'un projet confié : pendant le travail, frise des 4 étapes, phrase vivante, choix faits à votre
+// place, points à tenir, aperçu ; à la fin, la carte finale et l'aperçu passent devant, le détail dessous. Relue à l'ouverture,
 // et suivie en direct par l'événement `mission.updated`.
 import { useEffect, useRef, useState } from "react";
-import { ArrowLeft, Check, CircleDashed, Wrench } from "lucide-react";
+import { ArrowLeft, Check, ChevronRight, CircleDashed, Wrench } from "lucide-react";
 import { MISSION_STEPS, type Mission, type MissionState } from "../../../server/mission/types.ts";
 import { api } from "../../lib/api.ts";
 import { onServerEvent, onServerReconnect } from "../../lib/ws.ts";
@@ -28,95 +28,129 @@ interface Props {
   onBack: () => void;
 }
 
+/** Un état plus ancien ne remplace jamais un état plus récent (lecture tardive, réponse arrivée après un événement). */
+export const plusRecent = (cur: Mission | null, m: Mission): Mission => (cur && cur.id === m.id && cur.updatedAt > m.updatedAt ? cur : m);
+
+/** Dite aux lecteurs d'écran quand le travail se termine (la zone reste en place, le texte change). */
+const FIN: Partial<Record<MissionState, string>> = {
+  ready: "Votre projet est prêt.", done: "Projet accepté.", stopped: "Projet arrêté.", failed: "Je n'ai pas pu terminer ce projet.", interrupted: "Le travail a été interrompu.",
+};
+
 export function ProjetPage({ id, initial = null, onBack }: Props): React.ReactElement {
   const [mission, setMission] = useState<Mission | null>(initial);
-  const [lost, setLost] = useState(false);
-  const preview = useRef<HTMLDivElement>(null);
+  const [problem, setProblem] = useState<"gone" | "read" | null>(null);
+  const [tries, setTries] = useState(0);
+  const titre = useRef<HTMLHeadingElement>(null);
+  const update = (m: Mission): void => setMission((cur) => plusRecent(cur, m));
   useEffect(() => {
     let alive = true;
     const read = (): void => {
       void api.getMission(id).then((r) => {
         if (!alive) return;
-        if (r.mission) { setMission(r.mission); setLost(false); } else setLost(true);
-      }, () => { if (alive) setLost(true); });
+        if (r.mission) { update(r.mission); setProblem(null); } else setProblem((r as { httpStatus?: number }).httpStatus === 404 ? "gone" : "read");
+      }, () => { if (alive) setProblem("read"); });
     };
     read();
-    const off = onServerEvent((e) => { if (e.type === "mission.updated" && e.mission.id === id) setMission(e.mission); });
+    const off = onServerEvent((e) => { if (e.type === "mission.updated" && e.mission.id === id) update(e.mission); });
     const offReconnect = onServerReconnect(read); // événements perdus pendant une coupure
     return () => { alive = false; off(); offReconnect(); };
-  }, [id]);
+  }, [id, tries]);
+  // Le clavier repart du titre du projet ouvert, pas du haut de la page.
+  const ouvert = mission !== null;
+  useEffect(() => { if (ouvert) titre.current?.focus({ preventScroll: true }); }, [ouvert, id]);
 
   if (!mission) {
-    return lost
-      ? <ErrorState title="Je ne retrouve pas ce projet." description="Il a peut-être été supprimé."><Button onClick={onBack}>Revenir à l'accueil</Button></ErrorState>
+    return problem
+      ? (
+        <ErrorState title={problem === "gone" ? "Je ne retrouve pas ce projet." : "Je n'arrive pas à lire ce projet."} description={problem === "gone" ? "Il a peut-être été supprimé." : "Réessayez dans un instant."}>
+          {problem === "read" && <Button variant="primary" onClick={() => { setProblem(null); setTries(tries + 1); }}>Réessayer</Button>}
+          <Button onClick={onBack}>Revenir à l'accueil</Button>
+        </ErrorState>
+      )
       : <p className="p-6! text-ui text-ink-3" role="status">Lecture du projet…</p>;
   }
   const working = EN_COURS.includes(mission.state);
-  const final = !working;
   const conv = `/api/conversations/${encodeURIComponent(mission.conversationId)}`;
-  // La mise en ligne reste celle de l'aperçu, qui demande déjà confirmation.
-  const publish = (): void => preview.current?.querySelector<HTMLButtonElement>(".site-preview__btn--main")?.click();
+  const apercu = mission.hasPreview && (
+    <SitePreview name={mission.title} src={`${conv}/project/preview?v=${mission.turns.used}-${mission.state}`} download={`${conv}/project/download`} storeKey={`boby.apercu.${mission.conversationId}.projet`} api={`${conv}/project`} data={`${conv}/donnees`} />
+  );
+  const details = (
+    <>
+      <Frise mission={mission} working={working} />
+      <p className="m-0! text-meta text-ink-3">{mission.estimate}</p>
+      {mission.plan && mission.plan.choices.length > 0 && <Choix mission={mission} working={working} onUpdated={update} />}
+      {mission.plan && mission.plan.criteria.length > 0 && <Points mission={mission} working={working} />}
+    </>
+  );
   return (
     <div className="mx-auto! flex w-full min-w-0 max-w-3xl flex-col gap-5 px-[clamp(16px,3vw,48px)]! py-6! font-ui text-ink-1">
       <header className="grid gap-1">
         <Button variant="text" className="self-start" onClick={onBack}><ArrowLeft aria-hidden="true" />Accueil</Button>
-        <h1 className="m-0! font-serif text-title font-medium [overflow-wrap:anywhere]">{mission.title}</h1>
+        <h1 ref={titre} tabIndex={-1} className="m-0! font-serif text-title font-medium outline-none [overflow-wrap:anywhere]">{mission.title}</h1>
         <p className="m-0! text-body text-ink-2 [overflow-wrap:anywhere]">{mission.plan?.goal ?? mission.request}</p>
       </header>
 
-      <Frise mission={mission} />
-      {working && <p className="m-0! text-body text-ink-1" role="status" aria-live="polite">{mission.live}</p>}
-      <p className="m-0! text-meta text-ink-3">{mission.estimate}</p>
-
-      {mission.plan && mission.plan.choices.length > 0 && <Choix mission={mission} onUpdated={setMission} />}
-      {mission.plan && mission.plan.criteria.length > 0 && (
-        <section aria-label="Ce qui doit marcher" className="grid gap-2">
-          <h2 className="m-0! text-section font-semibold">Ce qui doit marcher</h2>
-          <ul className="m-0! grid list-none gap-1.5 p-0!">
-            {mission.plan.criteria.map((c) => {
-              const [mot, couleur] = POINT[c.status];
-              const encours = working && c.status === "non_tenu";
-              return (
-                <li key={c.id} className="flex min-w-0 items-start gap-2 text-ui">
-                  <span className={cn("mt-0.5 shrink-0", encours ? "text-warn" : couleur)} aria-hidden="true">
-                    {c.status === "tenu" ? <Check className="size-4" /> : encours ? <Wrench className="size-4" /> : <CircleDashed className="size-4" />}
-                  </span>
-                  <span className="min-w-0 [overflow-wrap:anywhere]">
-                    {c.text} <span className={cn("text-meta", encours ? "text-warn" : couleur)}>{encours ? "En correction" : mot}</span>
-                    {c.note && <span className="block text-meta text-ink-3">{c.note}</span>}
-                  </span>
-                </li>
-              );
-            })}
-          </ul>
-        </section>
+      {/* Zone d'annonce toujours en place : le début et la fin du travail sont dits, pas seulement les phrases du milieu. */}
+      <p className={cn("m-0! text-body text-ink-1", !working && "sr-only")} role="status" aria-live="polite">{working ? mission.live : FIN[mission.state]}</p>
+      {working ? (
+        <>
+          {details}
+          {apercu}
+          <Arreter id={mission.id} onUpdated={update} />
+        </>
+      ) : (
+        // Fini : le résultat d'abord (carte, puis apercu), le détail du travail dessous.
+        <>
+          <CarteMission mission={mission} onUpdated={update} />
+          {apercu}
+          <details className="group grid gap-3">
+            <summary className="flex h-8 w-fit cursor-pointer list-none items-center gap-1.5 text-ui text-ink-2 [&::-webkit-details-marker]:hidden"><ChevronRight aria-hidden="true" className="size-4 shrink-0 group-open:rotate-90" />Détails</summary>
+            <div className="mt-3! grid gap-5">{details}</div>
+          </details>
+        </>
       )}
-
-      {mission.hasPreview && (
-        <div ref={preview} className="min-w-0">
-          <SitePreview name={mission.title} src={`${conv}/project/preview?v=${mission.turns.used}-${mission.state}`} download={`${conv}/project/download`} storeKey={`boby.apercu.${mission.conversationId}.projet`} api={`${conv}/project`} data={`${conv}/donnees`} />
-        </div>
-      )}
-
-      {final && <CarteMission mission={mission} onUpdated={setMission} onPublish={mission.hasPreview && (mission.state === "ready" || mission.state === "done") ? publish : undefined} />}
-      {working && <Arreter id={mission.id} onUpdated={setMission} />}
     </div>
   );
 }
 
+function Points({ mission, working }: { mission: Mission; working: boolean }): React.ReactElement {
+  return (
+    <section aria-label="Ce qui doit marcher" className="grid gap-2">
+      <h2 className="m-0! text-section font-semibold">Ce qui doit marcher</h2>
+      <ul className="m-0! grid list-none gap-1.5 p-0!">
+        {mission.plan!.criteria.map((c) => {
+          const [mot, couleur] = POINT[c.status];
+          const encours = working && c.status === "non_tenu";
+          return (
+            <li key={c.id} className="flex min-w-0 items-start gap-2 text-ui">
+              <span className={cn("mt-0.5 shrink-0", encours ? "text-warn" : couleur)} aria-hidden="true">
+                {c.status === "tenu" ? <Check className="size-4" /> : encours ? <Wrench className="size-4" /> : <CircleDashed className="size-4" />}
+              </span>
+              <span className="min-w-0 [overflow-wrap:anywhere]">
+                {c.text} <span className={cn("text-meta", encours ? "text-warn" : couleur)}>{encours ? "En correction" : mot}</span>
+                {c.note && <span className="block text-meta text-ink-3">{c.note}</span>}
+              </span>
+            </li>
+          );
+        })}
+      </ul>
+    </section>
+  );
+}
+
 /** Les 4 étapes en mots simples ; l'étape en cours est marquée, les précédentes cochées. */
-function Frise({ mission }: { mission: Mission }): React.ReactElement {
+function Frise({ mission, working }: { mission: Mission; working: boolean }): React.ReactElement {
   const fini = mission.state === "ready" || mission.state === "done";
   return (
     <ol aria-label="Avancement" className="m-0! grid list-none grid-cols-2 gap-2 p-0! min-[560px]:grid-cols-4">
       {MISSION_STEPS.map((nom, i) => {
         const n = i + 1;
         const fait = fini || n < mission.step;
-        const ici = !fini && n === mission.step;
+        const ici = working && n === mission.step; // arrêté, en échec ou interrompu : plus d'étape « en cours »
         return (
           <li key={nom} aria-current={ici ? "step" : undefined} className={cn("flex min-w-0 items-center gap-2 rounded-md border px-2.5! py-1.5! text-ui", ici ? "border-accent bg-accent-tint text-ink-1" : "border-line text-ink-3")}>
             {fait ? <Check aria-hidden="true" className="size-4 shrink-0 text-ok" /> : <span aria-hidden="true" className="w-4 shrink-0 text-center text-meta">{n}</span>}
-            <span className="min-w-0">{nom}</span>
+            <span className="min-w-0">{nom}{!ici && <span className="sr-only">{fait ? " (terminé)" : working ? " (à venir)" : " (non terminé)"}</span>}</span>
           </li>
         );
       })}
@@ -125,7 +159,7 @@ function Frise({ mission }: { mission: Mission }): React.ReactElement {
 }
 
 /** Choix faits pour vous : « Changer » ouvre un champ, sans rien bloquer ni mettre en attente. */
-function Choix({ mission, onUpdated }: { mission: Mission; onUpdated: (m: Mission) => void }): React.ReactElement {
+function Choix({ mission, working, onUpdated }: { mission: Mission; working: boolean; onUpdated: (m: Mission) => void }): React.ReactElement {
   const [open, setOpen] = useState(false);
   const [text, setText] = useState("");
   const [busy, setBusy] = useState(false);
@@ -138,14 +172,14 @@ function Choix({ mission, onUpdated }: { mission: Mission; onUpdated: (m: Missio
   };
   return (
     <section aria-label="Choix faits pour vous" className="grid gap-2">
-      <h2 className="m-0! flex items-baseline gap-3 text-section font-semibold">
-        Choix faits pour vous
-        <Button variant="text" size="sm" aria-expanded={open} onClick={() => setOpen(!open)}>Changer</Button>
-      </h2>
+      <div className="flex items-baseline gap-3">
+        <h2 className="m-0! text-section font-semibold">Choix faits pour vous</h2>
+        {working /* fini : « Je veux changer quelque chose » suffit */ && <Button variant="text" size="sm" aria-expanded={open} onClick={() => setOpen(!open)}>Changer</Button>}
+      </div>
       <ul className="m-0! list-disc pl-5! text-ui text-ink-2">
         {mission.plan!.choices.map((c) => <li key={c} className="[overflow-wrap:anywhere]">{c}</li>)}
       </ul>
-      {open && (
+      {working && open && (
         <div className="grid gap-2">
           <Textarea rows={2} aria-label="Ce que vous voulez à la place" placeholder="Dites ce que vous voulez à la place. Le travail continue pendant ce temps." value={text} onChange={(e) => setText(e.target.value)} />
           {error && <p className="m-0! text-meta text-danger" role="alert">{error}</p>}

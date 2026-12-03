@@ -6,7 +6,7 @@
 import { formatAge, type DayItem, type DayState, type DayTarget } from "./my_day.ts";
 import type { HumanQuestion } from "./ask_human.ts";
 
-export type InboxKind = "question" | "agentic_run" | "engine_plan" | "approval" | "workflow" | "broker";
+export type InboxKind = "question" | "agentic_run" | "engine_plan" | "approval" | "workflow" | "broker" | "mission";
 export type InboxTab = "all" | "actions" | "questions";
 
 export interface InboxItem {
@@ -34,7 +34,7 @@ export interface Fact {
   block?: boolean;
 }
 
-const KINDS: ReadonlySet<string> = new Set(["question", "agentic_run", "engine_plan", "approval", "workflow", "broker"]);
+const KINDS: ReadonlySet<string> = new Set(["question", "agentic_run", "engine_plan", "approval", "workflow", "broker", "mission"]);
 
 const SUMMARY: Record<Exclude<InboxKind, "question">, string> = {
   agentic_run: "Run agentique, attend votre accord",
@@ -42,6 +42,7 @@ const SUMMARY: Record<Exclude<InboxKind, "question">, string> = {
   approval: "Approbation, se décide sur Telegram",
   workflow: "Proposition, à approuver",
   broker: "Action externe",
+  mission: "Projet prêt, à valider",
 };
 
 /** S.7 : seuls un run agentique et un plan de mission peuvent être à renouveler. */
@@ -71,7 +72,8 @@ export function itemsFromDay(items: DayItem[], questions: HumanQuestion[]): Inbo
       summary: it.state === "to_renew" && RENEW_SUMMARY[k] ? RENEW_SUMMARY[k]
         : k === "question" ? questionSummary(questions.find((q) => q.id === ref))
         : k === "workflow" && it.status === "paused" ? PAUSED_SUMMARY : SUMMARY[k],
-      target: it.target.nav === "telegram" || it.target.nav === "inbox" ? null : it.target,
+      // Un projet prêt s'ouvre sur sa page ; les autres vont à l'écran qui les traite.
+      target: k === "mission" ? { nav: "home", mission_id: ref } : it.target.nav === "telegram" || it.target.nav === "inbox" ? null : it.target,
       ...(it.state ? { state: it.state } : {}),
     });
   }

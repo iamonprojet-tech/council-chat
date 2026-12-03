@@ -72,6 +72,7 @@ import { modelsForEstimate, modelsForSend, useModelStore } from "./store/modelSt
 import { ClaudeShell } from "./components/claude/ClaudeShell.tsx";
 import { HALT_ALL, V3ConfierHost } from "./components/claude/ShellV3.tsx";
 import { ProjetPage } from "./components/claude/ProjetPage.tsx";
+import { refocusConfier } from "./components/claude/accueilSlots.ts";
 import { requestTitle, simpleCost } from "./lib/shell_v3.ts";
 import { clearChatDrafts, confirmPendingSend, keepPendingSend, pendingSends, type PendingSend } from "./lib/send_receipts.ts";
 import { draftStoreKey, loadDraft, saveDraft } from "./lib/draft_store.ts";
@@ -278,11 +279,15 @@ export function App(): React.ReactElement {
   }, [authState, inSettings]);
   const openDayTarget = (t: DayTarget): void => {
     if (t.nav === "telegram") return;
+    // Un projet prêt s'ouvre sur sa page, pas dans la discussion.
+    if (t.mission_id) { setProjetId(t.mission_id); setActiveNav("home"); return; }
+    setProjetId(null);
     if (t.conversation_id) void handleSelectConversation(t.conversation_id);
     setActiveNav(t.nav);
   };
   // Accueil v2 : écran d'une tâche (et sa conversation si elle en a une).
   const openTask = (nav: NavId, conversationId: string | undefined): void => {
+    setProjetId(null);
     if (conversationId) void handleSelectConversation(conversationId);
     setActiveNav(nav);
   };
@@ -2076,7 +2081,7 @@ export function App(): React.ReactElement {
           </Suspense>
         )
       : activeNav === "day" && dayEnabled ? <Suspense fallback={<LazyFallback />}><MyDay onOpen={openDayTarget} inbox={uiV2} /></Suspense>
-      : activeNav === "home" && uiV2 && uiV3 && projetId ? <ProjetPage key={projetId} id={projetId} onBack={() => setProjetId(null)} />
+      : activeNav === "home" && uiV2 && uiV3 && projetId ? <ProjetPage key={projetId} id={projetId} onBack={() => { refocusConfier(); setProjetId(null); }} />
       : activeNav === "home" && uiV2 ? (
           <Suspense fallback={<LazyFallback />}>
             <HomeDashboard expert={uiExpert} onOpenProject={setProjetId} event={homeEvent} onAsk={askFromHome} askSettings={{ models: modelsForEstimate(selectedModels, connectors, selected), mode, participantIds: selected, maxRounds, projectName: currentProject?.name ?? null }} onNav={setActiveNav} onOpenTask={openTask} onOpenDay={openDayTarget}
@@ -2194,6 +2199,7 @@ export function App(): React.ReactElement {
           onSetBudget={promptBudget}
           onOpenSearch={() => setCommandPaletteOpen(true)}
           legacyPanel={legacyPanel}
+          hideHomeAsk={projetId !== null}
           terminalSlot={<Suspense fallback={null}><TerminalPanel /></Suspense>}
           overlaySlot={
             <CommandPalette
@@ -2213,7 +2219,7 @@ export function App(): React.ReactElement {
               onSwitchMode={(m: Mode) => setMode(m)}
               onExecuteCommand={handleCommand}
               onToggleRightPanel={toggleRightPanel}
-              navigation={uiV3 ? { here: activeNav, expert: uiExpert, showPacks: packsEnabled, showDay: dayEnabled, select: setActiveNav, newRequest: openDraft, setExpert: changeExpert } : undefined}
+              navigation={uiV3 ? { here: activeNav, expert: uiExpert, showPacks: packsEnabled, showDay: dayEnabled, select: (id) => { setProjetId(null); setActiveNav(id); }, newRequest: openDraft, setExpert: changeExpert } : undefined}
               onHaltAll={uiV3 ? () => window.dispatchEvent(new Event(HALT_ALL)) : undefined}
               onToggleSettings={() => setActiveNav("settings")}
             />

@@ -1,7 +1,8 @@
 // Carte finale d'un projet confié : une seule carte pour « prêt », « accepté », « arrêté »,
 // « échec » et « interrompu ». Trois lignes honnêtes, deux gestes (« C'est bon », « Je veux changer
-// quelque chose »), la question éventuelle jointe, et « Reprendre » quand le travail s'est arrêté.
-import { useState } from "react";
+// quelque chose »), la question éventuelle jointe (réponse facultative), et « Reprendre » ou « Réessayer »
+// quand le travail s'est arrêté.
+import { useRef, useState, type KeyboardEvent } from "react";
 import type { Mission, MissionAnswer } from "../../../server/mission/types.ts";
 import { api } from "../../lib/api.ts";
 import { Button } from "../ui/button.tsx";
@@ -22,6 +23,14 @@ export async function answer(id: string, a: MissionAnswer): Promise<{ mission: M
 
 const LIGNES = [["done", "Ce que j'ai fait"], ["fixed", "Ce que la relecture a fait corriger"], ["untested", "Ce que je n'ai pas pu tester"]] as const;
 
+/** Ctrl/Cmd+Entrée dans un champ de la carte envoie ce champ, et ne décide rien d'autre (la carte accepterait le projet). */
+const surEntree = (envoyer: () => void) => (e: KeyboardEvent): void => {
+  if (e.key !== "Enter" || !(e.metaKey || e.ctrlKey)) return;
+  e.preventDefault();
+  e.stopPropagation();
+  envoyer();
+};
+
 /** Phrase humaine pour un travail arrêté, en échec ou interrompu. */
 const PHRASE: Partial<Record<Mission["state"], string>> = {
   stopped: "Vous avez arrêté ce projet. Ce qui était fait est gardé.",
@@ -32,16 +41,15 @@ const PHRASE: Partial<Record<Mission["state"], string>> = {
 interface Props {
   mission: Mission;
   onUpdated: (m: Mission) => void;
-  /** Ouvre la mise en ligne existante du site (qui demande déjà confirmation). */
-  onPublish?: () => void;
 }
 
-export function CarteMission({ mission, onUpdated, onPublish }: Props): React.ReactElement {
+export function CarteMission({ mission, onUpdated }: Props): React.ReactElement {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [changing, setChanging] = useState(false);
   const [text, setText] = useState("");
   const [reply, setReply] = useState("");
+  const changer = useRef<HTMLButtonElement>(null);
   const send = async (a: MissionAnswer): Promise<void> => {
     if (busy) return;
     setBusy(true);
@@ -58,27 +66,29 @@ export function CarteMission({ mission, onUpdated, onPublish }: Props): React.Re
   if (mission.state in PHRASE) {
     const phrase = mission.error ?? PHRASE[mission.state] as string;
     const Etat = mission.state === "stopped" ? EmptyState : ErrorState;
+    // « Réessayer » après un échec, « Reprendre » quand le travail s'est seulement arrêté.
+    const geste = mission.state === "failed" ? "Réessayer" : "Reprendre";
     return (
       <Etat title={phrase} description={mission.state === "failed" ? "Ce qui était fait est gardé. Je peux réessayer." : undefined}>
-        <Button variant="primary" loading={busy} onClick={() => void send({ kind: "change", text: "continue" })}>Reprendre</Button>
+        <Button variant="primary" loading={busy} onClick={() => void send({ kind: "change", text: "continue" })}>{geste}</Button>
         {error && <p className="m-0! w-full text-meta text-danger" role="alert">{error}</p>}
       </Etat>
     );
   }
 
+  const repondre = (): Promise<void> => send({ kind: "reply", text: reply.trim() || "Choisis à ma place" });
   const ready = mission.state === "ready";
   const lignes = mission.summary ? LIGNES.filter(([k]) => mission.summary![k]) : [];
   return (
     <DecisionCard
-      title={ready ? mission.question ?? "Votre projet est prêt" : "Projet accepté"}
-      primary={ready ? (mission.question ? "Répondre" : "C'est bon") : null}
-      onPrimary={() => void send(mission.question ? { kind: "reply", text: reply.trim() || "Choisis à ma place" } : { kind: "ok" })}
+      title={ready ? "Votre projet est prêt" : "Projet accepté"}
+      primary={ready ? "C'est bon" : null}
+      onPrimary={() => void send({ kind: "ok" })}
       busy={busy}
       error={error}
       extra={
         <>
-          {ready && !changing && <Button onClick={() => setChanging(true)}>Je veux changer quelque chose</Button>}
-          {onPublish && <Button onClick={onPublish}>Mettre en ligne</Button>}
+          {ready && <Button ref={changer} aria-expanded={changing} onClick={() => setChanging(true)}>Je veux changer quelque chose</Button>}
         </>
       }
     >
@@ -91,13 +101,17 @@ export function CarteMission({ mission, onUpdated, onPublish }: Props): React.Re
         ))}
       </dl>
       {ready && mission.question && (
-        <Textarea className="mt-3!" rows={2} aria-label="Votre réponse" placeholder="Votre réponse. Si vous ne dites rien, je choisis à votre place." value={reply} onChange={(e) => setReply(e.target.value)} />
+        <div className="mt-3! grid gap-2">
+          <p className="m-0! font-semibold text-ink-1 [overflow-wrap:anywhere]">{mission.question}</p>
+          <Textarea rows={2} aria-label="Votre réponse" placeholder="Votre réponse, si vous voulez. Sinon je choisis à votre place." value={reply} onChange={(e) => setReply(e.target.value)} onKeyDown={surEntree(() => void repondre())} />
+          <div className="flex justify-end"><Button loading={busy} onClick={() => void repondre()}>Répondre</Button></div>
+        </div>
       )}
       {changing && (
         <div className="mt-3! grid gap-2">
-          <Textarea rows={3} aria-label="Ce que vous voulez changer" placeholder="Dites ce que vous voulez changer, comme à un prestataire." value={text} onChange={(e) => setText(e.target.value)} />
+          <Textarea autoFocus rows={3} aria-label="Ce que vous voulez changer" placeholder="Dites ce que vous voulez changer, comme à un prestataire." value={text} onChange={(e) => setText(e.target.value)} onKeyDown={surEntree(() => text.trim() && void send({ kind: "change", text: text.trim() }))} />
           <div className="flex justify-end gap-2">
-            <Button variant="quiet" onClick={() => setChanging(false)}>Annuler</Button>
+            <Button variant="quiet" onClick={() => { setChanging(false); changer.current?.focus(); }}>Annuler</Button>
             <Button variant="primary" disabled={!text.trim()} loading={busy} onClick={() => void send({ kind: "change", text: text.trim() })}>Envoyer</Button>
           </div>
         </div>

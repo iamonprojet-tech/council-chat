@@ -25,7 +25,8 @@ test("EUR : composer et statut convertis, origine datée consultable, repli expl
     });
   } });
   try {
-    for (const key of ["ui.v2.enabled", "ui.v3.enabled"]) await post(page, "/api/settings/features", { key, value: true });
+    // Le repère de coût et le détail monétaire du composer sont ceux du mode Expert : le mode Simple dit « Boby s'en occupe ».
+    for (const key of ["ui.v2.enabled", "ui.v3.enabled", "ui.expert.enabled"]) await post(page, "/api/settings/features", { key, value: true });
     await post(page, "/api/settings/ui-prefs", { currency: "EUR" });
     await post(page, "/api/conversations", { title: "Conversion monétaire", mode: "direct" });
     // Le train ne chiffre plus les alias : fixture avec un modèle au tarif vérifié.
@@ -42,7 +43,7 @@ test("EUR : composer et statut convertis, origine datée consultable, repli expl
     const captures = process.env.BOBY_AUDIT_CAPTURES;
     if (captures) mkdirSync(captures, { recursive: true });
     const visiblePrice = (amount) => page.getByText(`repère API ≈ ${amount} € · abonnement/API`).filter({ visible: true }).first();
-    // Le prix converti doit être lisible dans le mode Simple sur les deux écrans.
+    // Le prix converti doit être lisible, en mode Expert, sur les deux écrans.
     for (const [width, height] of [[1440, 900], [390, 844]]) {
       await page.setViewportSize({ width, height });
       const price = visiblePrice(expectedEur);

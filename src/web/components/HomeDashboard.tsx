@@ -6,7 +6,7 @@
 // en filet de sécurité, tâches toutes les 30 s, le reste toutes les 60 s (le
 // serveur limite chaque session à 240 requêtes par minute).
 
-import { useEffect, useId, useRef, useState, type FormEvent, type KeyboardEvent, type MouseEvent } from "react";
+import { useContext, useEffect, useId, useRef, useState, type FormEvent, type KeyboardEvent, type MouseEvent } from "react";
 import { ArrowRight, ChevronDown, ChevronRight, CircleAlert, CirclePause, Hourglass, Sparkles, SquarePen, X } from "lucide-react";
 import type { NavId } from "./NavDock.tsx";
 import { AIAvatar, PixelAvatarsContext } from "./PixelAvatar.tsx";
@@ -30,6 +30,7 @@ import { canStop, loadTaskDetail, type TaskDetail } from "../lib/dashboard_detai
 import { previewAsk, type AskSettings } from "../lib/home_ask.ts";
 import { AValiderV2 } from "./claude/AValiderV2.tsx";
 import { useV3 } from "./claude/useV3.ts";
+import { AskSlot, takeRefocus } from "./claude/accueilSlots.ts";
 import { Button } from "./ui/button.tsx";
 import { EmptyState } from "./ui/empty-state.tsx";
 import { MISSION_STEPS, type MissionState, type MissionSummary } from "../../server/mission/types.ts";
@@ -240,7 +241,8 @@ export function HomeDashboard(props: HomeDashboardProps): React.ReactElement {
           <HomeSimple waiting={waited.current ? <AValiderV2 onOpen={props.onOpenDay} stack /> : null} onOpenProject={props.onOpenProject}>{everything}</HomeSimple>
         ) : (
           <>
-            {v3 && <><ConfierBlock /><ProjetsBlock onOpen={props.onOpenProject} /></>}
+            {/* Expert : la grille de l'Accueil a deux colonnes ; ces deux blocs prennent toute la largeur. */}
+            {v3 && <div className="col-span-full flex flex-col gap-4"><ConfierBlock /><ProjetsBlock onOpen={props.onOpenProject} /></div>}
             {everything}
           </>
         )}
@@ -265,7 +267,7 @@ export function HomeDashboard(props: HomeDashboardProps): React.ReactElement {
 export function HomeSimple({ waiting, onOpenProject, children }: { waiting: React.ReactNode; onOpenProject?: (id: string) => void; children: React.ReactNode }): React.ReactElement {
   return (
     <>
-      <ConfierBlock />
+      <ConfierBlock withAsk />
       {waiting}
       <ProjetsBlock onOpen={onOpenProject} />
       <details className="group min-w-0">
@@ -278,14 +280,19 @@ export function HomeSimple({ waiting, onOpenProject, children }: { waiting: Reac
   );
 }
 
-/** Un seul événement : la fenêtre « Confier un projet » (ConfierDialog) l'écoute. */
-function ConfierBlock(): React.ReactElement {
+/** Un seul événement : la fenêtre « Confier un projet » (ConfierDialog) l'écoute. Mode Simple : la zone de saisie
+ *  d'une simple question vient dessous (posée ici par la coquille), le bouton reste l'action principale. */
+function ConfierBlock({ withAsk = false }: { withAsk?: boolean }): React.ReactElement {
+  const slot = useContext(AskSlot);
+  const bouton = useRef<HTMLButtonElement>(null);
+  useEffect(() => { if (takeRefocus()) bouton.current?.focus(); }, []);
   return (
     <section aria-label="Confier un projet" className="grid max-w-[720px] gap-2">
-      <Button variant="primary" size="lg" className="h-14! w-full text-body!" onClick={() => window.dispatchEvent(new CustomEvent("boby:confier"))}>
+      <Button ref={bouton} variant="primary" size="lg" className="h-14! w-full text-body!" onClick={() => window.dispatchEvent(new CustomEvent("boby:confier"))}>
         <Sparkles aria-hidden="true" />Confier un projet
       </Button>
       <p className="m-0! text-meta text-ink-3">Décrivez ce que vous voulez en une phrase. Je m'en occupe et je reviens vers vous pour valider.</p>
+      {withAsk && <div ref={slot} className="mt-2!" />}
     </section>
   );
 }
@@ -293,40 +300,56 @@ function ConfierBlock(): React.ReactElement {
 const ETAT: Record<Exclude<MissionState, "planning" | "building" | "reviewing" | "fixing">, string> = {
   ready: "Prêt : à vous de valider", done: "Accepté", stopped: "Arrêté", failed: "Pas terminé", interrupted: "Interrompu",
 };
+const ACTIFS: readonly MissionState[] = ["planning", "building", "reviewing", "fixing"];
 
 function ProjetsBlock({ onOpen }: { onOpen?: (id: string) => void }): React.ReactElement {
   const [list, setList] = useState<MissionSummary[] | null>(null);
+  const [failed, setFailed] = useState(false);
+  const [all, setAll] = useState(false);
+  const [tries, setTries] = useState(0);
   useEffect(() => {
     let alive = true;
     // Lecture regroupée : un projet qui avance ne déclenche pas une lecture par phrase.
     const read = coalesce(async () => {
       const r = await api.listMissions().catch(() => null);
-      if (alive) setList(r?.missions ?? []);
+      if (!alive) return;
+      // Un refus du serveur n'efface pas la liste déjà lue : « Aucun projet » serait faux.
+      if (Array.isArray(r?.missions)) { setList(r.missions); setFailed(false); } else setFailed(true);
     });
     read();
     const off = onServerEvent((e) => { if (e.type === "mission.updated") read(); });
     const offReconnect = onServerReconnect(read);
     return () => { alive = false; off(); offReconnect(); read.stop(); };
-  }, []);
+  }, [tries]);
+  const shown = list && !all ? list.slice(0, 6) : list;
   return (
     <section aria-label="Mes projets" className="grid max-w-[720px] gap-2">
       <h2 className="m-0! text-section font-semibold">Mes projets</h2>
-      {list === null ? <p className="v2h-muted" role="status">Lecture des projets…</p> : list.length === 0 ? (
-        <EmptyState className="min-h-0 rounded-lg border border-line" title="Aucun projet pour l'instant." description="Confiez-en un en une phrase : un site, un petit logiciel." />
+      {failed && (
+        <p className="v2h-muted m-0!" role="status">
+          Je n'arrive pas à lire vos projets pour l'instant.{" "}
+          <Button variant="text" size="sm" onClick={() => { setFailed(false); setTries(tries + 1); }}>Réessayer</Button>
+        </p>
+      )}
+      {list === null ? (failed ? null : <p className="v2h-muted" role="status">Lecture des projets…</p>) : list.length === 0 ? (
+        !failed && <EmptyState className="min-h-0 rounded-lg border border-line" title="Aucun projet pour l'instant." description="Confiez-en un en une phrase : un site, un petit logiciel." />
       ) : (
-        <ul className="m-0! grid list-none gap-1.5 p-0!">
-          {list.slice(0, 6).map((m) => (
-            <li key={m.id}>
-              <button type="button" onClick={() => onOpen?.(m.id)} className="flex w-full min-w-0 flex-col gap-0.5 rounded-lg border border-line bg-surface px-3.5! py-2.5! text-left font-ui! outline-none hover:bg-fill-hover focus-visible:shadow-(--focus)">
-                <span className="truncate text-ui font-semibold text-ink-1">{m.title}</span>
-                <span className="text-meta text-ink-3 [overflow-wrap:anywhere]">
-                  {m.state in ETAT ? ETAT[m.state as keyof typeof ETAT] : MISSION_STEPS[m.step - 1]}
-                  {m.live && m.state !== "done" && ` · ${m.live}`}
-                </span>
-              </button>
-            </li>
-          ))}
-        </ul>
+        <>
+          <ul className="m-0! grid list-none gap-1.5 p-0!">
+            {shown!.map((m) => (
+              <li key={m.id}>
+                <button type="button" onClick={() => onOpen?.(m.id)} className="flex w-full min-w-0 flex-col gap-0.5 rounded-lg border border-line bg-surface px-3.5! py-2.5! text-left font-ui! outline-none hover:bg-fill-hover focus-visible:shadow-(--focus)">
+                  <span className="truncate text-ui font-semibold text-ink-1">{m.title}</span>
+                  <span className="text-meta text-ink-3 [overflow-wrap:anywhere]">
+                    {m.state in ETAT ? ETAT[m.state as keyof typeof ETAT] : MISSION_STEPS[m.step - 1]}
+                    {m.live && ACTIFS.includes(m.state) && ` · ${m.live}`}
+                  </span>
+                </button>
+              </li>
+            ))}
+          </ul>
+          {list.length > 6 && <Button variant="text" className="self-start" aria-expanded={all} onClick={() => setAll(!all)}>{all ? "Voir moins" : `Voir les ${list.length - 6} autres`}</Button>}
+        </>
       )}
     </section>
   );

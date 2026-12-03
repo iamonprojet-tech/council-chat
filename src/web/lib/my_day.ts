@@ -1,8 +1,9 @@
 // Spec 019 PR 3 — « Ma journée » : logique pure de l'écran (libellés, âges,
 // budget). Contrat de GET /api/day : src/server/day/routes.ts.
 
-export type DayNav = "chats" | "engine-runs" | "agentic-runs" | "proposals" | "routines" | "telegram" | "inbox" | "settings";
-export type DayTarget = { nav: DayNav; conversation_id?: string };
+export type DayNav = "home" | "chats" | "engine-runs" | "agentic-runs" | "proposals" | "routines" | "telegram" | "inbox" | "settings";
+/** `mission_id` : le projet confié à ouvrir sur sa page (nav « home »). */
+export type DayTarget = { nav: DayNav; conversation_id?: string; mission_id?: string };
 export type DayBlockId = "to_validate" | "today" | "todo";
 /** S.7 : demande décidable maintenant, ou expirée à renouveler (comptée à part). */
 export type DayState = "ready" | "to_renew";
@@ -37,6 +38,11 @@ export function formatAge(iso: string, now: Date): string {
   return `il y a ${Math.floor(min / 1440)} j`;
 }
 
+/** Où mène un élément : un projet confié (`mission:<id>`) s'ouvre sur sa page, pas dans sa discussion. */
+export function openTarget(i: DayItem): DayTarget {
+  return i.id.startsWith("mission:") ? { nav: "home", mission_id: i.id.slice(8) } : i.target;
+}
+
 const STATUS: Record<string, string> = {
   pending: "en attente",
   pending_approval: "à approuver",
@@ -63,6 +69,7 @@ export function statusLabel(status: string): string {
 }
 
 const TARGET: Record<DayNav, string> = {
+  home: "Ouvrir le projet",
   chats: "Ouvrir la discussion",
   "engine-runs": "Ouvrir la mission",
   "agentic-runs": "Ouvrir les runs agentiques",

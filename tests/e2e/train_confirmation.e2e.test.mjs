@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { after, before, test } from "node:test";
 import { startHarness } from "./harness.mjs";
+import { expert } from "./nav.mjs";
 let harness;
 before(async () => { harness = await startHarness({ port: 9535, fixtureConnector: true }); }, { timeout: 120_000 });
 after(async () => { await harness?.close(); });
@@ -12,6 +13,8 @@ test("Accueil : l’équipe disponible en mode Boby envoie sans confirmation de 
     });
     await page.reload({ waitUntil: "networkidle" });
     await page.getByRole("navigation", { name: "Espaces" }).getByRole("button", { name: "Accueil", exact: true }).click();
+    // Le récapitulatif de route et de coût n'est montré qu'en mode Expert (le mode Simple dit « Boby s'en occupe »).
+    await expert(page);
     const composer = page.locator(".v3-home-ask");
     assert.match(await composer.locator(".v2-route").getAttribute("aria-label"), /boby choisit/i);
     assert.match(await composer.locator(".v2-route").getAttribute("aria-label"), /coût non mesuré/);

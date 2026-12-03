@@ -355,6 +355,9 @@
 .v3 .v2h.v2h--simple { grid-template-columns: minmax(0, 1fr); }
 /* Accueil : une seule gouttière. La zone de saisie, les onglets et le contenu partagent le même bord gauche
    (elle était centrée à part, 160 px plus à droite que le contenu). */
+/* Mode Simple : la zone de saisie est dans la colonne de l'Accueil, sous le bouton. */
+.v3 .v3-home-ask--simple { max-width: 720px; padding: 0; }
+.v3 .v3-home-ask--simple > * { max-width: none; }
 .v3-home-ask { flex: none; width: 100%; max-width: 1320px; margin: 0; padding: 16px clamp(24px, 3vw, 48px) 0; }
 .v3-home-ask > * { max-width: 760px; }
 /* Écran large : même bord droit que la colonne principale (la colonne de côté fait 340 px + 44 px d'écart). */

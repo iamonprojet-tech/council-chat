@@ -1,6 +1,6 @@
 // « Confier un projet » : une phrase, un bouton. Ni réglage, ni choix d'IA, ni mode.
 // Ouvert par l'événement `boby:confier` (voir V3ConfierHost dans ShellV3.tsx).
-import { useState } from "react";
+import { useRef, useState } from "react";
 import type { Mission } from "../../../server/mission/types.ts";
 import { api } from "../../lib/api.ts";
 import { Button } from "../ui/button.tsx";
@@ -22,6 +22,7 @@ export function ConfierDialog({ open, onClose, onCreated }: Props): React.ReactE
   const [text, setText] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const created = useRef(false);
   const send = async (): Promise<void> => {
     if (!text.trim() || busy) return;
     setBusy(true);
@@ -31,12 +32,14 @@ export function ConfierDialog({ open, onClose, onCreated }: Props): React.ReactE
     setBusy(false);
     if (r?.mission) {
       setText("");
+      created.current = true;
       onCreated(r.mission);
     } else setError(r?.error ?? "Je n'arrive pas à joindre Boby. Réessayez dans un instant.");
   };
   return (
     <Dialog open={open} onOpenChange={(o) => { if (!o && !busy) onClose(); }}>
-      <DialogContent className="w-[min(600px,calc(100vw-32px))]">
+      {/* Projet créé : le bouton d'origine a disparu avec l'Accueil, la page du projet reprend le focus. */}
+      <DialogContent className="w-[min(600px,calc(100vw-32px))]" onCloseAutoFocus={(e) => { if (created.current) { e.preventDefault(); created.current = false; } }}>
         <DialogTitle>Confier un projet</DialogTitle>
         <DialogDescription>Décrivez ce que vous voulez, comme à un prestataire. Je m'en occupe et je reviens vers vous quand c'est prêt.</DialogDescription>
         <Textarea
@@ -58,7 +61,7 @@ export function ConfierDialog({ open, onClose, onCreated }: Props): React.ReactE
         <p className="mt-4! mb-0! text-meta text-ink-3">Environ 4 à 8 appels à votre abonnement.</p>
         <DialogFooter>
           <Button variant="quiet" disabled={busy} onClick={onClose}>Annuler</Button>
-          <Button variant="primary" loading={busy} disabled={!text.trim()} onClick={() => void send()}>Envoyer</Button>
+          <Button variant="primary" loading={busy} disabled={!text.trim()} onClick={() => void send()}>Confier à Boby</Button>
         </DialogFooter>
       </DialogContent>
     </Dialog>
