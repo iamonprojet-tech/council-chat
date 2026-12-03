@@ -246,3 +246,12 @@ test("X8 : le total lu reste borné aussi pour les scripts relus (aucun n'est co
   const r = controler(projet(o));
   assert.ok(r.filter((f) => f.kind === "script_invalide").length < 20, "les 40 scripts ne sont pas tous lus"); // 20 constats au plus de toute façon
 });
+
+test("Y7 : une ancre dont l'id ou le name est écrit sans guillemets existe", () => {
+  assert.deepEqual(controler(projet({ "index.html": page(`<a href="#contact">Contact</a><a href="#haut">Haut</a><section id=contact>Contact</section><a name=haut></a>`) })), []);
+});
+
+test("Y3 : un « > » entre guillemets dans une balise n'arrête pas la lecture du reste de la page", () => {
+  const r = controler(projet({ "index.html": page(`<script data-x="a>b" src="x.js"></script><a href="tarifs.html">Tarifs</a>`) }));
+  assert.deepEqual(r.map((f) => f.kind).sort(), ["fichier_absent", "lien_casse"]);
+});

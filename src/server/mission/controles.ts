@@ -35,6 +35,16 @@ function strip(s: string): string {
 }
 const cut = (s: string): string => (s.length > 80 ? `${s.slice(0, 77)}…` : s);
 
+/** Position du « > » qui ferme la balise ouvrante lue depuis `from` (un « > » entre guillemets n'en fait pas partie) ; -1 s'il n'y en a pas. */
+function tagEnd(s: string, from: number): number {
+  let quote = "";
+  for (let j = from; j < s.length; j++) {
+    const c = s[j];
+    if (quote) { if (c === quote) quote = ""; } else if (c === '"' || c === "'") quote = c; else if (c === ">") return j;
+  }
+  return -1;
+}
+
 /** Balises ouvrantes lues d'un seul passage (linéaire) ; à la première jamais fermée, on s'arrête : aucun constat plutôt qu'un balayage sans fin. */
 function* tags(s: string): Generator<{ index: number; end: number; name: string; attrs: string }> {
   const name = /[a-z][a-z0-9-]*/iy;
@@ -42,12 +52,8 @@ function* tags(s: string): Generator<{ index: number; end: number; name: string;
     name.lastIndex = i + 1;
     const n = name.exec(s);
     if (!n) continue;
-    let j = name.lastIndex; let quote = "";
-    for (; j < s.length; j++) {
-      const c = s[j];
-      if (quote) { if (c === quote) quote = ""; } else if (c === '"' || c === "'") quote = c; else if (c === ">") break;
-    }
-    if (j >= s.length) return;
+    const j = tagEnd(s, name.lastIndex);
+    if (j < 0) return;
     yield { index: i, end: j + 1, name: n[0], attrs: s.slice(name.lastIndex, j) };
     i = j;
   }
@@ -59,7 +65,7 @@ function elements(s: string, nom: string): El[] {
   const open = new RegExp(`<${nom}\\b`, "ig"); const close = new RegExp(`</${nom}\\s*>`, "ig");
   const out: El[] = [];
   for (let m = open.exec(s); m; m = open.exec(s)) {
-    const gt = s.indexOf(">", open.lastIndex);
+    const gt = tagEnd(s, open.lastIndex);
     if (gt < 0) break;
     close.lastIndex = gt + 1;
     const c = close.exec(s);
@@ -213,6 +219,10 @@ export function controler(files: ReadonlyMap<string, Buffer>, opts: ControleOpti
     const noBase = !/<base\b/i.test(markup); // une balise <base> change tous les chemins : on ne juge plus
     let formAttr = false; let roleButton = false;
 
+    // Ancres : un id ou un name lu sur les balises (guillemets ou non) ; à défaut, les textes cités (un script peut les fabriquer).
+    const ancres = new Set<string>();
+    for (const m of tags(markup)) { const a = attrs(m.attrs); if (a.id) ancres.add(a.id); if (a.name) ancres.add(a.name); }
+
     for (const m of tags(markup)) {
       const tag = m.name.toLowerCase(); const a = attrs(m.attrs);
       if (a.style) cssRefs(a.style, path);
@@ -224,7 +234,7 @@ export function controler(files: ReadonlyMap<string, Buffer>, opts: ControleOpti
         if (a.href.startsWith("#")) {
           let name = "";
           try { name = decodeURIComponent(a.href.slice(1).replace(/%(?![0-9a-f]{2})/gi, "%25")); } catch { /* adresse mal encodée (« #caf%E9 ») : on ne juge pas ce lien */ }
-          if (name && name !== "top" && !/^[!/]/.test(name) && !quoted(name)) add("lien_casse", path, `Le lien ${nom} mène à #${name}, mais rien dans la page ne porte ce nom.`);
+          if (name && name !== "top" && !/^[!/]/.test(name) && !ancres.has(name) && !quoted(name)) add("lien_casse", path, `Le lien ${nom} mène à #${name}, mais rien dans la page ne porte ce nom.`);
         } else if (!EXTERNAL.test(a.href)) {
           const t = /\.[a-z0-9]+$/i.test(a.href.split(/[?#]/)[0]) ? target(path, a.href) : null; // sans extension : adresse « propre » possible
           if (t && !files.has(t)) add("lien_casse", path, `Le lien ${nom} mène à ${t}, qui n'existe pas.`);
