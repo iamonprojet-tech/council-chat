@@ -34,15 +34,12 @@ const sansIA = (): string => (ilSuffitDAttendre()
 const CONFINEE = "Cette discussion contient une pièce jointe : Boby n'y construit pas de projet. Ouvrez une nouvelle discussion pour confier un projet.";
 
 /** Modèles choisis dans l'interface (id d'IA → modèle) ; null si la liste est invalide. */
-function parseModels(raw: unknown): Record<string, string> | undefined | null {
-  if (raw === undefined) return undefined;
-  if (typeof raw !== "object" || raw === null || Array.isArray(raw)) return null;
+/** Modèles choisis dans l'interface : seuls les choix encore proposés sont gardés ; un choix périmé ne bloque jamais un projet. */
+function parseModels(raw: unknown): Record<string, string> | undefined {
+  if (typeof raw !== "object" || raw === null || Array.isArray(raw)) return undefined;
   const out: Record<string, string> = {};
-  for (const [id, model] of Object.entries(raw)) {
-    if (typeof model !== "string" || !hasModel(id, model)) return null;
-    out[id] = model;
-  }
-  return out;
+  for (const [id, model] of Object.entries(raw)) if (typeof model === "string" && hasModel(id, model)) out[id] = model;
+  return Object.keys(out).length > 0 ? out : undefined;
 }
 
 function parseAnswer(body: unknown): MissionAnswer | null {
@@ -84,7 +81,6 @@ export function registerMissionRoutes(app: FastifyInstance, opts: MissionRoutesO
     if (conversationId && opts.controllers.has(conversationId)) return reply.code(409).send({ error: BUSY });
     if (conversationId && derivesFromAttachment(listMessages(conversationId))) return reply.code(409).send({ error: CONFINEE });
     const models = parseModels(body.models);
-    if (models === null) return reply.code(400).send({ error: "Ce choix de modèle n'est pas reconnu." });
     const deps = depsFor(conversationId || "nouvelle");
     if (!deps.participants().some((p) => p.supportsAtelier)) {
       return reply.code(503).send({ error: sansIA() });
@@ -139,7 +135,6 @@ export function registerMissionRoutes(app: FastifyInstance, opts: MissionRoutesO
     if (opts.controllers.has(mission.conversationId)) return reply.code(409).send({ error: BUSY });
     if (answer.kind !== "ok" && derivesFromAttachment(listMessages(mission.conversationId))) return reply.code(409).send({ error: CONFINEE }); // « C'est bon » ne lance aucune IA : toujours permis
     const models = parseModels((req.body as { models?: unknown } | null)?.models);
-    if (models === null) return reply.code(400).send({ error: "Ce choix de modèle n'est pas reconnu." });
     // L'IA qui construit est en pause : on le dit tout de suite, sans lancer un cycle qui s'arrêterait aussitôt.
     // Les refus clairs (déjà validé, projet remplacé…) passent d'abord ; puis pause, ou IA déconnectée (à reconnecter, pas à attendre).
     if (answer.kind !== "ok") {

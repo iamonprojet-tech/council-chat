@@ -103,7 +103,10 @@ async function avecReseau(run: (appels: Appel[]) => Promise<void>): Promise<void
   const fetch0 = globalThis.fetch;
   const appels: Appel[] = [];
   globalThis.fetch = (async (url: string, init?: RequestInit) => {
-    appels.push({ url, body: JSON.parse(String(init?.body ?? "null")) });
+    // Les modèles choisis accompagnent chaque réponse : vérifiés ici, puis retirés pour comparer le reste du corps.
+    const { models, ...body } = (JSON.parse(String(init?.body ?? "null")) ?? {}) as Record<string, unknown>;
+    assert.equal(typeof models, "object", "les modèles choisis partent avec la réponse");
+    appels.push({ url, body });
     return new Response(JSON.stringify({ mission: mission("building") }), { status: 200 });
   }) as typeof fetch;
   try { await run(appels); } finally { globalThis.fetch = fetch0; }

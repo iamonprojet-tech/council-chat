@@ -3,6 +3,7 @@
 import { useEffect, useRef, useState } from "react";
 import { MISSION_ESTIMATE, type Mission } from "../../../server/mission/types.ts";
 import { api } from "../../lib/api.ts";
+import { useModelStore } from "../../store/modelStore.ts";
 import { Button } from "../ui/button.tsx";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogTitle } from "../ui/dialog.tsx";
 import { Textarea } from "../ui/textarea.tsx";
@@ -32,7 +33,7 @@ export function ConfierDialog({ open, onClose, onCreated }: Props): React.ReactE
     setBusy(true);
     setError(null);
     // jpost ne lève pas sur un refus (409, 503) : la phrase du serveur est dans `error`, dite telle quelle.
-    const r = (await api.createMission({ request: text.trim() }).catch(() => null)) as { mission?: Mission; error?: string } | null;
+    const r = (await api.createMission({ request: text.trim(), models: useModelStore.getState().models }).catch(() => null)) as { mission?: Mission; error?: string } | null;
     setBusy(false);
     if (r?.mission) {
       setText("");

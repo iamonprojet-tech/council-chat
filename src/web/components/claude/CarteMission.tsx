@@ -5,6 +5,7 @@
 import { useRef, useState, type KeyboardEvent } from "react";
 import type { Mission, MissionAnswer } from "../../../server/mission/types.ts";
 import { api } from "../../lib/api.ts";
+import { useModelStore } from "../../store/modelStore.ts";
 import { Button } from "../ui/button.tsx";
 import { DecisionCard } from "../ui/decision-card.tsx";
 import { EmptyState } from "../ui/empty-state.tsx";
@@ -16,7 +17,8 @@ const PANNE = "Je n'arrive pas à joindre Boby. Réessayez dans un instant.";
 /** Envoie une réponse ; renvoie le projet à jour, ou la phrase du serveur telle quelle. */
 export async function answer(id: string, a: MissionAnswer): Promise<{ mission: Mission } | { error: string }> {
   // jpost ne lève pas sur un refus : la réponse porte alors `error`.
-  const r = (await api.answerMission(id, a).catch(() => null)) as { mission?: Mission; error?: string } | null;
+  // Les modèles choisis dans l'interface suivent la réponse (le serveur ignore un choix périmé).
+  const r = (await api.answerMission(id, a, useModelStore.getState().models).catch(() => null)) as { mission?: Mission; error?: string } | null;
   if (r?.mission) return { mission: r.mission };
   return { error: r?.error ?? PANNE };
 }

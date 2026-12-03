@@ -128,9 +128,12 @@ test("les modèles choisis dans l'interface arrivent jusqu'aux appels d'IA", asy
   const vus: Array<string | undefined> = [];
   const base = fakeDeps();
   const { app } = await server((id) => ({ ...base(id), async askText(input) { vus.push(chosenModel("claude")); return base(id).askText(input); } }));
-  const bad = await app.inject({ method: "POST", url: "/api/missions", payload: { request: "Fais-moi un site", models: { claude: "n-importe-quoi" } } });
-  assert.equal(bad.statusCode, 400);
-  const res = await app.inject({ method: "POST", url: "/api/missions", payload: { request: "Fais-moi un site pour mon salon", models: { claude: "claude-sonnet-5-5" } } });
+  // Un choix périmé (modèle retiré depuis) est ignoré : il ne bloque pas le projet.
+  const perime = await app.inject({ method: "POST", url: "/api/missions", payload: { request: "Fais-moi un site", models: { claude: "n-importe-quoi" } } });
+  assert.equal(perime.statusCode, 201);
+  await waitFor(async () => (await app.inject({ url: `/api/missions/${perime.json().mission.id}` })).json().mission.state === "ready");
+  vus.length = 0;
+  const res = await app.inject({ method: "POST", url: "/api/missions", payload: { request: "Fais-moi un site pour mon salon", models: { claude: "claude-sonnet-5-5", codex: "modele-retire" } } });
   const { mission } = res.json() as { mission: { id: string } };
   await waitFor(async () => (await app.inject({ url: `/api/missions/${mission.id}` })).json().mission.state === "ready");
   assert.ok(vus.length > 0 && vus.every((m) => m === "claude-sonnet-5-5"), JSON.stringify(vus));
