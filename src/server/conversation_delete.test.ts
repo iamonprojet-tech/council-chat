@@ -1,7 +1,7 @@
 import "./test_helpers/force_test_db.ts";
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { existsSync, mkdirSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { createConversation, getConversation, setConversationArchived } from "./db.ts";
 import { dataRoot } from "./data_root.ts";
@@ -64,4 +64,24 @@ test("Y4 : si les projets confiés ne peuvent pas être supprimés, la discussio
     assert.ok(getConversation(conv.id) && getMission("m-del-1") && existsSync(dir), "rien n'a été supprimé à moitié");
   } finally { db.exec("DROP TRIGGER y4_refus"); }
   assert.equal(deleteConversationForever(conv.id), "deleted");
+});
+
+test("AA4 : un dossier qui résiste après la suppression est journalisé ; la discussion est dite supprimée et les autres dossiers partent", { skip: process.getuid?.() === 0 && "root passe outre les droits des dossiers" }, (t) => {
+  const conv = createConversation("Dossier verrouillé", "direct");
+  const fichiers = join(dataRoot(), "conversation-files", conv.id);
+  const projet = join(dataRoot(), "conversation-projects", conv.id);
+  mkdirSync(join(fichiers, "sous-dossier"), { recursive: true });
+  writeFileSync(join(fichiers, "sous-dossier", "a.txt"), "x");
+  mkdirSync(projet, { recursive: true });
+  writeFileSync(join(projet, "index.html"), "<h1>x</h1>");
+  setConversationArchived(conv.id, true);
+  const erreurs = t.mock.method(console, "error", () => {});
+  chmodSync(fichiers, 0o500); // « sous-dossier » ne peut plus être retiré
+  try {
+    assert.equal(deleteConversationForever(conv.id), "deleted", "l'appelant écrit l'audit et répond « supprimée »");
+  } finally { chmodSync(fichiers, 0o700); }
+  assert.equal(getConversation(conv.id), null);
+  assert.equal(existsSync(projet), false, "le dossier du projet part malgré l'échec du premier");
+  assert.ok(erreurs.mock.calls.some((c) => /conversation\.delete\.dir/.test(String(c.arguments[0]))), "l'échec est journalisé");
+  rmSync(fichiers, { recursive: true, force: true });
 });

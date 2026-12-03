@@ -86,19 +86,15 @@ function guard(r: Run): void {
   if (budgetRefusal()) throw new Halt("stopped", "Le plafond de dépense du jour est atteint. Votre projet est gardé ; écrivez « continue » pour reprendre quand vous voulez.");
 }
 
-const LACHE_MAX_MS = 5 * 60_000;
-const laches = new Map<string, Promise<unknown>>();
+const laches = new Map<string, Promise<void>>();
 const lacher = (conversationId: string, tour: Promise<unknown>): void => {
   const fin = tour.then(() => {}, () => {}).finally(() => { if (laches.get(conversationId) === fin) laches.delete(conversationId); });
   laches.set(conversationId, fin);
 };
-/** Résolu quand le tour lâché de cette discussion a vraiment fini (au plus 5 min) : tant qu'il écrit, aucun autre tour ne doit démarrer. */
+/** Résolu quand le tour lâché de cette discussion a vraiment fini : tant qu'il peut écrire, aucun autre tour ne doit démarrer. */
+// Sans plafond : Stop tue l'IA et son groupe de processus (connectors/process.ts), le tour finit alors ; s'il ne finit pas, quelque chose écrit peut-être encore.
 export async function attendreTourLache(conversationId: string): Promise<void> {
-  const fin = laches.get(conversationId);
-  if (!fin) return;
-  let t: ReturnType<typeof setTimeout> | undefined;
-  await Promise.race([fin, new Promise((ok) => { t = setTimeout(ok, LACHE_MAX_MS); t.unref(); })]);
-  clearTimeout(t);
+  await laches.get(conversationId);
 }
 
 /** Un appel IA compté, interrompu par Stop même si l'IA n'écoute pas le signal. `ecrit` : l'appel écrit le projet (tour de construction). */
@@ -345,14 +341,19 @@ function finishHalted(r: Run, state: MissionState, error: string, lache = false)
 }
 
 /** Écrit l'état final, deux fois si la base refuse une fois ; en dernier recours, un échec simple. Ne rejette jamais. */
-function terminer(r: Run, fin: () => void): void {
+// Si la base refuse tout, on réessaie plus tard : rendre la main avant laisserait une mission « en cours » qui bloque la discussion.
+async function terminer(r: Run, fin: () => void): Promise<void> {
   // Dernier recours sans passer par les dépendances (horloge, diffusion) : la mission ne reste jamais « en cours » en base.
   const brut = (): void => {
     const at = new Date().toISOString();
     Object.assign(r.m, { state: "failed", live: "Je n'ai pas pu terminer", error: MSG_ECHEC, updatedAt: at, finishedAt: at });
     saveMission(r.m);
   };
-  for (const f of [fin, fin, () => finishHalted(r, "failed", MSG_ECHEC), brut]) { try { f(); return; } catch { /* nouvel essai */ } }
+  for (let essai = 0; ; essai++) {
+    // Toute l'échelle à chaque fois : un essai raté a déjà marqué la mission « échouée » en mémoire, `fin` remet le vrai état.
+    for (const f of [fin, fin, () => finishHalted(r, "failed", MSG_ECHEC), brut]) { try { f(); return; } catch { /* nouvel essai */ } }
+    await new Promise((ok) => setTimeout(ok, Math.min(30_000, 1000 * 2 ** essai)).unref());
+  }
 }
 
 /** Mène un cycle complet ; ne rejette jamais : toute erreur devient un état final avec une phrase humaine. */
@@ -364,7 +365,7 @@ export async function runCycle(r: Run, start: () => Promise<{ prompt: string; li
   } catch (e) {
     fin = e instanceof Halt ? () => finishHalted(r, e.state, e.message, e.lache) : () => finishHalted(r, "failed", MSG_ECHEC);
   }
-  terminer(r, fin);
+  await terminer(r, fin);
   return structuredClone(r.m);
 }
 

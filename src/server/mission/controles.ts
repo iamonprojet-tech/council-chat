@@ -92,9 +92,21 @@ function spans(s: string, open: string, close: string, f: (span: string) => stri
   return out + s.slice(at);
 }
 
+/** Références nommées lues : les cinq de base et le Latin-1 (« &eacute; » → « é »), rangé dans l'ordre des codes 160 à 255. */
+const NOMMEES = new Map<string, string>([["amp", "&"], ["lt", "<"], ["gt", ">"], ["quot", '"'], ["apos", "'"],
+  ..."nbsp iexcl cent pound curren yen brvbar sect uml copy ordf laquo not shy reg macr deg plusmn sup2 sup3 acute micro para middot cedil sup1 ordm raquo frac14 frac12 frac34 iquest Agrave Aacute Acirc Atilde Auml Aring AElig Ccedil Egrave Eacute Ecirc Euml Igrave Iacute Icirc Iuml ETH Ntilde Ograve Oacute Ocirc Otilde Ouml times Oslash Ugrave Uacute Ucirc Uuml Yacute THORN szlig agrave aacute acirc atilde auml aring aelig ccedil egrave eacute ecirc euml igrave iacute icirc iuml eth ntilde ograve oacute ocirc otilde ouml divide oslash ugrave uacute ucirc uuml yacute thorn yuml"
+    .split(" ").map((n, i): [string, string] => [n, String.fromCharCode(160 + i)])]);
+/** Valeur d'attribut telle que le navigateur la lit. Une référence nommée inconnue reste telle quelle : son « & » fait renoncer à juger le chemin ou l'ancre. */
+const decode = (v: string): string => v.replace(/&(?:#(\d+)|#x([0-9a-f]+)|([a-z][a-z0-9]{0,31}));?/gi, (m, d?: string, h?: string, n?: string) => {
+  if (n) return m.endsWith(";") ? NOMMEES.get(n) ?? m : m;
+  const c = d ? Number(d) : parseInt(h!, 16);
+  if (c >= 0x80 && c <= 0x9f) return m; // le navigateur les lit par la table Windows-1252 (« &#146; » → « ’ »), pas lue ici : on ne juge pas
+  return c > 0 && c <= 0x10ffff && !(c >= 0xd800 && c <= 0xdfff) ? String.fromCodePoint(c) : "\uFFFD"; // comme le navigateur : caractère de remplacement
+});
+
 function attrs(src: string): Record<string, string> {
   const out: Record<string, string> = {};
-  for (const m of src.matchAll(/([^\s=/"'<>]+)(?:\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'>]+)))?/g)) out[m[1].toLowerCase()] = m[2] ?? m[3] ?? m[4] ?? "";
+  for (const m of src.matchAll(/([^\s=/"'<>]+)(?:\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'>]+)))?/g)) out[m[1].toLowerCase()] = decode(m[2] ?? m[3] ?? m[4] ?? "");
   return out;
 }
 
@@ -155,7 +167,7 @@ export function controler(files: ReadonlyMap<string, Buffer>, opts: ControleOpti
     const r = ref.trim();
     if (!r || /^(?:[a-z][a-z0-9+.-]*:|[/#?])/i.test(r) || /[{}$<>`]/.test(r)) return null;
     const path = r.split(/[?#]/)[0];
-    if (!path || path.endsWith("/")) return null;
+    if (!path || path.endsWith("/") || path.includes("&")) return null; // « & » : référence de caractère non lue, on ne sait pas quel fichier est visé
     try {
       const p = posix.normalize(posix.join(posix.dirname(from), decodeURIComponent(path)));
       return p === ".." || p.startsWith("../") ? null : p;
@@ -222,6 +234,7 @@ export function controler(files: ReadonlyMap<string, Buffer>, opts: ControleOpti
     // Ancres : un id ou un name lu sur les balises (guillemets ou non) ; à défaut, les textes cités (un script peut les fabriquer).
     const ancres = new Set<string>();
     for (const m of tags(markup)) { const a = attrs(m.attrs); if (a.id) ancres.add(a.id); if (a.name) ancres.add(a.name); }
+    const ancresDouteuses = [...ancres].some((x) => x.includes("&")); // un nom à référence non lue peut être celui que vise un lien
 
     for (const m of tags(markup)) {
       const tag = m.name.toLowerCase(); const a = attrs(m.attrs);
@@ -234,7 +247,7 @@ export function controler(files: ReadonlyMap<string, Buffer>, opts: ControleOpti
         if (a.href.startsWith("#")) {
           let name = "";
           try { name = decodeURIComponent(a.href.slice(1).replace(/%(?![0-9a-f]{2})/gi, "%25")); } catch { /* adresse mal encodée (« #caf%E9 ») : on ne juge pas ce lien */ }
-          if (name && name !== "top" && !/^[!/]/.test(name) && !ancres.has(name) && !quoted(name)) add("lien_casse", path, `Le lien ${nom} mène à #${name}, mais rien dans la page ne porte ce nom.`);
+          if (name && name !== "top" && !/^[!/]/.test(name) && !name.includes("&") && !ancresDouteuses && !ancres.has(name) && !quoted(name)) add("lien_casse", path, `Le lien ${nom} mène à #${name}, mais rien dans la page ne porte ce nom.`);
         } else if (!EXTERNAL.test(a.href)) {
           const t = /\.[a-z0-9]+$/i.test(a.href.split(/[?#]/)[0]) ? target(path, a.href) : null; // sans extension : adresse « propre » possible
           if (t && !files.has(t)) add("lien_casse", path, `Le lien ${nom} mène à ${t}, qui n'existe pas.`);

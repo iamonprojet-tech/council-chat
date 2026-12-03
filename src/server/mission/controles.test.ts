@@ -255,3 +255,17 @@ test("Y3 : un « > » entre guillemets dans une balise n'arrête pas la lecture 
   const r = controler(projet({ "index.html": page(`<script data-x="a>b" src="x.js"></script><a href="tarifs.html">Tarifs</a>`) }));
   assert.deepEqual(r.map((f) => f.kind).sort(), ["fichier_absent", "lien_casse"]);
 });
+
+test("AA3 : les références de caractères des attributs sont décodées avant de juger un chemin ou une ancre", () => {
+  // « caf&eacute;.html » est café.html pour le navigateur : pas un lien cassé.
+  const ok = { "café.html": page("<p>Café</p>"), "images/été.png": "x" };
+  assert.deepEqual(controler(projet({ ...ok, "index.html": page(`<a href="caf&eacute;.html">Café</a><img src="images/&#233;t&#xE9;.png" alt="">`) })), []);
+  // Ancres : l'id et le lien se lisent de la même façon, d'un côté comme de l'autre.
+  assert.deepEqual(controler(projet({ "index.html": page(`<a href="#caf&eacute;">Café</a><a href="#été">Été</a><h2 id="café">Café</h2><h2 id="&eacute;t&eacute;">Été</h2>`) })), []);
+  // Le décodage ne cache pas un vrai lien cassé : le constat nomme le fichier tel que le navigateur le cherche.
+  const r = controler(projet({ ...ok, "index.html": page(`<a href="caf&eacute;s.html">Cafés</a>`) }));
+  assert.deepEqual(r.map((f) => f.message), ["Le lien « Cafés » de index.html mène à cafés.html, qui n'existe pas."]);
+  // Une référence que les contrôles ne savent pas lire (« &oelig; ») : au moindre doute, aucun constat.
+  assert.deepEqual(controler(projet({ "cœur.html": "x", "index.html": page(`<a href="c&oelig;ur.html">Cœur</a><a href="#c%C5%93ur">Cœur</a><h2 id="c&oelig;ur">Cœur</h2>`) })), []);
+  assert.deepEqual(controler(projet({ "l’x.html": "x", "€.html": "x", "index.html": page(`<a href="l&#146;x.html">L’x</a><a href="&#128;.html">Euro</a>`) })), []); // table Windows-1252 du navigateur
+});
