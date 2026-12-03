@@ -3,6 +3,9 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import Fastify from "fastify";
 import type { ServerEvent } from "../protocol.ts";
+import { chosenModel } from "../connectors/turn_models.ts";
+import { createConversation, insertMessage, listMessages } from "../db.ts";
+import { getMission } from "./store.ts";
 import type { MissionDeps } from "./types.ts";
 
 const { registerMissionRoutes } = await import("./routes.ts");
@@ -91,4 +94,56 @@ test("refus clairs : demande vide, discussion occupée, aucune IA capable de con
   assert.equal(res.statusCode, 503);
   assert.doesNotMatch(res.json().error, /atelier|sandbox|réglage/i);
   await none.app.close();
+});
+
+const fil = (conversationId: string): number => listMessages(conversationId).filter((m) => m.role === "user").length;
+
+test("réponse refusée : aucun message de l'utilisateur n'entre dans le fil", async () => {
+  const { app, events } = await server(fakeDeps());
+  const { mission } = (await app.inject({ method: "POST", url: "/api/missions", payload: { request: "Fais-moi un site pour mon salon de coiffure" } })).json() as { mission: { id: string; conversationId: string } };
+  await waitFor(async () => (await app.inject({ url: `/api/missions/${mission.id}` })).json().mission.state === "ready");
+  assert.equal((await app.inject({ method: "POST", url: `/api/missions/${mission.id}/answer`, payload: { kind: "ok" } })).statusCode, 200);
+  const avant = fil(mission.conversationId); const evAvant = events.filter((e) => e.type === "message.created").length;
+  const res = await app.inject({ method: "POST", url: `/api/missions/${mission.id}/answer`, payload: { kind: "change", text: "Change la couleur" } });
+  assert.equal(res.statusCode, 409);
+  assert.equal(fil(mission.conversationId), avant);
+  assert.equal(events.filter((e) => e.type === "message.created").length, evAvant);
+  await app.close();
+});
+
+test("discussion avec pièce jointe : aucun projet n'y est construit", async () => {
+  const { app, controllers } = await server(fakeDeps());
+  const conv = createConversation("avec pièce jointe", "boby");
+  insertMessage({ conversation_id: conv.id, role: "user", author_id: "user", author_name: "Vous", content: "Lis ceci", status: "done", meta: { from_attachment: true } });
+  const res = await app.inject({ method: "POST", url: "/api/missions", payload: { request: "Fais-moi un site", conversationId: conv.id } });
+  assert.equal(res.statusCode, 409);
+  assert.match(res.json().error, /pièce jointe/);
+  assert.equal(controllers.has(conv.id), false);
+  await app.close();
+});
+
+test("les modèles choisis dans l'interface arrivent jusqu'aux appels d'IA", async () => {
+  const vus: Array<string | undefined> = [];
+  const base = fakeDeps();
+  const { app } = await server((id) => ({ ...base(id), async askText(input) { vus.push(chosenModel("claude")); return base(id).askText(input); } }));
+  const bad = await app.inject({ method: "POST", url: "/api/missions", payload: { request: "Fais-moi un site", models: { claude: "n-importe-quoi" } } });
+  assert.equal(bad.statusCode, 400);
+  const res = await app.inject({ method: "POST", url: "/api/missions", payload: { request: "Fais-moi un site pour mon salon", models: { claude: "claude-sonnet-5-5" } } });
+  const { mission } = res.json() as { mission: { id: string } };
+  await waitFor(async () => (await app.inject({ url: `/api/missions/${mission.id}` })).json().mission.state === "ready");
+  assert.ok(vus.length > 0 && vus.every((m) => m === "claude-sonnet-5-5"), JSON.stringify(vus));
+  await app.close();
+});
+
+test("écriture finale impossible : la promesse échoue sans rien planter, la mission n'est plus « en cours », Stop répond", async () => {
+  let appels = 0;
+  const base = fakeDeps({ slow: true });
+  // Après le démarrage, l'horloge échoue : l'état final ne peut pas être écrit (comme une base verrouillée).
+  const { app, controllers } = await server((id) => ({ ...base(id), now: () => { if (++appels > 1) throw new Error("base verrouillée"); return new Date(); } }));
+  const { mission } = (await app.inject({ method: "POST", url: "/api/missions", payload: { request: "Fais-moi un site pour mon salon" } })).json() as { mission: { id: string; conversationId: string } };
+  const stop = await app.inject({ method: "POST", url: `/api/missions/${mission.id}/stop` });
+  assert.equal(stop.statusCode, 200);
+  await waitFor(async () => !controllers.has(mission.conversationId));
+  assert.equal(["planning", "building", "reviewing", "fixing"].includes(getMission(mission.id)!.state), false);
+  await app.close();
 });

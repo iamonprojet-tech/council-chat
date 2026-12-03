@@ -1,10 +1,15 @@
 // Routes « Confier un projet » (contrat : types.ts). Une mission occupe le tour de sa discussion :
 // le bouton Stop habituel l'arrête aussi, et aucun autre tour ne démarre pendant qu'elle travaille.
 import type { FastifyInstance } from "fastify";
-import { createConversation, getConversation, insertMessage } from "../db.ts";
+import { hasModel } from "../connectors/model_catalog.ts";
+import { runWithTurnModels } from "../connectors/turn_models.ts";
+import { derivesFromAttachment } from "../conversation_files.ts";
+import { createConversation, getConversation, insertMessage, listMessages } from "../db.ts";
+import { log } from "../logger.ts";
 import type { Emit } from "../protocol.ts";
 import { missionDeps } from "./branchement.ts";
 import { answerMission, getMission, listMissions, runMission } from "./index.ts";
+import { RUNNING, saveMission } from "./store.ts";
 import type { Mission, MissionAnswer, MissionDeps } from "./types.ts";
 
 export interface MissionRoutesOptions {
@@ -17,6 +22,19 @@ export interface MissionRoutesOptions {
 
 const BUSY = "Boby travaille déjà dans cette discussion. Attendez la fin ou arrêtez-le d'abord.";
 const STOP_WAIT_MS = 4_500;
+const CONFINEE = "Cette discussion contient une pièce jointe : Boby n'y construit pas de projet. Ouvrez une nouvelle discussion pour confier un projet.";
+
+/** Modèles choisis dans l'interface (id d'IA → modèle) ; null si la liste est invalide. */
+function parseModels(raw: unknown): Record<string, string> | undefined | null {
+  if (raw === undefined) return undefined;
+  if (typeof raw !== "object" || raw === null || Array.isArray(raw)) return null;
+  const out: Record<string, string> = {};
+  for (const [id, model] of Object.entries(raw)) {
+    if (typeof model !== "string" || !hasModel(id, model)) return null;
+    out[id] = model;
+  }
+  return out;
+}
 
 function parseAnswer(body: unknown): MissionAnswer | null {
   const b = (body ?? {}) as { kind?: unknown; text?: unknown };
@@ -28,12 +46,20 @@ function parseAnswer(body: unknown): MissionAnswer | null {
 
 export function registerMissionRoutes(app: FastifyInstance, opts: MissionRoutesOptions): void {
   const depsFor = opts.deps ?? ((conversationId: string) => missionDeps(opts.emit, conversationId));
-  const running = new Map<string, Promise<Mission>>();
+  const running = new Map<string, Promise<unknown>>();
 
   /** Tient le tour de la discussion jusqu'à la fin du travail. */
   const hold = (missionId: string, conversationId: string, ctrl: AbortController, done: Promise<Mission>): void => {
-    running.set(missionId, done);
-    void done.finally(() => {
+    const settled = done.catch((err) => {
+      // Écriture en base impossible : la mission ne doit pas rester « en cours » (elle bloquerait la discussion).
+      log("error", { scope: "mission.final", mission: missionId, error: err instanceof Error ? err.message : String(err) });
+      try {
+        const m = getMission(missionId);
+        if (m && (RUNNING as readonly string[]).includes(m.state)) saveMission({ ...m, state: "interrupted", live: "Interrompu", error: "Une erreur m'a empêché de terminer. Votre projet est gardé tel quel ; écrivez « continue » pour reprendre.", updatedAt: new Date().toISOString() });
+      } catch { /* la base est encore en panne : le redémarrage remettra la mission en ordre */ }
+    });
+    running.set(missionId, settled); // ne rejette jamais : « Arrêter » n'attend pas une promesse en échec
+    void settled.finally(() => {
       running.delete(missionId);
       if (opts.controllers.get(conversationId) === ctrl) opts.controllers.delete(conversationId);
       opts.emit({ type: "turn.complete", conversationId });
@@ -41,12 +67,15 @@ export function registerMissionRoutes(app: FastifyInstance, opts: MissionRoutesO
   };
 
   app.post("/api/missions", async (req, reply) => {
-    const body = (req.body ?? {}) as { request?: unknown; conversationId?: unknown };
+    const body = (req.body ?? {}) as { request?: unknown; conversationId?: unknown; models?: unknown };
     const request = typeof body.request === "string" ? body.request.trim() : "";
     if (request.length < 3 || request.length > 4000) return reply.code(400).send({ error: "Décrivez en une ou quelques phrases ce que vous voulez." });
     let conversationId = typeof body.conversationId === "string" ? body.conversationId : "";
     if (conversationId && !getConversation(conversationId)) return reply.code(404).send({ error: "Discussion introuvable." });
     if (conversationId && opts.controllers.has(conversationId)) return reply.code(409).send({ error: BUSY });
+    if (conversationId && derivesFromAttachment(listMessages(conversationId))) return reply.code(409).send({ error: CONFINEE });
+    const models = parseModels(body.models);
+    if (models === null) return reply.code(400).send({ error: "Ce choix de modèle n'est pas reconnu." });
     const deps = depsFor(conversationId || "nouvelle");
     if (!deps.participants().some((p) => p.supportsAtelier)) {
       return reply.code(503).send({ error: "Boby ne peut pas construire sur cet ordinateur pour l'instant : ni Claude ni Codex n'est disponible. Ouvrez l'un des deux une fois pour le connecter, puis réessayez." });
@@ -55,10 +84,11 @@ export function registerMissionRoutes(app: FastifyInstance, opts: MissionRoutesO
     const ctrl = new AbortController();
     opts.controllers.set(conversationId, ctrl);
     try {
+      // La mission est validée d'abord : un refus ne laisse aucun message dans le fil (le travail, lui, ne démarre qu'après ce bloc).
+      const { mission, done } = runWithTurnModels(models, () => runMission({ conversationId, request, deps: depsFor(conversationId), signal: ctrl.signal }));
+      hold(mission.id, conversationId, ctrl, done);
       const user = insertMessage({ conversation_id: conversationId, role: "user", author_id: "user", author_name: "Vous", tier: 1, content: request, status: "done", meta: { mode: "boby", mission: true } });
       opts.emit({ type: "message.created", message: user });
-      const { mission, done } = runMission({ conversationId, request, deps: depsFor(conversationId), signal: ctrl.signal });
-      hold(mission.id, conversationId, ctrl, done);
       return reply.code(201).send({ mission });
     } catch (err) {
       if (opts.controllers.get(conversationId) === ctrl) opts.controllers.delete(conversationId);
@@ -90,16 +120,20 @@ export function registerMissionRoutes(app: FastifyInstance, opts: MissionRoutesO
     const answer = parseAnswer(req.body);
     if (!answer) return reply.code(400).send({ error: "Réponse incomprise : « C'est bon », ou écrivez ce qu'il faut changer." });
     if (opts.controllers.has(mission.conversationId)) return reply.code(409).send({ error: BUSY });
+    if (derivesFromAttachment(listMessages(mission.conversationId))) return reply.code(409).send({ error: CONFINEE });
+    const models = parseModels((req.body as { models?: unknown } | null)?.models);
+    if (models === null) return reply.code(400).send({ error: "Ce choix de modèle n'est pas reconnu." });
     const ctrl = new AbortController();
     opts.controllers.set(mission.conversationId, ctrl);
     try {
+      // Réponse validée d'abord : un refus (projet déjà validé, autre projet en cours) ne laisse aucun message dans le fil.
+      const result = runWithTurnModels(models, () => answerMission(mission.id, answer, { deps: depsFor(mission.conversationId), signal: ctrl.signal }));
+      if (result.done) hold(mission.id, mission.conversationId, ctrl, result.done);
+      else opts.controllers.delete(mission.conversationId);
       if (answer.kind !== "ok") {
         const user = insertMessage({ conversation_id: mission.conversationId, role: "user", author_id: "user", author_name: "Vous", tier: 1, content: answer.text, status: "done", meta: { mode: "boby", mission: true } });
         opts.emit({ type: "message.created", message: user });
       }
-      const result = answerMission(mission.id, answer, { deps: depsFor(mission.conversationId), signal: ctrl.signal });
-      if (result.done) hold(mission.id, mission.conversationId, ctrl, result.done);
-      else opts.controllers.delete(mission.conversationId);
       return { mission: result.mission };
     } catch (err) {
       if (opts.controllers.get(mission.conversationId) === ctrl) opts.controllers.delete(mission.conversationId);

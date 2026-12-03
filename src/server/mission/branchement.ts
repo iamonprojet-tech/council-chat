@@ -1,38 +1,80 @@
 // Jointure du conducteur de mission avec le reste de Boby : les vraies IA, l'atelier, le projet gardé.
 import type { Emit } from "../protocol.ts";
-import { getConnector, getCooldown, isEnabled, listConnectors, prepareConnectorRequest } from "../connectors/registry.ts";
+import { openAtelier } from "../atelier.ts";
+import { agentNameForModel, recordAgentCall } from "../billing/budget.ts";
+import { ConnectorAdmissionError, assertConnectorRequestCurrent, connectorKnownDisconnected, getConnector, getCooldown, getEnabledConnectors, markConnectorInferenceFailure, markConnectorInferenceSuccess, prepareConnectorRequest, setCooldown } from "../connectors/registry.ts";
+import { CooldownError, type AskRequest, type Connector } from "../connectors/types.ts";
 import { chosenModel } from "../connectors/turn_models.ts";
 import { readProject, writeProject } from "../conversation_project.ts";
+import { getBreakerState, recordFailure, recordSuccess, releaseProbeInFlight } from "../health/circuit_breaker.ts";
 import { missionBuildTurn } from "../orchestrator.ts";
 import type { MissionDeps } from "./types.ts";
 
-/** Appel texte sans atelier et sans message dans la discussion (plan, relecture), sans outils. */
-async function askText(input: { connectorId: string; prompt: string; system: string; signal: AbortSignal }): Promise<{ status: "done" | "error" | "cooldown" | "aborted"; text: string }> {
-  const c = getConnector(input.connectorId);
-  if (c && getCooldown(c.id) > 0) return { status: "cooldown", text: "" };
-  const prepared = c && isEnabled(c) ? await prepareConnectorRequest(c, input.signal).catch(() => null) : null;
-  if (!prepared) return { status: "error", text: "" };
-  try {
-    const handle = await prepared.sendMessage({ prompt: input.prompt, system: input.system, history: [], signal: input.signal, model: chosenModel(prepared.id), noTools: true });
-    let text = "";
-    for await (const chunk of prepared.fetchReply(handle)) {
-      if (input.signal.aborted) break;
-      if (chunk.delta) text += chunk.delta;
-    }
-    if (input.signal.aborted) return { status: "aborted", text };
-    return { status: text.trim() ? "done" : "error", text: text.trim() };
-  } catch (err) {
-    return { status: input.signal.aborted ? "aborted" : getCooldown(prepared.id) > 0 ? "cooldown" : "error", text: err instanceof Error ? err.message : String(err) };
+/** Codex refuse tout appel sans outils hors de l'espace de travail cloisonné (connectors/codex-cli.ts). */
+const REFUS_SANS_OUTILS = /sans outils/i;
+const COPIE_JETABLE = "Tu travailles dans une copie jetable : projet/ contient le travail à relire ; ne modifie rien.";
+
+async function lire(c: Connector, req: AskRequest): Promise<string> {
+  const handle = await c.sendMessage(req);
+  let text = "";
+  for await (const chunk of c.fetchReply(handle)) {
+    if (req.signal?.aborted) break;
+    if (chunk.delta) text += chunk.delta;
   }
+  return text.trim();
+}
+
+/** Appel texte sans message dans la discussion (plan, relecture) : sans outils, ou, si l'IA l'exige, dans une copie jetable du projet. */
+export function askTextFor(conversationId: string): MissionDeps["askText"] {
+  return async (input) => {
+    const c = getConnector(input.connectorId);
+    if (c && getCooldown(c.id) > 0) return { status: "cooldown", text: "" };
+    const prepared = c ? await prepareConnectorRequest(c, input.signal).catch(() => null) : null;
+    if (!prepared) return { status: "error", text: "" };
+    const req: AskRequest = { prompt: input.prompt, system: input.system, history: [], signal: input.signal, model: chosenModel(prepared.id), noTools: true };
+    try {
+      let text: string;
+      try { text = await lire(prepared, req); }
+      catch (err) {
+        if (!prepared.supportsAtelier || !REFUS_SANS_OUTILS.test(err instanceof Error ? err.message : "")) throw err;
+        // Jamais de saveProject ni de collect : rien de ce que l'IA fait ici n'est gardé ni livré ; l'espace est vidé et refait à l'ouverture suivante.
+        const atelier = await openAtelier(conversationId);
+        try { text = await lire(prepared, { ...req, atelierPath: atelier.path, system: `${req.system}\n${COPIE_JETABLE}` }); }
+        finally { atelier.release(); }
+      }
+      if (input.signal.aborted) return { status: "aborted", text };
+      if (!text) throw new Error("empty inference response");
+      assertConnectorRequestCurrent(prepared);
+      markConnectorInferenceSuccess(prepared);
+      recordSuccess(prepared.id);
+      recordAgentCall(agentNameForModel(prepared.id), "chat"); // sans outils, aucun pont ne compte le coût
+      return { status: "done", text };
+    } catch (err) {
+      if (input.signal.aborted) return { status: "aborted", text: "" };
+      if (err instanceof CooldownError) {
+        markConnectorInferenceFailure(prepared, err);
+        setCooldown(err.connectorId, err.cooldownUntil);
+        return { status: "cooldown", text: err.message };
+      }
+      if (err instanceof ConnectorAdmissionError) releaseProbeInFlight(prepared.id);
+      else { recordFailure(prepared.id, err); markConnectorInferenceFailure(prepared, err); }
+      return { status: "error", text: err instanceof Error ? err.message : String(err) };
+    }
+  };
+}
+
+/** IA que la mission peut employer : activées, visibles, ni en pause ni coupées par le disjoncteur, pas déconnectées. */
+function disponibles(): Connector[] {
+  return getEnabledConnectors().filter((c) => getCooldown(c.id) === 0 && getBreakerState(c.id).state === "closed" && !connectorKnownDisconnected(c.id));
 }
 
 export function missionDeps(emit: Emit, conversationId: string): MissionDeps {
   return {
     buildTurn: (input) => missionBuildTurn({ ...input, conversationId }, emit),
-    askText,
+    askText: askTextFor(conversationId),
     readProject,
     writeProject,
-    participants: () => listConnectors().filter(isEnabled).map((c) => ({ id: c.id, name: c.displayName, supportsAtelier: c.supportsAtelier === true })),
+    participants: () => disponibles().map((c) => ({ id: c.id, name: c.displayName, supportsAtelier: c.supportsAtelier === true })),
     publish: (mission) => emit({ type: "mission.updated", mission }),
     now: () => new Date(),
   };

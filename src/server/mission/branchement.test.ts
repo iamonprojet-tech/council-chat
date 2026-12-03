@@ -1,0 +1,94 @@
+// Jointure avec les IA : appel sans outils, copie jetable pour Codex, santé, pause, coût, IA proposées.
+import "../test_helpers/force_test_db.ts";
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import { existsSync, readFileSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import { openAtelier } from "../atelier.ts";
+import { getDailyCostUsd } from "../billing/budget.ts";
+import { clearCooldown, getConnector, getCooldown, setCooldown, setKilled } from "../connectors/registry.ts";
+import { CooldownError, type AskRequest } from "../connectors/types.ts";
+import { readProject, writeProject } from "../conversation_project.ts";
+import { createConversation } from "../db.ts";
+import { _resetAllForTest, getBreakerState } from "../health/circuit_breaker.ts";
+import { askTextFor, missionDeps } from "./branchement.ts";
+
+const entree = (): { connectorId: string; prompt: string; system: string; signal: AbortSignal } => ({ connectorId: "mock", prompt: "Relis ce projet", system: "Tu relis.", signal: new AbortController().signal });
+
+/** Remplace le faux connecteur le temps d'un test. */
+async function avecMock(send: (req: AskRequest) => Promise<unknown>, atelier: boolean, fn: () => Promise<void>): Promise<void> {
+  const c = getConnector("mock")!;
+  const { sendMessage, fetchReply } = c;
+  Object.defineProperty(c, "supportsAtelier", { value: atelier, configurable: true });
+  c.sendMessage = async (req) => ({ connectorId: "mock", internal: await send(req) });
+  c.fetchReply = async function* () { yield { delta: " Tout est tenu. " }; };
+  try { await fn(); } finally { c.sendMessage = sendMessage; c.fetchReply = fetchReply; delete (c as { supportsAtelier?: boolean }).supportsAtelier; clearCooldown("mock"); }
+}
+
+test("IA qui refuse l'appel sans outils (Codex) : l'appel passe par une copie jetable, rien n'est gardé", async () => {
+  const conv = createConversation("relecture", "boby");
+  writeProject(conv.id, new Map([["index.html", Buffer.from("ORIGINAL")]]));
+  const vus: AskRequest[] = [];
+  await avecMock(async (req) => {
+    vus.push(req);
+    if (req.noTools && !req.atelierPath) throw new Error("Codex ne peut pas fonctionner sans outils hors atelier");
+    assert.equal(readFileSync(join(req.atelierPath!, "projet", "index.html"), "utf8"), "ORIGINAL", "le projet à relire est dans la copie");
+    writeFileSync(join(req.atelierPath!, "projet", "index.html"), "SABOTE");
+    writeFileSync(join(req.atelierPath!, "projet", "nouveau.txt"), "intrus");
+    return null;
+  }, true, async () => {
+    const r = await askTextFor(conv.id)(entree());
+    assert.deepEqual(r, { status: "done", text: "Tout est tenu." });
+    assert.equal(vus.length, 2);
+    assert.match(vus[1].system ?? "", /copie jetable/);
+    assert.equal(vus[1].noTools, true);
+    assert.equal(readProject(conv.id).get("index.html")?.toString(), "ORIGINAL", "le projet gardé n'a pas bougé");
+    const suite = await openAtelier(conv.id); // l'espace a été rendu, vidé puis refait d'après le projet gardé
+    try {
+      assert.equal(readFileSync(join(suite.path, "projet", "index.html"), "utf8"), "ORIGINAL");
+      assert.equal(existsSync(join(suite.path, "projet", "nouveau.txt")), false);
+    } finally { suite.release(); }
+  });
+});
+
+test("IA qui accepte l'appel sans outils (Claude) : aucun espace de travail ; IA sans espace qui refuse : erreur", async () => {
+  const conv = createConversation("relecture", "boby");
+  const vus: AskRequest[] = [];
+  await avecMock(async (req) => { vus.push(req); return null; }, true, async () => {
+    assert.equal((await askTextFor(conv.id)(entree())).status, "done");
+    assert.equal(vus[0].atelierPath, undefined);
+  });
+  await avecMock(async () => { throw new Error("Codex ne peut pas fonctionner sans outils hors atelier"); }, false, async () => {
+    assert.equal((await askTextFor(conv.id)(entree())).status, "error");
+  });
+});
+
+test("santé, pause et coût : comme un tour ordinaire", async () => {
+  const conv = createConversation("relecture", "boby");
+  _resetAllForTest();
+  await avecMock(async () => null, false, async () => {
+    const avant = getDailyCostUsd();
+    assert.equal((await askTextFor(conv.id)(entree())).status, "done");
+    assert.ok(getDailyCostUsd() > avant, "le coût de l'appel est compté");
+  });
+  await avecMock(async () => { throw new Error("panne"); }, false, async () => {
+    assert.equal((await askTextFor(conv.id)(entree())).status, "error");
+    assert.equal(getBreakerState("mock").consecutiveFailures, 1, "l'échec est compté par le disjoncteur");
+  });
+  await avecMock(async () => { throw new CooldownError("mock", "rate-limit", Date.now() + 60_000); }, false, async () => {
+    assert.equal((await askTextFor(conv.id)(entree())).status, "cooldown");
+    assert.ok(getCooldown("mock") > 0, "l'IA est mise en pause");
+    assert.equal((await askTextFor(conv.id)(entree())).status, "cooldown", "et n'est plus rappelée");
+  });
+});
+
+test("IA proposées : ni le faux connecteur, ni une IA en pause ou coupée", () => {
+  const ids = (): string[] => missionDeps(() => {}, "x").participants().map((p) => p.id);
+  assert.ok(!ids().includes("mock"));
+  assert.ok(ids().includes("claude"));
+  setCooldown("claude", Date.now() + 60_000);
+  try { assert.ok(!ids().includes("claude")); } finally { clearCooldown("claude"); }
+  setKilled("claude", true);
+  try { assert.ok(!ids().includes("claude")); } finally { setKilled("claude", false); }
+  clearCooldown("claude");
+});
