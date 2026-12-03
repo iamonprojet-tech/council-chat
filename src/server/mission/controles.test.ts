@@ -159,3 +159,31 @@ test("400 fichiers contrôlés en moins d'une seconde, 20 constats au plus", () 
   assert.ok(performance.now() - t < 1000, `trop lent : ${performance.now() - t} ms`);
   assert.equal(r.length, 20);
 });
+
+test("page piégée (balises jamais fermées) : lue en temps linéaire, sans geler le serveur", () => {
+  const piege = (motif: string): string => `<!doctype html><html><body><h1>Salon</h1>${motif.repeat(Math.ceil(150_000 / motif.length))}`;
+  for (const motif of ["<a ", "<a>", "<!--", "<script ", "<script>", "<style>", "<form>", "<button>", "<img ", "<<<<", "<body ", "<head>", "<template>", "value=\"", "<a href=\"x "]) {
+    const t0 = Date.now();
+    controler(projet({ "index.html": piege(motif) }), { boutons: ["Envoyer"] });
+    assert.ok(Date.now() - t0 < 1_000, `trop lent pour ${motif} : ${Date.now() - t0} ms`);
+  }
+  for (const css of ["url(", "/*", "@import \""]) {
+    const t0 = Date.now();
+    controler(projet({ "index.html": page("<p>Bonjour</p>"), "a.css": css.repeat(40_000) }));
+    assert.ok(Date.now() - t0 < 1_000, `trop lent pour ${css}`);
+  }
+});
+
+test("un fichier trop gros n'est pas analysé : aucun constat, aucun gel", () => {
+  const gros = `${page(`<a href="absent.html">Lien</a>`)}${"<p>x</p>".repeat(40_000)}`;
+  assert.ok(gros.length > 200_000);
+  assert.deepEqual(controler(projet({ "index.html": gros })), []);
+  assert.deepEqual(controler(projet({ "index.html": page(`<a href="absent.html">Lien</a>`) })).map((f) => f.kind), ["lien_casse"]);
+});
+
+test("script invalide : phrase en français, sans le texte anglais du moteur", () => {
+  const r = controler(projet({ "index.html": page(`<script>function (</script>`) }));
+  assert.equal(r.length, 1);
+  assert.doesNotMatch(r[0].message, /Unexpected|token|Invalid/i);
+  assert.match(r[0].message, /une faute d'écriture/);
+});
