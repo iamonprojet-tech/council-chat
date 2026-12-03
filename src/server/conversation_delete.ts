@@ -6,14 +6,16 @@ import { join } from "node:path";
 import { db, getConversation } from "./db.ts";
 import { dataRoot } from "./data_root.ts";
 import { emitIfToValidate } from "./live.ts";
+import { activeMission } from "./mission/store.ts";
 
-export type DeleteOutcome = "deleted" | "missing" | "not_archived";
+export type DeleteOutcome = "deleted" | "missing" | "not_archived" | "running";
 
 export function deleteConversationForever(id: string): DeleteOutcome {
   if (!/^[A-Za-z0-9-]{8,64}$/.test(id)) return "missing";
   const conv = getConversation(id);
   if (!conv) return "missing";
   if (conv.archived_at == null) return "not_archived"; // deux gestes voulus : archiver, puis supprimer
+  if (activeMission(id)) return "running"; // un projet confié travaille encore : le supprimer le laisserait écrire dans une discussion disparue
   // Messages et fiches de fichiers partent en cascade avec la ligne.
   db.prepare("DELETE FROM conversations WHERE id = ?").run(id);
   try { db.prepare("DELETE FROM mcp_conv_state WHERE conversation_id = ?").run(id); } catch { /* table créée à la demande */ }

@@ -2395,6 +2395,7 @@ export async function buildApp(opts: BuildAppOptions = {}): Promise<BuiltApp> {
     const outcome = deleteConversationForever(id);
     if (outcome === "missing") return reply.code(404).send({ ok: false, error: "Conversation introuvable" });
     if (outcome === "not_archived") return reply.code(409).send({ ok: false, error: "Archivez d'abord cette discussion." });
+    if (outcome === "running") return reply.code(409).send({ ok: false, error: "Un projet est encore en cours dans cette discussion : arrêtez-le d'abord." });
     insertAuditEvent("conversation.delete", "user", { id });
     return reply.send({ ok: true });
   });

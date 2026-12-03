@@ -34,3 +34,16 @@ test("R23 : supprimer la discussion supprime ses projets confiés, dont celui qu
   assert.equal(getMission("m-sup-1"), null);
   assert.ok(getMission("m-sup-2"), "la mission d'une autre discussion reste");
 });
+
+test("X3 : un projet confié encore en cours empêche la suppression définitive ; rien n'est touché", async () => {
+  const { insertMission, getMission } = await import("./mission/store.ts");
+  const conv = createConversation("Projet en cours", "boby");
+  const now = new Date().toISOString();
+  const dir = join(dataRoot(), "conversation-projects", conv.id);
+  mkdirSync(dir, { recursive: true });
+  writeFileSync(join(dir, "index.html"), "<h1>x</h1>");
+  insertMission({ id: "m-run-1", conversationId: conv.id, request: "x", title: "t", state: "building", step: 2, live: "", plan: null, builder: { id: "claude", name: "Claude" }, reviewer: null, turns: { used: 1, max: 4 }, calls: 1, estimate: "", findings: [], hasPreview: false, summary: null, question: null, error: null, startedAt: now, updatedAt: now, finishedAt: null } as never);
+  setConversationArchived(conv.id, true);
+  assert.equal(deleteConversationForever(conv.id), "running");
+  assert.ok(getConversation(conv.id) && existsSync(dir) && getMission("m-run-1"), "rien n'a bougé");
+});
