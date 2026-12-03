@@ -6,6 +6,7 @@ import { join } from "node:path";
 import { db, getConversation } from "./db.ts";
 import { dataRoot } from "./data_root.ts";
 import { emitIfToValidate } from "./live.ts";
+import { log } from "./logger.ts";
 import { activeMission } from "./mission/store.ts";
 
 export type DeleteOutcome = "deleted" | "missing" | "not_archived" | "running";
@@ -27,8 +28,12 @@ export function deleteConversationForever(id: string): DeleteOutcome {
     try { db.prepare("DELETE FROM mcp_conv_state WHERE conversation_id = ?").run(id); } catch { /* table créée à la demande */ }
     db.exec("COMMIT");
   } catch (err) { db.exec("ROLLBACK"); throw err; }
-  for (const dir of ["conversation-files", "conversation-projects"]) rmSync(join(dataRoot(), dir, id), { recursive: true, force: true });
-  rmSync(join(dataRoot(), "conversation-projects", `${id}.nouveau`), { recursive: true, force: true }); // écriture du projet restée à moitié
+  // La discussion est déjà supprimée : un dossier qui résiste est journalisé, sans empêcher l'audit ni les autres dossiers.
+  // `${id}.nouveau` : écriture du projet restée à moitié.
+  for (const dir of [join("conversation-files", id), join("conversation-projects", id), join("conversation-projects", `${id}.nouveau`)]) {
+    try { rmSync(join(dataRoot(), dir), { recursive: true, force: true }); }
+    catch (err) { log("error", { scope: "conversation.delete.dir", id, dir, error: err instanceof Error ? err.message : String(err) }); }
+  }
   if (prets > 0) emitIfToValidate(["ready"], "ready", "deleted"); // sinon un fantôme reste dans « À valider »
   return "deleted";
 }

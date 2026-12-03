@@ -7,7 +7,7 @@ import { clearCooldown, setCooldown } from "../connectors/registry.ts";
 import { chosenModel } from "../connectors/turn_models.ts";
 import { createConversation, db, insertMessage, listMessages } from "../db.ts";
 import { _resetAllForTest, recordFailure } from "../health/circuit_breaker.ts";
-import { getMission } from "./store.ts";
+import { RUNNING, getMission } from "./store.ts";
 import type { MissionDeps } from "./types.ts";
 
 const { registerMissionRoutes } = await import("./routes.ts");
@@ -308,4 +308,26 @@ test("Z6 : une mission plus ancienne de la discussion sait qu'elle a été rempl
   assert.equal((await lire(deux.id)).remplaceePar, undefined);
   await waitFor(async () => (await lire(deux.id)).state === "ready");
   await app.close();
+});
+
+test("AA2 : la base refuse l'état final : la discussion reste tenue et l'écriture est réessayée avant de la libérer", async () => {
+  const prepare = db.prepare.bind(db); let panne = true; let refus = 0;
+  (db as { prepare: unknown }).prepare = (sql: string) => {
+    const st = prepare(sql);
+    if (!/^UPDATE missions_courtes/.test(sql)) return st;
+    return new Proxy(st, { get: (t, k) => (k === "run" ? (...a: unknown[]) => { if (panne && !RUNNING.includes(a[0] as never)) { refus++; throw new Error("base verrouillée"); } return (t.run as (...x: unknown[]) => unknown)(...a); } : (t as never)[k]) });
+  };
+  try {
+    const { app, controllers } = await server(fakeDeps());
+    const { mission } = (await app.inject({ method: "POST", url: "/api/missions", payload: { request: "Fais-moi un site pour mon salon" } })).json() as { mission: { id: string; conversationId: string } };
+    await waitFor(async () => refus >= 4); // les quatre essais de l'état final ont été refusés
+    assert.equal(controllers.has(mission.conversationId), true, "la discussion n'est pas rendue avec une mission « en cours » en base");
+    assert.ok(RUNNING.includes(getMission(mission.id)!.state));
+    panne = false;
+    await waitFor(async () => !controllers.has(mission.conversationId));
+    const fin = getMission(mission.id)!;
+    assert.equal(fin.state, "ready", "l'état final réel est écrit dès que la base répond");
+    assert.equal(fin.error, null, "l'échec de secours, essayé entre-temps en mémoire, ne reste pas");
+    await app.close();
+  } finally { (db as { prepare: unknown }).prepare = prepare; }
 });

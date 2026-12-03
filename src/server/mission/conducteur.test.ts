@@ -924,3 +924,21 @@ test("Z5 : une longue consigne interrompue n'est pas perdue : « continue » la 
   await answerMission(m.id, { kind: "change", text: "continue" }, { deps: h.deps, signal: new AbortController().signal, controler: sansConstat }).done!;
   assert.match(h.log.build.at(-1)!.prompt, /FIN-DE-LA-DEMANDE-UNIQUE/);
 });
+
+test("AA1 : un tour lâché garde la discussion au-delà de 5 min tant qu'il n'a pas vraiment fini (aucun plafond)", async (t) => {
+  const ac = new AbortController();
+  let finir!: () => void;
+  const h = harness({ builds: [() => { setTimeout(() => ac.abort(), 20); return new Promise<BuildTurnResult>((ok) => { finir = () => ok({ status: "aborted", text: "", projectChanged: true, files: 1, page: true, messageId: "m" }); }); }] });
+  const { mission, done } = go(h, { signal: ac.signal });
+  assert.match((await done).error!, /pas fini de s'arrêter/);
+  let fini = false;
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const attente = attendreTourLache(mission.conversationId).then(() => { fini = true; });
+  t.mock.timers.tick(60 * 60_000); // une heure plus tard, le tour écrit encore
+  await new Promise((ok) => setImmediate(ok));
+  t.mock.timers.reset();
+  assert.equal(fini, false, "la discussion n'est pas libérée tant que le tour peut écrire le projet");
+  finir();
+  await attente;
+  assert.equal(fini, true, "libérée dès la vraie fin du tour");
+});
