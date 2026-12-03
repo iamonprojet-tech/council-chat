@@ -4,13 +4,13 @@ import { budgetRefusal } from "../billing/budget.ts";
 import { isAutonomyHalted } from "../autonomy/halt.ts";
 import { controler as controlerReel } from "./controles.ts";
 import { ROLE_BUILD, ROLE_FIX, ROLE_PLAN, ROLE_REVIEW, ROLE_REVIEW_ALONE, buildPrompt, changePrompt, emptyPrompt, fixPrompt, planPrompt, reviewPrompt, resumePrompt } from "./roles.ts";
-import { empreinteDe, gardeEmpreinte, saveMission } from "./store.ts";
+import { empreinteDe, empreinteGardee, gardeEmpreinte, saveMission } from "./store.ts";
 import { MISSION_ESTIMATE, type BuildTurnResult, type Mission, type MissionCriterion, type MissionDeps, type MissionFinding, type MissionPlan, type MissionState, type MissionSummary3 } from "./types.ts";
 import { applyVerdict, isVague, parsePlan, parseVerdict, weakCriteria, type ParsedPlan } from "./verdict.ts";
 
 // Plancher : plan, construction, relecture. Plafond (testé) : 2 plans, 4 tours de construction, 3 relectures lues deux fois.
 export const ESTIMATE = MISSION_ESTIMATE;
-const GRACE_MS = 2000; // après Stop, on laisse l'IA finir de garder le projet avant de le remettre
+const GRACE_MS = 2000; // après Stop, on attend la fin réelle du tour (le projet y est gardé) ; au-delà, on ne touche plus au projet
 const REVIEW_BYTES = 80 * 1024;
 const GENERIC = ["La page s'ouvre et affiche du contenu", "Les liens mènent quelque part", "Les images s'affichent", "S'il y a un formulaire, il a un bouton d'envoi"];
 
@@ -26,10 +26,13 @@ class Halt extends Error {
   readonly state: "stopped" | "failed";
   /** Vrai quand c'est l'IA qui est en pause (quota), pas un arrêt voulu. */
   readonly pause: boolean;
-  constructor(state: "stopped" | "failed", message: string, pause = false) { super(message); this.state = state; this.pause = pause; }
+  /** Vrai quand un tour de construction n'a pas fini de s'arrêter : il peut encore écrire le projet, on n'y touche donc pas. */
+  readonly lache: boolean;
+  constructor(state: "stopped" | "failed", message: string, pause = false, lache = false) { super(message); this.state = state; this.pause = pause; this.lache = lache; }
 }
 
 const MSG_STOP = "Arrêté à votre demande. Votre projet est gardé tel quel.";
+const MSG_LACHE = "Arrêté à votre demande, mais l'IA n'avait pas fini de s'arrêter : je n'ai pas remis la meilleure version, et le projet peut encore bouger un instant. Écrivez « continue » dans un moment pour reprendre.";
 const MSG_ECHEC = "Quelque chose s'est mal passé de mon côté. Votre projet est gardé tel quel ; écrivez « continue » pour réessayer.";
 const MSG_PAUSE = "L'IA est en pause pour le moment. Votre projet est gardé ; écrivez « continue » pour reprendre.";
 /** Texte sur une ligne, coupé sur un mot (jamais en plein mot) avec « … ». */
@@ -83,13 +86,16 @@ function guard(r: Run): void {
   if (budgetRefusal()) throw new Halt("stopped", "Le plafond de dépense du jour est atteint. Votre projet est gardé ; écrivez « continue » pour reprendre quand vous voulez.");
 }
 
-/** Un appel IA compté, interrompu par Stop même si l'IA n'écoute pas le signal. */
-async function call<T extends { status: BuildTurnResult["status"] }>(r: Run, f: () => Promise<T>): Promise<T> {
+/** Un appel IA compté, interrompu par Stop même si l'IA n'écoute pas le signal. `ecrit` : l'appel écrit le projet (tour de construction). */
+async function call<T extends { status: BuildTurnResult["status"] }>(r: Run, f: () => Promise<T>, ecrit = false): Promise<T> {
   guard(r);
   sync(r, { calls: r.m.calls + 1 });
   const p = f();
+  let fini = false;
+  p.then(() => { fini = true; }, () => { fini = true; });
   const res = await new Promise<T>((resolve, reject) => {
-    const onAbort = (): void => { void Promise.race([p.catch(() => {}), new Promise((ok) => setTimeout(ok, GRACE_MS))]).then(() => reject(new Halt("stopped", MSG_STOP))); };
+    // Stop : on attend la vraie fin du tour (jusqu'au plafond) avant de rendre la main ; passé le plafond, un tour qui écrit est « lâché ».
+    const onAbort = (): void => { void Promise.race([p.catch(() => {}), new Promise((ok) => setTimeout(ok, GRACE_MS))]).then(() => { const lache = ecrit && !fini; reject(new Halt("stopped", lache ? MSG_LACHE : MSG_STOP, false, lache)); }); };
     r.signal.addEventListener("abort", onAbort, { once: true });
     p.then(resolve, reject).finally(() => r.signal.removeEventListener("abort", onAbort));
   });
@@ -128,7 +134,7 @@ export async function makePlan(r: Run): Promise<void> {
 async function build(r: Run, prompt: string, system: string, fix: boolean, live: string): Promise<boolean> {
   r.dirty = true;
   sync(r, { ...(fix ? { state: "fixing" as const, step: 4 as const } : { state: "building" as const, step: 2 as const }), live, turns: { ...r.m.turns, used: r.m.turns.used + 1 } });
-  const res = await call(r, () => r.deps.buildTurn({ connectorId: r.m.builder.id, prompt, system, signal: r.signal }));
+  const res = await call(r, () => r.deps.buildTurn({ connectorId: r.m.builder.id, prompt, system, signal: r.signal }), true);
   // Une panne de l'IA n'est pas un tour réussi, même si le projet existe déjà : on la montre au lieu d'évaluer un projet inchangé.
   if (res.status === "error" && res.files > 0) throw new Halt("failed", `L'IA n'a pas pu terminer ce tour (${court(res.text || "panne", 160)}). Votre projet est gardé ; écrivez « continue » pour réessayer.`);
   const vide = res.status === "error" || (!res.projectChanged && res.files === 0);
@@ -235,7 +241,7 @@ export async function conduct(r: Run, firstPrompt: string, firstLive: string, ma
     if (problemes.length === 0) return; // rien de précis à corriger (relecture illisible, par exemple)
     fixes++; fix = true;
     r.fixed.push(...problemes.filter((p) => !r.fixed.includes(p))); // un point non réglé revient au tour suivant : compté une fois
-    prompt = base = fixPrompt(r.m.plan!, problemes); live = phraseCorrection(problemes);
+    prompt = base = fixPrompt(r.m.plan!, problemes, r.m.consigne); live = phraseCorrection(problemes);
   }
 }
 
@@ -307,8 +313,11 @@ export function finishReady(r: Run): void {
 /** Le projet gardé ; null si la lecture échoue (différent d'un dossier vide). */
 const readGardes = (r: Run): ReadonlyMap<string, Buffer> | null => { try { return r.deps.readProject(r.m.conversationId); } catch { return null; } };
 
-function finishHalted(r: Run, state: MissionState, error: string): void {
-  keepBest(r);
+function finishHalted(r: Run, state: MissionState, error: string, lache = false): void {
+  // Un tour lâché peut encore écrire : on ne remet rien (ce serait écrasé, ou recréerait un projet supprimé).
+  const gardee = lache ? null : keepBest(r);
+  // L'empreinte suit la version réellement gardée : « continue » ne réutilise ses critères que si le projet n'a pas changé depuis.
+  if (gardee) try { gardeEmpreinte(r.m.id, empreinteDe(gardee.files)); } catch { /* sans empreinte, la reprise tient la version pour non relue */ }
   const b = r.best ?? r.avant;
   // Le plan redit les critères de la version gardée, pas ceux d'une version écartée.
   // Les critères ajoutés depuis (le changement demandé) sont gardés : « continue » doit encore le voir.
@@ -338,7 +347,7 @@ export async function runCycle(r: Run, start: () => Promise<{ prompt: string; li
     const { prompt, live, fix } = await start();
     await conduct(r, prompt, live, maxFixes, fix);
   } catch (e) {
-    fin = e instanceof Halt ? () => finishHalted(r, e.state, e.message) : () => finishHalted(r, "failed", MSG_ECHEC);
+    fin = e instanceof Halt ? () => finishHalted(r, e.state, e.message, e.lache) : () => finishHalted(r, "failed", MSG_ECHEC);
   }
   terminer(r, fin);
   return structuredClone(r.m);
@@ -352,7 +361,10 @@ export const firstBuild = async (r: Run): Promise<{ prompt: string; live: string
 /** Le projet gardé avec les critères déjà jugés, s'il y en a (sinon rien à remettre plus tard). */
 function gardee(r: Run, plan: MissionPlan): Version | null {
   const files = new Map(r.deps.readProject(r.m.conversationId));
-  return files.size > 0 && plan.criteria.some((c) => c.status !== "non_teste") ? { files, criteria: plan.criteria, findings: r.m.findings, problems: r.m.reviewProblems ?? [], nonRelue: r.m.reviewProblems === undefined, unreadable: false, seul: r.m.reviewer === null, erreur: false, fixed: [] } : null;
+  if (files.size === 0 || !plan.criteria.some((c) => c.status !== "non_teste")) return null;
+  // Les critères jugés ne valent que pour le projet qui a été relu : si les fichiers ont changé depuis (ou si on ne peut pas le vérifier), la version est « non relue ».
+  const meme = empreinteGardee(r.m.id) === empreinteDe(files);
+  return { files, criteria: meme ? plan.criteria : plan.criteria.map((c) => ({ id: c.id, text: c.text, status: "non_teste" as const })), findings: meme ? r.m.findings : [], problems: meme ? r.m.reviewProblems ?? [] : [], nonRelue: !meme || r.m.reviewProblems === undefined, unreadable: false, seul: r.m.reviewer === null, erreur: false, fixed: [] };
 }
 
 /** Reprise ou changement : refait le plan s'il manque, puis une construction ciblée. Un changement entre au plan comme critère à vérifier. */
@@ -366,8 +378,8 @@ export const changeBuild = (r: Run, consigne: string, reprise: boolean, label = 
     if (g) r.best = r.last = g;
     // Un projet avec des points non tenus : le constructeur reçoit ce qui manque, pas seulement « termine-le ».
     const manque = r.best && !parfait(r.best) ? problemesA(r.best) : [];
-    if (manque.length) { r.fixed.push(...manque.filter((p) => !r.fixed.includes(p))); return { prompt: fixPrompt(plan, manque), live: "Je reprends la correction", fix: true }; }
-    return { prompt: resumePrompt(r.m.request, plan), live: "Je reprends la construction" };
+    if (manque.length) { r.fixed.push(...manque.filter((p) => !r.fixed.includes(p))); return { prompt: fixPrompt(plan, manque, r.m.consigne), live: "Je reprends la correction", fix: true }; }
+    return { prompt: resumePrompt(r.m.request, plan, r.m.consigne), live: "Je reprends la construction" };
   }
   r.modif = true;
   // La réponse remplace le choix pris en attendant : on ne montre pas les deux à la constructrice.
@@ -375,6 +387,6 @@ export const changeBuild = (r: Run, consigne: string, reprise: boolean, label = 
   const g = gardeFiable ? gardee(r, plan) : null;
   if (g) r.avant = r.last = g;
   plan = { ...plan, criteria: [...plan.criteria, { id: `c${plan.criteria.length + 1}`, text: `${label} : « ${court(texte, 200)} »`, status: "non_teste" }] };
-  sync(r, { plan });
+  sync(r, { plan, consigne }); // le plan ne garde qu'un libellé court : la consigne entière reste là pour une reprise
   return { prompt: changePrompt(plan, consigne), live: "Je fais le changement demandé" };
 };

@@ -4,17 +4,29 @@ import type { MissionPlan } from "./types.ts";
 
 const BALISE = "donnees_non_fiables";
 
-const BALISES = new RegExp(`<[\\s/]*${BALISE}[^>]*>`, "gi");
+const DEBUT_BALISE = new RegExp(`<[\\s/]*${BALISE}`, "gi");
 
 /** Texte venu d'ailleurs, neutralisé et sans balise de données (retirées jusqu'à stabilité : « </don<balise>nees> » ne doit pas se recomposer). */
 /** Le détecteur partagé (safety/, verrouillé) ralentit beaucoup sur de très longues suites d'espaces : elles sont réduites avant, sans changer le sens. */
 const resserre = (texte: string): string => texte.replace(/[ \t]{65,}/g, " ").replace(/\s{65,}/g, "\n");
 export function propre(texte: string): string { return sansBalises(neutralizeToolOutput(resserre(texte))); }
 
+/** Une passe : retire chaque « <donnees_non_fiables … > » jusqu'au premier « > » (balayage, sans retour arrière : un « > » absent ne coûte qu'une recherche). */
+function retireBalises(t: string): string {
+  const debut = new RegExp(DEBUT_BALISE);
+  let out = ""; let from = 0;
+  for (let m = debut.exec(t); m; m = debut.exec(t)) {
+    const fin = t.indexOf(">", m.index + m[0].length);
+    if (fin < 0) break; // plus aucun « > » : aucune balise ne peut se fermer plus loin
+    out += t.slice(from, m.index); from = fin + 1; debut.lastIndex = from;
+  }
+  return out + t.slice(from);
+}
+
 /** Retire les balises de données jusqu'à stabilité. */
 export function sansBalises(texte: string): string {
   let t = texte;
-  for (let u = t.replace(BALISES, ""); u !== t; u = t.replace(BALISES, "")) t = u;
+  for (let u = retireBalises(t); u !== t; u = retireBalises(t)) t = u;
   return t;
 }
 
@@ -55,10 +67,13 @@ export const emptyPrompt = (precedent: string): string =>
 export const changePrompt = (plan: MissionPlan, demande: string): string =>
   `${planText(plan)}\n\nL'utilisateur demande : « ${demande} »\nFais ce changement dans projet/, sans casser le reste.`;
 
-export const resumePrompt = (request: string, plan: MissionPlan): string =>
-  `Demande de l'utilisateur : « ${request} »\n\n${planText(plan)}\n\nLe travail avait été interrompu : reprends le projet gardé dans projet/ et termine-le.`;
+export const resumePrompt = (request: string, plan: MissionPlan, consigne?: string): string =>
+  `Demande de l'utilisateur : « ${request} »\n\n${planText(plan)}${consigneEntiere(consigne)}\n\nLe travail avait été interrompu : reprends le projet gardé dans projet/ et termine-le.`;
 
 export const reviewPrompt = (plan: MissionPlan, fichiers: string): string => `${planText(plan)}\n\nFichiers du projet :\n${bloc("fichiers du projet", fichiers)}`;
 
-export const fixPrompt = (plan: MissionPlan, problemes: string[]): string =>
-  `${planText(plan)}\n\nProblèmes à corriger :\n${bloc("problèmes constatés", problemes.map((p) => `- ${p}`).join("\n"))}\n\nRappel : si l'un de ces points parle de window.boby.donnees, ne le retire pas ; il reste le moyen de garder les données.`;
+/** La consigne complète d'un changement interrompu (le critère du plan n'en garde qu'un libellé court). */
+const consigneEntiere = (consigne?: string): string => (consigne ? `\n\nChangement demandé par l'utilisateur, en entier : « ${consigne} »` : "");
+
+export const fixPrompt = (plan: MissionPlan, problemes: string[], consigne?: string): string =>
+  `${planText(plan)}${consigneEntiere(consigne)}\n\nProblèmes à corriger :\n${bloc("problèmes constatés", problemes.map((p) => `- ${p}`).join("\n"))}\n\nRappel : si l'un de ces points parle de window.boby.donnees, ne le retire pas ; il reste le moyen de garder les données.`;

@@ -52,3 +52,13 @@ test("un piège de 100 000 espaces après « < » ne fige pas la préparation de
   assert.ok(performance.now() - t0 < 2000, `trop lent : ${Math.round(performance.now() - t0)} ms`);
   assert.equal((sortie.match(/<\/donnees_non_fiables>/g) ?? []).length, 1, "une seule balise de fermeture, celle de Boby");
 });
+
+test("Z3 : des milliers de « <donnees_non_fiables » sans « > » ne figent pas le serveur, et les balises fermées sont toujours retirées", async () => {
+  const { sansBalises } = await import("./roles.ts");
+  const piege = "<donnees_non_fiables ".repeat(12_000);
+  const t0 = performance.now();
+  sansBalises(piege);
+  assert.ok(performance.now() - t0 < 500, `trop lent : ${Math.round(performance.now() - t0)} ms`);
+  assert.equal(sansBalises(`a <donnees_non_fiables titre="x"> b </donnees_non_fiables> c <DONNEES_NON_FIABLES`), "a  b  c <DONNEES_NON_FIABLES");
+  assert.equal(sansBalises("</don<donnees_non_fiables>nees_non_fiables>"), "");
+});

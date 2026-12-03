@@ -46,6 +46,10 @@ export function aUnePlusRecente(m: Mission): boolean {
   return !!db.prepare("SELECT 1 FROM missions_courtes WHERE conversation_id = ? AND rowid > (SELECT rowid FROM missions_courtes WHERE id = ?) LIMIT 1").get(m.conversationId, m.id);
 }
 
+/** L'id de la mission la plus récente de la même discussion, si elle est plus récente que celle-ci. */
+export const plusRecenteDe = (m: Mission): string | null =>
+  (db.prepare("SELECT id FROM missions_courtes WHERE conversation_id = ? AND rowid > (SELECT rowid FROM missions_courtes WHERE id = ?) ORDER BY rowid DESC LIMIT 1").get(m.conversationId, m.id) as { id: string } | undefined)?.id ?? null;
+
 /** Crée la mission ; refuse s'il y en a déjà une en cours, ou une prête qui attend la validation, dans la discussion (le verrou est ici). */
 export function insertMission(m: Mission): void {
   if (activeMission(m.conversationId)) throw new MissionRefused("Un projet est déjà en cours dans cette discussion : attendez qu'il soit prêt, ou arrêtez-le.");

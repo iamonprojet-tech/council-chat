@@ -279,3 +279,17 @@ test("X5 : une panne interne n'est jamais recopiée au client : 500 et phrase g�
   assert.doesNotMatch(rep.body, /SQLITE|locked/i);
   await app.close();
 });
+
+test("Z6 : une mission plus ancienne de la discussion sait qu'elle a été remplacée ; la plus récente non", async () => {
+  const { app } = await server(fakeDeps());
+  const lire = async (id: string) => (await app.inject({ url: `/api/missions/${id}` })).json().mission as { id: string; state: string; conversationId: string; remplaceePar?: string };
+  const un = (await app.inject({ method: "POST", url: "/api/missions", payload: { request: "Fais-moi un site pour mon salon" } })).json().mission as { id: string; conversationId: string };
+  await waitFor(async () => (await lire(un.id)).state === "ready");
+  assert.equal((await lire(un.id)).remplaceePar, undefined, "seule, elle n'est remplacée par rien");
+  await app.inject({ method: "POST", url: `/api/missions/${un.id}/answer`, payload: { kind: "ok" } });
+  const deux = (await app.inject({ method: "POST", url: "/api/missions", payload: { request: "Fais-moi un second site", conversationId: un.conversationId } })).json().mission as { id: string };
+  assert.equal((await lire(un.id)).remplaceePar, deux.id);
+  assert.equal((await lire(deux.id)).remplaceePar, undefined);
+  await waitFor(async () => (await lire(deux.id)).state === "ready");
+  await app.close();
+});

@@ -9,7 +9,7 @@ import { log } from "../logger.ts";
 import type { Emit } from "../protocol.ts";
 import { ilSuffitDAttendre, limiteAtteinte, missionDeps } from "./branchement.ts";
 import { answerMission, getMission, listMissions, runMission, verifierReponse } from "./index.ts";
-import { MissionRefused, RUNNING, saveMission } from "./store.ts";
+import { MissionRefused, RUNNING, plusRecenteDe, saveMission } from "./store.ts";
 import type { Mission, MissionAnswer, MissionDeps } from "./types.ts";
 
 /** Seul un refus voulu (MissionRefused) montre son message ; toute autre erreur reste dans le journal du serveur. */
@@ -120,7 +120,9 @@ export function registerMissionRoutes(app: FastifyInstance, opts: MissionRoutesO
 
   app.get("/api/missions/:id", async (req, reply) => {
     const mission = getMission((req.params as { id: string }).id);
-    return mission ? { mission } : reply.code(404).send({ error: "Projet introuvable." });
+    if (!mission) return reply.code(404).send({ error: "Projet introuvable." });
+    const plusRecente = plusRecenteDe(mission); // l'aperçu de la discussion est alors celui de cette autre mission
+    return { mission: plusRecente ? { ...mission, remplaceePar: plusRecente } : mission };
   });
 
   app.post("/api/missions/:id/stop", async (req, reply) => {

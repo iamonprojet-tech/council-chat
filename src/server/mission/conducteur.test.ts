@@ -19,6 +19,8 @@ const verdict = (statuses: Array<"tenu" | "non_tenu">, problems: string[] = [], 
   "```json\n" + JSON.stringify({ criteria: statuses.map((status, i) => ({ id: `c${i + 1}`, status, note })), problems }) + "\n```";
 const TOUS = verdict(["tenu", "tenu", "tenu", "tenu"]);
 const JAMAIS = () => new Promise<BuildTurnResult>(() => {});
+/** Un tour qui finit quand on l'arrête (le connecteur réel est tué par le signal). */
+const SARRETE = (ac: AbortController) => new Promise<BuildTurnResult>((ok) => ac.signal.addEventListener("abort", () => ok({ status: "aborted", text: "", projectChanged: true, files: 1, page: true, messageId: "m" })));
 
 type Script = { plans?: string[]; reviews?: string[]; builds?: Array<(p: { prompt: string }) => Partial<BuildTurnResult> | Promise<BuildTurnResult>>; participants?: MissionDeps["participants"]; ask?: (i: { connectorId: string; system: string }) => { status: BuildTurnResult["status"]; text: string } | undefined };
 /** Faux MissionDeps : projet en mémoire, réponses scriptées (la dernière se répète), aucune IA lancée. */
@@ -149,8 +151,44 @@ test("Stop en pleine phase : état stopped en moins de 5 s, même si l'IA n'éco
   const m = await done;
   assert.equal(m.state, "stopped");
   assert.ok(Date.now() - t0 < 5000);
+});
+
+test("Stop : un tour qui finit à l'arrêt, sans fichier gardé, ne dit pas « gardé tel quel » (P5)", async () => {
+  const ac = new AbortController();
+  const h = harness({ builds: [() => SARRETE(ac) as never] });
+  const { done } = go(h, { signal: ac.signal });
+  setTimeout(() => ac.abort(), 50);
+  const m = await done;
+  assert.equal(m.state, "stopped");
   assert.match(m.error!, /Rien n'avait encore été construit/, "P5 : aucun fichier gardé, on ne dit pas « gardé tel quel »");
   assert.doesNotMatch(m.error!, /gardé/);
+});
+
+test("Z1 : un tour qui n'a pas fini de s'arrêter n'est pas écrasé : rien n'est remis, et la phrase le dit", async () => {
+  const ac = new AbortController();
+  let h!: ReturnType<typeof harness>;
+  // Le tour 2 écrit « B » à l'arrêt, puis ne rend la main qu'après le plafond d'attente : il peut encore écrire.
+  h = harness({ reviews: [PARTIEL], builds: [() => ecrire(h, "A"), () => { setTimeout(() => ac.abort(), 20); return SARRETE(ac).then(async (r) => { ecrire(h, "B"); await new Promise((ok) => setTimeout(ok, 2600)); return r; }) as never; }] });
+  const { mission, done } = go(h, { signal: ac.signal });
+  const m = await done;
+  const ecritures = h.log.writes;
+  assert.equal(m.state, "stopped");
+  assert.match(m.error!, /pas fini de s'arrêter/);
+  assert.equal(ecritures, 0, "aucune version remise pendant que le tour peut encore écrire");
+  await new Promise((ok) => setTimeout(ok, 800));
+  assert.equal(h.log.writes, 0);
+  assert.equal(h.project.get("index.html")?.toString(), "B", "le projet reste celui que le tour a écrit, sans que le conducteur y touche");
+  assert.equal(getMission(mission.id)?.state, "stopped");
+});
+
+test("Z1 : un tour qui finit pendant le délai d'attente : la meilleure version est remise après sa fin", async () => {
+  const ac = new AbortController();
+  let h!: ReturnType<typeof harness>;
+  h = harness({ reviews: [PARTIEL], builds: [() => ecrire(h, "A"), () => { setTimeout(() => ac.abort(), 20); return new Promise((ok) => ac.signal.addEventListener("abort", () => setTimeout(() => { ecrire(h, "B"); ok({ status: "aborted", text: "", projectChanged: true, files: 1, page: true, messageId: "m" }); }, 300))) as never; }] });
+  const m = await go(h, { signal: ac.signal }).done;
+  assert.equal(m.state, "stopped");
+  assert.equal(h.project.get("index.html")?.toString(), "A", "la version remise vient APRÈS l'écriture tardive du tour");
+  assert.doesNotMatch(m.error!, /pas fini/);
 });
 
 test("budget dépassé, puis arrêt général : rien n'est lancé, projet gardé", async () => {
@@ -340,7 +378,7 @@ test("D8 : les constats automatiques ne chassent pas les critères non tenus des
 test("D14/D20 : un arrêt pendant un tour de correction remet la meilleure version", async () => {
   const ac = new AbortController();
   let h!: ReturnType<typeof harness>;
-  h = harness({ reviews: [PARTIEL], builds: [() => { const n = h.log.build.length; if (n === 1) return ecrire(h, "v1"); ecrire(h, "PARTIEL"); setTimeout(() => ac.abort(), 20); return JAMAIS() as never; }] });
+  h = harness({ reviews: [PARTIEL], builds: [() => { const n = h.log.build.length; if (n === 1) return ecrire(h, "v1"); ecrire(h, "PARTIEL"); setTimeout(() => ac.abort(), 20); return SARRETE(ac) as never; }] });
   const m = await go(h, { signal: ac.signal }).done;
   assert.equal(m.state, "stopped");
   assert.equal(h.project.get("index.html")?.toString(), "v1");
@@ -516,7 +554,7 @@ test("F1 : arrêt après une version moins bonne : le plan reprend les critères
   let h!: ReturnType<typeof harness>;
   h = harness({
     reviews: [verdict(["tenu", "tenu", "tenu", "non_tenu"], [], "absent"), verdict(["tenu", "tenu", "non_tenu", "non_tenu"], [], "absent")],
-    builds: [() => ecrire(h, "A"), () => ecrire(h, "B"), () => { setTimeout(() => ac.abort(), 20); return JAMAIS() as never; }],
+    builds: [() => ecrire(h, "A"), () => ecrire(h, "B"), () => { setTimeout(() => ac.abort(), 20); return SARRETE(ac) as never; }],
   });
   const m = await go(h, { signal: ac.signal }).done;
   assert.equal(m.state, "stopped");
@@ -527,7 +565,7 @@ test("F1 : arrêt après une version moins bonne : le plan reprend les critères
 test("F1 : arrêt pendant le premier tour d'un changement : le projet livré et ses critères sont remis", async () => {
   const ac = new AbortController();
   let h!: ReturnType<typeof harness>;
-  h = harness({ builds: [() => (h.log.build.length === 1 ? ecrire(h, "v1") : (ecrire(h, "MOITIE"), setTimeout(() => ac.abort(), 20), JAMAIS() as never))] });
+  h = harness({ builds: [() => (h.log.build.length === 1 ? ecrire(h, "v1") : (ecrire(h, "MOITIE"), setTimeout(() => ac.abort(), 20), SARRETE(ac) as never))] });
   const m = await go(h).done;
   const m2 = await answerMission(m.id, { kind: "change", text: "Mets le titre en rouge" }, { deps: h.deps, signal: ac.signal, controler: sansConstat }).done!;
   assert.equal(m2.state, "stopped");
@@ -583,7 +621,7 @@ test("F7 : le bilan des corrections nomme deux points courts au plus, puis « et
 test("G1 : arrêt pendant le premier tour d'un changement, puis « continue » : le changement demandé n'est pas oublié", async () => {
   const ac = new AbortController();
   let h!: ReturnType<typeof harness>;
-  h = harness({ builds: [() => (h.log.build.length === 1 ? ecrire(h, "v1") : h.log.build.length === 2 ? (setTimeout(() => ac.abort(), 20), JAMAIS() as never) : ecrire(h, "v2"))] });
+  h = harness({ builds: [() => (h.log.build.length === 1 ? ecrire(h, "v1") : h.log.build.length === 2 ? (setTimeout(() => ac.abort(), 20), SARRETE(ac) as never) : ecrire(h, "v2"))] });
   const m = await go(h).done;
   const m2 = await answerMission(m.id, { kind: "change", text: "Mets le titre en rouge" }, { deps: h.deps, signal: ac.signal, controler: sansConstat }).done!;
   assert.equal(m2.state, "stopped");
@@ -808,7 +846,7 @@ test("Y5 : un arrêt dont la restauration échoue décrit une seule version : le
   let h!: ReturnType<typeof harness>;
   h = harness({
     reviews: [verdict(["tenu", "tenu", "tenu", "tenu"], ["Souci de la version 1"]), verdict(["tenu", "non_tenu", "non_tenu", "non_tenu"], ["Souci de la version 2"])],
-    builds: [() => ecrire(h, "v1"), () => ecrire(h, "v2"), () => { setTimeout(() => ac.abort(), 20); return JAMAIS() as never; }],
+    builds: [() => ecrire(h, "v1"), () => ecrire(h, "v2"), () => { setTimeout(() => ac.abort(), 20); return SARRETE(ac) as never; }],
   });
   h.deps.writeProject = () => { throw new Error("disque plein"); };
   const m = await go(h, { signal: ac.signal }).done;
@@ -827,4 +865,48 @@ test("Y6 : la réponse de l'utilisateur remplace le choix pris en attendant, et 
   const sans = await go(harness({ plans: [planJson({ defaut: "Style sobre bleu" })] })).done;
   assert.match(sans.plan!.choices.join(" "), /Style sobre bleu \(choix pris à votre place\)/);
   assert.doesNotMatch(sans.plan!.choices.join(" "), /en attendant/);
+});
+
+test("Z2 : un affichage qui échoue à la création n'arrête pas le travail : la mission arrive à « prêt »", async () => {
+  const h = harness();
+  h.deps.publish = () => { throw new Error("affichage en panne"); };
+  const { done } = go(h);
+  const m = await done;
+  assert.equal(m.state, "ready");
+  assert.equal(activeMission(m.conversationId), null);
+});
+
+test("Z4 : « continue » après un changement des fichiers : les critères de l'ancienne relecture ne sont pas repris pour une version non relue", async () => {
+  const h = harness();
+  const m = await go(h).done;
+  assert.equal(m.state, "ready");
+  h.project.set("index.html", Buffer.from("MODIFIÉ À LA MAIN")); // un message normal de la discussion a changé le projet
+  const m2 = await answerMission(m.id, { kind: "change", text: "continue" }, { deps: h.deps, signal: new AbortController().signal, controler: sansConstat }).done!;
+  assert.equal(m2.state, "ready");
+  assert.equal(h.project.get("index.html")?.toString(), "v2", "la version corrigée et relue l'emporte sur la version non relue");
+  assert.equal(h.log.build.length, 2);
+});
+
+test("Z4 : sans changement des fichiers, la version relue reste reprise avec ses critères", async () => {
+  const h = harness({ reviews: [PARTIEL, PARTIEL] });
+  const m = await go(h).done;
+  const avant = h.project.get("index.html")!.toString();
+  assert.match(h.log.build.at(-1)!.prompt, /Problèmes à corriger/);
+  const m2 = await answerMission(m.id, { kind: "change", text: "continue" }, { deps: h.deps, signal: new AbortController().signal, controler: sansConstat }).done!;
+  assert.match(h.log.build.at(-1)!.prompt, /Problèmes à corriger[\s\S]*Critère non tenu/, "les points non tenus de la relecture sont transmis");
+  assert.ok(avant && m2.plan!.criteria.length === 4);
+});
+
+test("Z5 : une longue consigne interrompue n'est pas perdue : « continue » la redonne en entier", async () => {
+  const ac = new AbortController();
+  let h!: ReturnType<typeof harness>;
+  h = harness({ builds: [() => (h.log.build.length === 2 ? (setTimeout(() => ac.abort(), 20), SARRETE(ac) as never) : ecrire(h, h.log.build.length === 1 ? "v1" : "v3"))] });
+  const m = await go(h).done;
+  const longue = `Ajoute une page Galerie. ${"Détail de la demande. ".repeat(100)}FIN-DE-LA-DEMANDE-UNIQUE`;
+  const m2 = await answerMission(m.id, { kind: "change", text: longue }, { deps: h.deps, signal: ac.signal, controler: sansConstat }).done!;
+  assert.equal(m2.state, "stopped");
+  assert.doesNotMatch(JSON.stringify(m2.plan), /FIN-DE-LA-DEMANDE-UNIQUE/, "le plan n'en garde qu'un libellé court");
+  assert.equal(getMission(m.id)?.consigne, longue, "la consigne complète est gardée avec la mission");
+  await answerMission(m.id, { kind: "change", text: "continue" }, { deps: h.deps, signal: new AbortController().signal, controler: sansConstat }).done!;
+  assert.match(h.log.build.at(-1)!.prompt, /FIN-DE-LA-DEMANDE-UNIQUE/);
 });

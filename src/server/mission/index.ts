@@ -32,7 +32,7 @@ export function runMission(opts: { conversationId: string; request: string; deps
   insertMission(m);
   const r = newRun({ m, deps, signal: opts.signal, controler: opts.controler ?? controlerReel });
   const mission = structuredClone(m);
-  deps.publish(structuredClone(m));
+  try { deps.publish(structuredClone(m)); } catch { /* l'affichage ne doit pas empêcher le travail (comme dans sync) */ }
   return { mission, done: runCycle(r, () => firstBuild(r), 2) };
 }
 

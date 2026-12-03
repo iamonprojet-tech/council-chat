@@ -87,6 +87,10 @@ export interface Mission {
   findings: MissionFinding[];
   /** Problèmes relevés par la relecture dans la version gardée (une reprise ne la croit pas parfaite sans eux) ; absent des anciennes missions. */
   reviewProblems?: string[];
+  /** La consigne complète du dernier changement ou de la dernière réponse (le plan n'en garde qu'un libellé court) ; absente des anciennes missions. */
+  consigne?: string;
+  /** Ajouté à la lecture seulement, jamais gardé : id de la mission plus récente de la discussion (le projet gardé est le sien). */
+  remplaceePar?: string;
   /** Le projet gardé a une page à montrer (aperçu de la discussion). */
   hasPreview: boolean;
   /** Fin de mission : null tant que ce n'est pas prêt. */
