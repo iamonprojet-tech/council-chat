@@ -180,7 +180,7 @@ function openTarget(): void {
     const origin = target.origin;
     // Mon boby en ligne : session rouverte avec le jeton gardé chiffré ; sinon il est demandé une fois, dans une fenêtre de l'app.
     const asked = target;
-    void auPlus(openSession(target.origin, () => readSavedToken(origin), true), SESSION_MS, DELAI_SESSION).then(async (reason) => {
+    void ouvrirSession(target.origin, () => readSavedToken(origin), true).then(async (reason) => {
       if (target !== asked) return; // la cible a changé pendant l'attente : ce résultat ne la concerne plus
       if (reason !== null && needsToken(reason)) showTokenWindow(reason === "jeton absent" ? "" : "Le jeton enregistré n'est plus accepté : saisis le jeton actuel.");
       // Session déjà ouverte (mise à jour, connexion dans la page) mais aucun jeton gardé : une saisie, pour que la suite soit automatique.
@@ -195,7 +195,7 @@ function openTarget(): void {
     if (win.isDestroyed() || target?.id !== "local") return;
     if (!ok) return showStatus(win, "injoignable");
     // Serveur lancé par l'app : session ouverte ici, avant le chargement. Un serveur lancé à la main garde l'écran de connexion.
-    if (ownsServer()) await auPlus(openSession(target.origin, readLocalToken, false), SESSION_MS, DELAI_SESSION);
+    if (ownsServer()) await ouvrirSession(target.origin, readLocalToken, false);
     open();
   });
 }
@@ -286,6 +286,11 @@ function notice(title: string, body: string): void {
   if (Notification.isSupported()) new Notification({ title, body }).show();
 }
 
+/** Une seule ouverture de session à la fois par origine : une reconnexion qui suit un délai dépassé rejoint celle en cours au lieu d'en lancer une autre. */
+const openOnce = singleFlight<string, string | null>();
+const ouvrirSession = (origin: string, readToken: () => Promise<string | null>, online: boolean): Promise<string | null> =>
+  auPlus(openOnce(origin, () => openSession(origin, readToken, online)), SESSION_MS, DELAI_SESSION);
+
 /** Renouvelle le jeton avant ses 30 jours (session valide requise) ; le nouveau est gardé tout de suite. */
 const rotateOnce = singleFlight<string>();
 const rotateToken = (origin: string, online: boolean): Promise<void> => rotateOnce(origin, () => doRotate(origin, online));
@@ -344,7 +349,7 @@ async function keepSession(): Promise<void> {
     }
     if (loggedOut.has(origin)) return;
     if (online && !(await readSavedToken(origin))) return;
-    const reason = await auPlus(openSession(origin, online ? () => readSavedToken(origin) : readLocalToken, online), SESSION_MS, DELAI_SESSION);
+    const reason = await ouvrirSession(origin, online ? () => readSavedToken(origin) : readLocalToken, online);
     if (target?.origin !== origin) return; // cible changée pendant l'attente
     if (reason !== null) {
       // Panne passagère : on réessaie au prochain contrôle ; refus du jeton ou verrouillage : on s'arrête jusqu'à la prochaine ouverture.

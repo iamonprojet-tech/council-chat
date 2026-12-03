@@ -146,3 +146,21 @@ test("ouverture de session sans réponse (fenêtre du Trousseau en attente) : la
   // Passager : la reconnexion de chaque minute réessaie au lieu de s'arrêter.
   assert.equal(isTransient(DELAI_SESSION), true);
 });
+
+test("une ouverture de session lente n'est pas doublée : l'appel suivant rejoint celle en cours et reçoit son résultat", async () => {
+  const flight = singleFlight<string, string | null>();
+  let lancees = 0;
+  let finir: (v: string | null) => void = () => {};
+  const lente = (): Promise<string | null> => { lancees++; return new Promise((r) => { finir = r; }); };
+  const premiere = auPlus(flight("http://127.0.0.1:8787", lente), 20, DELAI_SESSION);
+  assert.equal(await premiere, DELAI_SESSION); // la fenêtre n'attend pas
+  const seconde = flight("http://127.0.0.1:8787", lente); // reconnexion suivante
+  assert.equal(lancees, 1, "aucune seconde ouverture tant que la première tourne");
+  finir(null);
+  assert.equal(await seconde, null, "le résultat tardif arrive à la reconnexion");
+  // Une fois terminée, la file se vide : la reconnexion suivante lance une nouvelle ouverture.
+  const troisieme = flight("http://127.0.0.1:8787", lente);
+  assert.equal(lancees, 2);
+  finir("serveur injoignable");
+  assert.equal(await troisieme, "serveur injoignable");
+});

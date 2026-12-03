@@ -102,8 +102,8 @@ export function logoutOrigin(method: string, url: string, status: number): strin
 }
 
 /** Une seule exécution à la fois par clé : les appels concurrents partagent la même promesse. */
-export function singleFlight<K>(): (key: K, fn: () => Promise<void>) => Promise<void> {
-  const running = new Map<K, Promise<void>>();
+export function singleFlight<K, V = void>(): (key: K, fn: () => Promise<V>) => Promise<V> {
+  const running = new Map<K, Promise<V>>();
   return (key, fn) => {
     const p = running.get(key) ?? fn().finally(() => running.delete(key));
     running.set(key, p);
@@ -111,9 +111,9 @@ export function singleFlight<K>(): (key: K, fn: () => Promise<void>) => Promise<
   };
 }
 
-/** Échec passager (serveur injoignable ou en erreur 5xx) : on réessaie au prochain contrôle ; le reste (refus, verrouillage) arrête les reprises. */
-/** L'ouverture de session n'a pas répondu à temps (fenêtre du Trousseau en attente, réseau d'Electron suspendu) : passager. */
+/** L'ouverture de session n'a pas répondu à temps (fenêtre du Trousseau en attente, réseau d'Electron suspendu). */
 export const DELAI_SESSION = "délai dépassé";
+/** Échec passager (serveur injoignable, erreur 5xx, délai dépassé) : on réessaie au prochain contrôle ; le reste (refus, verrouillage) arrête les reprises. */
 export const isTransient = (reason: string): boolean => reason === reasonOf(0) || reason === DELAI_SESSION || /^réponse 5\d\d$/.test(reason);
 
 /** Attend `p` au plus `ms`, puis rend `sinon` : une attente qui ne répond jamais ne fige plus la fenêtre ni les reconnexions. */
