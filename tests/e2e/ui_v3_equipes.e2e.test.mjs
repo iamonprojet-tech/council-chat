@@ -26,7 +26,8 @@ const setFeature = (page, key, value) => page.evaluate(async ([k, v]) => (await 
 const reply = (page) => page.getByText("Réponse locale du fournisseur simulé.", { exact: true });
 
 async function openV3(page) {
-  for (const [k, v] of [["ui.v2.enabled", true], ["ui.v3.enabled", true]]) {
+  // Le récapitulatif « mode · IA · coût » est celui du mode Expert (le mode Simple dit « Boby s'en occupe »).
+  for (const [k, v] of [["ui.v2.enabled", true], ["ui.v3.enabled", true], ["ui.expert.enabled", true]]) {
     const r = await setFeature(page, k, v);
     assert.equal(r.ok, true, `${k} : ${JSON.stringify(r)}`);
   }

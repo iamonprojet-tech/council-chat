@@ -1,7 +1,7 @@
 import { strict as assert } from 'node:assert';
 import { after, before, it } from 'node:test';
 import { startHarness } from './harness.mjs';
-import { goTo } from './nav.mjs';
+import { expert, goTo } from './nav.mjs';
 
 let harness;
 let rendererBrowser;
@@ -20,6 +20,8 @@ it('Accueil : le bureau utilise le total des décisions, même sans IA identifi�
     const day = await (await page.request.get(`${harness.baseUrl}/api/day`)).json();
     let total = 0;
     await page.route('**/api/day', route => route.fulfill({ json: { ...day, to_validate: { ...day.to_validate, total } } }));
+    // Le bouton des demandes et la scène du bureau sont ceux de l'Accueil complet : le mode Simple les range sous « Tout voir ».
+    await expert(page);
     for (total of [0, 1, 7]) {
       await goTo(page, 'Tableau de bord');
       const actionLabel = total === 0 ? 'Rien ne vous attend' : total === 1 ? '1 demande vous attend' : '7 demandes vous attendent';

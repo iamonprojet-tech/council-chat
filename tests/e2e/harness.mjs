@@ -154,7 +154,7 @@ export function createPageRateTracker(now = Date.now) {
  * pages déjà authentifiées, et un `close()` qui range tout.
  */
 // `v3: false` : les tests de l'interface v2 (`.v2-side`, `.v2-sbar`…) l'obtiennent en éteignant la v3, allumée par défaut.
-export async function startHarness({ port = 8791, fixtureConnector = false, fixtureDecisions = false, classroomEnabled = false, uiBuildCache, v3 = true } = {}) {
+export async function startHarness({ port = 8791, fixtureConnector = false, fixtureDecisions = false, fixtureMissions = false, classroomEnabled = false, uiBuildCache, v3 = true } = {}) {
   const scratch = realpathSync.native(mkdtempSync(join(tmpdir(), "boby-e2e-")));
   const deployableRoot = join(REPO, "dist", "web");
   const deployableBefore = snapshotTreeSha256(deployableRoot);
@@ -224,6 +224,7 @@ export async function startHarness({ port = 8791, fixtureConnector = false, fixt
     const args = [LAB_SERVER];
     if (fixtureConnector) args.push("--fixture-connector");
     if (fixtureDecisions) args.push("--fixture-decisions");
+    if (fixtureMissions) args.push("--fixture-missions");
     if (classroomEnabled) args.push("--enable-classroom");
     const child = spawn(process.execPath, args, {
       cwd: REPO,
