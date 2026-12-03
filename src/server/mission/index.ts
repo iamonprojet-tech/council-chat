@@ -2,7 +2,8 @@
 import { randomUUID } from "node:crypto";
 import { controler as controlerReel } from "./controles.ts";
 import { ESTIMATE, changeBuild, firstBuild, newRun, runCycle, sync } from "./conducteur.ts";
-import { MissionRefused, RUNNING, activeMission, getMission, insertMission, listMissions, reconcileMissionsAtBoot } from "./store.ts";
+import { MissionRefused, RUNNING, activeMission, aUnePlusRecente, getMission, insertMission, listMissions, reconcileMissionsAtBoot } from "./store.ts";
+import { propre } from "./roles.ts";
 import type { Mission, MissionAnswer, MissionDeps } from "./types.ts";
 
 export { MissionRefused, activeMission, getMission, listMissions, reconcileMissionsAtBoot };
@@ -41,6 +42,7 @@ export function answerMission(id: string, answer: MissionAnswer, opts: { deps: M
   const m = getMission(id);
   if (!m) throw new MissionRefused("Ce projet n'existe plus.");
   if ((RUNNING as readonly string[]).includes(m.state)) throw new MissionRefused(REFUS_EN_COURS);
+  if (aUnePlusRecente(m)) throw new MissionRefused("Ce projet a été remplacé par un plus récent dans cette discussion.");
   const r = newRun({ m, deps: opts.deps, signal: opts.signal, controler: opts.controler ?? controlerReel });
   if (answer.kind === "ok") {
     if (m.state !== "ready") throw new MissionRefused("Il n'y a pas encore de résultat à valider.");
@@ -51,8 +53,9 @@ export function answerMission(id: string, answer: MissionAnswer, opts: { deps: M
   if (!text) throw new MissionRefused("Écrivez ce que vous voulez changer ou répondre.");
   if (m.state === "done") throw new MissionRefused("Ce projet est déjà validé. Confiez-moi un nouveau projet pour aller plus loin.");
   if (activeMission(m.conversationId)) throw new MissionRefused("Un projet est déjà en cours dans cette discussion.");
-  const reprise = m.state !== "ready" && /^continue\W*$/i.test(text);
-  const consigne = answer.kind === "reply" && m.question ? `À la question « ${m.question} », l'utilisateur répond : ${text}` : text;
+  // « continue », « oui, continue s'il te plaît », « reprends » : reprendre, pas un changement à faire.
+  const reprise = /^(?:(?:oui|ok|alors)\W+)?(?:continue|continuez|reprends|reprenez)(?!\p{L})/iu.test(text) && text.split(/\s+/).length <= 5;
+  const consigne = answer.kind === "reply" && m.question ? `À la question « ${propre(m.question)} », l'utilisateur répond : ${text}` : text;
   sync(r, { state: "building", step: 2, live: "Je fais le changement demandé", summary: null, error: null, finishedAt: null, question: null, turns: { used: m.turns.used, max: m.turns.used + 2 } });
-  return { mission: structuredClone(m), done: runCycle(r, changeBuild(r, consigne, reprise), 1) };
+  return { mission: structuredClone(m), done: runCycle(r, changeBuild(r, consigne, reprise, answer.kind === "reply" ? "Réponse donnée" : "Changement demandé", text), 1) };
 }
