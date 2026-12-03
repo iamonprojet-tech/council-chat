@@ -207,3 +207,14 @@ test("R10 : des milliers de balises vers le même script local ne recopient pas 
   assert.ok(Date.now() - t0 < 10_000);
   assert.deepEqual(r.map((f) => f.kind), ["lien_casse"]);
 });
+
+test("des milliers d'ancres absentes et un gros script ne bloquent pas Boby", () => {
+  const liens = Array.from({ length: 5000 }, (_, i) => `<a href="#absente-${i}">${i}</a>`).join(""); // environ 170 Ko : sous la limite de lecture d'une page
+  const script = `var routes = {${Array.from({ length: 8000 }, (_, i) => `"page-${i}": ${i}`).join(",")}};`;
+  const files = new Map([["index.html", Buffer.from(`<!doctype html><html><body><h1>Salon</h1>${liens}<a href="#page-7">ok</a><script src="app.js"></script></body></html>`)], ["app.js", Buffer.from(script)]]);
+  const t0 = performance.now();
+  const constats = controler(files);
+  assert.ok(performance.now() - t0 < 3000, `trop lent : ${Math.round(performance.now() - t0)} ms`);
+  assert.ok(constats.some((c) => c.kind === "lien_casse" && /absente-0/.test(c.message)), "une ancre absente reste signalée");
+  assert.ok(!constats.some((c) => /#page-7\b/.test(c.message)), "une ancre citée par le routeur n'est pas signalée");
+});

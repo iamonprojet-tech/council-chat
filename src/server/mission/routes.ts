@@ -21,6 +21,7 @@ export interface MissionRoutesOptions {
 }
 
 const BUSY = "Boby travaille déjà dans cette discussion. Attendez la fin ou arrêtez-le d'abord.";
+const ECRITURE = "Je n'ai pas pu enregistrer votre demande : le travail est arrêté, votre projet est gardé. Réessayez dans un instant.";
 const STOP_WAIT_MS = 4_500;
 /** Pourquoi l'IA qui construit est indisponible, quand il suffit d'attendre. */
 const enPause = (id?: string): string => (limiteAtteinte(id)
@@ -92,14 +93,18 @@ export function registerMissionRoutes(app: FastifyInstance, opts: MissionRoutesO
     if (neuve) conversationId = createConversation(request.slice(0, 60), "boby").id;
     const ctrl = new AbortController();
     opts.controllers.set(conversationId, ctrl);
+    let lance = false;
     try {
       // La mission est validée d'abord : un refus ne laisse aucun message dans le fil (le travail, lui, ne démarre qu'après ce bloc).
       const { mission, done } = runWithTurnModels(models, () => runMission({ conversationId, request, deps: depsFor(conversationId), signal: ctrl.signal }));
       hold(mission.id, conversationId, ctrl, done);
+      lance = true;
       const user = insertMessage({ conversation_id: conversationId, role: "user", author_id: "user", author_name: "Vous", tier: 1, content: request, status: "done", meta: { mode: "boby", mission: true } });
       opts.emit({ type: "message.created", message: user });
       return reply.code(201).send({ mission });
     } catch (err) {
+      // Travail déjà lancé (le message n'a pas pu être écrit) : on l'arrête, hold() rend le tour à la fin.
+      if (lance) { ctrl.abort(); return reply.code(500).send({ error: ECRITURE }); }
       if (opts.controllers.get(conversationId) === ctrl) opts.controllers.delete(conversationId);
       // Refus tardif : la discussion créée pour l'occasion ne reste pas, vide, dans la liste.
       if (neuve) try { db.prepare("DELETE FROM conversations WHERE id = ?").run(conversationId); } catch { /* elle restera, vide */ }
@@ -145,10 +150,11 @@ export function registerMissionRoutes(app: FastifyInstance, opts: MissionRoutesO
     }
     const ctrl = new AbortController();
     opts.controllers.set(mission.conversationId, ctrl);
+    let lance = false;
     try {
       // Réponse validée d'abord : un refus (projet déjà validé, autre projet en cours) ne laisse aucun message dans le fil.
       const result = runWithTurnModels(models, () => answerMission(mission.id, answer, { deps: depsFor(mission.conversationId), signal: ctrl.signal }));
-      if (result.done) hold(mission.id, mission.conversationId, ctrl, result.done);
+      if (result.done) { hold(mission.id, mission.conversationId, ctrl, result.done); lance = true; }
       else opts.controllers.delete(mission.conversationId);
       if (answer.kind !== "ok") {
         const user = insertMessage({ conversation_id: mission.conversationId, role: "user", author_id: "user", author_name: "Vous", tier: 1, content: answer.text, status: "done", meta: { mode: "boby", mission: true } });
@@ -156,6 +162,7 @@ export function registerMissionRoutes(app: FastifyInstance, opts: MissionRoutesO
       }
       return { mission: result.mission };
     } catch (err) {
+      if (lance) { ctrl.abort(); return reply.code(500).send({ error: ECRITURE }); }
       if (opts.controllers.get(mission.conversationId) === ctrl) opts.controllers.delete(mission.conversationId);
       return reply.code(409).send({ error: err instanceof Error ? err.message : BUSY });
     }

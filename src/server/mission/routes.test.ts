@@ -242,3 +242,18 @@ test("R25 : refus tardif (la pause tombe entre deux appels) : 503, et aucune dis
   assert.equal(controllers.size, 0);
   await app.close();
 });
+
+test("message de l'utilisateur impossible à écrire après le démarrage : le travail est arrêté, le tour rendu", async () => {
+  // Comme une base verrouillée au mauvais moment : seule l'écriture de ce message échoue.
+  db.exec("CREATE TEMP TRIGGER IF NOT EXISTS ecriture_refusee BEFORE INSERT ON messages WHEN NEW.content LIKE '%ÉCRITURE-REFUSÉE%' BEGIN SELECT RAISE(ABORT, 'base verrouillée'); END");
+  try {
+    const { app, controllers } = await server(fakeDeps({ slow: true }));
+    const res = await app.inject({ method: "POST", url: "/api/missions", payload: { request: "Un site ÉCRITURE-REFUSÉE pour mon salon" } });
+    assert.equal(res.statusCode, 500);
+    assert.doesNotMatch(res.json().error, /base|sql|trigger/i);
+    await waitFor(async () => controllers.size === 0);
+    const [ligne] = db.prepare("SELECT data FROM missions_courtes WHERE json_extract(data, '$.request') LIKE '%ÉCRITURE-REFUSÉE%'").all() as Array<{ data: string }>;
+    assert.equal(["planning", "building", "reviewing", "fixing"].includes((JSON.parse(ligne!.data) as { state: string }).state), false, "le travail ne continue pas en silence");
+    await app.close();
+  } finally { db.exec("DROP TRIGGER IF EXISTS ecriture_refusee"); }
+});

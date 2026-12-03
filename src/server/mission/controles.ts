@@ -173,11 +173,13 @@ export function controler(files: ReadonlyMap<string, Buffer>, opts: ControleOpti
   const submitByScript = nonLu || scriptTexts.some((t) => /requestSubmit|\.submit\s*\(/.test(t));
   for (const page of pages) {
     const { path, markup } = page;
-    let hay: string | null = null; // page + scripts locaux, pour retrouver un nom d'ancre cité par un routeur
+    let cites: Set<string> | null = null; // textes entre guillemets de la page et de ses scripts locaux (routeur maison)
     const quoted = (name: string): boolean => {
+      // Lu une seule fois par page, en un passage : mille ancres absentes ne relisent pas mille fois la page.
       // Chaque script local une seule fois : mille balises vers le même fichier ne multiplient pas le texte.
-      hay ??= page.html + [...new Set(page.scripts.map((s) => s.a.src && target(path, s.a.src)))].map((t) => { const b = t ? files.get(t) : undefined; return b ? text(b) : ""; }).join("\n");
-      return new RegExp(`["'\`]${escRe(name)}["'\`]`, "i").test(hay);
+      cites ??= new Set((page.html + [...new Set(page.scripts.map((s) => s.a.src && target(path, s.a.src)))].map((t) => { const b = t ? files.get(t) : undefined; return b ? text(b) : ""; }).join("\n"))
+        .split(/["'`]/).slice(1, -1).filter((x) => x.length <= 200).map((x) => x.toLowerCase()));
+      return cites.has(name.toLowerCase());
     };
     const noBase = !/<base\b/i.test(markup); // une balise <base> change tous les chemins : on ne juge plus
     let formAttr = false; let roleButton = false;
