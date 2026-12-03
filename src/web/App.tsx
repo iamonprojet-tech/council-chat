@@ -70,7 +70,8 @@ import { takePendingFileIds, uploadRefusal, usePendingFiles } from "./lib/pendin
 import { sendWithFiles, uploadConversationFile } from "./lib/send_with_files.ts";
 import { modelsForEstimate, modelsForSend, useModelStore } from "./store/modelStore.ts";
 import { ClaudeShell } from "./components/claude/ClaudeShell.tsx";
-import { HALT_ALL } from "./components/claude/ShellV3.tsx";
+import { HALT_ALL, V3ConfierHost } from "./components/claude/ShellV3.tsx";
+import { ProjetPage } from "./components/claude/ProjetPage.tsx";
 import { requestTitle, simpleCost } from "./lib/shell_v3.ts";
 import { clearChatDrafts, confirmPendingSend, keepPendingSend, pendingSends, type PendingSend } from "./lib/send_receipts.ts";
 import { draftStoreKey, loadDraft, saveDraft } from "./lib/draft_store.ts";
@@ -207,6 +208,9 @@ export function App(): React.ReactElement {
 
   // --- Command Center state ---
   const [activeNav, setActiveNav] = useState<NavId>("chats");
+  // « Confier un projet » : page du projet ouverte sur l'Accueil (null : l'Accueil lui-même).
+  const [projetId, setProjetId] = useState<string | null>(null);
+  useEffect(() => { if (activeNav !== "home") setProjetId(null); }, [activeNav]);
   const openAssistant = assistants.find((a) => a.id === conversations.find((c) => c.id === conversationId)?.assistant_id);
   // Seulement dans la conversation : l'accueil et « Nouvelle demande » ouvrent une autre discussion.
   const assistantLabel = openAssistant && activeNav === "chats"
@@ -2072,6 +2076,7 @@ export function App(): React.ReactElement {
           </Suspense>
         )
       : activeNav === "day" && dayEnabled ? <Suspense fallback={<LazyFallback />}><MyDay onOpen={openDayTarget} inbox={uiV2} /></Suspense>
+      : activeNav === "home" && uiV2 && uiV3 && projetId ? <ProjetPage key={projetId} id={projetId} onBack={() => setProjetId(null)} />
       : activeNav === "home" && uiV2 ? (
           <Suspense fallback={<LazyFallback />}>
             <HomeDashboard event={homeEvent} onAsk={askFromHome} askSettings={{ models: modelsForEstimate(selectedModels, connectors, selected), mode, participantIds: selected, maxRounds, projectName: currentProject?.name ?? null }} onNav={setActiveNav} onOpenTask={openTask} onOpenDay={openDayTarget}
@@ -2136,7 +2141,7 @@ export function App(): React.ReactElement {
           onExpertChange={changeExpert}
           showDay={dayEnabled}
           showPacks={packsEnabled}
-          onSelectNav={(id) => { landedRef.current = true; setActiveNav(id); }}
+          onSelectNav={(id) => { landedRef.current = true; setProjetId(null); setActiveNav(id); }}
           alertCount={alerts.length}
           conversations={conversations}
           listUnavailable={listUnavailable}
@@ -2231,6 +2236,7 @@ export function App(): React.ReactElement {
           }
         />
         {logoutDialog}
+        {uiV2 && uiV3 && <V3ConfierHost onOpen={(id) => { setActiveNav("home"); setProjetId(id); }} />}
         <AppDialog
           open={budgetDraft !== null}
           title="Budget quotidien"

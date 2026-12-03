@@ -1,0 +1,66 @@
+// « Confier un projet » : une phrase, un bouton. Ni réglage, ni choix d'IA, ni mode.
+// Ouvert par l'événement `boby:confier` (voir V3ConfierHost dans ShellV3.tsx).
+import { useState } from "react";
+import type { Mission } from "../../../server/mission/types.ts";
+import { api } from "../../lib/api.ts";
+import { Button } from "../ui/button.tsx";
+import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogTitle } from "../ui/dialog.tsx";
+import { Textarea } from "../ui/textarea.tsx";
+
+const EXEMPLES = [
+  "Un site pour mon salon de coiffure : présentation, tarifs, horaires et un formulaire de contact.",
+  "Un petit logiciel pour suivre mes clients et mes rendez-vous.",
+];
+
+interface Props {
+  open: boolean;
+  onClose: () => void;
+  onCreated: (mission: Mission) => void;
+}
+
+export function ConfierDialog({ open, onClose, onCreated }: Props): React.ReactElement {
+  const [text, setText] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const send = async (): Promise<void> => {
+    if (!text.trim() || busy) return;
+    setBusy(true);
+    setError(null);
+    // jpost ne lève pas sur un refus (409, 503) : la phrase du serveur est dans `error`, dite telle quelle.
+    const r = (await api.createMission({ request: text.trim() }).catch(() => null)) as { mission?: Mission; error?: string } | null;
+    setBusy(false);
+    if (r?.mission) {
+      setText("");
+      onCreated(r.mission);
+    } else setError(r?.error ?? "Je n'arrive pas à joindre Boby. Réessayez dans un instant.");
+  };
+  return (
+    <Dialog open={open} onOpenChange={(o) => { if (!o && !busy) onClose(); }}>
+      <DialogContent className="w-[min(600px,calc(100vw-32px))]">
+        <DialogTitle>Confier un projet</DialogTitle>
+        <DialogDescription>Décrivez ce que vous voulez, comme à un prestataire. Je m'en occupe et je reviens vers vous quand c'est prêt.</DialogDescription>
+        <Textarea
+          className="mt-4!"
+          rows={6}
+          aria-label="Ce que vous voulez"
+          placeholder="Par exemple : un site pour mon commerce, avec mes horaires et un moyen de me contacter."
+          value={text}
+          disabled={busy}
+          onChange={(e) => setText(e.target.value)}
+          onKeyDown={(e) => { if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) void send(); }}
+        />
+        <div className="mt-3! flex flex-wrap gap-2" role="group" aria-label="Exemples">
+          {EXEMPLES.map((ex) => (
+            <Button key={ex} size="sm" disabled={busy} className="h-auto! min-w-0 py-1! whitespace-normal! text-left" onClick={() => setText(ex)}>{ex}</Button>
+          ))}
+        </div>
+        {error && <p className="mt-3! mb-0! text-ui text-danger" role="alert">{error}</p>}
+        <p className="mt-4! mb-0! text-meta text-ink-3">Environ 4 à 8 appels à votre abonnement.</p>
+        <DialogFooter>
+          <Button variant="quiet" disabled={busy} onClick={onClose}>Annuler</Button>
+          <Button variant="primary" loading={busy} disabled={!text.trim()} onClick={() => void send()}>Envoyer</Button>
+        </DialogFooter>
+      </DialogContent>
+    </Dialog>
+  );
+}

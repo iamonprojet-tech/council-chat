@@ -5,12 +5,13 @@
 // bandeau seulement quand il est actif (SYSTEME v3 §1.1, §4). Les écrans pas encore refaits
 // s'affichent dans cette coquille sans changer.
 
-import { useEffect, useRef, type ComponentType } from "react";
+import { useEffect, useRef, useState, type ComponentType } from "react";
 import { Briefcase, ChevronRight, Ellipsis, House, Inbox, Library, MessageSquare, OctagonX, Search, SquarePen, type LucideProps } from "lucide-react";
 import type { NavId } from "../NavDock.tsx";
 import { Button, IconButton } from "../ui/button.tsx";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuShortcut, DropdownMenuTrigger } from "../ui/dropdown-menu.tsx";
 import { SegmentedControl } from "../ui/segmented-control.tsx";
+import { ConfierDialog } from "./ConfierDialog.tsx";
 import { api } from "../../lib/api.ts";
 import { cn } from "../../lib/cn.ts";
 import { confirm } from "../../lib/confirm.ts";
@@ -188,6 +189,20 @@ export function V3ModeSwitch({ expert, onChange }: { expert: boolean; onChange: 
       className="w-full"
     />
   );
+}
+
+/** Événement émis par le bouton « Confier un projet » de l'Accueil : il ouvre la fenêtre de ConfierDialog. */
+export const CONFIER = "boby:confier";
+
+/** Écoute `boby:confier` ; après création, `onOpen` reçoit le projet pour ouvrir sa page. */
+export function V3ConfierHost({ onOpen }: { onOpen: (id: string) => void }): React.ReactElement {
+  const [open, setOpen] = useState(false);
+  useEffect(() => {
+    const show = (): void => setOpen(true);
+    window.addEventListener(CONFIER, show);
+    return () => window.removeEventListener(CONFIER, show);
+  }, []);
+  return <ConfierDialog open={open} onClose={() => setOpen(false)} onCreated={(m) => { setOpen(false); onOpen(m.id); }} />;
 }
 
 /** Demandé depuis la palette (rendue par App) : la coquille confirme puis arrête. */
