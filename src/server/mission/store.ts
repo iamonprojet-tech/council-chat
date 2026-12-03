@@ -21,6 +21,9 @@ export function aUnePage(conversationId: string): boolean {
   try { return [...readProject(conversationId).keys()].some((p) => /\.html?$/i.test(p)); } catch { return false; }
 }
 
+/** Le projet gardé est-il vide ? (faux si on ne peut pas le lire : on ne devine pas) */
+const projetVide = (conversationId: string): boolean => { try { return readProject(conversationId).size === 0; } catch { return false; } };
+
 /** Refus en phrase humaine (la route répond 409 avec ce message). */
 export class MissionRefused extends Error {}
 
@@ -70,7 +73,7 @@ export function reconcileMissionsAtBoot(): number {
     const m = JSON.parse(data) as Mission;
     m.state = "interrupted";
     m.live = "Interrompu";
-    m.error = "Boby s'est fermé pendant le travail. Votre projet est gardé tel quel ; écrivez « continue » pour reprendre.";
+    m.error = projetVide(m.conversationId) ? "Boby s'est fermé pendant le travail. Rien n'avait encore été construit ; écrivez « continue » pour reprendre." : "Boby s'est fermé pendant le travail. Votre projet est gardé tel quel ; écrivez « continue » pour reprendre.";
     m.hasPreview = aUnePage(m.conversationId); // le projet gardé peut avoir une page même si le travail s'est arrêté
     m.updatedAt = new Date().toISOString();
     saveMission(m);

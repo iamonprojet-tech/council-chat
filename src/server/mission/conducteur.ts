@@ -242,9 +242,9 @@ function keepBest(r: Run): void {
   if (b && (r.dirty || r.last !== b)) { try { r.deps.writeProject(r.m.conversationId, b.files); r.last = b; r.dirty = false; } catch { /* le projet reste tel quel */ } }
 }
 
-/** Ce que la version gardée a encore : un point envoyé au correcteur qui y figure toujours n'est pas réglé. */
+/** Ce que la version gardée a encore : un point envoyé au correcteur n'est réglé que si son critère est « tenu » (« pas testé » ne prouve rien). */
 const resteEncore = (b: Version, p: string): boolean =>
-  b.findings.some((f) => f.message === p) || b.problems.includes(p) || b.criteria.some((c) => c.status === "non_tenu" && p.startsWith(`Critère non tenu : ${c.text}`));
+  b.findings.some((f) => f.message === p) || b.problems.includes(p) || b.criteria.some((c) => c.status !== "tenu" && p.startsWith(`Critère non tenu : ${c.text}`));
 
 /** La ligne « corrigé » : seulement les points réglés ; les corrections tentées sans succès sont dites telles. */
 function bilanCorrection(b: Version): string {
@@ -293,7 +293,8 @@ export function finishReady(r: Run): void {
   try { gardeEmpreinte(r.m.id, empreinteDe(files)); } catch { /* sans empreinte, « C'est bon » ne compare simplement rien */ }
 }
 
-const readGardes = (r: Run): ReadonlyMap<string, Buffer> => { try { return r.deps.readProject(r.m.conversationId); } catch { return new Map(); } };
+/** Le projet gardé ; null si la lecture échoue (différent d'un dossier vide). */
+const readGardes = (r: Run): ReadonlyMap<string, Buffer> | null => { try { return r.deps.readProject(r.m.conversationId); } catch { return null; } };
 
 function finishHalted(r: Run, state: MissionState, error: string): void {
   keepBest(r);
@@ -303,8 +304,9 @@ function finishHalted(r: Run, state: MissionState, error: string): void {
   const files = readGardes(r);
   const rendue = b && r.last === b ? { plan: { ...r.m.plan!, criteria: [...b.criteria, ...r.m.plan!.criteria.filter((c) => !b.criteria.some((x) => x.id === c.id))] }, findings: b.findings } : {};
   // Rien de gardé : on ne dit pas « votre projet est gardé tel quel ». L'aperçu se lit sur le projet gardé, pas sur la dernière version évaluée.
-  const vide = files.size === 0;
-  sync(r, { state, live: state === "failed" ? "Je n'ai pas pu terminer" : "Arrêté", error: vide ? error.replace(/Votre projet est gardé( tel quel)?/, "Rien n'avait encore été construit") : error, hasPreview: [...files.keys()].some((p) => /\.html?$/i.test(p)), finishedAt: r.deps.now().toISOString(), ...rendue });
+  // Lecture impossible : on ne devine rien, le message et l'aperçu restent comme ils étaient.
+  const vide = files?.size === 0;
+  sync(r, { state, live: state === "failed" ? "Je n'ai pas pu terminer" : "Arrêté", error: vide ? error.replace(/Votre projet est gardé( tel quel)?/, "Rien n'avait encore été construit") : error, ...(files && { hasPreview: [...files.keys()].some((p) => /\.html?$/i.test(p)) }), finishedAt: r.deps.now().toISOString(), ...rendue });
 }
 
 /** Écrit l'état final, deux fois si la base refuse une fois ; en dernier recours, un échec simple. Ne rejette jamais. */

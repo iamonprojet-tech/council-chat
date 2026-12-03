@@ -199,7 +199,7 @@ test("redémarrage : une mission en cours devient interrompue ; une seule missio
   assert.ok(reconcileMissionsAtBoot() >= 1);
   const m = getMission(mission.id)!;
   assert.equal(m.state, "interrupted");
-  assert.match(m.error!, /gardé tel quel/);
+  assert.match(m.error!, /Rien n'avait encore été construit/, "projet gardé vide : on ne dit pas « gardé tel quel »");
   assert.equal(activeMission(c), null);
   assert.ok(listMissions().some((x) => x.id === mission.id));
   assert.equal(listMissions(1).length, 1);
@@ -679,4 +679,35 @@ test("R16 : le titre du début ne coupe pas un mot", () => {
   assert.match(mission.title, /…$/);
   const debut = mission.title.slice(0, -1);
   assert.ok(request.startsWith(debut) && /[\s,.;:]/.test(request[debut.length]!), mission.title);
+});
+
+test("Un point devenu « pas testé » n'est pas annoncé corrigé", async () => {
+  const pasTeste = "```json\n" + JSON.stringify({ criteria: [{ id: "c1", status: "tenu" }, { id: "c2", status: "tenu" }, { id: "c3", status: "tenu" }, { id: "c4", status: "non_verifiable", note: "pas vu" }], problems: [] }) + "\n```";
+  const m = await go(harness({ reviews: [verdict(["tenu", "tenu", "non_tenu", "non_tenu"]), pasTeste] })).done;
+  assert.match(m.summary!.fixed, /Je n'ai pas réussi à en régler 1/, "c4 envoyé au correcteur puis « pas testé » : pas réglé");
+  assert.match(m.summary!.untested, /pas testé/);
+});
+
+test("Interruption au démarrage sans aucun fichier : « rien n'avait été construit »", () => {
+  const { mission } = go(harness({ builds: [JAMAIS as never] }));
+  reconcileMissionsAtBoot();
+  const m = getMission(mission.id)!;
+  assert.match(m.error!, /Rien n'avait encore été construit/);
+  assert.doesNotMatch(m.error!, /gardé/);
+});
+
+test("Lecture du projet impossible à l'arrêt : le message ne dit pas « rien n'avait été construit »", async () => {
+  const h = harness();
+  const ask = h.deps.askText;
+  h.deps.askText = (i) => (i.system === ROLE_PLAN ? ask(i) : new Promise(() => {}));
+  const lire = h.deps.readProject;
+  let casse = false;
+  h.deps.readProject = (c) => { if (casse) throw new Error("disque"); return lire(c); };
+  const ac = new AbortController();
+  const { done } = go(h, { signal: ac.signal });
+  setTimeout(() => { casse = true; ac.abort(); }, 150);
+  const m = await done;
+  assert.equal(m.state, "stopped");
+  assert.doesNotMatch(m.error!, /Rien n'avait/);
+  assert.equal(m.hasPreview, h.log.published.at(-2)!.hasPreview, "l'aperçu d'avant n'est ni inventé ni effacé");
 });
