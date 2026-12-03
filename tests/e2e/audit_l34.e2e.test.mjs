@@ -37,6 +37,8 @@ test("L34 : chaque fichier reste au bon message, reload et autre discussion sans
     await page.getByText("Montant lu dans le document : 731 euros.", { exact: true }).waitFor();
     if (process.env.AUDIT_STAGE === "avant") await capture(page);
     const first = page.locator(".v2-umsg").filter({ hasText: "Première facture" });
+    // Les liens arrivent par une lecture séparée (/files), après la réponse affichée.
+    await first.getByRole("link", { name: /facture-A.txt/ }).waitFor();
     assert.equal(await first.getByRole("link", { name: /facture-A.txt/ }).count(), 1);
     await first.getByText("· Texte", { exact: false }).waitFor();
     if (process.env.AUDIT_STAGE !== "avant") await capture(page);
@@ -62,6 +64,7 @@ test("L34 : chaque fichier reste au bon message, reload et autre discussion sans
     assert.equal((await page.request.get(harness.baseUrl + href.replace(/conversations\/[^/]+/, `conversations/${other.id}`))).status(), 404);
     await page.reload({ waitUntil: "networkidle" });
     await page.locator(".bclaude__side").getByText("Autre dossier", { exact: true }).click();
+    await first.waitFor({ state: "detached" }); // l'ancien fil a bien quitté l'écran
     assert.equal(await page.getByRole("link", { name: /facture-[AB].txt/ }).count(), 0);
     await page.locator(".bclaude__side").getByText("E2E_ATTACHMENT_PROBE Première facture", { exact: true }).click();
     await first.getByRole("link", { name: /facture-A.txt/ }).waitFor();
@@ -79,6 +82,7 @@ test("L34 : chaque fichier reste au bon message, reload et autre discussion sans
     await page.route("**/api/conversations/*/files", async (route) => { await wait; await route.continue().catch(() => {}); });
     await page.reload({ waitUntil: "domcontentloaded" });
     await page.locator(".bclaude__side").getByText("Autre dossier", { exact: true }).click();
+    await first.waitFor({ state: "detached" });
     release();
     await page.waitForLoadState("networkidle");
     assert.equal(await page.getByRole("link", { name: /facture-[AB].txt/ }).count(), 0);

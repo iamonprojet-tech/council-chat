@@ -157,6 +157,9 @@ describe("#29 champs étiquetés", () => {
     it(`« ${section} » : tous les champs visibles ont un nom accessible`, async () => {
       const { ctx, page } = await harness.newPage();
       try {
+        // Interface complète montée = réglages d'affichage lus. Ouvrir « Réglages » avant
+        // met cette lecture en pause et laisse l'ancienne interface, sans champ (CI : « vu 0 »).
+        await page.getByRole("navigation", { name: "Espaces" }).waitFor();
         await goTo(page, section);
         await page.waitForTimeout(900);
 
