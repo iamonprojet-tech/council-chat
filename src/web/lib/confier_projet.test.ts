@@ -226,3 +226,15 @@ test("Accueil simple : trois blocs au plus avant « Tout voir »", () => {
   const vide = rendre(createElement(HomeSimple, { waiting: null, children: null }));
   assert.equal((vide.slice(0, vide.indexOf("<details")).match(/<section/g) ?? []).length, 2);
 });
+
+test("Z6 : un projet remplacé ne montre ni aperçu ni téléchargement du projet plus récent, mais une phrase et un lien pour l'ouvrir", () => {
+  const ouverts: string[] = [];
+  (globalThis as { __boutons?: Array<{ children?: unknown; onClick?: () => void }> }).__boutons = [];
+  const page = rendre(createElement(ProjetPage, { id: "m1", initial: mission("done", { remplaceePar: "m2" }), onBack: () => undefined, onOpen: (i: string) => ouverts.push(i) }));
+  assert.doesNotMatch(page, /Votre site, en vrai|project\/preview|project\/download/);
+  assert.match(page, /remplacé par un plus récent/);
+  const lien = (globalThis as { __boutons?: Array<{ children?: unknown; onClick?: () => void }> }).__boutons!.find((b) => b.children === "Ouvrir le projet récent");
+  lien!.onClick!();
+  assert.deepEqual(ouverts, ["m2"]);
+  assert.match(rendre(createElement(ProjetPage, { id: "m1", initial: mission("done"), onBack: () => undefined })), /Votre site, en vrai/, "sans remplaçant, l'aperçu reste");
+});

@@ -25,6 +25,8 @@ interface Props {
   /** Projet déjà connu (évite l'écran de chargement) ; relu de toute façon à l'ouverture. */
   initial?: Mission | null;
   onBack: () => void;
+  /** Ouvre un autre projet (celui qui a remplacé celui-ci). */
+  onOpen?: (id: string) => void;
 }
 
 /** Un état plus ancien ne remplace jamais un état plus récent (lecture tardive, réponse arrivée après un événement). */
@@ -35,7 +37,7 @@ const FIN: Partial<Record<MissionState, string>> = {
   ready: "Votre projet est prêt.", done: "Projet accepté.", stopped: "Projet arrêté.", failed: "Je n'ai pas pu terminer ce projet.", interrupted: "Le travail a été interrompu.",
 };
 
-export function ProjetPage({ id, initial = null, onBack }: Props): React.ReactElement {
+export function ProjetPage({ id, initial = null, onBack, onOpen }: Props): React.ReactElement {
   const [mission, setMission] = useState<Mission | null>(initial);
   const [problem, setProblem] = useState<"gone" | "read" | null>(null);
   const [tries, setTries] = useState(0);
@@ -79,9 +81,15 @@ export function ProjetPage({ id, initial = null, onBack }: Props): React.ReactEl
   }
   const working = EN_COURS.includes(mission.state);
   const conv = `/api/conversations/${encodeURIComponent(mission.conversationId)}`;
-  const apercu = mission.hasPreview && (
-    <SitePreview name={mission.title} src={`${conv}/project/preview?v=${mission.turns.used}-${mission.state}`} download={`${conv}/project/download`} storeKey={`boby.apercu.${mission.conversationId}.projet`} api={`${conv}/project`} data={`${conv}/donnees`} />
+  // Le projet gardé de la discussion est celui de la mission la plus récente : on ne le montre pas sous un ancien projet.
+  const remplace = mission.remplaceePar;
+  const vue = <SitePreview name={mission.title} src={`${conv}/project/preview?v=${mission.turns.used}-${mission.state}`} download={`${conv}/project/download`} storeKey={`boby.apercu.${mission.conversationId}.projet`} api={`${conv}/project`} data={`${conv}/donnees`} />;
+  const remplacee = (
+    <p className="m-0! text-body text-ink-2">
+      Ce projet a été remplacé par un plus récent dans cette discussion.{onOpen && remplace && <> <Button variant="text" onClick={() => onOpen(remplace)}>Ouvrir le projet récent</Button></>}
+    </p>
   );
+  const apercu = remplace ? remplacee : mission.hasPreview && vue;
   const details = (
     <>
       <Frise mission={mission} working={working} />

@@ -2081,7 +2081,7 @@ export function App(): React.ReactElement {
           </Suspense>
         )
       : activeNav === "day" && dayEnabled ? <Suspense fallback={<LazyFallback />}><MyDay onOpen={openDayTarget} inbox={uiV2} /></Suspense>
-      : activeNav === "home" && uiV2 && uiV3 && projetId ? <ProjetPage key={projetId} id={projetId} onBack={() => { refocusConfier(); setProjetId(null); }} />
+      : activeNav === "home" && uiV2 && uiV3 && projetId ? <ProjetPage key={projetId} id={projetId} onBack={() => { refocusConfier(); setProjetId(null); }} onOpen={setProjetId} />
       : activeNav === "home" && uiV2 ? (
           <Suspense fallback={<LazyFallback />}>
             <HomeDashboard expert={uiExpert} onOpenProject={setProjetId} event={homeEvent} onAsk={askFromHome} askSettings={{ models: modelsForEstimate(selectedModels, connectors, selected), mode, participantIds: selected, maxRounds, projectName: currentProject?.name ?? null }} onNav={setActiveNav} onOpenTask={openTask} onOpenDay={openDayTarget}
