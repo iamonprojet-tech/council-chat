@@ -1,8 +1,8 @@
 // « Confier un projet » : point d'entrée du conducteur (création, réponse, lecture, reprise au démarrage).
 import { randomUUID } from "node:crypto";
 import { controler as controlerReel } from "./controles.ts";
-import { ESTIMATE, changeBuild, firstBuild, newRun, runCycle, sync } from "./conducteur.ts";
-import { MissionRefused, RUNNING, activeMission, aUnePlusRecente, getMission, insertMission, listMissions, reconcileMissionsAtBoot } from "./store.ts";
+import { ESTIMATE, changeBuild, court, firstBuild, newRun, runCycle, sync } from "./conducteur.ts";
+import { MissionRefused, RUNNING, activeMission, aUnePlusRecente, empreinteDe, empreinteGardee, getMission, insertMission, listMissions, reconcileMissionsAtBoot } from "./store.ts";
 import { propre } from "./roles.ts";
 import type { Mission, MissionAnswer, MissionDeps } from "./types.ts";
 
@@ -25,7 +25,7 @@ export function runMission(opts: { conversationId: string; request: string; deps
   const now = deps.now().toISOString();
   const max = Math.min(12, Math.max(1, Math.floor(opts.maxTurns ?? 4)));
   const m: Mission = {
-    id: randomUUID(), conversationId: opts.conversationId, request: opts.request, title: opts.request.trim().slice(0, 50), state: "planning", step: 1, live: "Je prépare le plan",
+    id: randomUUID(), conversationId: opts.conversationId, request: opts.request, title: court(opts.request, 50), state: "planning", step: 1, live: "Je prépare le plan",
     plan: null, builder: { id: builder.id, name: builder.name }, reviewer: pickReviewer(parts, builder.id), turns: { used: 0, max }, calls: 0, estimate: ESTIMATE,
     findings: [], hasPreview: false, summary: null, question: null, error: null, startedAt: now, updatedAt: now, finishedAt: null,
   };
@@ -58,7 +58,11 @@ export function answerMission(id: string, answer: MissionAnswer, opts: { deps: M
   const m = verifierReponse(id, answer);
   const r = newRun({ m, deps: opts.deps, signal: opts.signal, controler: opts.controler ?? controlerReel });
   if (answer.kind === "ok") {
-    sync(r, { state: "done", live: "Projet validé", finishedAt: opts.deps.now().toISOString() });
+    // Le projet gardé a pu changer depuis la relecture (un message normal dans la discussion) : le bilan le dit.
+    let change = false;
+    try { const avant = empreinteGardee(m.id); change = avant !== null && avant !== empreinteDe(opts.deps.readProject(m.conversationId)); } catch { /* rien à comparer */ }
+    const summary = change && m.summary ? { ...m.summary, untested: `${m.summary.untested} Le projet a été modifié après ma relecture : ces contrôles ne portent pas sur la version validée.` } : m.summary;
+    sync(r, { state: "done", live: "Projet validé", summary, finishedAt: opts.deps.now().toISOString() });
     return { mission: structuredClone(m), done: null };
   }
   const text = answer.text.trim();

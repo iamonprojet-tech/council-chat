@@ -25,3 +25,13 @@ test("G4 : la relecture connaît les règles de données de la construction (rec
   assert.match(ROLE_BUILD, /celle-ci prime/);
   assert.ok(ROLE_FIX.length > 0);
 });
+
+test("P2 : le plan, la construction, la relecture et la correction connaissent les règles de construction, et un exemple fidèle compte comme tenu", async () => {
+  const { ROLE_PLAN, ROLE_BUILD, ROLE_REVIEW, ROLE_REVIEW_ALONE, ROLE_FIX } = await import("./roles.ts");
+  for (const role of [ROLE_PLAN, ROLE_BUILD, ROLE_REVIEW, ROLE_REVIEW_ALONE, ROLE_FIX]) {
+    assert.match(role, /SVG ou en data:/);
+    assert.match(role, /exemple/);
+  }
+  assert.match(ROLE_REVIEW, /aucune ressource externe/);
+  assert.match(ROLE_REVIEW, /compte comme tenu : ne le juge jamais non tenu/);
+});

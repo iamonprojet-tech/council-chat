@@ -4,7 +4,7 @@ import { budgetRefusal } from "../billing/budget.ts";
 import { isAutonomyHalted } from "../autonomy/halt.ts";
 import { controler as controlerReel } from "./controles.ts";
 import { ROLE_BUILD, ROLE_FIX, ROLE_PLAN, ROLE_REVIEW, ROLE_REVIEW_ALONE, buildPrompt, changePrompt, emptyPrompt, fixPrompt, planPrompt, reviewPrompt, resumePrompt } from "./roles.ts";
-import { saveMission } from "./store.ts";
+import { empreinteDe, gardeEmpreinte, saveMission } from "./store.ts";
 import { MISSION_ESTIMATE, type BuildTurnResult, type Mission, type MissionCriterion, type MissionDeps, type MissionFinding, type MissionPlan, type MissionState, type MissionSummary3 } from "./types.ts";
 import { applyVerdict, isVague, parsePlan, parseVerdict, weakCriteria, type ParsedPlan } from "./verdict.ts";
 
@@ -18,8 +18,8 @@ export interface RunContext { m: Mission; deps: MissionDeps; signal: AbortSignal
 
 /** Une version du projet avec ce que les contrôles et la relecture en ont dit. */
 interface Version { files: Map<string, Buffer>; criteria: MissionCriterion[]; findings: MissionFinding[]; problems: string[]; unreadable: boolean; seul: boolean; erreur: boolean; fixed: string[] }
-/** dirty : le projet gardé a pu changer depuis la dernière version évaluée ; modif : la mission modifie un projet livré ; avant : le projet livré avant ce changement ; autreHS : l'autre IA a répondu en erreur (on ne la rappelle plus). */
-interface Run extends RunContext { best: Version | null; last: Version | null; avant: Version | null; empty: number; fixed: string[]; limit: string | null; dirty: boolean; modif: boolean; autreHS: boolean }
+/** dirty : le projet gardé a pu changer depuis la dernière version évaluée ; reprise : la mission reprend un travail interrompu ; modif : la mission modifie un projet livré ; avant : le projet livré avant ce changement ; autreHS : l'autre IA a répondu en erreur (on ne la rappelle plus). */
+interface Run extends RunContext { best: Version | null; last: Version | null; avant: Version | null; empty: number; fixed: string[]; limit: string | null; dirty: boolean; modif: boolean; reprise: boolean; autreHS: boolean }
 
 /** Arrêt qui n'est pas une panne du conducteur : la phrase est montrée telle quelle. */
 class Halt extends Error {
@@ -32,16 +32,30 @@ class Halt extends Error {
 const MSG_STOP = "Arrêté à votre demande. Votre projet est gardé tel quel.";
 const MSG_ECHEC = "Quelque chose s'est mal passé de mon côté. Votre projet est gardé tel quel ; écrivez « continue » pour réessayer.";
 const MSG_PAUSE = "L'IA est en pause pour le moment. Votre projet est gardé ; écrivez « continue » pour reprendre.";
-const court = (s: string, n = 110): string => (s.replace(/\s+/g, " ").trim().length > n ? `${s.replace(/\s+/g, " ").trim().slice(0, n - 1)}…` : s.replace(/\s+/g, " ").trim());
+/** Texte sur une ligne, coupé sur un mot (jamais en plein mot) avec « … ». */
+export function court(s: string, n = 110): string {
+  const t = s.replace(/\s+/g, " ").trim();
+  if (t.length <= n) return t;
+  return `${(t[n] === " " ? t.slice(0, n) : t.slice(0, n).replace(/\s+\S*$/, "")).replace(/[\s.,;:]+$/, "")}…`;
+}
 /** Mots de code : un point qui en contient n'est pas recopié tel quel à l'utilisateur. */
 // Sensible à la casse et au point suivi d'un nom (« Boby. » ou « document. » en fin de phrase restent lisibles) ; un nom de fichier se lit.
 const TECHNIQUE = /\bboby\.\w|localStorage|sessionStorage|querySelector|getElementBy|addEventListener|\bwindow\.\w|\bdocument\.\w|JSON|json|[{}<>=;]|\w\(\)|\b(?:callbacks?|DOM|async|await|Promise|undefined|null)\b/;
-/** Un point à montrer : sans préfixe interne, coupé sur un mot ; null s'il est trop technique. */
+/** Un critère « Changement demandé : « … » » ou « Réponse donnée : « … » » : le texte de l'utilisateur et la façon de le nommer. */
+const DEMANDE = /^(Changement demandé|Réponse donnée) : « ([\s\S]*?) »(?: \(([\s\S]*)\))?$/;
+const nommer = (genre: string, texte: string): string => (genre === "Réponse donnée" ? `votre réponse (${texte})` : `le changement demandé (${texte})`);
+/** Un point à montrer : sans préfixe interne ni guillemets imbriqués, coupé sur un mot ; null s'il est trop technique. */
 function point(p: string, n: number): string | null {
   const t = p.replace(/^Critère non tenu : /, "").replace(/\s+/g, " ").trim();
+  const d = DEMANDE.exec(t);
+  if (d) return TECHNIQUE.test(d[2]!) ? null : nommer(d[1]!, court(d[2]!, n));
   if (!t || TECHNIQUE.test(t)) return null;
-  if (t.length <= n) return t;
-  return `${(t[n] === " " ? t.slice(0, n) : t.slice(0, n).replace(/\s+\S*$/, "")).replace(/[\s.,;:]+$/, "")}…`;
+  return court(t, n);
+}
+/** Un critère pour la ligne « pas pu tester » : sans préfixe interne, entre guillemets sauf pour un changement demandé. */
+function libelle(texte: string, n: number): string {
+  const d = DEMANDE.exec(texte.replace(/\s+/g, " ").trim());
+  return d ? nommer(d[1]!, court(d[2]!, n)) : `« ${court(texte, n)} »`;
 }
 const pluriel = (n: number, mot: string): string => `${n} ${mot}${n > 1 ? "s" : ""}`;
 const phraseCorrection = (problemes: string[]): string => { const p = point(problemes[0]!, 60); return p ? `Je corrige : ${p}` : `Je corrige ce que la relecture a trouvé (${pluriel(problemes.length, "point")})`; };
@@ -53,7 +67,7 @@ function bilanCorriges(fixed: string[]): string {
 }
 const tenus = (c: MissionCriterion[]): number => c.filter((x) => x.status === "tenu").length;
 
-export function newRun(ctx: RunContext): Run { return { ...ctx, best: null, last: null, avant: null, empty: 0, fixed: [], limit: null, dirty: false, modif: false, autreHS: false }; }
+export function newRun(ctx: RunContext): Run { return { ...ctx, best: null, last: null, avant: null, empty: 0, fixed: [], limit: null, dirty: false, modif: false, reprise: false, autreHS: false }; }
 
 /** Met à jour la mission, la garde en base et la diffuse. */
 export function sync(r: RunContext, patch: Partial<Mission>): void {
@@ -228,6 +242,18 @@ function keepBest(r: Run): void {
   if (b && (r.dirty || r.last !== b)) { try { r.deps.writeProject(r.m.conversationId, b.files); r.last = b; r.dirty = false; } catch { /* le projet reste tel quel */ } }
 }
 
+/** Ce que la version gardée a encore : un point envoyé au correcteur qui y figure toujours n'est pas réglé. */
+const resteEncore = (b: Version, p: string): boolean =>
+  b.findings.some((f) => f.message === p) || b.problems.includes(p) || b.criteria.some((c) => c.status === "non_tenu" && p.startsWith(`Critère non tenu : ${c.text}`));
+
+/** La ligne « corrigé » : seulement les points réglés ; les corrections tentées sans succès sont dites telles. */
+function bilanCorrection(b: Version): string {
+  const regles = b.fixed.filter((p) => !resteEncore(b, p));
+  const rates = b.fixed.length - regles.length;
+  if (!regles.length) return rates ? `J'ai essayé de corriger ${pluriel(rates, "point")} sans y arriver.` : "Rien à corriger.";
+  return `${bilanCorriges(regles)}${rates ? ` Je n'ai pas réussi à en régler ${rates} autre${rates > 1 ? "s" : ""}.` : ""}`;
+}
+
 /** « a ; b ; c et 2 autres » : trois éléments au plus, pour que la ligne reste lisible. */
 const liste = (items: string[]): string => (items.length > 3 ? `${items.slice(0, 3).join(" ; ")} et ${items.length - 3} autres` : items.join(" ; "));
 
@@ -236,7 +262,9 @@ function summarize(r: Run, b: Version): MissionSummary3 {
   const pasTenus = b.criteria.filter((c) => c.status !== "tenu");
   const constats = b.findings.map((f) => f.message);
   const rienVerifie = b.criteria.length > 0 && b.criteria.every((c) => c.status === "non_teste");
-  const reste = [...pasTenus.map((c) => `« ${court(c.text, 50)} » (${c.status === "non_teste" ? "pas testé" : "pas tenu"})`), ...constats];
+  // Un point pas tenu donne la raison courte de la relecture (sa note), pas seulement le critère.
+  const raison = (c: MissionCriterion): string => { const n = c.status === "non_tenu" && c.note ? point(c.note, 70) : null; return `${libelle(c.text, 50)} (${c.status === "non_teste" ? "pas testé" : `pas tenu${n ? ` : ${n}` : ""}`})`; };
+  const reste = [...pasTenus.map(raison), ...constats];
   const fin = [
     rienVerifie
       ? `Je n'ai pas pu faire vérifier les ${b.criteria.length} points prévus : ${b.unreadable ? "la relecture n'a pas abouti" : "la relecture ne s'est prononcée sur aucun"}.${constats.length ? ` Les contrôles ont aussi relevé : ${liste(constats)}.` : ""}`
@@ -248,8 +276,8 @@ function summarize(r: Run, b: Version): MissionSummary3 {
     : b.seul ? (nom ? `${nom} ${b.erreur ? "n'a pas répondu" : "était en pause"} : j'ai relu moi-même, en cherchant les défauts.` : "Aucune autre IA n'était disponible : j'ai relu moi-même, en cherchant les défauts.")
       : `${nom} a relu le travail.`;
   return {
-    done: `J'ai ${r.modif ? "modifié" : "construit"} « ${r.m.title} » : ${r.m.plan!.goal}${/[.!?]$/.test(r.m.plan!.goal) ? "" : "."} ${relecture}`,
-    fixed: b.fixed.length ? bilanCorriges(b.fixed) : "Rien à corriger.",
+    done: `J'ai ${r.modif ? "modifié" : r.reprise ? "repris" : "construit"} « ${r.m.title} » : ${r.m.plan!.goal}${/[.!?]$/.test(r.m.plan!.goal) ? "" : "."} ${relecture}`,
+    fixed: bilanCorrection(b),
     untested: fin,
   };
 }
@@ -262,15 +290,21 @@ export function finishReady(r: Run): void {
     state: "ready", step: 3, live: "C'est prêt", findings: b.findings, plan: { ...r.m.plan!, criteria: b.criteria },
     hasPreview: [...files.keys()].some((p) => /\.html?$/i.test(p)), summary: summarize(r, b), error: null, finishedAt: r.deps.now().toISOString(),
   });
+  try { gardeEmpreinte(r.m.id, empreinteDe(files)); } catch { /* sans empreinte, « C'est bon » ne compare simplement rien */ }
 }
+
+const readGardes = (r: Run): ReadonlyMap<string, Buffer> => { try { return r.deps.readProject(r.m.conversationId); } catch { return new Map(); } };
 
 function finishHalted(r: Run, state: MissionState, error: string): void {
   keepBest(r);
   const b = r.best ?? r.avant;
   // Le plan redit les critères de la version gardée, pas ceux d'une version écartée.
   // Les critères ajoutés depuis (le changement demandé) sont gardés : « continue » doit encore le voir.
+  const files = readGardes(r);
   const rendue = b && r.last === b ? { plan: { ...r.m.plan!, criteria: [...b.criteria, ...r.m.plan!.criteria.filter((c) => !b.criteria.some((x) => x.id === c.id))] }, findings: b.findings } : {};
-  sync(r, { state, live: state === "failed" ? "Je n'ai pas pu terminer" : "Arrêté", error, finishedAt: r.deps.now().toISOString(), ...rendue });
+  // Rien de gardé : on ne dit pas « votre projet est gardé tel quel ». L'aperçu se lit sur le projet gardé, pas sur la dernière version évaluée.
+  const vide = files.size === 0;
+  sync(r, { state, live: state === "failed" ? "Je n'ai pas pu terminer" : "Arrêté", error: vide ? error.replace(/Votre projet est gardé( tel quel)?/, "Rien n'avait encore été construit") : error, hasPreview: [...files.keys()].some((p) => /\.html?$/i.test(p)), finishedAt: r.deps.now().toISOString(), ...rendue });
 }
 
 /** Écrit l'état final, deux fois si la base refuse une fois ; en dernier recours, un échec simple. Ne rejette jamais. */
@@ -313,12 +347,13 @@ export const changeBuild = (r: Run, consigne: string, reprise: boolean, label = 
   if (!r.m.plan) await makePlan(r);
   let plan = r.m.plan!;
   if (reprise) {
+    r.reprise = true;
     // La version déjà évaluée du projet gardé reste candidate à « meilleure version » (sauf si le dossier a pu être laissé à moitié écrit).
     const g = gardeFiable ? gardee(r, plan) : null;
     if (g) r.best = r.last = g;
     // Un projet avec des points non tenus : le constructeur reçoit ce qui manque, pas seulement « termine-le ».
     const manque = r.best && !parfait(r.best) ? problemesA(r.best) : [];
-    if (manque.length) return { prompt: fixPrompt(plan, manque), live: "Je reprends la correction", fix: true };
+    if (manque.length) { r.fixed.push(...manque.filter((p) => !r.fixed.includes(p))); return { prompt: fixPrompt(plan, manque), live: "Je reprends la correction", fix: true }; }
     return { prompt: resumePrompt(r.m.request, plan), live: "Je reprends la construction" };
   }
   r.modif = true;

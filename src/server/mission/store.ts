@@ -1,10 +1,25 @@
 // Missions courtes gardées en base : une ligne par mission, la mission entière en JSON.
+import { createHash } from "node:crypto";
+import { readProject } from "../conversation_project.ts";
 import { db } from "../db.ts";
 import { emitIfToValidate } from "../live.ts";
 import type { Mission, MissionState, MissionSummary } from "./types.ts";
 
 db.exec("CREATE TABLE IF NOT EXISTS missions_courtes (id TEXT PRIMARY KEY, conversation_id TEXT NOT NULL, state TEXT NOT NULL, data TEXT NOT NULL, created_at TEXT NOT NULL, updated_at TEXT NOT NULL)");
 db.exec("CREATE INDEX IF NOT EXISTS missions_courtes_conv ON missions_courtes (conversation_id, updated_at)");
+
+// Empreinte du projet au moment où la mission est prête : « C'est bon » sait si le projet a changé depuis la relecture.
+db.exec("CREATE TABLE IF NOT EXISTS missions_courtes_projet (id TEXT PRIMARY KEY, empreinte TEXT NOT NULL)");
+
+export const empreinteDe = (files: ReadonlyMap<string, Buffer>): string =>
+  createHash("sha256").update(JSON.stringify([...files].sort(([a], [b]) => (a < b ? -1 : 1)).map(([p, d]) => [p, createHash("sha256").update(d).digest("hex")]))).digest("hex");
+export function gardeEmpreinte(id: string, empreinte: string): void { db.prepare("INSERT OR REPLACE INTO missions_courtes_projet (id, empreinte) VALUES (?, ?)").run(id, empreinte); }
+export const empreinteGardee = (id: string): string | null => (db.prepare("SELECT empreinte FROM missions_courtes_projet WHERE id = ?").get(id) as { empreinte: string } | undefined)?.empreinte ?? null;
+
+/** Le projet gardé a-t-il une page à montrer ? (lu sur le disque, jamais supposé) */
+export function aUnePage(conversationId: string): boolean {
+  try { return [...readProject(conversationId).keys()].some((p) => /\.html?$/i.test(p)); } catch { return false; }
+}
 
 /** Refus en phrase humaine (la route répond 409 avec ce message). */
 export class MissionRefused extends Error {}
@@ -56,6 +71,7 @@ export function reconcileMissionsAtBoot(): number {
     m.state = "interrupted";
     m.live = "Interrompu";
     m.error = "Boby s'est fermé pendant le travail. Votre projet est gardé tel quel ; écrivez « continue » pour reprendre.";
+    m.hasPreview = aUnePage(m.conversationId); // le projet gardé peut avoir une page même si le travail s'est arrêté
     m.updatedAt = new Date().toISOString();
     saveMission(m);
   }

@@ -149,7 +149,8 @@ test("Stop en pleine phase : état stopped en moins de 5 s, même si l'IA n'éco
   const m = await done;
   assert.equal(m.state, "stopped");
   assert.ok(Date.now() - t0 < 5000);
-  assert.match(m.error!, /gardé/);
+  assert.match(m.error!, /Rien n'avait encore été construit/, "P5 : aucun fichier gardé, on ne dit pas « gardé tel quel »");
+  assert.doesNotMatch(m.error!, /gardé/);
 });
 
 test("budget dépassé, puis arrêt général : rien n'est lancé, projet gardé", async () => {
@@ -593,4 +594,89 @@ test("G5 : un mot de code est détecté, pas un point de fin de phrase ni un nom
   assert.equal(await run("Le lien vers contact.html est cassé"), "La relecture m'a fait corriger : Le lien vers contact.html est cassé.");
   assert.equal(await run("Le callback ne renvoie rien"), "La relecture m'a fait corriger 1 point.");
   assert.equal(await run("Le DOM est modifié trop tard"), "La relecture m'a fait corriger 1 point.");
+});
+
+// --- Dernière relecture : bilan honnête, phrases lisibles, projet gardé ---------------------------------------------
+
+const V5 = verdict(["tenu", "tenu", "tenu", "tenu", "non_tenu"], [], "pas de photo");
+const TOUS5 = verdict(["tenu", "tenu", "tenu", "tenu", "tenu"]);
+
+test("R4 : un point corrigé mais encore non tenu n'est pas annoncé corrigé ; P4 : la raison de la relecture est donnée", async () => {
+  const m = await go(harness({ reviews: [verdict(["non_tenu", "non_tenu", "tenu", "tenu"], [], "absent"), verdict(["non_tenu", "tenu", "tenu", "tenu"], [], "toujours absent")] })).done;
+  assert.match(m.summary!.fixed, /Le menu mène aux sections/);
+  assert.doesNotMatch(m.summary!.fixed, /La page a un titre/);
+  assert.match(m.summary!.fixed, /Je n'ai pas réussi à en régler 1 autre/);
+  assert.match(m.summary!.untested, /« La page a un titre » \(pas tenu : toujours absent\)/);
+});
+
+test("P3 : des corrections tentées sans rien régler : « J'ai essayé de corriger … sans y arriver »", async () => {
+  const m = await go(harness({ reviews: [verdict(["non_tenu", "non_tenu", "non_tenu", "non_tenu"], [], "absent"), verdict(["non_tenu", "non_tenu", "non_tenu", "tenu"], [], "absent")] })).done;
+  assert.equal(m.summary!.fixed, "J'ai essayé de corriger 3 points sans y arriver.");
+});
+
+test("R5 : « continue » qui corrige un point manquant le dit au bilan, et parle d'une reprise", async () => {
+  const h = harness({ reviews: [PARTIEL, PARTIEL, PARTIEL, TOUS] });
+  const m = await go(h).done;
+  assert.equal(m.plan!.criteria.at(-1)!.status, "non_tenu");
+  const m2 = await answerMission(m.id, { kind: "change", text: "continue" }, { deps: h.deps, signal: sig(), controler: sansConstat }).done!;
+  assert.equal(m2.state, "ready");
+  assert.notEqual(m2.summary!.fixed, "Rien à corriger.");
+  assert.match(m2.summary!.fixed, /corriger/);
+  assert.match(m2.summary!.done, /^J'ai repris/);
+});
+
+test("P1 : un changement demandé se dit avec ses mots, sans préfixe interne ni guillemets imbriqués", async () => {
+  const demande = "Ajoute une petite section Galerie avec trois photos d'exemple";
+  const h = harness({ reviews: [TOUS, V5, V5, V5] });
+  const m = await go(h).done;
+  const ch = await answerMission(m.id, { kind: "change", text: demande }, { deps: h.deps, signal: sig(), controler: sansConstat }).done!;
+  const lives = h.log.published.map((p) => p.live).filter((l) => l.startsWith("Je corrige"));
+  assert.ok(lives.some((l) => /^Je corrige : le changement demandé \(Ajoute une petite section Galerie avec trois photos…\)$/.test(l)), lives.join(" | "));
+  for (const t of [...lives, ch.summary!.untested, ch.summary!.fixed]) { assert.doesNotMatch(t, /Changement demandé/); assert.doesNotMatch(t, /« «/); }
+  assert.match(ch.summary!.untested, /le changement demandé \(Ajoute une petite section Galerie avec trois…\) \(pas tenu : pas de photo\)/);
+});
+
+test("P5 : un arrêt avec un projet gardé le dit ; P6 : l'aperçu se lit sur le projet gardé, même si la relecture n'a pas eu lieu", async () => {
+  const h = harness();
+  const ask = h.deps.askText;
+  h.deps.askText = (i) => (i.system === ROLE_PLAN ? ask(i) : new Promise(() => {})); // la relecture ne répond jamais
+  const ac = new AbortController();
+  const { done } = go(h, { signal: ac.signal });
+  setTimeout(() => ac.abort(), 150);
+  const m = await done;
+  assert.equal(m.state, "stopped");
+  assert.equal(m.hasPreview, true);
+  assert.match(m.error!, /gardé tel quel/);
+  assert.doesNotMatch(m.error!, /Rien n'avait/);
+});
+
+test("P6 : au redémarrage, une mission interrompue garde son aperçu si le projet a une page", async () => {
+  const { writeProject } = await import("../conversation_project.ts");
+  const c = conv();
+  const { mission } = go(harness({ builds: [JAMAIS as never] }), { conversationId: c });
+  writeProject(c, new Map([["index.html", Buffer.from("<h1>x</h1>")]]));
+  assert.equal(getMission(mission.id)!.hasPreview, false);
+  reconcileMissionsAtBoot();
+  assert.equal(getMission(mission.id)!.hasPreview, true);
+});
+
+test("R6 : « C'est bon » signale un projet modifié depuis la relecture, et reste muet sinon", async () => {
+  const h = harness();
+  const m = await go(h).done;
+  const calme = answerMission(m.id, { kind: "ok" }, { deps: h.deps, signal: sig() }).mission;
+  assert.doesNotMatch(calme.summary!.untested, /modifié après ma relecture/);
+  const h2 = harness();
+  const m2 = await go(h2).done;
+  h2.project.set("index.html", Buffer.from("changé après coup"));
+  const r = answerMission(m2.id, { kind: "ok" }, { deps: h2.deps, signal: sig() });
+  assert.equal(r.mission.state, "done");
+  assert.match(getMission(m2.id)!.summary!.untested, /modifié après ma relecture/);
+});
+
+test("R16 : le titre du début ne coupe pas un mot", () => {
+  const request = "Un site pour mon salon de coiffure : présentation, tarifs et contact";
+  const { mission } = go(harness({ builds: [JAMAIS as never] }), { request });
+  assert.match(mission.title, /…$/);
+  const debut = mission.title.slice(0, -1);
+  assert.ok(request.startsWith(debut) && /[\s,.;:]/.test(request[debut.length]!), mission.title);
 });

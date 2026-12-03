@@ -22,6 +22,7 @@ export function deleteConversationForever(id: string): DeleteOutcome {
   // Les projets confiés de la discussion partent avec elle (sinon un fantôme reste dans « À valider »).
   try {
     const prets = db.prepare("SELECT COUNT(*) AS n FROM missions_courtes WHERE conversation_id = ? AND state = 'ready'").get(id) as { n: number };
+    db.prepare("DELETE FROM missions_courtes_projet WHERE id IN (SELECT id FROM missions_courtes WHERE conversation_id = ?)").run(id);
     db.prepare("DELETE FROM missions_courtes WHERE conversation_id = ?").run(id);
     if (prets.n > 0) emitIfToValidate(["ready"], "ready", "deleted");
   } catch { /* table créée à la demande */ }
