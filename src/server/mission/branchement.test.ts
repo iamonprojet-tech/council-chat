@@ -120,3 +120,28 @@ test("R7 : une IA qui garde ses outils ou cherche sur le web ne lit jamais le pr
     assert.equal(appels, 0);
   });
 });
+
+test("R21 : une IA constructrice en pause ou coupée par le disjoncteur met le tour en pause, jamais en échec", async () => {
+  const { missionBuildTurn } = await import("../orchestrator.ts");
+  const conv = createConversation("construction", "boby");
+  const tour = () => missionBuildTurn({ connectorId: "claude", conversationId: conv.id, prompt: "Construis", system: "", signal: new AbortController().signal }, () => {});
+  _resetAllForTest();
+  setCooldown("claude", Date.now() + 60_000);
+  try { assert.equal((await tour()).status, "cooldown", "limite atteinte avant l'appel"); } finally { clearCooldown("claude"); }
+  for (let i = 0; i < 3; i++) recordFailure("claude", new Error("panne"));
+  try { assert.equal(getBreakerState("claude").state, "open"); assert.equal((await tour()).status, "cooldown", "disjoncteur ouvert"); } finally { _resetAllForTest(); }
+  assert.equal((await missionBuildTurn({ connectorId: "inconnu", conversationId: conv.id, prompt: "x", system: "", signal: new AbortController().signal }, () => {})).status, "error", "une IA inconnue reste une erreur");
+});
+
+test("R22 : un tour de construction d'un projet confié ne reçoit pas la règle « photo ou vidéo » du chat", async () => {
+  const { missionBuildTurn } = await import("../orchestrator.ts");
+  const conv = createConversation("construction", "boby");
+  const prompt = "Critères : Les images s'affichent ; photos de la carte. Construis la page.";
+  const systemes: string[] = [];
+  await avecMock(async (req) => { systemes.push(req.system ?? ""); return null; }, true, async () => {
+    const tour = await missionBuildTurn({ connectorId: "mock", conversationId: conv.id, prompt, system: "Tu construis.", signal: new AbortController().signal }, () => {});
+    assert.equal(tour.status, "done");
+  });
+  assert.equal(systemes.length, 1);
+  assert.doesNotMatch(systemes[0]!, /boby-media/);
+});

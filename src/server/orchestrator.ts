@@ -209,7 +209,7 @@ export function attachmentParticipants(pool: Connector[], selected: Connector[])
 }
 
 /** Plan v3 2.5 — le tour en cours porte-t-il une pièce jointe ? Posé par runTurnInner, lu par runConnector. */
-const attachmentTurn = new AsyncLocalStorage<{ files: boolean }>();
+const attachmentTurn = new AsyncLocalStorage<{ files: boolean; mission?: boolean }>();
 
 /** Tour avec pièce jointe : garde « données non fiables » dans le system, aucun outil. */
 export function attachmentRequest(req: AskRequest, files: boolean): AskRequest {
@@ -351,6 +351,8 @@ async function runConnector(
   // si skills.enabled est OFF. Les jetons `$nom` viennent du texte de Bibi (runTurn).
   req = { ...req, system: withSkillsPrefix(req.system ?? "", { conversationId }) };
   const files = attachmentTurn.getStore()?.files === true;
+  // Tour de construction d'un projet confié : ses consignes parlent d'images à dessiner, pas de photos à faire créer.
+  const mission = attachmentTurn.getStore()?.mission === true;
   req = attachmentRequest(req, files);
   // Modèle choisi par l'utilisateur pour cette IA (le connecteur le valide contre son catalogue).
   const wanted = chosenModel(c.id);
@@ -381,7 +383,7 @@ async function runConnector(
   // prompt. Ordre final = [BOBY_CONTEXT] + [MEMORY_V1] + [MEMORY_V2] + [USER_SYSTEM].
   // No-op si settings("boby_context.enabled")=false.
   req = { ...req, system: withBobyContextPrefix(req.system ?? "") };
-  if (!files && (role === "assistant" || role === "judge") && wantsMedia(lastUserText(req))) req = { ...req, system: `${req.system ?? ""}\n${MEDIA_RULE}`.trim() };
+  if (!files && !mission && (role === "assistant" || role === "judge") && wantsMedia(lastUserText(req))) req = { ...req, system: `${req.system ?? ""}\n${MEDIA_RULE}`.trim() };
   // Assistant personnel : son rôle et son carnet en tête de consigne.
   // shortcut: injecté ici seulement, car runTurn force le mode direct pour ces conversations ; à reporter dans la chaîne agentique si un assistant doit un jour tourner dans un autre mode.
   const assistant = assistantOfConversation(conversationId);
@@ -425,7 +427,7 @@ async function runConnector(
     emit({ type: "message.chunk", messageId: msg.id, delta: note });
     emit({ type: "message.done", messageId: msg.id, status: "error" });
     log("cooldown", { connector: c.id, kind: "circuit_breaker", cooldown_remaining_ms: breakerState.cooldownRemainingMs });
-    return { ...msg, content: note, status: "error" };
+    return { ...msg, content: note, status: "error", meta: { ...msg.meta, circuit_open: true } };
   }
 
   let content = "";
@@ -551,7 +553,7 @@ async function runConnector(
       }
     }
     // Vraie photo ou vidéo : l'IA ne crée rien elle-même, boby montre une carte « Créer ? » et attend l'accord (media/chat_media.ts).
-    if (!files && (role === "assistant" || role === "judge")) {
+    if (!files && !mission && (role === "assistant" || role === "judge")) {
       const ask = extractMediaRequest(content);
       if (ask) {
         content = ask.content || (ask.kind === "image" ? "Je peux créer cette photo pour vous." : "Je peux créer cette vidéo pour vous.");
@@ -734,12 +736,16 @@ async function runConnector(
 export async function missionBuildTurn(input: { connectorId: string; conversationId: string; prompt: string; system: string; signal: AbortSignal }, emit: Emit): Promise<BuildTurnResult> {
   const c = getConnector(input.connectorId);
   const prepared = c && isEnabled(c) ? await prepareConnectorRequest(c, input.signal).catch(() => null) : null;
-  if (!prepared) return { status: "error", text: `${c?.displayName ?? "Cette IA"} n'est pas disponible pour l'instant.`, projectChanged: false, files: 0, page: false, messageId: "" };
-  const msg = await attachmentTurn.run({ files: false }, () =>
+  if (!prepared) {
+    // Une IA en pause (limite atteinte) ou coupée par le disjoncteur met la mission en pause : ce n'est pas un échec.
+    const pause = !!c && isEnabled(c) && (getCooldown(c.id) > 0 || getBreakerState(c.id).state !== "closed");
+    return { status: pause ? "cooldown" : "error", text: `${c?.displayName ?? "Cette IA"} n'est pas disponible pour l'instant.`, projectChanged: false, files: 0, page: false, messageId: "" };
+  }
+  const msg = await attachmentTurn.run({ files: false, mission: true }, () =>
     runConnector(prepared, input.conversationId, { prompt: input.prompt, history: [], signal: input.signal, system: input.system }, 0, emit));
-  const meta = (msg.meta ?? {}) as { project?: unknown; user_aborted?: boolean };
+  const meta = (msg.meta ?? {}) as { project?: unknown; user_aborted?: boolean; circuit_open?: boolean };
   const files = readProject(input.conversationId);
-  const status = msg.status === "done" ? "done" : msg.status === "cooldown" ? "cooldown" : meta.user_aborted || input.signal.aborted ? "aborted" : "error";
+  const status = msg.status === "done" ? "done" : msg.status === "cooldown" || meta.circuit_open ? "cooldown" : meta.user_aborted || input.signal.aborted ? "aborted" : "error";
   return { status, text: msg.content, projectChanged: meta.project !== undefined, files: files.size, page: [...files.keys()].some((p) => /\.html?$/i.test(p)), messageId: msg.id };
 }
 
