@@ -377,6 +377,16 @@ test("D23 : une mission plus ancienne ne peut plus être changée ni validée", 
   assert.throws(() => answerMission(a.id, { kind: "ok" }, { deps: h.deps, signal: sig() }), /remplacé/);
 });
 
+test("X4 : une ancienne mission prête déjà remplacée ne bloque pas un nouveau projet", async () => {
+  const c = conv(); const h = harness();
+  const a = await go(h, { conversationId: c }).done;
+  assert.equal(a.state, "ready");
+  // Ancienne base : une mission plus récente (terminée) existe après la prête.
+  db.prepare("INSERT INTO missions_courtes (id, conversation_id, state, data, created_at, updated_at) SELECT 'recente-' || id, conversation_id, 'done', data, created_at, updated_at FROM missions_courtes WHERE id = ?").run(a.id);
+  const b = await go(harness(), { conversationId: c }).done;
+  assert.equal(b.state, "ready", "le nouveau projet est accepté");
+});
+
 test("D24 : l'autre IA en pause : la constructrice relit seule, la mission est livrée", async () => {
   const h = harness({ ask: (i) => (i.connectorId === "codex" ? { status: "cooldown", text: "" } : undefined) });
   const m = await go(h).done;

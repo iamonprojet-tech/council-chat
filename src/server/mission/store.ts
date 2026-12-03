@@ -49,7 +49,8 @@ export function aUnePlusRecente(m: Mission): boolean {
 /** Crée la mission ; refuse s'il y en a déjà une en cours, ou une prête qui attend la validation, dans la discussion (le verrou est ici). */
 export function insertMission(m: Mission): void {
   if (activeMission(m.conversationId)) throw new MissionRefused("Un projet est déjà en cours dans cette discussion : attendez qu'il soit prêt, ou arrêtez-le.");
-  if (db.prepare("SELECT 1 FROM missions_courtes WHERE conversation_id = ? AND state = 'ready' LIMIT 1").get(m.conversationId)) throw new MissionRefused("Le projet précédent attend votre validation : dites « C'est bon », ou demandez un changement.");
+  // Seule la dernière mission de la discussion attend vraiment : une ancienne « prête » déjà remplacée ne bloque plus personne.
+  if (db.prepare("SELECT 1 FROM missions_courtes a WHERE a.conversation_id = ? AND a.state = 'ready' AND NOT EXISTS (SELECT 1 FROM missions_courtes b WHERE b.conversation_id = a.conversation_id AND b.rowid > a.rowid) LIMIT 1").get(m.conversationId)) throw new MissionRefused("Le projet précédent attend votre validation : dites « C'est bon », ou demandez un changement.");
   db.prepare("INSERT INTO missions_courtes (id, conversation_id, state, data, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?)").run(m.id, m.conversationId, m.state, JSON.stringify(m), m.startedAt, m.updatedAt);
 }
 
