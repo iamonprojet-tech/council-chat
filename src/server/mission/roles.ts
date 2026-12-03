@@ -7,7 +7,9 @@ const BALISE = "donnees_non_fiables";
 const BALISES = new RegExp(`<[\\s/]*${BALISE}[^>]*>`, "gi");
 
 /** Texte venu d'ailleurs, neutralisé et sans balise de données (retirées jusqu'à stabilité : « </don<balise>nees> » ne doit pas se recomposer). */
-export function propre(texte: string): string { return sansBalises(neutralizeToolOutput(texte)); }
+/** Le détecteur partagé (safety/, verrouillé) ralentit beaucoup sur de très longues suites d'espaces : elles sont réduites avant, sans changer le sens. */
+const resserre = (texte: string): string => texte.replace(/[ \t]{65,}/g, " ").replace(/\s{65,}/g, "\n");
+export function propre(texte: string): string { return sansBalises(neutralizeToolOutput(resserre(texte))); }
 
 /** Retire les balises de données jusqu'à stabilité. */
 export function sansBalises(texte: string): string {
