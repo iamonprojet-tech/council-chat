@@ -1,6 +1,7 @@
 // Protocole temps réel backend → frontend (WebSocket).
 import type { Message, MsgStatus } from "./db.ts";
 import type { ProviderQuota } from "./usage/quotas.ts";
+import type { Mission } from "./mission/types.ts";
 
 export type ServerEvent =
   | { type: "message.created"; message: Message }
@@ -31,6 +32,8 @@ export type ServerEvent =
   /** Le projet auto-créé est désormais la cible durable de la conversation. */
   | { type: "conversation.project_bound"; conversationId: string; projectId: string }
   | { type: "turn.complete"; conversationId: string }
+  /** « Confier un projet » : nouvel état d'une mission (mission/routes.ts). */
+  | { type: "mission.updated"; mission: Mission }
   | { type: "discussion.stopped"; conversationId: string }
   | {
       type: "executor.log";

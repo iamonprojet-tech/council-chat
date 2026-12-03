@@ -20,7 +20,8 @@ import { AsyncLocalStorage } from "node:async_hooks";
 import { claimPendingFiles, derivesFromAttachment, readsAttachmentSafely, releaseClaimedFiles, storeConversationFile } from "./conversation_files.ts";
 import { extractDeliveries, extractMediaRequest, wantsMedia } from "./answer_deliveries.ts";
 import { mediaAskedSinceLastUser } from "./media/chat_media.ts";
-import { saveProject } from "./conversation_project.ts";
+import { readProject, saveProject } from "./conversation_project.ts";
+import type { BuildTurnResult } from "./mission/types.ts";
 import { Readable } from "node:stream";
 import { UNTRUSTED_TOOL_OUTPUT_GUARD } from "./security/tool_output_guard.ts";
 import { log } from "./logger.ts";
@@ -727,6 +728,19 @@ async function runConnector(
   } finally {
     atelier?.release();
   }
+}
+
+/** « Confier un projet » : un tour de construction dans l'atelier de la discussion, par l'IA choisie (mission/branchement.ts). */
+export async function missionBuildTurn(input: { connectorId: string; conversationId: string; prompt: string; system: string; signal: AbortSignal }, emit: Emit): Promise<BuildTurnResult> {
+  const c = getConnector(input.connectorId);
+  const prepared = c && isEnabled(c) ? await prepareConnectorRequest(c, input.signal).catch(() => null) : null;
+  if (!prepared) return { status: "error", text: `${c?.displayName ?? "Cette IA"} n'est pas disponible pour l'instant.`, projectChanged: false, files: 0, page: false, messageId: "" };
+  const msg = await attachmentTurn.run({ files: false }, () =>
+    runConnector(prepared, input.conversationId, { prompt: input.prompt, history: [], signal: input.signal, system: input.system }, 0, emit));
+  const meta = (msg.meta ?? {}) as { project?: unknown; user_aborted?: boolean };
+  const files = readProject(input.conversationId);
+  const status = msg.status === "done" ? "done" : msg.status === "cooldown" ? "cooldown" : meta.user_aborted || input.signal.aborted ? "aborted" : "error";
+  return { status, text: msg.content, projectChanged: meta.project !== undefined, files: files.size, page: [...files.keys()].some((p) => /\.html?$/i.test(p)), messageId: msg.id };
 }
 
 /** Bureau v3 : réponses abouties transmises au début d'un tour, de leur auteur à chaque destinataire (sauf lui-même). */
