@@ -4,7 +4,7 @@ import { test } from "node:test";
 import { mkdirSync, mkdtempSync, readFileSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { projectZip, readProject, restoreProject, saveProject } from "./conversation_project.ts";
+import { projectZip, readProject, restoreProject, saveProject, writeProject } from "./conversation_project.ts";
 
 test("projet d'une discussion : gardé d'un tour à l'autre, liens et outillage ignorés, archive", () => {
   const conv = "conv-projet-0001";
@@ -31,4 +31,12 @@ test("projet d'une discussion : gardé d'un tour à l'autre, liens et outillage 
   assert.ok(zip.includes("css/site.css"));
   assert.equal(projectZip("conv-vide-000001"), null);
   assert.throws(() => readProject("../ailleurs"), /refusée/);
+});
+
+test("writeProject remplace tout le projet gardé, sans reste de l'ancien", () => {
+  const conv = "conv-projet-0002";
+  writeProject(conv, new Map([["index.html", Buffer.from("a")], ["css/s.css", Buffer.from("b")]]));
+  writeProject(conv, new Map([["index.html", Buffer.from("c")]]));
+  assert.deepEqual([...readProject(conv)].map(([p, d]) => [p, d.toString()]), [["index.html", "c"]]);
+  assert.throws(() => writeProject("../ailleurs", new Map()), /refusée/);
 });
