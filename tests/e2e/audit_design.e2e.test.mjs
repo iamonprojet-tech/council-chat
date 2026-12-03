@@ -13,6 +13,29 @@ before(async () => {
 }, { timeout: 120_000 });
 after(async () => { if (harness) await harness.close(); });
 
+// Le mode choisi est gardé par le serveur de laboratoire : le test du mode Simple passe avant celui du mode Expert.
+it('Accueil simple : sous « Tout voir », le bureau utilise le total des décisions, même sans IA identifiée', async () => {
+  const { ctx, page } = await harness.newPage();
+  try {
+    const day = await (await page.request.get(`${harness.baseUrl}/api/day`)).json();
+    let total = 0;
+    await page.route('**/api/day', route => route.fulfill({ json: { ...day, to_validate: { ...day.to_validate, total } } }));
+    for (total of [0, 1, 7]) {
+      // Quitter l'Accueil force sa relecture du total.
+      await goTo(page, 'Discussions');
+      await goTo(page, 'Tableau de bord');
+      // Mode Simple : pas de bouton des demandes, la scène du bureau est rangée sous « Tout voir ».
+      await page.getByRole('button', { name: 'Confier un projet', exact: true }).waitFor();
+      assert.equal(await page.getByRole('button', { name: /vous attend|Rien ne vous attend/ }).count(), 0);
+      const tout = page.getByText('Tout voir', { exact: true });
+      const office = page.getByRole('region', { name: 'Votre bureau, en direct' });
+      if (!(await office.isVisible())) await tout.click();
+      const rosterLabel = total === 0 ? 'Aucune demande à valider' : total === 1 ? '1 demande à valider' : '7 demandes à valider';
+      await office.getByText(rosterLabel, { exact: true }).waitFor();
+    }
+  } finally { await page.unrouteAll({ behavior: 'wait' }); await ctx.close(); }
+});
+
 it('Accueil : le bureau utilise le total des décisions, même sans IA identifiée, et le bouton les ouvre avant la scène', async () => {
   const { ctx, page } = await harness.newPage();
   try {

@@ -93,3 +93,52 @@ test("EUR : composer et statut convertis, origine datée consultable, repli expl
     assert.equal(await page.locator('[data-money="composer"]').count(), 0);
   } finally { await ctx.close(); }
 });
+
+test("EUR en mode Simple : la pastille dit « Boby s'en occupe » sans montant, l'estimation reste lisible avant l'envoi", async () => {
+  let fx = FX;
+  const { ctx, page } = await harness.newPage({ beforeGoto: async p => { await p.route("**/api/fx/rates", r => r.fulfill({ json: fx })); } });
+  try {
+    // Mode Simple : le mode Expert du test précédent est éteint (le serveur de laboratoire garde le choix).
+    for (const [key, value] of [["ui.v2.enabled", true], ["ui.v3.enabled", true], ["ui.expert.enabled", false]]) await post(page, "/api/settings/features", { key, value });
+    await post(page, "/api/settings/ui-prefs", { currency: "EUR" });
+    await post(page, "/api/conversations", { title: "Conversion simple", mode: "direct" });
+    await page.evaluate(() => localStorage.setItem("boby.models", JSON.stringify({ claude: "claude-opus-5-5" })));
+    const prompt = "Comparer les devis de rénovation" + " en détail".repeat(60);
+    const expectedEur = ((((prompt.length / 4) * 4 + 700 * 20) / 1e6) / FX.rates.USD).toFixed(4).replace(".", ",");
+    const ouvrir = async () => {
+      await page.reload({ waitUntil: "networkidle" });
+      // La pastille ne dit rien du mode ni de l'équipe : on attend la lecture de la discussion avant le raccourci.
+      const lue = page.waitForResponse((r) => /\/api\/conversations\/[0-9a-f-]+$/.test(r.url()));
+      await page.locator(".bclaude__side").getByText("Conversion simple", { exact: true }).click();
+      await lue;
+      await page.locator(".v2-route", { hasText: "Boby s'en occupe · Options" }).waitFor();
+      await page.keyboard.press("ControlOrMeta+Shift+Enter");
+      await page.locator(".bclaude__dock textarea").first().fill(prompt);
+    };
+    const money = page.locator('[data-money="composer"]');
+    await ouvrir();
+    // Pastille : le libellé, aucun montant ; l'estimation est dessous, avec l'origine datée.
+    const route = page.locator(".v2-route").first();
+    assert.equal(await route.getAttribute("aria-label"), "Boby s'en occupe, options");
+    assert.doesNotMatch(await route.innerText(), /[€$]/);
+    await money.filter({ hasText: /estimation.*montant d'origine.*\$.*taux BCE du 14 oct. 2026/ }).waitFor();
+    // Téléphone : le repère de prix converti est lu sous la barre.
+    await page.setViewportSize({ width: 390, height: 844 });
+    const price = page.getByText(`repère API ≈ ${expectedEur} € · abonnement/API`).filter({ visible: true }).first();
+    await price.waitFor({ timeout: 5_000 });
+    const bounds = await price.boundingBox();
+    assert.ok(bounds && bounds.x >= 0 && bounds.x + bounds.width <= 391, "repère hors écran à 390 px");
+    await page.setViewportSize({ width: 1440, height: 900 });
+    fx = { ok: false };
+    await ouvrir();
+    await money.filter({ hasText: "aucun taux BCE" }).waitFor();
+    fx = { ...FX, last_known: true };
+    await ouvrir();
+    await money.filter({ hasText: "dernier taux connu" }).waitFor();
+    await post(page, "/api/settings/ui-prefs", { currency: null });
+    await ouvrir();
+    await page.setViewportSize({ width: 390, height: 844 });
+    assert.match(await page.locator(".v3-mobile-cost").first().innerText(), /\$/);
+    assert.equal(await money.count(), 0);
+  } finally { await ctx.close(); }
+});
