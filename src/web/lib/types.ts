@@ -1,5 +1,6 @@
 // Types partagés côté frontend (miroir de src/server/protocol.ts + modèle DB).
 import type { ProviderQuota } from "../../server/usage/quotas.ts";
+import type { Mission } from "../../server/mission/types.ts";
 
 export type Mode = "direct" | "group" | "debate" | "discussion" | "boss" | "agentique" | "projet" | "boby";
 export type MsgStatus = "pending" | "streaming" | "done" | "error" | "cooldown";
@@ -192,6 +193,11 @@ export type ServerEvent =
       runId: string;
       status: "queued" | "running" | "done" | "error";
       exitCode: number | null;
+    }
+  | {
+      // « Confier un projet » : l'état du projet a changé (contrat : server/mission/types.ts).
+      type: "mission.updated";
+      mission: Mission;
     }
   | {
       // Boby builder — progression du moteur multi-IA (mode 'projet'/'boby').

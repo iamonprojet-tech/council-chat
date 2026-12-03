@@ -85,6 +85,7 @@ import {
 } from "./jobs/sandbox_lifecycle.ts";
 import { awaitShutdownQuiescence, awaitAllShutdownDrains } from "./security_shutdown.ts";
 import { expireOldQuestions } from "./questions/store.ts";
+import { reconcileMissionsAtBoot } from "./mission/index.ts";
 
 // --- Filet de dernier recours : crashs non gérés -------------------------
 // Avant ce filet, un seul rejet de promesse non géré ou une exception
@@ -362,6 +363,9 @@ if (interrupted.length > 0) {
     insertAuditEvent("executor.interrupted", "system", { runId: r.id });
   }
 }
+// « Confier un projet » : une mission en cours au redémarrage devient « interrompue », jamais en cours à vie.
+const missionsInterrompues = reconcileMissionsAtBoot();
+if (missionsInterrompues > 0) log("event", { msg: "missions interrompues", count: missionsInterrompues });
 // v0.2.0b : tentatives orphelines (heartbeat manqué) → interrupted.
 const staleAttempts = reconcileStaleAttempts();
 if (staleAttempts.length > 0) {

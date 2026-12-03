@@ -2,7 +2,8 @@
 // budget). Contrat de GET /api/day : src/server/day/routes.ts.
 
 export type DayNav = "chats" | "engine-runs" | "agentic-runs" | "proposals" | "routines" | "telegram" | "inbox" | "settings";
-export type DayTarget = { nav: DayNav; conversation_id?: string };
+/** `mission_id` : le projet confié à ouvrir sur sa page (interface v3) ; sinon on suit `nav` et `conversation_id`. */
+export type DayTarget = { nav: DayNav; conversation_id?: string; mission_id?: string };
 export type DayBlockId = "to_validate" | "today" | "todo";
 /** S.7 : demande décidable maintenant, ou expirée à renouveler (comptée à part). */
 export type DayState = "ready" | "to_renew";
@@ -37,9 +38,15 @@ export function formatAge(iso: string, now: Date): string {
   return `il y a ${Math.floor(min / 1440)} j`;
 }
 
+/** Où mène un élément : un projet confié (`mission:<id>`) s'ouvre sur sa page en interface v3, sinon dans sa discussion. */
+export function openTarget(i: DayItem, v3: boolean): DayTarget {
+  return v3 && i.id.startsWith("mission:") ? { ...i.target, mission_id: i.id.slice(8) } : i.target;
+}
+
 const STATUS: Record<string, string> = {
   pending: "en attente",
   pending_approval: "à approuver",
+  ready: "prêt à valider",
   needs_confirm: "attend votre accord",
   awaiting_plan_approval: "plan à valider",
   running: "en cours",
@@ -80,7 +87,7 @@ export function stateLabel(state: DayState): string {
 }
 
 export function targetLabel(target: DayTarget): string {
-  return TARGET[target.nav];
+  return target.mission_id ? "Ouvrir le projet" : TARGET[target.nav];
 }
 
 /** Telegram n'a pas d'écran dans le cockpit, « À valider » seulement en interface v2 (`inbox`) : sinon l'élément s'affiche sans lien. */

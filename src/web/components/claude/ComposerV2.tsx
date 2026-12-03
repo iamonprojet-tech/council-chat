@@ -240,10 +240,14 @@ export function ComposerV2(p: ComposerV2Props): React.ReactElement {
               showModels={p.mode !== "agentique"}
               onSettings={() => { setPicking(false); setOpen(true); }}
             >
-              <button type="button" className="v2-route" aria-label={recap} aria-haspopup="dialog" aria-expanded={picking} aria-keyshortcuts="Meta+Shift+M">
-                {/* Le mode et l'équipe peuvent se couper ; le coût, jamais. */}
-                <span aria-hidden="true" className="v3-recap__who">{recapLabel(p.mode, recapTeam, null)}</span>
-                {cost && <span aria-hidden="true" className="v3-recap__cost">{` · ${cost}`}</span>}
+              <button type="button" className="v2-route" aria-label={expert ? recap : "Boby s'en occupe, options"} aria-haspopup="dialog" aria-expanded={picking} aria-keyshortcuts="Meta+Shift+M">
+                {expert ? (
+                  <>
+                    {/* Le mode et l'équipe peuvent se couper ; le coût, jamais. */}
+                    <span aria-hidden="true" className="v3-recap__who">{recapLabel(p.mode, recapTeam, null)}</span>
+                    {cost && <span aria-hidden="true" className="v3-recap__cost">{` · ${cost}`}</span>}
+                  </>
+                ) : <span aria-hidden="true" className="v3-recap__who">Boby s'en occupe · Options</span>}
                 <ChevronDown aria-hidden="true" />
               </button>
             </AiPicker>

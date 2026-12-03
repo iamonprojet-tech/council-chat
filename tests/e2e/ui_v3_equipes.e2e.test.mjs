@@ -25,8 +25,9 @@ const setFeature = (page, key, value) => page.evaluate(async ([k, v]) => (await 
 })).json(), [key, value]);
 const reply = (page) => page.getByText("Réponse locale du fournisseur simulé.", { exact: true });
 
-async function openV3(page) {
-  for (const [k, v] of [["ui.v2.enabled", true], ["ui.v3.enabled", true]]) {
+async function openV3(page, expertMode) {
+  // Le récapitulatif « mode · IA · coût » est celui du mode Expert ; le mode Simple dit « Boby s'en occupe · Options ».
+  for (const [k, v] of [["ui.v2.enabled", true], ["ui.v3.enabled", true], ["ui.expert.enabled", expertMode]]) {
     const r = await setFeature(page, k, v);
     assert.equal(r.ok, true, `${k} : ${JSON.stringify(r)}`);
   }
@@ -35,18 +36,22 @@ async function openV3(page) {
 }
 
 describe("interface v3 : sélecteur d'IA", () => {
-  it("sélecteur d'IA : récapitulatif « mode · IA · coût », ⌘⇧M, équipe enregistrée appliquée en deux gestes", async () => {
+  for (const expertMode of [false, true]) it(`sélecteur d'IA, mode ${expertMode ? "Expert" : "Simple"} : ${expertMode ? "récapitulatif « mode · IA · coût », " : "pastille « Boby s'en occupe · Options », "}⌘⇧M, équipe enregistrée appliquée en deux gestes`, async () => {
     const { ctx, page } = await harness.newPage();
+    // Mode Expert : le récapitulatif d'origine ; mode Simple : la pastille, sans coût dedans.
+    const dit = expertMode ? /^boby choisit · Claude/ : /^Boby s'en occupe · Options$/;
     try {
-      await openV3(page);
+      await openV3(page, expertMode);
       await page.keyboard.press("ControlOrMeta+Shift+Enter");
       const recap = page.locator(".bclaude__dock .v2-route");
       await recap.waitFor();
-      assert.match(await recap.textContent(), /^boby choisit · Claude/);
-      // Le coût se lit en entier (jamais coupé) à 1440 px.
+      assert.match(await recap.textContent(), dit);
       const cost = page.locator(".bclaude__dock .v3-recap__cost");
-      assert.match(await cost.textContent(), /abonnement · coût non mesuré/);
-      assert.equal(await cost.evaluate((el) => el.scrollWidth <= el.clientWidth + 1), true, "coût entier");
+      if (expertMode) {
+        // Le coût se lit en entier (jamais coupé) à 1440 px.
+        assert.match(await cost.textContent(), /abonnement · coût non mesuré/);
+        assert.equal(await cost.evaluate((el) => el.scrollWidth <= el.clientWidth + 1), true, "coût entier");
+      } else assert.equal(await cost.count(), 0, "le mode Simple ne met pas le coût dans la pastille");
       await page.keyboard.press("ControlOrMeta+Shift+M");
       const picker = page.getByRole("dialog", { name: "Choisir les IA" });
       await picker.waitFor();
@@ -69,7 +74,7 @@ describe("interface v3 : sélecteur d'IA", () => {
       await recap.click();
       await page.getByRole("dialog", { name: "Choisir les IA" }).getByRole("option", { name: /Mon équipe devis/ }).click();
       await page.getByRole("dialog", { name: "Choisir les IA" }).waitFor({ state: "detached" });
-      assert.match(await recap.textContent(), /^boby choisit · Claude/);
+      assert.match(await recap.textContent(), dit);
 
       // Au téléphone, dans une discussion, la zone de réponse garde sa place.
       await page.setViewportSize({ width: 390, height: 844 });

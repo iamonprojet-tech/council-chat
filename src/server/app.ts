@@ -133,6 +133,7 @@ import { notifyQuestion } from "./telegram/notify.ts";
 import { registerMemoryV2Routes } from "./routes/memory_v2.ts";
 import { registerUserMemoryRoutes } from "./user_memory.ts";
 import { registerSitePublishRoutes } from "./site_publish.ts";
+import { registerMissionRoutes } from "./mission/routes.ts";
 import { registerSkillsRoutes } from "./routes/skills.ts";
 import { installBundledSkills } from "./skills/bundled.ts";
 import { rescanSkills } from "./skills/scan.ts";
@@ -2390,10 +2391,13 @@ export async function buildApp(opts: BuildAppOptions = {}): Promise<BuiltApp> {
     if (!isAuthed(req)) return reply.code(401).send({ ok: false, error: "Non autorisé" });
     const id = (req.params as { id?: string }).id ?? "";
     if ((req.body as { confirm?: unknown } | null)?.confirm !== true) return reply.code(400).send({ ok: false, error: "Accord manquant." });
+    // Un tour encore tenu (réponse en cours, projet confié qui finit d'écrire après un arrêt) pourrait recréer ses fichiers.
+    if (discussionControllers.has(id)) return reply.code(409).send({ ok: false, error: "Boby travaille encore dans cette discussion : attendez qu'il ait fini, puis réessayez." });
     const { deleteConversationForever } = await import("./conversation_delete.ts");
     const outcome = deleteConversationForever(id);
     if (outcome === "missing") return reply.code(404).send({ ok: false, error: "Conversation introuvable" });
     if (outcome === "not_archived") return reply.code(409).send({ ok: false, error: "Archivez d'abord cette discussion." });
+    if (outcome === "running") return reply.code(409).send({ ok: false, error: "Un projet est encore en cours dans cette discussion : arrêtez-le d'abord." });
     insertAuditEvent("conversation.delete", "user", { id });
     return reply.send({ ok: true });
   });
@@ -2937,6 +2941,7 @@ export async function buildApp(opts: BuildAppOptions = {}): Promise<BuiltApp> {
   registerMemoryV2Routes(app, { isAuthed });
   registerUserMemoryRoutes(app, { isAuthed });
   registerSitePublishRoutes(app, { isAuthed });
+  registerMissionRoutes(app, { emit: broadcast, controllers: discussionControllers });
   // Spec 009 — Bibliothèque de skills : routes + balayage initial de data/skills.
   // Gate skills.enabled (défaut OFF) pour l'injection ; lecture/gestion toujours ouvertes.
   registerSkillsRoutes(app, { isAuthed });

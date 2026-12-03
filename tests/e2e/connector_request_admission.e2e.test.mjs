@@ -29,7 +29,7 @@ for(const [name,info,canSend]of [
   const input=page.locator('.bclaude__dock textarea');
   await input.waitFor();
   // Sélecteur d'IA : une IA admise est sous « disponibles », sinon sous « à connecter » (non choisissable).
-  await page.getByRole('button',{name:/boby choisit|Codex/}).first().click();
+  await page.getByRole('button',{name:/boby choisit|Codex|Boby s'en occupe/}).first().click();
   const option=page.getByRole('option',{name:/Codex/});
   await option.waitFor();
   assert.equal(await option.getAttribute('aria-disabled')==='true',!canSend);

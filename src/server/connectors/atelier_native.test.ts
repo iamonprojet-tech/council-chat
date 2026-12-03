@@ -57,3 +57,11 @@ test("atelier : un CLI absent ferme l'exécution avec un message utilisable", as
   try { await assert.rejects(checkAtelierSandbox("/aucun-cli-boby", "codex", dir), /Atelier indisponible sur ce serveur/); }
   finally { rmSync(dir, { recursive: true, force: true }); }
 });
+
+test("R8 : Codex en lecture seule (contenu non fiable) n'a ni recherche web ; la construction normale la garde", () => {
+  assert.ok(atelierCodexArgs("/private/tmp/atelier").includes('web_search="live"'));
+  assert.ok(atelierCodexArgs("/private/tmp/atelier", false).includes('web_search="live"'));
+  const seule = atelierCodexArgs("/private/tmp/atelier", true);
+  assert.ok(seule.includes('web_search="disabled"'));
+  assert.ok(!seule.includes('web_search="live"'));
+});

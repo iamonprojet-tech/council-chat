@@ -70,7 +70,9 @@ import { takePendingFileIds, uploadRefusal, usePendingFiles } from "./lib/pendin
 import { sendWithFiles, uploadConversationFile } from "./lib/send_with_files.ts";
 import { modelsForEstimate, modelsForSend, useModelStore } from "./store/modelStore.ts";
 import { ClaudeShell } from "./components/claude/ClaudeShell.tsx";
-import { HALT_ALL } from "./components/claude/ShellV3.tsx";
+import { HALT_ALL, V3ConfierHost } from "./components/claude/ShellV3.tsx";
+import { ProjetPage } from "./components/claude/ProjetPage.tsx";
+import { refocusConfier } from "./components/claude/accueilSlots.ts";
 import { requestTitle, simpleCost } from "./lib/shell_v3.ts";
 import { clearChatDrafts, confirmPendingSend, keepPendingSend, pendingSends, type PendingSend } from "./lib/send_receipts.ts";
 import { draftStoreKey, loadDraft, saveDraft } from "./lib/draft_store.ts";
@@ -207,6 +209,9 @@ export function App(): React.ReactElement {
 
   // --- Command Center state ---
   const [activeNav, setActiveNav] = useState<NavId>("chats");
+  // « Confier un projet » : page du projet ouverte sur l'Accueil (null : l'Accueil lui-même).
+  const [projetId, setProjetId] = useState<string | null>(null);
+  useEffect(() => { if (activeNav !== "home") setProjetId(null); }, [activeNav]);
   const openAssistant = assistants.find((a) => a.id === conversations.find((c) => c.id === conversationId)?.assistant_id);
   // Seulement dans la conversation : l'accueil et « Nouvelle demande » ouvrent une autre discussion.
   const assistantLabel = openAssistant && activeNav === "chats"
@@ -274,11 +279,15 @@ export function App(): React.ReactElement {
   }, [authState, inSettings]);
   const openDayTarget = (t: DayTarget): void => {
     if (t.nav === "telegram") return;
+    // Un projet prêt s'ouvre sur sa page, pas dans la discussion (sans interface v3, la discussion reste la cible).
+    if (t.mission_id && uiV2 && uiV3) { setProjetId(t.mission_id); setActiveNav("home"); return; }
+    setProjetId(null);
     if (t.conversation_id) void handleSelectConversation(t.conversation_id);
     setActiveNav(t.nav);
   };
   // Accueil v2 : écran d'une tâche (et sa conversation si elle en a une).
   const openTask = (nav: NavId, conversationId: string | undefined): void => {
+    setProjetId(null);
     if (conversationId) void handleSelectConversation(conversationId);
     setActiveNav(nav);
   };
@@ -2072,9 +2081,10 @@ export function App(): React.ReactElement {
           </Suspense>
         )
       : activeNav === "day" && dayEnabled ? <Suspense fallback={<LazyFallback />}><MyDay onOpen={openDayTarget} inbox={uiV2} /></Suspense>
+      : activeNav === "home" && uiV2 && uiV3 && projetId ? <ProjetPage key={projetId} id={projetId} onBack={() => { refocusConfier(); setProjetId(null); }} onOpen={setProjetId} />
       : activeNav === "home" && uiV2 ? (
           <Suspense fallback={<LazyFallback />}>
-            <HomeDashboard event={homeEvent} onAsk={askFromHome} askSettings={{ models: modelsForEstimate(selectedModels, connectors, selected), mode, participantIds: selected, maxRounds, projectName: currentProject?.name ?? null }} onNav={setActiveNav} onOpenTask={openTask} onOpenDay={openDayTarget}
+            <HomeDashboard expert={uiExpert} onOpenProject={setProjetId} event={homeEvent} onAsk={askFromHome} askSettings={{ models: modelsForEstimate(selectedModels, connectors, selected), mode, participantIds: selected, maxRounds, projectName: currentProject?.name ?? null }} onNav={setActiveNav} onOpenTask={openTask} onOpenDay={openDayTarget}
               office={uiV3 && (
                 <section className="v3-home-bureau" aria-label="Votre bureau, en direct">
                   <h2 className="v3-home-bureau__title">Votre bureau, en direct</h2>
@@ -2136,7 +2146,7 @@ export function App(): React.ReactElement {
           onExpertChange={changeExpert}
           showDay={dayEnabled}
           showPacks={packsEnabled}
-          onSelectNav={(id) => { landedRef.current = true; setActiveNav(id); }}
+          onSelectNav={(id) => { landedRef.current = true; setProjetId(null); setActiveNav(id); }}
           alertCount={alerts.length}
           conversations={conversations}
           listUnavailable={listUnavailable}
@@ -2189,6 +2199,7 @@ export function App(): React.ReactElement {
           onSetBudget={promptBudget}
           onOpenSearch={() => setCommandPaletteOpen(true)}
           legacyPanel={legacyPanel}
+          hideHomeAsk={projetId !== null}
           terminalSlot={<Suspense fallback={null}><TerminalPanel /></Suspense>}
           overlaySlot={
             <CommandPalette
@@ -2208,7 +2219,7 @@ export function App(): React.ReactElement {
               onSwitchMode={(m: Mode) => setMode(m)}
               onExecuteCommand={handleCommand}
               onToggleRightPanel={toggleRightPanel}
-              navigation={uiV3 ? { here: activeNav, expert: uiExpert, showPacks: packsEnabled, showDay: dayEnabled, select: setActiveNav, newRequest: openDraft, setExpert: changeExpert } : undefined}
+              navigation={uiV3 ? { here: activeNav, expert: uiExpert, showPacks: packsEnabled, showDay: dayEnabled, select: (id) => { setProjetId(null); setActiveNav(id); }, newRequest: openDraft, setExpert: changeExpert } : undefined}
               onHaltAll={uiV3 ? () => window.dispatchEvent(new Event(HALT_ALL)) : undefined}
               onToggleSettings={() => setActiveNav("settings")}
             />
@@ -2231,6 +2242,7 @@ export function App(): React.ReactElement {
           }
         />
         {logoutDialog}
+        {uiV2 && uiV3 && <V3ConfierHost onOpen={(id) => { setActiveNav("home"); setProjetId(id); }} />}
         <AppDialog
           open={budgetDraft !== null}
           title="Budget quotidien"

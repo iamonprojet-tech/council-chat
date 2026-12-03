@@ -40,6 +40,7 @@ import { getPendingConfirm, verifiedConfirmActionSha256, type PendingConfirm } f
 import { getEntry } from "../mcp/gateway/tools_registry.ts";
 import { agenticFiche, enginePlanFiche, type Fiche } from "./fiche.ts";
 import { parseAgentIds } from "../connectors/attribution.ts";
+import "../mission/store.ts"; // crée la table des projets confiés avant de la lire
 
 // `inbox` : aucun autre écran ne traite la demande, elle se décide dans « À valider ».
 export type DayNav = "chats" | "engine-runs" | "agentic-runs" | "proposals" | "routines" | "telegram" | "inbox";
@@ -170,6 +171,13 @@ export function buildDay(o: BuildDayOpts): Day {
     id: `engine_plan:${r.id}`, title: title(r.goal, "Mission"), status: "awaiting_plan_approval", at: r.at,
     target: { nav: "engine-runs", conversation_id: r.conversation_id }, agent_ids: parseAgentIds(r.agent_ids_json),
   });
+  // « Confier un projet » prêt : attend « C'est bon » ou un changement (l'application Mac le signale).
+  take(toValidate, "id, conversation_id, json_extract(data, '$.title') AS title, updated_at AS at",
+    `FROM missions_courtes WHERE state = 'ready'${byConv}`, convParams,
+    (r) => ({
+      id: `mission:${r.id}`, title: title(r.title ? `Projet prêt : ${r.title}` : null, "Projet prêt"), status: "ready", at: r.at,
+      target: { nav: "chats", conversation_id: r.conversation_id }, agent_ids: [],
+    }));
   take(toValidate, planCols, plans(live), [o.userId, now, ...convParams], plan);
   toRenew += take(toValidate, planCols, plans(expired), [o.userId, now, ...convParams], renew(plan));
   take(todo, planCols, plans(expired), [o.userId, now, ...convParams], renew(plan));

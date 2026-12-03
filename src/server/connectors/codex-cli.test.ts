@@ -41,3 +41,16 @@ describe("Codex CLI — vérité des réponses", () => {
     assert.equal(extractCodexAnswerAndReasoning("réponse simple\n").answer, "réponse simple");
   });
 });
+
+describe("Codex CLI : lecture seule dans la copie jetable", () => {
+  it("R8 : la lecture seule coupe la recherche web, la construction normale ne change pas", async () => {
+    const { buildCodexCliArgs } = await import("./codex-cli.ts");
+    const normal = buildCodexCliArgs("/a", "m", true, false, [], ["-c", "pont"]);
+    assert.ok(normal.includes('web_search="live"'));
+    assert.ok(normal.includes("pont"));
+    const seule = buildCodexCliArgs("/a", "m", true, true, [], [], true);
+    assert.ok(seule.includes('web_search="disabled"'));
+    assert.ok(!seule.includes('web_search="live"'));
+    assert.ok(!seule.includes("--search"));
+  });
+});

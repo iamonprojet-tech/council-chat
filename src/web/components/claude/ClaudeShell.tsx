@@ -3,6 +3,7 @@ import { useUIStore } from "../../store/uiStore.ts";
 // Clair par défaut + toggle sombre. Réutilise les vraies briques (ChatThread,
 // Composer) re-stylées dans le scope .bclaude (cf styles/claude.css).
 // Activée via ?ui=claude (cf App.tsx), puis basculée par défaut une fois validée.
+import { createPortal } from "react-dom";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode, type ComponentType } from "react";
 import {
   Sun, Moon, Search, Plus, BarChart3, Menu, X,
@@ -37,6 +38,7 @@ import { Money } from "../Money.tsx";
 import { useDrawerFocus } from "../../lib/useDrawerFocus.ts";
 import { useMedia } from "../../lib/useMedia.ts";
 import { systemHealth } from "../../lib/system_health.ts";
+import { AskSlot } from "./accueilSlots.ts";
 
 
 /**
@@ -170,6 +172,8 @@ export interface ClaudeShellProps {
   onSetBudget: () => void;
   onOpenSearch: () => void;
   legacyPanel: ReactNode | null;
+  /** Une page projet est ouverte sur l'Accueil : pas de zone de saisie au-dessus (la phrase partirait en discussion ordinaire). */
+  hideHomeAsk?: boolean;
   terminalSlot?: ReactNode;
   /** Palette ⌘K — rendue DANS le root .bclaude pour hériter du thème (clair/sombre). */
   overlaySlot?: ReactNode;
@@ -281,6 +285,8 @@ export function ClaudeShell(props: ClaudeShellProps): React.ReactElement {
   }, [v3, dark]);
   // Mode Simple : pas de terminal, donc pas de place réservée pour lui en bas.
   const expert = v3 && props.uiExpert === true;
+  // Mode Simple : l'Accueil déclare où poser la zone de saisie (sous « Confier un projet »).
+  const [askEl, setAskEl] = useState<HTMLElement | null>(null);
   const terminal = !v3 || expert;
   useEffect(() => {
     if (terminal) return;
@@ -764,8 +770,10 @@ export function ClaudeShell(props: ClaudeShellProps): React.ReactElement {
           </PixelAvatarsContext.Provider>
         ) : (
           <>
-          {v3 && props.activeNav === "home" && <div className="v3-home-ask">{composer(true)}</div>}
-          <div className={`bclaude__panel-wrap${props.activeNav === "editor" || props.activeNav === "inbox" || props.activeNav === "bureau" ? " bclaude__panel-wrap--full" : (props.activeNav === "projects" || props.activeNav === "marketplace") ? " bclaude__panel-wrap--wide" : ""}`}>{props.legacyPanel}</div>
+          {/* Expert : la zone de saisie au-dessus de l'Accueil (pas au-dessus d'une page projet). Simple : sous « Confier un projet ». */}
+          {expert && props.activeNav === "home" && !props.hideHomeAsk && <div className="v3-home-ask">{composer(true)}</div>}
+          {v3 && !expert && props.activeNav === "home" && askEl && createPortal(<div className="v3-home-ask v3-home-ask--simple">{composer(true)}</div>, askEl)}
+          <div className={`bclaude__panel-wrap${props.activeNav === "editor" || props.activeNav === "inbox" || props.activeNav === "bureau" ? " bclaude__panel-wrap--full" : (props.activeNav === "projects" || props.activeNav === "marketplace") ? " bclaude__panel-wrap--wide" : ""}`}><AskSlot.Provider value={setAskEl}>{props.legacyPanel}</AskSlot.Provider></div>
           </>
         )}
 
