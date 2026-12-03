@@ -6,6 +6,7 @@ import { ConnectorAdmissionError, assertConnectorRequestCurrent, connectorKnownD
 import { CooldownError, type AskRequest, type Connector } from "../connectors/types.ts";
 import { chosenModel } from "../connectors/turn_models.ts";
 import { readProject, writeProject } from "../conversation_project.ts";
+import { readsAttachmentSafely } from "../conversation_files.ts";
 import { canCall, getBreakerState, recordFailure, recordSuccess, releaseProbeInFlight } from "../health/circuit_breaker.ts";
 import { missionBuildTurn } from "../orchestrator.ts";
 import type { MissionDeps } from "./types.ts";
@@ -24,10 +25,14 @@ async function lire(c: Connector, req: AskRequest): Promise<string> {
   return text.trim();
 }
 
+/** Même règle que l'orchestrateur pour tout contenu non fiable : une IA qui garde ses outils ou cherche sur le web ne lit le projet que dans un atelier cloisonné. */
+export const peutLireLeProjet = (c: Pick<Connector, "id" | "kind" | "supportsAtelier">): boolean => c.supportsAtelier === true || readsAttachmentSafely(c);
+
 /** Appel texte sans message dans la discussion (plan, relecture) : sans outils, ou, si l'IA l'exige, dans une copie jetable du projet. */
 export function askTextFor(conversationId: string): MissionDeps["askText"] {
   return async (input) => {
     const c = getConnector(input.connectorId);
+    if (c && !peutLireLeProjet(c)) return { status: "error", text: "" }; // jamais le projet (contenu non fiable) à une IA aux outils ouverts
     if (c && getCooldown(c.id) > 0) return { status: "cooldown", text: "" };
     const prepared = c ? await prepareConnectorRequest(c, input.signal).catch(() => null) : null;
     if (!prepared) return { status: "error", text: "" };
@@ -87,7 +92,7 @@ export function missionDeps(emit: Emit, conversationId: string): MissionDeps {
     askText: askTextFor(conversationId),
     readProject,
     writeProject,
-    participants: () => disponibles().map((c) => ({ id: c.id, name: c.displayName, supportsAtelier: c.supportsAtelier === true })),
+    participants: () => disponibles().filter(peutLireLeProjet).map((c) => ({ id: c.id, name: c.displayName, supportsAtelier: c.supportsAtelier === true })),
     publish: (mission) => emit({ type: "mission.updated", mission }),
     now: () => new Date(),
   };

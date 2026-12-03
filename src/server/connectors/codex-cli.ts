@@ -52,13 +52,13 @@ export function atelierImages(atelierPath: string): string[] {
  * comprise dans l'abonnement. Jamais avec une pièce jointe ni en atelier : un contenu non fiable
  * ne doit pas pouvoir faire partir une requête vers l'extérieur.
  */
-export function buildCodexCliArgs(cwd: string, model = CLI_MODEL, atelier = false, webSearch = false, images: string[] = [], extra: string[] = []): string[] {
+export function buildCodexCliArgs(cwd: string, model = CLI_MODEL, atelier = false, webSearch = false, images: string[] = [], extra: string[] = [], lectureSeule = false): string[] {
   return [
     ...(webSearch && !atelier ? ["--search"] : []),
     "exec",
     "-c", `model=${model}`,
     "-c", `model_reasoning_effort=${REASONING}`,
-    ...(atelier ? atelierCodexArgs(cwd) : ["--sandbox", "read-only"]),
+    ...(atelier ? atelierCodexArgs(cwd, lectureSeule) : ["--sandbox", "read-only"]),
     ...extra,
     // Images de l'atelier remises avec la demande : dans la cage, l'outil d'ouverture d'image de Codex
     // ne peut pas se relancer lui-même (« fs sandbox helper failed »). Placé avant une autre option : `-i` est variadique.
@@ -120,10 +120,12 @@ async function runCodexReply(handle: ReplyHandle): Promise<ReplyChunk> {
   }
   const cwd = atelierPath ?? contextPath ?? tmpdir();
   // Navigateur tenu par boby, offert à l'IA comme outil le temps de cette réponse (éteint par défaut).
-  const nav = atelierPath ? await ouvrirPont(atelierPath, signal) : null;
+  // Sans outils dans une copie jetable (relecture d'un contenu non fiable) : ni recherche web ni navigateur.
+  const lectureSeule = !!noTools && !!atelierPath;
+  const nav = atelierPath && !lectureSeule ? await ouvrirPont(atelierPath, signal) : null;
   const r = await runCli(
     CLI,
-    buildCodexCliArgs(cwd, model, !!atelierPath, !noTools && getSetting("answer.search_grounding.enabled") === "true", atelierPath ? atelierImages(atelierPath) : [], nav?.codexArgs),
+    buildCodexCliArgs(cwd, model, !!atelierPath, !noTools && getSetting("answer.search_grounding.enabled") === "true", atelierPath ? atelierImages(atelierPath) : [], nav?.codexArgs, lectureSeule),
     // Brief 1 v0.89.4 — bump 30→60s : codex exec --json peut bloquer
     // 25-45s sur prompts riches. PR-V099 — bump 60→120s cohérence CLI.
     {

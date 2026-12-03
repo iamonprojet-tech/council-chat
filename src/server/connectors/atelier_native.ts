@@ -57,14 +57,14 @@ export function atelierClaudeArgs(path: string, hooksPath?: string): string[] {
     "--settings", JSON.stringify(settings)];
 }
 
-/** Profil workspace-write resserré : même la lecture hors atelier est interdite. */
-export function atelierCodexArgs(path: string): string[] {
+/** Profil workspace-write resserré : même la lecture hors atelier est interdite. `lectureSeule` : sans recherche web. */
+export function atelierCodexArgs(path: string, lectureSeule = false): string[] {
   return ["--ignore-user-config", "--ignore-rules", "--ephemeral", "--strict-config",
     "-c", 'approval_policy="never"',
     "-c", 'default_permissions="atelier"',
     "-c", 'permissions.atelier.filesystem={":root"="deny",":slash_tmp"="deny",":tmpdir"="write",":minimal"="read","/opt/homebrew"="read",":workspace_roots"="write"}',
     "-c", "permissions.atelier.network.enabled=false",
-    "-c", 'web_search="live"',
+    "-c", `web_search="${lectureSeule ? "disabled" : "live"}"`, // lecture seule (contenu non fiable) : aucune requête vers l'extérieur
     "-c", "project_doc_max_bytes=0", "-c", "agents.enabled=false",
     "-c", "features.apps=false", "-c", "features.plugins=false",
     "-c", "features.skill_search=false", "-c", "features.skip_host_skill_discovery=true",

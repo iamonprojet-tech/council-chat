@@ -11,7 +11,7 @@ import { CooldownError, type AskRequest } from "../connectors/types.ts";
 import { readProject, writeProject } from "../conversation_project.ts";
 import { createConversation } from "../db.ts";
 import { _resetAllForTest, getBreakerState, recordFailure } from "../health/circuit_breaker.ts";
-import { askTextFor, missionDeps } from "./branchement.ts";
+import { askTextFor, missionDeps, peutLireLeProjet } from "./branchement.ts";
 
 const entree = (): { connectorId: string; prompt: string; system: string; signal: AbortSignal } => ({ connectorId: "mock", prompt: "Relis ce projet", system: "Tu relis.", signal: new AbortController().signal });
 
@@ -104,4 +104,19 @@ test("M10 : disjoncteur ouvert en cours de mission : l'IA n'est plus appelée", 
     assert.equal(appels, 0);
   });
   _resetAllForTest();
+});
+
+test("R7 : une IA qui garde ses outils ou cherche sur le web ne lit jamais le projet ; Claude, Codex et celles à atelier le peuvent", async () => {
+  for (const [id, kind, atelier, attendu] of [["claude", "cli", true, true], ["codex", "cli", true, true], ["kimi", "cli", false, true], ["agy", "cli", false, false], ["opencode", "cli", false, false], ["perplexity", "api", false, false], ["autre_api", "api", false, true]] as const) {
+    assert.equal(peutLireLeProjet({ id, kind, supportsAtelier: atelier }), attendu, id);
+  }
+  // Même garde sur l'appel : une IA aux outils ouverts n'est jamais appelée, et le conducteur retombe sur la constructrice seule.
+  const conv = createConversation("relecture", "boby");
+  let appels = 0;
+  await avecMock(async () => { appels++; return null; }, false, async () => {
+    const c = getConnector("mock")!; const kind = Object.getOwnPropertyDescriptor(c, "kind")!;
+    Object.defineProperty(c, "kind", { value: "cli", configurable: true });
+    try { assert.equal((await askTextFor(conv.id)(entree())).status, "error"); } finally { Object.defineProperty(c, "kind", kind); }
+    assert.equal(appels, 0);
+  });
 });
