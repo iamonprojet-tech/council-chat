@@ -6,7 +6,7 @@ const BALISE = "donnees_non_fiables";
 
 const DEBUT_BALISE = new RegExp(`<[\\s/]*${BALISE}`, "gi");
 
-/** Texte venu d'ailleurs, neutralisé et sans balise de données (retirées jusqu'à stabilité : « </don<balise>nees> » ne doit pas se recomposer). */
+/** Texte venu d'ailleurs, neutralisé et sans balise de données (« </don<balise>nees> » ne doit pas se recomposer). */
 /** Le détecteur partagé (safety/, verrouillé) ralentit beaucoup sur de très longues suites d'espaces : elles sont réduites avant, sans changer le sens. */
 const resserre = (texte: string): string => texte.replace(/[ \t]{65,}/g, " ").replace(/\s{65,}/g, "\n");
 export function propre(texte: string): string { return sansBalises(neutralizeToolOutput(resserre(texte))); }
@@ -23,11 +23,10 @@ function retireBalises(t: string): string {
   return out + t.slice(from);
 }
 
-/** Retire les balises de données jusqu'à stabilité. */
+/** Retire les balises de données, puis rend le nom de balise inoffensif partout : un morceau recomposé
+ *  (« </don<balise>nees… ») ne peut plus former de balise, en une seule passe linéaire, sans boucle. */
 export function sansBalises(texte: string): string {
-  let t = texte;
-  for (let u = retireBalises(t); u !== t; u = retireBalises(t)) t = u;
-  return t;
+  return retireBalises(texte).replace(new RegExp(BALISE, "gi"), "donnees-non-fiables");
 }
 
 /** Texte venu d'ailleurs (fichiers, constats, réponses d'une autre IA) : neutralisé puis balisé comme données, jamais comme consignes. */

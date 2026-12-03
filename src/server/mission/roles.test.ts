@@ -59,6 +59,16 @@ test("Z3 : des milliers de « <donnees_non_fiables » sans « > » ne figent pas
   const t0 = performance.now();
   sansBalises(piege);
   assert.ok(performance.now() - t0 < 500, `trop lent : ${Math.round(performance.now() - t0)} ms`);
-  assert.equal(sansBalises(`a <donnees_non_fiables titre="x"> b </donnees_non_fiables> c <DONNEES_NON_FIABLES`), "a  b  c <DONNEES_NON_FIABLES");
-  assert.equal(sansBalises("</don<donnees_non_fiables>nees_non_fiables>"), "");
+  assert.equal(sansBalises(`a <donnees_non_fiables titre="x"> b </donnees_non_fiables> c <DONNEES_NON_FIABLES`), "a  b  c <donnees-non-fiables");
+  // Recomposition : le morceau rassemblé ne forme plus aucune balise de données.
+  assert.doesNotMatch(sansBalises("</don<donnees_non_fiables>nees_non_fiables>"), /donnees_non_fiables/i);
+});
+
+test("des milliers de recompositions imbriquées sont traitées en une passe, sans figer Boby", async () => {
+  const { sansBalises } = await import("./roles.ts");
+  const piege = "</don".repeat(20000) + "<donnees_non_fiables>" + "nees_non_fiables>".repeat(20000); // l'ancienne boucle « jusqu'à stabilité » y passait plus d'une seconde
+  const t0 = performance.now();
+  const sortie = sansBalises(piege);
+  assert.ok(performance.now() - t0 < 500, `trop lent : ${Math.round(performance.now() - t0)} ms`);
+  assert.doesNotMatch(sortie, /donnees_non_fiables/i);
 });

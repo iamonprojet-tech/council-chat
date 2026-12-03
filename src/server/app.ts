@@ -2391,6 +2391,8 @@ export async function buildApp(opts: BuildAppOptions = {}): Promise<BuiltApp> {
     if (!isAuthed(req)) return reply.code(401).send({ ok: false, error: "Non autorisé" });
     const id = (req.params as { id?: string }).id ?? "";
     if ((req.body as { confirm?: unknown } | null)?.confirm !== true) return reply.code(400).send({ ok: false, error: "Accord manquant." });
+    // Un tour encore tenu (réponse en cours, projet confié qui finit d'écrire après un arrêt) pourrait recréer ses fichiers.
+    if (discussionControllers.has(id)) return reply.code(409).send({ ok: false, error: "Boby travaille encore dans cette discussion : attendez qu'il ait fini, puis réessayez." });
     const { deleteConversationForever } = await import("./conversation_delete.ts");
     const outcome = deleteConversationForever(id);
     if (outcome === "missing") return reply.code(404).send({ ok: false, error: "Conversation introuvable" });

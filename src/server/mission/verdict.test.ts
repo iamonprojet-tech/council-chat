@@ -53,3 +53,11 @@ test("R11 : des milliers d'accolades non fermées ne rendent pas la lecture quad
   assert.deepEqual(extractJson(`${"{".repeat(30)} {"criteria":[]}`), { criteria: [] });
   assert.ok(performance.now() - t0 < 5_000);
 });
+
+test("une réponse « ```json » jamais fermée, suivie d'espaces, se lit sans figer Boby", () => {
+  const t0 = performance.now();
+  assert.equal(extractJson("```json" + " ".repeat(200_000)), null);
+  assert.ok(performance.now() - t0 < 500, `trop lent : ${Math.round(performance.now() - t0)} ms`);
+  assert.deepEqual(extractJson("Voici :\n```json\n{\"a\": 1}\n```\nfin"), { a: 1 });
+  assert.deepEqual(extractJson("```\n{\"b\": 2}\n```"), { b: 2 });
+});

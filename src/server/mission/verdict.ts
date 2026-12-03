@@ -22,8 +22,12 @@ function firstObject(all: string): unknown {
   return null;
 }
 
-export function extractJson(text: string): Record<string, unknown> | null {
-  const bloc = /```(?:json)?\s*\n?([\s\S]*?)```/i.exec(text)?.[1];
+export function extractJson(all: string): Record<string, unknown> | null {
+  // Bloc ```json … ``` lu par recherche de bornes, sur une réponse bornée : aucun retour arrière possible.
+  const text = all.slice(0, 50_000);
+  const ouv = text.indexOf("```");
+  const ferm = ouv < 0 ? -1 : text.indexOf("```", ouv + 3);
+  const bloc = ferm < 0 ? undefined : text.slice(ouv + 3, ferm).replace(/^json/i, "");
   const v = (bloc !== undefined ? firstObject(bloc) : null) ?? firstObject(text);
   return v && typeof v === "object" && !Array.isArray(v) ? (v as Record<string, unknown>) : null;
 }
