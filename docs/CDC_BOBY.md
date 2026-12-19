@@ -5945,3 +5945,13 @@ Les demandes en attente gardent un identifiant jusqu’à la relecture du messag
 Les décisions portent sur le plan présenté. L’atelier réserve les budgets avant les appels concurrents, conserve les justificatifs et sépare ses exemples d’évaluation par commit. Une création de projet et la discussion ouverte depuis le repli de construction restent liées au projet demandé. Les suites de régression de l’édition, des projets, du design et du démarrage du navigateur figurent dans la sélection CI.
 
 La validation de distribution demande un paquet Mac signé testé sur un profil réel, les contrôles de publication du dépôt et la couverture de 99 % du diff. Le coffre et le transport Telegram disposent de contrôles simulés indépendants.
+
+### 19 décembre 2026 — étude « agents personnels type Powlisher » (documentation)
+
+Étude documentaire demandée par Bibi : peut-on reproduire un système d’agents personnels du type décrit publiquement par Powlisher (orchestrateur permanent, agent qui téléphone et remplit des formulaires, pont SSH vers des Mac, computer use, Tailscale, pilotage depuis l’iPhone), avec plusieurs IA disponibles ? Rapport dans `docs/ETUDE_AGENTS_PERSONNELS_2026-12-19.md` ; fiches par outil, recherches sans résultat, contradictions et contre-vérification dans `docs/ETUDE_AGENTS_PERSONNELS_2026-12-19_ANNEXE.md`. Aucun code modifié, aucun appel passé, aucun compte créé.
+
+Constats pour boby : l’orchestrateur, la mémoire, le conseil à plusieurs IA, le pilotage mobile et la validation humaine existent dans le code ; les appels téléphoniques, le pont SSH vers un Mac et le computer use macOS sont absents ; le navigateur est bridé (ni mot de passe, ni OTP, ni session connectée). L’appel sortant par un agent est documenté chez plusieurs plateformes, mais les produits grand public sont limités aux États-Unis et aucune négociation réussie avec un commerce n’est prouvée de façon indépendante. Voie d’extension repérée : les serveurs MCP distants de boby, dont chaque outil passe par une confirmation humaine.
+
+Relevé du MacBook Pro le même jour, en lecture seule : le VPS de boby est hors ligne sur Tailscale depuis 31 jours ; Hermes Agent y tient lieu d’orchestrateur ; sa compétence téléphonie est fournie mais non installée.
+
+Écarts de documentation signalés, non corrigés : le CDC compte 14 cartes de connecteurs sans adaptateur là où le code en montre 17 ; il parle de niveaux L0 à L3 là où `policy/types.ts` définit L0 à L4. Réserves de méthode : les sites des éditeurs et des autorités ont été lus par extraits de recherche, et rien n’a été testé de bout en bout. Branche `claude/sleepy-hamilton-wq5kxo`.
